@@ -4,7 +4,7 @@
 
 MCP Lab is a complete, portable, self-hosted MCP environment that an individual can deploy on their own server and operate without the developer's help.
 
-The owner must be able to replace the current MCP runtime with MCP Lab. After that, a friend should be able to receive the repository link, clone it onto their own Linux server or mini-PC, run one guided installation command, enter their own credentials and get an independent working instance.
+The owner must be able to replace the current MCP runtime with MCP Lab. After that, a friend should be able to receive the repository link, clone it onto their own Linux server or server, run one guided installation command, enter their own credentials and get an independent working instance.
 
 This is not a shared hosted MCP and not a copy of the developer's private infrastructure. Each installation belongs to its operator.
 
@@ -97,7 +97,7 @@ Provisional pack boundaries from the first source review:
 
 These are provisional categories, not a final tool-to-pack mapping. The complete mapping must be produced from the exact admitted source and tested against the 41/42-tool catalogue.
 
-A full profile may include all supported packs, but each tool must show READY, NEEDS_CONFIG, NEEDS_CREDENTIALS, NEEDS_HOST_HELPER or UNSUPPORTED with a concrete reason. No tool may silently target the developer's mini-PC, desktop, router, project path or account.
+A full profile may include all supported packs, but each tool must show READY, NEEDS_CONFIG, NEEDS_CREDENTIALS, NEEDS_HOST_HELPER or UNSUPPORTED with a concrete reason. No tool may silently target the developer's server, desktop, router, project path or account.
  
 ### Privileged capability packs
 
@@ -129,7 +129,7 @@ A person with a clean supported server and their own credentials can:
 6. Update, back up, restore and roll back using documented commands.
 7. Recover from a failed update without losing configuration or data.
 
-This must be tested on a second independent server/account, not inferred from the developer's mini-PC.
+This must be tested on a second independent server/account, not inferred from the developer's server.
 
 ## What MCP Lab is not
 
