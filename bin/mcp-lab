@@ -1,7 +1,169 @@
-#!/usr/bin/env python3
-from pathlib import Path
-import sys
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "apps" / "control-plane" / "src"))
-from mcp_lab_control.cli import main
-raise SystemExit(main())
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
+
+if [ "$(id -u)" -eq 0 ]; then
+  echo "mcp-lab: run as the project owner, never with sudo or as root." >&2
+  exit 2
+fi
+if [ ! -f "$ROOT/compose.yaml" ] || [ ! -f "$ROOT/Dockerfile" ]; then
+  echo "mcp-lab: compose.yaml or Dockerfile is missing from $ROOT" >&2
+  exit 2
+fi
+for path in "$ROOT/.state" "$ROOT/.secrets" "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs"; do
+  if [ -L "$path" ]; then
+    echo "mcp-lab: refusing symlinked project-local path: $path" >&2
+    exit 2
+  fi
+done
+mkdir -p "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs" "$ROOT/.secrets"
+chmod 700 "$ROOT/.state" "$ROOT/.secrets"
+
+command -v docker >/dev/null 2>&1 || { echo "mcp-lab: Docker Engine is required." >&2; exit 2; }
+docker compose version >/dev/null 2>&1 || { echo "mcp-lab: Docker Compose plugin v2 is required." >&2; exit 2; }
+docker info >/dev/null 2>&1 || { echo "mcp-lab: Docker is not accessible to this user. Grant normal Docker access; do not use sudo for MCP Lab." >&2; exit 2; }
+
+if command -v sha256sum >/dev/null 2>&1; then
+  ROOT_HASH=$(printf '%s' "$ROOT" | sha256sum | cut -c1-8)
+elif command -v shasum >/dev/null 2>&1; then
+  ROOT_HASH=$(printf '%s' "$ROOT" | shasum -a 256 | cut -c1-8)
+else
+  ROOT_HASH=$(printf '%s' "$ROOT" | cksum | awk '{print $1}')
+fi
+SAFE_BASE=$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g')
+PROJECT_NAME="mcp-lab-$SAFE_BASE-$ROOT_HASH"
+export MCP_LAB_UID="$(id -u)"
+export MCP_LAB_GID="$(id -g)"
+export MCP_LAB_PROJECT_NAME="$PROJECT_NAME"
+export MCP_LAB_HOST_PROJECT_ROOT="$ROOT"
+
+compose() {
+  docker compose --project-directory "$ROOT" --project-name "$PROJECT_NAME" -f "$ROOT/compose.yaml" "$@"
+}
+
+check_duplicate_tunnel() {
+  tunnel_id=$1
+  for container in $(docker ps --filter "label=com.mcp-lab.managed=true" --filter "label=com.mcp-lab.tunnel-id=$tunnel_id" -q); do
+    owner=$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$container" 2>/dev/null || true)
+    if [ "$owner" != "$PROJECT_NAME" ]; then
+      echo "mcp-lab: another Compose project already owns Tunnel ID $tunnel_id (container $container); no process was stopped." >&2
+      return 1
+    fi
+  done
+  own_pids=""
+  for container in $(docker ps --filter "label=com.docker.compose.project=$PROJECT_NAME" -q); do
+    pids=$(docker top "$container" -eo pid 2>/dev/null | awk 'NR > 1 {printf "%s ", $1}' || true)
+    own_pids="$own_pids $pids"
+  done
+  for cmdline in /proc/[0-9]*/cmdline; do
+    [ -r "$cmdline" ] || continue
+    pid=${cmdline#/proc/}
+    pid=${pid%/cmdline}
+    case " $own_pids " in *" $pid "*) continue ;; esac
+    args=$(tr '\000' ' ' < "$cmdline" 2>/dev/null || true)
+    case "$args" in
+      *tunnel-client*)
+        case "$args" in
+          *"$tunnel_id"*) reason="same Tunnel ID" ;;
+          *"--control-plane.tunnel-id"*) continue ;;
+          *) reason="Tunnel ID is unknown" ;;
+        esac
+        printf 'mcp-lab: refusing to start; existing tunnel-client PID %s (%s). Verify ownership and stop it manually if appropriate.\n' "$pid" "$reason" >&2
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}
+
+start_tunnel() {
+  tunnel_id=$(compose run --rm --build --no-deps cli config tunnel-id)
+  export MCP_LAB_TUNNEL_ID="$tunnel_id"
+  check_duplicate_tunnel "$tunnel_id"
+  compose up -d --build tunnel
+}
+
+if [ "$#" -eq 0 ]; then
+  set -- --help
+fi
+
+case "$1" in
+  install)
+    shift
+    [ "$#" -eq 0 ] || { echo "mcp-lab: install takes no arguments." >&2; exit 2; }
+    compose build --pull cli tunnel agent migrator
+    ;;
+  tunnel)
+    shift
+    action=${1:-}
+    [ "$#" -gt 0 ] && shift || true
+    case "$action" in
+      start|run)
+        [ "$#" -eq 0 ] || { echo "mcp-lab: tunnel start takes no arguments." >&2; exit 2; }
+        start_tunnel
+        ;;
+      restart)
+        [ "$#" -eq 0 ] || { echo "mcp-lab: tunnel restart takes no arguments." >&2; exit 2; }
+        tunnel_id=$(compose run --rm --build --no-deps cli config tunnel-id)
+        export MCP_LAB_TUNNEL_ID="$tunnel_id"
+        check_duplicate_tunnel "$tunnel_id"
+        compose up -d --build --force-recreate tunnel
+        ;;
+      stop)
+        compose stop tunnel
+        ;;
+      status)
+        compose ps tunnel
+        ;;
+      logs)
+        compose logs -f --tail=100 tunnel
+        ;;
+      doctor)
+        compose run --rm --build --no-deps cli tunnel doctor
+        ;;
+      *)
+        echo "Usage: ./bin/mcp-lab tunnel {start|stop|restart|status|logs|doctor}" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  server)
+    if [ "${2:-}" = "run" ]; then
+      shift 2
+      [ "$#" -eq 0 ] || { echo "mcp-lab: server run takes no arguments." >&2; exit 2; }
+      compose run --rm -T --build --no-deps agent server run
+    else
+      compose run --rm --build --no-deps cli "$@"
+    fi
+    ;;
+  migrate-home-lab)
+    source_root=${MCP_LAB_SOURCE_ROOT:-}
+    need_source=0
+    for arg in "$@"; do
+      if [ "$need_source" -eq 1 ]; then source_root=$arg; need_source=0; continue; fi
+      case "$arg" in
+        --source-root) need_source=1 ;;
+        --source-root=*) source_root=${arg#*=} ;;
+        --apply|--install|--publish)
+          echo "mcp-lab: migration apply/install/publish are blocked until the two-phase Docker migration pipeline is implemented." >&2
+          exit 2
+          ;;
+      esac
+    done
+    if [ "$need_source" -eq 1 ] || [ -z "$source_root" ]; then
+      echo "mcp-lab: pass --source-root /absolute/source/path or set MCP_LAB_SOURCE_ROOT." >&2
+      exit 2
+    fi
+    export MCP_LAB_SOURCE_ROOT="$source_root"
+    compose run --rm --build --no-deps migrator migrate-home-lab --check "$@"
+    ;;
+  service)
+    echo "mcp-lab: host systemd management was removed; use ./bin/mcp-lab tunnel {start|stop|status|logs}." >&2
+    exit 2
+    ;;
+  *)
+    compose run --rm --build --no-deps cli "$@"
+    ;;
+esac

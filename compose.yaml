@@ -1,0 +1,109 @@
+x-common-env: &common-env
+  MCP_LAB_IN_CONTAINER: "1"
+  MCP_LAB_ROOT: /workspace
+  MCP_LAB_CONFIG_PATH: /workspace/.state/config.json
+  MCP_LAB_SECRET_PATH: /run/secrets/runtime-api-key
+  MCP_LAB_HOST_PROJECT_ROOT: "${MCP_LAB_HOST_PROJECT_ROOT:-}"
+  MCP_LAB_PROJECT_NAME: "${MCP_LAB_PROJECT_NAME:-mcp-lab}"
+  HOME: /workspace/.state/home
+  USER: "${USER:-mcp-lab}"
+  LOGNAME: "${LOGNAME:-mcp-lab}"
+  XDG_CONFIG_HOME: /workspace/.state/config
+  XDG_DATA_HOME: /workspace/.state/data
+  XDG_STATE_HOME: /workspace/.state/state
+
+x-common: &common
+  image: mcp-lab:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      PYTHON_BASE_IMAGE: python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+      TUNNEL_CLIENT_VERSION: "0.0.20"
+      GITLEAKS_VERSION: "8.30.1"
+  working_dir: /workspace
+  entrypoint: ["python","-m","mcp_lab_control.cli"]
+  user: "${MCP_LAB_UID:-65532}:${MCP_LAB_GID:-65532}"
+  environment: *common-env
+  init: true
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+
+services:
+  cli:
+    <<: *common
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: ./.state
+        target: /workspace/.state
+      - type: bind
+        source: ./.secrets
+        target: /run/secrets
+
+  tunnel:
+    <<: *common
+    command: ["tunnel","run"]
+    restart: unless-stopped
+    labels:
+      com.mcp-lab.managed: "true"
+      com.mcp-lab.tunnel-id: "${MCP_LAB_TUNNEL_ID:-unconfigured}"
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: ./.state
+        target: /workspace/.state
+      - type: bind
+        source: ./.secrets
+        target: /run/secrets
+        read_only: true
+    healthcheck:
+      test: ["CMD","tunnel-client","health","--url","http://127.0.0.1:8080","--json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  agent:
+    <<: *common
+    command: ["server","run"]
+    stdin_open: true
+    tty: false
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: ./.state
+        target: /workspace/.state
+
+  migrator:
+    <<: *common
+    environment:
+      <<: *common-env
+      MCP_LAB_SOURCE_ROOT: /source
+    volumes:
+      - type: bind
+        source: ./runtime
+        target: /workspace/runtime
+      - type: bind
+        source: ./.state
+        target: /workspace/.state
+      - type: bind
+        source: "${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false

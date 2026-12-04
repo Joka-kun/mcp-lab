@@ -42,5 +42,7 @@ Thumbs.db
 .vscode/
 
 # MCP Lab local runtime and migration metadata
+.state/
+.secrets/
 runtime/__pycache__/
 .runtime-stage-*/
