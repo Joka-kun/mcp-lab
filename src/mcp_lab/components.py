@@ -39,10 +39,15 @@ def _load_manifest(path: str) -> dict[str, Any]:
 
 
 def validate_manifest(data: Any) -> None:
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if (
+        not isinstance(data, dict)
+        or type(data.get("schema_version")) is not int
+        or data["schema_version"] != 1
+    ):
         raise ValueError("component manifest must be a schema_version 1 object")
     if data.get("product") != "MCP Lab":
         raise ValueError("component manifest product identity mismatch")
+
     components = data.get("components")
     if not isinstance(components, list):
         raise ValueError("components must be an array")
@@ -87,7 +92,8 @@ def validate_manifest(data: Any) -> None:
 
 
 def component_summaries() -> list[dict[str, str]]:
-    manifest = load_manifest()
+    """Return fresh summary objects without copying the entire cached manifest."""
+    manifest = _load_manifest(str(default_manifest_path().resolve()))
     return [
         {
             "id": item["id"],

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from mcp_lab.components import load_manifest, validate_manifest
+from mcp_lab.components import component_summaries, load_manifest, validate_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,6 +50,18 @@ class ComponentManifestTests(unittest.TestCase):
         data["components"][0]["status"] = "active"
         with self.assertRaisesRegex(ValueError, "must remain candidates"):
             validate_manifest(data)
+
+    def test_boolean_schema_version_is_rejected(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        data["schema_version"] = True
+        with self.assertRaisesRegex(ValueError, "schema_version 1"):
+            validate_manifest(data)
+
+    def test_component_summaries_are_fresh_objects(self):
+        with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}, clear=False):
+            first = component_summaries()
+            first[0]["name"] = "caller mutation"
+            self.assertNotEqual(component_summaries()[0]["name"], "caller mutation")
 
 
 if __name__ == "__main__":
