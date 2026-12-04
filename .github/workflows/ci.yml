@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    name: MCP Core and component contracts
+    name: MCP Core and upstream contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,5 +33,26 @@ jobs:
         run: python -m compileall -q src tests scripts
       - name: Validate JSON manifest
         run: python -m json.tool versions/components.lock.json > /dev/null
+      - name: Install pinned OpenSpec standalone binary
+        env:
+          OPENSPEC_SHA256: "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/openspec-linux-x64.tar.gz"
+          directory="$RUNNER_TEMP/openspec"
+          curl --fail --silent --show-error --location \
+            "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz" \
+            --output "$archive"
+          echo "$OPENSPEC_SHA256  $archive" | sha256sum --check
+          mkdir -p "$directory"
+          tar -xzf "$archive" -C "$directory"
+          binary="$(find "$directory" -maxdepth 3 -type f \( -name openspec -o -name openspec-linux-x64 \) -print -quit)"
+          test -n "$binary"
+          chmod 0755 "$binary"
+          "$binary" --version
+          echo "OPENSPEC_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Validate OpenSpec change
+        run: |
+          "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
       - name: Check whitespace errors
         run: git diff --check

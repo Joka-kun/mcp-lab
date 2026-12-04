@@ -12,9 +12,11 @@
 ## Before implementation
 
 1. Run bd prime, inspect bd ready, show and claim the selected task. If Beads is not initialized or available, report the blocker; do not invent task IDs or substitute a Markdown backlog.
-2. For significant changes, create/update an OpenSpec change and run native validation before implementation. Keep it open until implementation and verification are complete.
-3. Inspect the smallest relevant source surface. Use Codebase Memory only with a fresh index tied to the exact Git SHA; otherwise read source and tests directly.
-4. Use the relevant Superpowers skills: brainstorming/design when choices remain, TDD for code, systematic debugging for failures, and verification-before-completion before reporting success.
+2. When bootstrapping Beads in this repository, use bd init --skip-agents so the upstream installer does not overwrite or regenerate this project's AGENTS.md. Do not use stealth mode for the canonical project workspace.
+3. For significant changes, create/update an OpenSpec change and run native validation before implementation. Keep it open until implementation and verification are complete.
+4. Do not run openspec init or openspec update as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Use the pinned standalone CLI for validation; make agent-harness setup a separately reviewed action.
+5. Inspect the smallest relevant source surface. Use Codebase Memory only with a fresh index tied to the exact Git SHA; otherwise read source and tests directly.
+6. Use the relevant Superpowers skills: brainstorming/design when choices remain, TDD for code, systematic debugging for failures, and verification-before-completion before reporting success.
 
 ## Safe implementation
 

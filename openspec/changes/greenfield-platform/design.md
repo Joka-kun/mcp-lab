@@ -1,24 +1,45 @@
 # Design: Greenfield MCP Lab Platform
 
-## Architecture
+## Context
 
-One small MCP Core built on the official MCP SDK. It exposes MCP Lab-owned tools and delegates domain work to native upstream interfaces. No generic gateway, duplicate tool registry or central task/spec/code graph database.
+The first product increment must establish a coherent Core without turning logical domains into unnecessary microservices. Upstream systems already own tasks, specifications, code graphs and agent methodology.
 
-## Developer Ecosystem
+## Goals / Non-Goals
 
-- Beads CLI is the default for shell-capable agents; beads-mcp is for MCP-only clients.
-- OpenSpec uses its standalone CLI and agent workflows.
-- Codebase Memory uses its native CLI/MCP server and owns its index store.
-- Superpowers is installed into supported agent harnesses as skills/plugins.
+**Goals**
+- One canonical MCP server and a minimal first-party tool surface.
+- Native upstream ownership for the four mandatory Developer Ecosystem components.
+- Reproducible, architecture-specific component pins and explicit qualification.
+- Read-only infrastructure first, with privileged operations isolated and confirmed.
 
-## Execution safety
+**Non-Goals**
+- Reimplementing Beads, OpenSpec, Codebase Memory or Superpowers.
+- Importing the old Home Lab runtime or its legacy tool catalogue.
+- A generic MCP gateway, service mesh, broker, central task database or code graph.
+- Arbitrary shell execution, unrestricted root, raw Docker socket access or automatic host registration.
 
-Native CLI adapters use fixed executables and operation-to-argv mappings, explicit workspace cwd, environment allowlists, bounded timeouts/output and cancellation. No arbitrary shell strings. Workspace paths are validated and symlink escapes rejected.
+## Technical Approach
 
-## Revision and concurrency
+- Build one MCP Core with the official MCP Python SDK. The actual server implementation is the sole tool registry.
+- Expose only read-only status and component-inventory tools in the first increment.
+- Invoke Beads, OpenSpec and Codebase Memory through fixed native executables and structured argv in later increments.
+- Install Superpowers into supported agent harnesses; do not run it as a service.
+- Pin exact release artifacts and SHA-256 values for Linux amd64 and arm64.
+- Validate OpenSpec changes with the pinned standalone CLI in CI.
+- Tie Codebase Memory indexes to exact Git revisions and coverage checks.
+- Use official tunnel-client for ChatGPT connectivity after isolated qualification.
 
-Beads owns claims and dependency readiness. Agents use isolated Git branches/worktrees. Codebase Memory results are trusted only after successful indexing for the exact Git SHA and coverage verification.
+## Security
 
-## Component lifecycle
+Native adapters must use explicit workspace cwd, environment allowlists, deadlines, output caps and cancellation. Paths must be confined to selected workspaces with symlink escapes rejected. No caller input may become a shell command string. Privileged infrastructure operations require named allowlisted actions, a separate least-privilege boundary, explicit confirmation and audit.
 
-The candidate manifest pins exact versions, architecture artifacts and SHA-256 digests. Installation verifies before activation. Updates are independent and reversible. OpenSpec is recoverable through Git; Codebase Memory is rebuildable derived state.
+## Risks / Trade-offs
+
+- A small Core limits early capabilities, but avoids premature distributed-system complexity.
+- Native CLI adapters require careful process supervision; this is safer and simpler than reimplementing upstream semantics.
+- Portable binaries reduce host runtime dependencies but still require per-architecture artifact and rollback tests.
+- Codebase Memory is derived state and must be rebuilt or rejected when its indexed revision is stale.
+
+## Migration Plan
+
+The clean product branch starts from main. Legacy code remains in Git history but is not part of the new runtime. No production service or existing tunnel is changed by this proposal.
