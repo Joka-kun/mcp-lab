@@ -10,7 +10,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 - Repository: Joka-kun/mcp-lab.
 - Working branch: feat/greenfield-core, created from main commit 76a7d572dda37220073c794112bbfc07b1a9a5cbc7cfc7d29ab9fcbd8a96fdad.
-- Current branch head before this workflow correction: d33e4175454bd83eb3e44666d3ab4b4980f6fb9e4172ee4f0051ff7ea370b1f9.
+- Current branch head before concurrency-key correction: 1378db0897fdcc06cef15dc3cf4a537aace037bf94da7510554f9cd7507a1b3e.
 - Core implementation commit: 1789eedb0410ef1d89745c926ed2f093dcfb3597ca6104e10dccf324cc5004ad.
 - The branch intentionally starts from main, not from the legacy migration branch or stacked Draft PR #21.
 - Four mandatory upstream components are pinned as candidates with exact Linux amd64/arm64 artifact digests where applicable.
@@ -34,9 +34,9 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - GitHub CI run #443 (push) and run #444 (pull request) passed on the initial Core implementation commit.
 - GitHub CI executed all 7 tests in 0.965 seconds: five manifest tests, one in-process MCP initialize/list/call test and one real stdio initialize/list/call test.
 - Python compile, JSON parse and component-manifest validation passed.
-- Gitleaks push run #795 passed on the initial commit.
-- The previous Gitleaks Action wrapper failed on a private-repository license/API requirement. It has been replaced with the pinned upstream Gitleaks 8.30.1 CLI and a verified SHA-256.
-- The first CLI workflow revision failed YAML parsing before a scan job started because its run commands were written as quoted single-line scalars. The commands are now block scalars; the scan must pass on the next push/PR run.
+- Gitleaks CLI 8.30.1 passed both Git-history and working-tree scans on the current workflow commit, for both push and pull-request events.
+- Gitleaks is installed from its official release asset with a verified SHA-256; no licensed GitHub Action or extra API permissions are required.
+- The workflow concurrency groups are branch-specific so unrelated runs do not cancel one another.
 - OpenSpec CLI validation, Beads initialization, Codebase Memory indexing and Superpowers skill discovery are pending; the available Home Lab project registry does not contain this GitHub repository.
 - No uv.lock is committed yet; the exact direct SDK and build dependencies are pinned in pyproject.toml. A hash-locked transitive dependency set remains an explicit packaging task.
 
@@ -56,7 +56,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Add manifest validation and candidate-only state enforcement.
 - [x] Add in-process and stdio initialize/tools/list/tool-call tests.
 - [x] Obtain fresh GitHub CI results for the exact initial implementation commit.
-- [ ] Obtain a passing secret-scan result for the PR workflow after replacing the licensed action wrapper.
+- [x] Obtain passing Gitleaks results for Git history and working tree on push and pull request.
 - [ ] Add a minimal, reproducible self-hosted container and tunnel-client launch path.
 - [ ] Generate and verify a hash-locked transitive dependency lock for supported platforms.
 
