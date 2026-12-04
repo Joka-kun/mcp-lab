@@ -49,14 +49,15 @@ MCP Lab is considered ready for its first stable release only when all of the fo
 
 ## Phase 3 — Replaceable MCP gateway
 
-- [ ] Implement stdio backend client with bounded startup/request timeouts and clean child lifecycle.
+- [x] Implement stdio backend client with initialize, paginated tools/list discovery, bounded request timeouts and clean child lifecycle.
+- [x] Reconcile configured public routes with discovered upstream tool names and exact input-schema compatibility.
+- [x] Implement SDK-independent route dispatch with exact permission checks, basic argument validation and output limits.
+- [x] Pass only PATH and explicitly allowlisted non-secret variables to backend processes; terminate a backend after timeout or protocol violation.
+- [ ] Add full JSON Schema argument validation at the dispatch boundary.
 - [ ] Implement Streamable HTTP backend client with session and disconnect handling.
-- [ ] Discover upstream tools and reconcile them against explicit public contracts.
-- [ ] Implement stable route dispatch, schema validation, permission checks and output limits.
-- [ ] Ensure backend processes receive only explicitly allowed non-secret environment variables.
+- [ ] Implement the MCP protocol-facing gateway server and expose the same public catalogue over stdio and Streamable HTTP.
 - [ ] Implement build-validate-swap configuration reload; preserve last known-good snapshot on failure.
-- [ ] Expose the same gateway over stdio and loopback-only Streamable HTTP.
-- [ ] Test backend crash, restart, timeout, cancellation, duplicate request and partial-response behavior.
+- [ ] Test backend crash, restart, cancellation, duplicate request and partial-response behavior.
 
 ## Phase 4 — Local agent interoperability
 
@@ -102,6 +103,7 @@ A feature is not marked complete because its documentation or interface exists. 
 | Date | Request / increment | Result | Production impact |
 |---|---|---|---|
 | 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and SDK-independent tool/policy core | None |
-| 2026-12-04 | Replaceable server and local-agent architecture | Added backend identity, public route contracts, backend registry, transport/security validation, config schema, ADRs and setup/agent documentation | None; active tunnel and MCP runtime unchanged |
+| 2026-12-04 | Replaceable server and local-agent architecture | Added backend identity, public route contracts, registry, transport/security validation, config schema, ADRs and setup/agent documentation | None |
+| 2026-12-04 | First gateway dispatch slice | Added stdio MCP client, paginated tool discovery, strict route/schema reconciliation, default-deny dispatch, output budgets and backend environment isolation. CI and Gitleaks passed; the suite ran 59 tests at commit 9dd8c172445d6f74e6b85ea84cb03e6b15a3d596bed26e94b74feffdfe90b956. Further pagination coverage is running on the current PR head. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched. Keep this roadmap synchronized with actual repository state; do not mark a gate complete without evidence.
