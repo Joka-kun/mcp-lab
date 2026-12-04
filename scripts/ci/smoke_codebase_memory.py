@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -202,7 +203,7 @@ async def verify_scout_mcp(
         )
         if trace.is_error:
             raise RuntimeError("Codebase Memory MCP trace_path failed")
-        trace_text = "\\n".join(
+        trace_text = "\n".join(
             block.text for block in trace.content if hasattr(block, "text")
         )
         if "component_summaries" not in trace_text:
@@ -233,7 +234,7 @@ def main() -> int:
     for directory in (home, cache, runtime):
         directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o700)
-    project_id = "mcp-lab-" + __import__("hashlib").sha256(os.fsencode(str(repo))).hexdigest()[:16]
+    project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(repo))).hexdigest()[:16]
 
     env = os.environ.copy()
     env.update(
@@ -244,6 +245,7 @@ def main() -> int:
             "CBM_ALLOWED_ROOT": str(repo),
             "TMPDIR": str(runtime),
             "CBM_LOG_LEVEL": "warn",
+            "MCP_LAB_STATE_DIR": str(state / "registry"),
         }
     )
 
@@ -265,12 +267,19 @@ def main() -> int:
                 f"Codebase Memory must index a clean checkout, found: {git_status_before}"
             )
 
+        # Register the checkout explicitly; managed index operations resolve this ID.
+        registered = json.loads(run(
+            ["mcp-lab", "--root", str(repo), "workspace", "add", "mcp-lab-ci", str(repo)],
+            cwd=repo,
+            env=env,
+        ))
+        workspace_id = registered["id"]
+
         # MCP Lab owns the revision receipt; Codebase Memory remains the graph authority.
         run(
             [
-                "mcp-lab", "--root", str(repo), "codebase", "index",
-                "--workspace", str(repo), "--mode", "fast",
-                "--coverage-path", "src/mcp_lab/components.py",
+                "mcp-lab", "--root", str(repo), "codebase", "index", workspace_id,
+                "--mode", "fast", "--coverage-path", "src/mcp_lab/components.py",
             ],
             cwd=repo,
             env=env,
@@ -278,9 +287,8 @@ def main() -> int:
         )
         receipt_status = json.loads(run(
             [
-                "mcp-lab", "--root", str(repo), "codebase", "status",
-                "--workspace", str(repo), "--coverage-path", "src/mcp_lab/components.py",
-                "--require-fresh",
+                "mcp-lab", "--root", str(repo), "codebase", "status", workspace_id,
+                "--coverage-path", "src/mcp_lab/components.py", "--require-fresh",
             ],
             cwd=repo,
             env=env,

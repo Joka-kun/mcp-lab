@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, index_status, index_workspace
+from mcp_lab.codebase import CodebaseMemoryError, _run, index_status, index_workspace
+from mcp_lab.state import register_workspace
 
 HEAD = "a" * 40
 STATUS_SHA = hashlib.sha256(b"").hexdigest()
@@ -25,6 +28,14 @@ class CodebaseReceiptTests(unittest.TestCase):
         source = self.workspace / "src" / "mcp_lab"
         source.mkdir(parents=True)
         (source / "components.py").write_text("def component_summaries(): pass\n", encoding="utf-8")
+        self.state_dir = base / "registry-state"
+        self.environment = patch.dict(
+            os.environ, {"MCP_LAB_STATE_DIR": str(self.state_dir)}, clear=False
+        )
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.registered = register_workspace("workspace", self.workspace)
+        self.workspace_id = self.registered.id
         self.binary = self.product / "fake-codebase-memory"
         self.binary.write_bytes(b"fixture")
         self.snapshot = {
@@ -58,7 +69,7 @@ class CodebaseReceiptTests(unittest.TestCase):
         ):
             return index_workspace(
                 self.product,
-                self.workspace,
+                self.workspace_id,
                 mode="fast",
                 coverage_paths=("src/mcp_lab/components.py",),
             )
@@ -89,7 +100,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", return_value="src/mcp_lab/components.py metadata_match") as cbm,
         ):
             result = index_status(
-                self.product, self.workspace,
+                self.product, self.workspace_id,
                 coverage_paths=("src/mcp_lab/components.py",),
             )
         self.assertTrue(result["fresh"])
@@ -105,7 +116,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", side_effect=AssertionError("stale graph must not be queried")),
         ):
             result = index_status(
-                self.product, self.workspace,
+                self.product, self.workspace_id,
                 coverage_paths=("src/mcp_lab/components.py",),
             )
         self.assertFalse(result["fresh"])
@@ -119,7 +130,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", side_effect=AssertionError("dirty tree must not be indexed")),
         ):
             with self.assertRaisesRegex(CodebaseMemoryError, "dirty Git working tree"):
-                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+                index_workspace(self.product, self.workspace_id, coverage_paths=("src/mcp_lab/components.py",))
         self.assertFalse(self.receipt_path().exists())
 
     def test_git_change_during_index_prevents_receipt_publication(self):
@@ -131,7 +142,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
         ):
             with self.assertRaisesRegex(CodebaseMemoryError, "Git changed during indexing"):
-                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+                index_workspace(self.product, self.workspace_id, coverage_paths=("src/mcp_lab/components.py",))
         self.assertFalse(self.receipt_path().exists())
 
     def test_failed_reindex_preserves_last_good_receipt(self):
@@ -145,7 +156,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", side_effect=CodebaseMemoryError("upstream index failed")),
         ):
             with self.assertRaisesRegex(CodebaseMemoryError, "upstream index failed"):
-                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+                index_workspace(self.product, self.workspace_id, coverage_paths=("src/mcp_lab/components.py",))
         self.assertEqual(path.read_bytes(), previous)
 
     def test_failed_upstream_index_result_is_not_recorded(self):
@@ -156,11 +167,11 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", return_value='{"status":"failed"}'),
         ):
             with self.assertRaisesRegex(CodebaseMemoryError, "completed index"):
-                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+                index_workspace(self.product, self.workspace_id, coverage_paths=("src/mcp_lab/components.py",))
         self.assertFalse(self.receipt_path().exists())
 
     def test_missing_receipt_status_does_not_create_state(self):
-        result = index_status(self.product, self.workspace)
+        result = index_status(self.product, self.workspace_id)
         self.assertEqual(result, {
             "status": "missing", "fresh": False, "reasons": ["no_index_receipt"],
         })
@@ -174,7 +185,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._cbm", side_effect=AssertionError("unrecorded path must not query graph")),
         ):
             result = index_status(
-                self.product, self.workspace,
+                self.product, self.workspace_id,
                 coverage_paths=("src/mcp_lab",),
             )
         self.assertFalse(result["fresh"])
@@ -184,19 +195,39 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.index_once()
         other = self.workspace.parent / "other-workspace"
         other.mkdir()
-        result = index_status(self.product, other)
+        other_workspace = register_workspace("other", other)
+        result = index_status(self.product, other_workspace.id)
         self.assertEqual(result["status"], "missing")
+
+    def test_unregistered_workspace_id_is_rejected(self):
+        with patch("mcp_lab.codebase.get_workspace", return_value=None):
+            with self.assertRaisesRegex(CodebaseMemoryError, "workspace is not registered"):
+                index_status(self.product, "not-registered")
+
+    def test_registered_workspace_replaced_by_symlink_is_rejected(self):
+        original = self.workspace.with_name("workspace-original")
+        self.workspace.rename(original)
+        replacement = self.workspace.parent / "replacement"
+        replacement.mkdir()
+        self.workspace.symlink_to(replacement, target_is_directory=True)
+        with self.assertRaisesRegex(CodebaseMemoryError, "path changed"):
+            index_status(self.product, self.workspace_id)
+
+    def test_run_enforces_bounded_stdout(self):
+        command = [sys.executable, "-c", "import sys; sys.stdout.write('x' * 3000000)"]
+        with self.assertRaisesRegex(CodebaseMemoryError, "stdout output limit"):
+            _run(command, Path.cwd(), os.environ.copy(), 10, "output fixture")
 
     def test_unsafe_coverage_path_is_rejected(self):
         with patch("mcp_lab.codebase._installed_binary", return_value=self.identity()):
             with self.assertRaisesRegex(CodebaseMemoryError, "unsafe coverage path"):
-                index_workspace(self.product, self.workspace, coverage_paths=("../../outside",))
+                index_workspace(self.product, self.workspace_id, coverage_paths=("../../outside",))
 
     def test_symlinked_product_state_is_rejected(self):
         with tempfile.TemporaryDirectory() as outside:
             (self.product / ".state").symlink_to(outside, target_is_directory=True)
             with self.assertRaisesRegex(CodebaseMemoryError, "symlinked MCP Lab state"):
-                index_status(self.product, self.workspace)
+                index_status(self.product, self.workspace_id)
 
 
 if __name__ == "__main__":

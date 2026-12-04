@@ -67,12 +67,12 @@ def _parser() -> argparse.ArgumentParser:
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
     codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
-    codebase_index.add_argument("--workspace", type=Path, default=Path.cwd())
+    codebase_index.add_argument("workspace_id", help="ID returned by mcp-lab workspace add/list")
     codebase_index.add_argument("--mode", choices=("fast", "moderate", "full"), default="fast")
     codebase_index.add_argument("--coverage-path", action="append", required=True)
     codebase_index.set_defaults(handler="codebase_index")
     codebase_status = codebase_commands.add_parser("status", help="check the receipt and current index freshness")
-    codebase_status.add_argument("--workspace", type=Path, default=Path.cwd())
+    codebase_status.add_argument("workspace_id", help="registered workspace ID")
     codebase_status.add_argument("--coverage-path", action="append", default=[])
     codebase_status.add_argument("--require-fresh", action="store_true")
     codebase_status.set_defaults(handler="codebase_status")
@@ -134,7 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.handler == "codebase_index":
             receipt = index_workspace(
                 project_root,
-                args.workspace,
+                args.workspace_id,
                 mode=args.mode,
                 coverage_paths=tuple(args.coverage_path),
             )
@@ -146,7 +146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             result = index_status(
                 project_root,
-                args.workspace,
+                args.workspace_id,
                 coverage_paths=tuple(args.coverage_path),
             )
             _print_json(result)

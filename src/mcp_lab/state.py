@@ -171,6 +171,22 @@ def _from_row(row: sqlite3.Row) -> Workspace:
     )
 
 
+def get_workspace(workspace_id: str) -> Workspace | None:
+    """Return one explicitly registered workspace by its stable ID."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise ValueError("workspace ID must be a non-empty string")
+    with _database() as connection:
+        row = connection.execute(
+            """
+            SELECT id, name, root_path, created_at
+            FROM workspaces
+            WHERE id = ?
+            """,
+            (workspace_id,),
+        ).fetchone()
+    return _from_row(row) if row is not None else None
+
+
 def list_workspaces() -> list[Workspace]:
     """List only explicitly registered workspaces; never discover or scan projects."""
     with _database() as connection:

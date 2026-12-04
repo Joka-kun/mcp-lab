@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.state import list_workspaces, register_workspace
+from mcp_lab.state import get_workspace, list_workspaces, register_workspace
 
 
 class WorkspaceRegistryTests(unittest.TestCase):
@@ -41,6 +41,14 @@ class WorkspaceRegistryTests(unittest.TestCase):
         self.assertEqual(registered.path, str(workspace.resolve()))
         self.assertTrue(registered.id)
         self.assertTrue(registered.created_at)
+
+    def test_get_workspace_looks_up_one_registered_id(self):
+        workspace = self.make_workspace()
+        registered = register_workspace("example", workspace)
+        self.assertEqual(get_workspace(registered.id), registered)
+        self.assertIsNone(get_workspace("missing-workspace"))
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            get_workspace(" ")
 
     def test_register_is_idempotent_for_same_name_and_path(self):
         workspace = self.make_workspace()

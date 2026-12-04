@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import subprocess
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -15,6 +17,7 @@ from typing import Any, Iterator
 
 from mcp_lab.artifacts import component_install_status, linux_architecture
 from mcp_lab.components import load_manifest
+from mcp_lab.state import Workspace, get_workspace
 
 _SCHEMA = 1
 _MAX_RECEIPT = 64 * 1024
@@ -38,6 +41,25 @@ def _root(path: Path) -> Path:
     return root
 
 
+def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
+    """Resolve a workspace ID and reject paths that drifted after registration."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise CodebaseMemoryError("a registered workspace ID is required")
+    workspace = get_workspace(workspace_id)
+    if workspace is None:
+        raise CodebaseMemoryError(f"workspace is not registered: {workspace_id}")
+    registered_path = Path(workspace.path)
+    try:
+        resolved = registered_path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise CodebaseMemoryError("registered workspace no longer exists or cannot be resolved") from exc
+    if not resolved.is_dir() or str(resolved) != workspace.path:
+        raise CodebaseMemoryError(
+            "registered workspace path changed or is no longer canonical; register it again explicitly"
+        )
+    return workspace, resolved
+
+
 def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path, Path]:
     state = product / ".state" / "codebase-memory"
     receipts = state / "receipts"
@@ -55,22 +77,74 @@ def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path,
 
 
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int, label: str) -> str:
+    """Run fixed argv with a deadline and memory-bounded stdout/stderr."""
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=timeout, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
     except OSError as exc:
         raise CodebaseMemoryError(f"{label} could not start: {type(exc).__name__}") from exc
-    stdout, stderr = result.stdout or "", result.stderr or ""
-    if max(len(stdout.encode()), len(stderr.encode())) > _MAX_OUTPUT:
-        raise CodebaseMemoryError(f"{label} exceeded the output limit")
-    if result.returncode:
+
+    selector = selectors.DefaultSelector()
+    streams = {"stdout": process.stdout, "stderr": process.stderr}
+    output = {"stdout": bytearray(), "stderr": bytearray()}
+    deadline = time.monotonic() + timeout
+    try:
+        for name, stream in streams.items():
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
+
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            for key, _ in selector.select(remaining):
+                name = key.data
+                remaining_bytes = _MAX_OUTPUT - len(output[name])
+                chunk = os.read(key.fd, min(65536, remaining_bytes + 1))
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+                    continue
+                output[name].extend(chunk)
+                if len(output[name]) > _MAX_OUTPUT:
+                    raise CodebaseMemoryError(f"{label} exceeded the {name} output limit")
+
+        process.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except TimeoutError as exc:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
+    except subprocess.TimeoutExpired as exc:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
+    except Exception:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise
+    finally:
+        for stream in streams.values():
+            if stream is not None and not stream.closed:
+                stream.close()
+        selector.close()
+
+    stdout = output["stdout"].decode("utf-8", errors="replace").strip()
+    stderr = output["stderr"].decode("utf-8", errors="replace").strip()
+    if process.returncode:
         detail = stderr[-3000:] or stdout[-3000:]
-        raise CodebaseMemoryError(f"{label} failed (exit {result.returncode}): {detail}")
-    return stdout.strip()
+        raise CodebaseMemoryError(f"{label} failed (exit {process.returncode}): {detail}")
+    return stdout
 
 
 def _git_snapshot(workspace: Path) -> dict[str, Any]:
@@ -266,7 +340,7 @@ def _lock(path: Path) -> Iterator[None]:
 
 def index_workspace(
     product_root: Path,
-    workspace_root: Path,
+    workspace_id: str,
     *,
     mode: str = "fast",
     coverage_paths: tuple[str, ...],
@@ -274,7 +348,8 @@ def index_workspace(
     """Index one explicitly selected clean Git workspace and publish its receipt."""
     if mode not in _MODES:
         raise CodebaseMemoryError(f"unsupported index mode: {mode}")
-    product, workspace = _root(product_root), _root(workspace_root)
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
     binary, version, artifact_sha, binary_sha = _installed_binary(product)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
     if not paths:
@@ -344,12 +419,13 @@ def index_workspace(
 
 def index_status(
     product_root: Path,
-    workspace_root: Path,
+    workspace_id: str,
     *,
     coverage_paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
-    product, workspace = _root(product_root), _root(workspace_root)
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
@@ -409,11 +485,11 @@ def index_status(
 
 def require_fresh_index(
     product_root: Path,
-    workspace_root: Path,
+    workspace_id: str,
     *,
     coverage_paths: tuple[str, ...],
 ) -> dict[str, Any]:
-    result = index_status(product_root, workspace_root, coverage_paths=coverage_paths)
+    result = index_status(product_root, workspace_id, coverage_paths=coverage_paths)
     if not result["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
     return result["receipt"]

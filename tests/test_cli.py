@@ -79,25 +79,26 @@ class CLITests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["state_status"], "unavailable")
 
-    def test_codebase_index_uses_explicit_workspace_and_coverage(self):
-        workspace = Path("/tmp/selected-workspace")
+    def test_codebase_index_uses_registered_workspace_id_and_coverage(self):
+        workspace_id = "registered-workspace-id"
         receipt = {"schema_version": 1, "git_head_sha": "a" * 40}
         with patch("mcp_lab.cli.index_workspace", return_value=receipt) as index:
             code, output = self.run_cli([
-                "codebase", "index", "--workspace", str(workspace),
+                "codebase", "index", workspace_id,
                 "--mode", "full", "--coverage-path", "src/main.py",
             ])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output), {"status": "indexed", "receipt": receipt})
         index.assert_called_once_with(
-            ROOT, workspace, mode="full", coverage_paths=("src/main.py",)
+            ROOT, workspace_id, mode="full", coverage_paths=("src/main.py",)
         )
 
     def test_codebase_status_requires_fresh_receipt_and_coverage(self):
+        workspace_id = "registered-workspace-id"
         stale = {"status": "stale", "fresh": False, "reasons": ["git_revision_mismatch"]}
         with patch("mcp_lab.cli.index_status", return_value=stale):
             code, output = self.run_cli([
-                "codebase", "status", "--workspace", str(ROOT),
+                "codebase", "status", workspace_id,
                 "--coverage-path", "src/mcp_lab/components.py", "--require-fresh",
             ])
         self.assertEqual(code, 2)
@@ -106,7 +107,7 @@ class CLITests(unittest.TestCase):
     def test_codebase_require_fresh_needs_a_coverage_path(self):
         stderr = StringIO()
         with redirect_stderr(stderr):
-            code = main(["codebase", "status", "--require-fresh"])
+            code = main(["codebase", "status", "registered-workspace-id", "--require-fresh"])
         self.assertEqual(code, 2)
         self.assertIn("--require-fresh needs at least one --coverage-path", stderr.getvalue())
 

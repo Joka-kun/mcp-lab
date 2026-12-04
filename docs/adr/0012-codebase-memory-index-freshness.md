@@ -20,6 +20,7 @@ A successful synchronous `index_repository` call bracketed by a clean checkout a
 5. If the receipt is absent, malformed, stale, or cannot be checked, MCP Lab MUST mark the graph evidence stale/unverified and MUST NOT present it as current. It must request or schedule an explicit reindex through the managed lifecycle.
 6. Do not treat `index_status.git.head_sha` as the indexed snapshot SHA. It is live Git context in the pinned v0.12.1 release.
 7. Keep the receipt outside Git, use owner-only filesystem permissions, version its schema and keep it separate from Codebase Memory's graph database.
+8. The managed CLI MUST resolve every index/status operation through an MCP Lab workspace ID. It MUST NOT accept an arbitrary path that bypasses the registry, and it MUST reject a registered path that no longer resolves to its stored canonical path (including symlink replacement).
 
 ## Consequences
 
