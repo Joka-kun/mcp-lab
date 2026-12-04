@@ -48,12 +48,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_STATE_HOME=/workspace/.state/state
 
 WORKDIR /workspace
-COPY apps/control-plane/src /workspace/apps/control-plane/src
-COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
 
 ENTRYPOINT ["python","-m","mcp_lab_control.cli"]
 
 FROM common AS migration
+COPY apps/control-plane/src /workspace/apps/control-plane/src
+COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
 COPY --from=security-downloads /out/gitleaks /usr/local/bin/gitleaks
 COPY scripts/migrate_runtime.py /workspace/scripts/migrate_runtime.py
 COPY scripts/qualify_candidate.py /workspace/scripts/qualify_candidate.py
@@ -75,10 +75,12 @@ LABEL com.mcp-lab.source-manifest-sha256=$SOURCE_MANIFEST_SHA256
 USER 65532:65532
 
 FROM common AS runtime
-COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY runtime /workspace/runtime
 RUN if [ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]; then \
       python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock; \
     fi \
     && python -m pip check
+COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
+COPY apps/control-plane/src /workspace/apps/control-plane/src
+COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
 USER 65532:65532

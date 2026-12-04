@@ -133,6 +133,8 @@ The optional stager writes only a new `.migration/candidate-*` directory, exclud
 
 The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds only the project-tagged runtime image. `install --maintenance` additionally builds a separate project-tagged maintenance image for offline migrator/stager and candidate qualification. Diagnostics, stdio and tunnel lifecycle reuse the runtime image; ordinary installs do not download or build maintenance tooling. Candidate build remains separate.
 
+The runtime target copies the canonical runtime and its hash lock, then installs admitted dependencies before copying the operator CLI and verifier. CLI-only changes therefore preserve the expensive dependency layer in Docker's build cache. The migration target copies its own CLI/verifier inputs and does not install product runtime dependencies. CI enforces this ordering; it is a build-cache optimization, not a measured runtime-latency claim.
+
 ### Minimal build context
 
 The default Docker context uses an explicit allowlist for the Dockerfile, Python sources and reviewed runtime lock/manifest/catalogue. Arbitrary project files, docs, tests, local state and non-code credentials are excluded by default. Extending the runtime beyond its flat Python module layout requires a reviewed allowlist change. The named candidate context is separate and must pass exact source inventory/digest checks before and inside the build. Code files themselves still require secret scanning; this is not a substitute for review.

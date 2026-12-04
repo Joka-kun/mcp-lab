@@ -343,7 +343,10 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("tunnel-client",common)
         self.assertNotIn("migrate_runtime.py",common)
         self.assertNotIn("qualify_candidate.py",common)
-        self.assertIn("COPY scripts/verify_runtime.py",common)
+        self.assertNotIn("COPY apps/control-plane/src",common)
+        self.assertNotIn("COPY scripts/verify_runtime.py",common)
+        self.assertIn("COPY apps/control-plane/src",migration)
+        self.assertIn("COPY scripts/verify_runtime.py",migration)
         self.assertIn("gitleaks",migration.lower())
         self.assertNotIn("tunnel-client",migration)
         self.assertIn("migrate_runtime.py",migration)
@@ -360,6 +363,8 @@ class DockerContractTests(unittest.TestCase):
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("COPY --from=downloads /out/tunnel-client",runtime)
         self.assertIn("[ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]",runtime)
+        self.assertLess(runtime.index("python -m pip install"),runtime.index("COPY apps/control-plane/src"))
+        self.assertLess(runtime.index("python -m pip install"),runtime.index("COPY scripts/verify_runtime.py"))
         self.assertNotIn("requirements.in",runtime)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
