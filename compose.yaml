@@ -48,10 +48,6 @@ services:
         source: ./.state
         target: /workspace/.state
       - type: bind
-        source: ./.secrets/server
-        target: /run/secrets/server
-        read_only: true
-      - type: bind
         source: ./.secrets
         target: /run/secrets
 
@@ -98,6 +94,10 @@ services:
       - type: bind
         source: ./.state
         target: /workspace/.state
+      - type: bind
+        source: ./.secrets/server
+        target: /run/secrets/server
+        read_only: true
 
   migrator:
     <<: *common
