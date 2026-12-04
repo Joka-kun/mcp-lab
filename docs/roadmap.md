@@ -65,6 +65,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — completed read-only artifact/filesystem and Docker Compose adapter reviews. Recorded conditional imports for artifact quarantine candidates, per-call remote worker source transfer, fixed desktop roots, the legacy path-race distinction, and the source/deployed Compose divergence with the mutating apply boundary. No Home Lab source, production service or host configuration was changed.
 - 2026-12-04 — completed a read-only artifact/filesystem audit. Confirmed the base artifact group, conditional quarantine/file-reference imports, and three candidate support modules' live optional import edges. Recorded the per-call worker source transfer, fixed desktop endpoint/root, path-race distinction and pack boundaries. No source was changed or deleted.
 - 2026-12-04 — added uncompressed image-size reporting to CI and explicit tests that the runtime and maintenance images cannot consume each other's download stages. First size baseline awaits CI #259; no threshold is set until measurements are stable.
 - 2026-12-04 — CI #249 passed after the SDK v2.3.0 HTTP probe's test-only Host allowlist fix (121 unit tests, 16 stdio tests, grouped facade, HTTP, image builds and Compose checks; Secret scan #580 passed). Tightened the probe again to use the SDK's real default `localhost:<port>` DNS-rebinding allowlist and verify an external Host is rejected, rather than configuring a special test-only allowlist; fresh CI pending.
