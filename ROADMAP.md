@@ -1,12 +1,12 @@
 # MCP Lab — ROADMAP
 
-**Last updated:** 2026-12-04  
+**Last updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI infrastructure + developer platform  
-**Canonical status:** this file is the current roadmap; docs/roadmap.md is retained as historical engineering-session evidence.
+**Canonical status:** this root file is the only current roadmap; the duplicate `docs/roadmap.md` has been removed from the working tree and remains recoverable from Git history.
 
 ## Current verified state
 
-- 2026-12-04: CI #433 (`47426538710`) and Secret scan #784 (`47426538661`) passed on commit `5b75479`: 176 unit tests, Developer Ecosystem manifest validation, OpenSpec v2.3.0 standalone validation, 16 real MCP SDK 1.30.0 stdio tests, isolated SDK 2.3.0 compatibility probe, dependency-lock regeneration, Docker builds and Compose credential/mount isolation. The SDK 2.3.0 result is a synthetic compatibility probe, not yet the new product Core.
+- 2026-12-04: CI #434 (`47426885077`) and Secret scan #785 (`47426885167`) passed on commit `5f8aba5`: 176 unit tests, Developer Ecosystem manifest validation, OpenSpec v2.3.0 standalone validation, 16 real MCP SDK 1.30.0 stdio tests, isolated SDK 2.3.0 compatibility probe, dependency-lock regeneration, Docker builds and Compose credential/mount isolation. The SDK 2.3.0 result is a synthetic compatibility probe, not yet the new product Core.
 
 - [x] Reassessed the repository and product mission from first principles.
 - [x] Selected a modular-monolith architecture with one canonical MCP Core.
@@ -24,8 +24,10 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 
 ## P0 — Establish the greenfield foundation
 
+- [x] Consolidate roadmap ownership: root ROADMAP.md is canonical; remove the duplicate 32 KB docs/roadmap.md from the active tree. The historical snapshot remains in Git history.
+
 - [x] Run CI for the new manifest validator and OpenSpec change; CI #433 and Secret scan #784 passed.
-- [ ] Audit current migration-specific files and references; remove only files proven unused by the new product.
+- [x] Audit current migration-specific files and references. The migration/candidate pipeline is still coupled across the host launcher, control-plane CLI, Dockerfile stages, Compose services, CI and contract tests; remove it as one coherent change rather than deleting individual scripts. Keep the generic MCP discovery verifier and checksum-pinned artifact fetcher unless their remaining callers are replaced.
 - [ ] Replace migration-first install/CLI commands with profile-based product lifecycle.
 - [ ] Rebuild the dependency lock for the official MCP Python SDK v2.3.0.
 - [ ] Implement the canonical MCP Core with STDIO and qualified loopback Streamable HTTP.
@@ -64,6 +66,18 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 - [ ] Measure Codebase Memory indexing time and memory on representative repositories.
 - [ ] Test parallel Beads claims and Git worktree isolation.
 - [ ] Verify stale-index detection and concurrent source-change rejection.
+
+## Current repository hygiene findings
+
+- The migration-only implementation is not dead code yet: it remains referenced by the host launcher, Python CLI, Docker build targets, Compose migrator/stager services, CI and dedicated tests. Remove or archive it as a complete dependency slice; partial deletion would break the build and test contract.
+- scripts/verify_runtime.py also backs the generic MCP server-set and verify path, so retain or rename and update it rather than deleting it with migration code.
+- scripts/fetch_pinned_artifact.py is still required by the tunnel-client image build and must remain.
+- runtime/requirements.lock was derived from the previous runtime baseline; it is not a qualified dependency lock for the greenfield Core. The new Core dependency set must be independently pinned and hash-verified before runtime implementation.
+- Draft PR #21 (feat/greenfield-product) is stacked on PR #2 and repeats architecture, manifest and OpenSpec work already present in PR #2. Continue from PR #2's current head; do not merge the duplicate stack without reconciliation.
+
+## Next concrete action
+
+Remove the legacy migration/candidate pipeline as one reviewed change, preserving only generic verification and artifact-download utilities still used by the greenfield product. Then regenerate CI evidence on the resulting Core-first build graph before implementing the new MCP server.
 
 ## Release gates
 

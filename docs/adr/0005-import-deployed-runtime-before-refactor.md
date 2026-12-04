@@ -1,7 +1,11 @@
 # ADR 0005: Import the deployed runtime before refactoring
 
-- Status: Accepted
+- Status: Superseded by ADR 0008 (2026-12-04)
 - Date: 2026-12-04
+
+## Historical context
+
+This decision belonged to the former migration-first plan. The greenfield product decision explicitly rejects importing the deployed runtime as a prerequisite or product architecture.
 
 ## Context
 

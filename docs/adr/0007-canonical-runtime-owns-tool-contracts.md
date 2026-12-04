@@ -1,8 +1,12 @@
 # ADR 0007: The canonical runtime owns tool contracts and registration
 
-- Status: Accepted
+- Status: Superseded by ADR 0010 (2026-12-04)
 - Date: 2026-12-04
 - Supersedes: the unused parallel registry/auth prototype from the gateway-first branch
+
+## Supersession note
+
+The no-duplicate-registry conclusion remains valid. The imported-runtime-specific ownership and catalogue-parity requirements below are historical and are replaced by the greenfield Core and native-adapter contract in ADR 0010.
 
 ## Context
 
