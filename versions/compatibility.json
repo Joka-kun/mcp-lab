@@ -9,7 +9,33 @@
         "python": "3.12.16",
         "mcp-python-sdk": "2.3.0"
       },
-      "status": "planned"
+      "status": "partial",
+      "observations": [
+        {
+          "check": "synthetic public two-server grouped facade with sync and async tools",
+          "result": "pass"
+        },
+        {
+          "check": "original-tool schema validation and direct-call bypass rejection",
+          "result": "pass"
+        },
+        {
+          "check": "server/discover then legacy initialize/initialized/tools/list on one stdio connection",
+          "result": "pass"
+        },
+        {
+          "check": "Streamable HTTP discover with SDK-default localhost Host allowlist",
+          "result": "pass"
+        },
+        {
+          "check": "external Host rejection",
+          "result": "pass"
+        },
+        {
+          "check": "actual 38-registrar / 41-42-tool runtime parity",
+          "result": "pending"
+        }
+      ]
     },
     {
       "id": "current-mcp-runtime",
@@ -29,14 +55,26 @@
     {
       "id": "mcp-sdk-v2-isolation",
       "component": "mcp-python-sdk",
-      "requirement": "SDK 2.3.0 must pass isolated Python 3.12.16 dependency/import checks and 42-tool read-only stdio contract",
+      "requirement": "SDK 2.3.0 must pass isolated Python 3.12.16 dependency/import checks and public-API grouped dispatch; the actual 41/42-tool runtime and representative behavior must pass before adoption.",
       "observations": [
         {
-          "check": "isolated SDK 2.3.0 synthetic health/echo POC",
+          "check": "synthetic public two-server grouped facade",
           "result": "pass"
         },
         {
-          "check": "existing 41/42-tool runtime parity",
+          "check": "sync/async dispatch, schema validation and no direct-call bypass",
+          "result": "pass"
+        },
+        {
+          "check": "server/discover and legacy stdio initialize/tools/list",
+          "result": "pass"
+        },
+        {
+          "check": "Streamable HTTP and SDK-default Host rejection",
+          "result": "pass"
+        },
+        {
+          "check": "actual 41/42-tool runtime parity",
           "result": "pending"
         },
         {
