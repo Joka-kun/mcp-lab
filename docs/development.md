@@ -6,7 +6,7 @@ The verified baseline is recorded in versions/stack.lock.json. Use exact version
 ~~~bash
 python scripts/validate_manifests.py
 python -m unittest discover -s tests -v
-python -m compileall -q scripts tests packages
+python -m compileall -q scripts tests packages apps services
 git diff --check
 ~~~
 

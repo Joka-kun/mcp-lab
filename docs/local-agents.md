@@ -42,13 +42,15 @@ It is disabled by default until the HTTP adapter, session handling, authenticati
 
 ## Agent identity and capabilities
 
-Every agent connection maps to a distinct principal. The control plane assigns explicit grants, for example:
+**Target model:** each agent connection should map to a distinct principal with explicit grants, for example:
 
 - platform:health:read
 - backend:catalog:read
 - tunnel:diagnostics:read
 
-A grant is exact, not a prefix or wildcard. An agent does not gain access merely because another agent or ChatGPT has that capability.
+A grant is exact, not a prefix or wildcard. An agent must not gain access merely because another agent or ChatGPT has that capability.
+
+**Current implementation:** all local-agent processes use the shared `local-agent` principal. The CLI does not accept a principal override, but there is not yet a trusted per-agent authentication or identity-binding mechanism. Do not grant this shared principal sensitive or mutating capabilities.
 
 Initial rollout is read-only. Mutating tools will require a dedicated capability, exact target, confirmation phrase, audit record and rollback behavior. Generic shell execution, arbitrary path access and unrestricted service restarts are excluded.
 

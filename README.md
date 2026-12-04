@@ -52,10 +52,10 @@ The gateway owns the public contract. An upstream backend never gets to silently
 
 MCP is the vendor-neutral interface for local agents:
 
-- stdio is the default and does not open a listening port;
-- Streamable HTTP is available for shared local clients and binds to loopback by default;
-- all transports share the same contracts and default-deny policy;
-- a small CLI provides setup and diagnostics for automation outside MCP.
+- stdio is implemented for local agents and does not open a listening port;
+- Streamable HTTP is planned for shared local clients but is not implemented yet;
+- the target is one shared contract and default-deny policy across every transport;
+- the CLI currently validates configuration and launches stdio gateway/agent processes; setup and diagnostics commands remain in the roadmap.
 
 Any local agent that supports MCP can use the same gateway without a vendor-specific implementation. See [Local agents](docs/local-agents.md).
 
