@@ -1,10 +1,10 @@
-import os,sys,tempfile,unittest
+import argparse,contextlib,io,json,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import ConfigError,MCPConfig,load_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret
-from mcp_lab_control.cli import _tunnel_argv,_load_server_config
+from mcp_lab_control.cli import _tunnel_argv,_agent_config
 
 class ConfigTests(unittest.TestCase):
     def test_tunnel_id_accepts_legacy_and_namespaced_forms(self):
@@ -24,10 +24,8 @@ class ConfigTests(unittest.TestCase):
             self.assertNotIn("runtime-key-material",config_path.read_text())
     def test_server_only_config_needs_no_tunnel_secret(self):
         with tempfile.TemporaryDirectory() as temporary:
-            path=Path(temporary)/"config.json"
-            config=MCPConfig(None,None,("/usr/bin/python3","/srv/mcp-lab/runtime/server.py"))
-            save_config(config,path);self.assertEqual(load_config(path),config)
-            self.assertIsNone(load_config(path).tunnel_id)
+            path=Path(temporary)/"config.json";config=MCPConfig(None,None,("/usr/bin/python3","/srv/mcp-lab/runtime/server.py"))
+            save_config(config,path);self.assertEqual(load_config(path),config);self.assertIsNone(load_config(path).tunnel_id)
     def test_duplicate_json_keys_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json";path.write_text('{"schema_version":1,"schema_version":1}')
@@ -42,5 +40,27 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--control-plane.tunnel-id",command);self.assertIn("--control-plane.api-key",command)
         self.assertIn(config.api_key_ref,command);self.assertIn("--mcp.command",command)
         self.assertNotIn("runtime-key-material"," ".join(command))
+    def test_local_agent_config_does_not_require_openai_tunnel(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"runtime").mkdir()
+            (root/"runtime"/"server.py").write_text("print('mcp')\n")
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target=None,remote_root=None)
+            output=io.StringIO()
+            with patch("mcp_lab_control.cli.ROOT",root),contextlib.redirect_stdout(output):
+                _agent_config(args)
+            payload=json.loads(output.getvalue())
+            self.assertEqual(payload["mcpServers"]["mcp-lab"]["args"],[str(root/"runtime"/"server.py")])
+    def test_remote_agent_uses_ssh_stdio_without_tunnel_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"runtime").mkdir()
+            (root/"runtime"/"server.py").write_text("print('mcp')\n")
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="core@192.168.2.100",remote_root="/home/core/mcp-lab")
+            output=io.StringIO()
+            with patch("mcp_lab_control.cli.ROOT",root),contextlib.redirect_stdout(output):
+                _agent_config(args)
+            entry=json.loads(output.getvalue())["mcpServers"]["mcp-lab"]
+            self.assertEqual(entry["command"],"ssh")
+            self.assertEqual(entry["args"][:2],["-T","core@192.168.2.100"])
+            self.assertIn("server run",entry["args"][-1])
 
 if __name__=="__main__":unittest.main()
