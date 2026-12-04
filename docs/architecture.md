@@ -49,6 +49,8 @@ The CLI converts that configuration into official tunnel-client flags. Replacing
 
 A replacement server is not automatically compatible merely because it speaks MCP. `mcp-lab server set` launches the candidate and requires initialize, tools/list and input-schema checks before saving the new binding. This protocol check calls no tools. Business-specific read-only smoke calls remain a separate, explicitly selected acceptance step; the CLI never guesses which tools are safe to invoke.
 
+The migration verifier can emit the full catalogue. After successful 41/42-tool acceptance, the migration stores exact tool descriptions and input schemas in `runtime/TOOL-CATALOGUE.json` and scans that file with Gitleaks before publishing it.
+
 ## Local-agent interoperability
 
 Stdio is the default transport because it requires no listening port and is supported by MCP-compatible local clients that can launch a process. Generated local entries launch the stable `bin/mcp-lab server run` wrapper, which forwards stdio and fixes the working directory; changing `server.command` does not invalidate saved agent configuration. For an agent on another LAN host, use SSH stdio to launch the same wrapper on the mini-PC.

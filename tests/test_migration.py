@@ -51,21 +51,36 @@ class MigrationAcceptanceTests(unittest.TestCase):
             root=Path(temporary);(root/".venv"/"bin").mkdir(parents=True)
             (root/".venv"/"bin"/"python").write_text("")
             (root/"scripts").mkdir();(root/"scripts"/"verify_runtime.py").write_text("")
-            report={"status":"PASS","tool_count":41,"tools_called":0,"catalogue_sha256":"a"*64,"tool_names":[f"tool_{index}" for index in range(41)]}
+            (root/"runtime").mkdir()
+            (root/"runtime"/"SOURCE-MANIFEST.json").write_text("{}\n")
+            names=[f"tool_{index}" for index in range(41)]
+            catalogue=[{"name":name,"description":"","inputSchema":{"type":"object","properties":{}}} for name in names]
+            report={"status":"PASS","tool_count":41,"tools_called":0,"catalogue_sha256":"a"*64,
+                "tool_names":names,"catalogue":catalogue}
             completed=subprocess.CompletedProcess([],0,json.dumps(report),"")
-            with patch("migrate_home_lab_runtime.subprocess.run",return_value=completed):
-                result=verify_imported_runtime(root)
+            created=[]
+            with patch("migrate_home_lab_runtime.subprocess.run",return_value=completed), \
+                 patch("migrate_home_lab_runtime.scan_secrets"):
+                result=verify_imported_runtime(root,created)
+            snapshot=json.loads((root/"runtime"/"TOOL-CATALOGUE.json").read_text())
             self.assertEqual(result["tool_count"],41)
+            self.assertEqual(len(snapshot["tools"]),41)
+            self.assertEqual(len(snapshot["source_manifest_sha256"]),64)
+            self.assertIn(root/"runtime"/"TOOL-CATALOGUE.json",created)
 
     def test_imported_runtime_rejects_unexpected_tool_count(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/".venv"/"bin").mkdir(parents=True)
             (root/".venv"/"bin"/"python").write_text("")
             (root/"scripts").mkdir();(root/"scripts"/"verify_runtime.py").write_text("")
-            report={"status":"PASS","tool_count":43,"tools_called":0,"catalogue_sha256":"a"*64,"tool_names":[f"tool_{index}" for index in range(43)]}
+            (root/"runtime").mkdir()
+            names=[f"tool_{index}" for index in range(43)]
+            catalogue=[{"name":name,"description":"","inputSchema":{"type":"object","properties":{}}} for name in names]
+            report={"status":"PASS","tool_count":43,"tools_called":0,"catalogue_sha256":"a"*64,
+                "tool_names":names,"catalogue":catalogue}
             completed=subprocess.CompletedProcess([],0,json.dumps(report),"")
             with patch("migrate_home_lab_runtime.subprocess.run",return_value=completed):
-                with self.assertRaises(MigrationError):verify_imported_runtime(root)
+                with self.assertRaises(MigrationError):verify_imported_runtime(root,[])
 
 
 class MigrationPublishTests(unittest.TestCase):
@@ -83,6 +98,7 @@ class MigrationPublishTests(unittest.TestCase):
             (runtime/"server.py").write_text("print('server')\n")
             (runtime/"requirements.lock").write_text("mcp==1.30.0\n")
             (runtime/"SOURCE-MANIFEST.json").write_text("{}\n")
+            (runtime/"TOOL-CATALOGUE.json").write_text("{}\n")
             git("add","runtime")
             git("commit","-m","migration commit created before a failed push")
             git("remote","add","origin",str(remote))

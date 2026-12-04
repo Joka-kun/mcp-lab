@@ -54,7 +54,7 @@ Run this on the mini-PC, where the canonical source tree is available. The priva
 git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git ~/mcp-lab && cd ~/mcp-lab && ./bin/mcp-lab migrate-home-lab --apply --install --publish
 ~~~
 
-The migration runs the existing deployment selector's read-only --check, verifies the reviewed selector/server/dependency hashes and collision rule, copies only the 56 selected Python modules, scans the staged snapshot with Gitleaks, compiles every module, creates an isolated .venv, syncs pinned dependencies, then performs a read-only MCP initialize/tools/list check (41 or 42 tools) before committing and pushing runtime files. A failed protocol check leaves the source untouched and prevents publication.
+The migration runs the existing deployment selector's read-only --check, verifies the reviewed selector/server/dependency hashes and collision rule, copies only the 56 selected Python modules, scans the staged snapshot with Gitleaks, compiles every module, creates an isolated .venv, syncs pinned dependencies, then performs a read-only MCP initialize/tools/list check (41 or 42 tools), writes the exact tool names and input schemas to runtime/TOOL-CATALOGUE.json, and scans that snapshot with Gitleaks before committing and pushing runtime files. A failed protocol check leaves the source untouched and prevents publication.
 
 It does not stop or replace the current server, modify tunnel profiles, change systemd services, delete source files, or migrate project indexes/state. Those projects will be registered again after the new runtime is accepted.
 

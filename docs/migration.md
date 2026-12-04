@@ -39,7 +39,8 @@ Do not clone again: the publisher recognizes the already-imported files and retr
 7. Runs Gitleaks on the staged snapshot.
 8. Creates .venv and synchronizes the pinned runtime dependencies.
 9. After installation and copy, launches the imported server through the pinned MCP SDK and performs initialize/tools/list without calling tools; accepts only the 41- or 42-tool runtime contract.
-10. Only after protocol acceptance, stages only the imported runtime paths, scans the staged diff, commits and pushes this branch.
+10. Writes runtime/TOOL-CATALOGUE.json with the exact server identity, tool names, descriptions and input schemas; scans this generated snapshot with Gitleaks.
+11. Only after protocol and secret acceptance, stages the runtime files, source manifest and tool-catalogue snapshot, scans the staged diff, commits and pushes this branch.
 
 ## What it does not do
 
@@ -52,7 +53,7 @@ Do not clone again: the publisher recognizes the already-imported files and retr
 
 ## After migration
 
-Review runtime/SOURCE-MANIFEST.json, then run:
+Review runtime/SOURCE-MANIFEST.json and runtime/TOOL-CATALOGUE.json, then run:
 
 ~~~bash
 ./bin/mcp-lab status

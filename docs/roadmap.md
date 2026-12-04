@@ -17,7 +17,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Seven candidate names are in the active selector; one is a reviewed basename collision where the runtime copy wins. Six candidate-only modules are added, yielding 56 Python files.
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
-- The migration script runs the selector's read-only --check before copying, scans the staging tree with Gitleaks, syntax-checks all modules, installs an isolated venv, performs MCP initialize/tools/list with zero tool calls, accepts only 41/42 tools, and stages only the imported runtime files after acceptance.
+- The migration script runs the selector's read-only --check before copying, scans the staging tree with Gitleaks, syntax-checks all modules, installs an isolated venv, performs MCP initialize/tools/list with zero tool calls, accepts only 41/42 tools, writes runtime/TOOL-CATALOGUE.json with exact server identity/tool descriptions/input schemas, binds it to SOURCE-MANIFEST.json by SHA-256, scans the catalogue with Gitleaks, and stages the runtime only after acceptance.
 - If protocol acceptance fails, only files created by that migration attempt are removed; the source tree and production remain untouched, and the isolated venv is retained for troubleshooting.
 - Local-agent configs now launch a stable `mcp-lab server run` wrapper; changing server.command does not require regenerating agent configuration.
 - Server replacement verifies the candidate before saving the new command. SSH stdio requires an explicit remote root, BatchMode and strict host-key checking.
@@ -37,7 +37,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 3. ChatGPT connects through the official tunnel-client and its existing connector.
 4. Replacing the MCP server changes only the local server command; Tunnel ID, key reference and connector remain stable.
 5. Any MCP-compatible local agent can connect directly over stdio; remote desktop clients can use SSH stdio.
-6. The current 41/42-tool surface is verified against the imported runtime before production cutover.
+6. The current 41/42-tool surface is verified against the imported runtime and its exact schema catalogue is stored before production cutover.
 7. Production changes have a separate backup, rollback and explicit cutover.
 8. A replacement MCP server passes initialize/tools/list verification before its server.command becomes active.
 9. Generated local-agent configuration remains stable when server.command changes.
@@ -63,7 +63,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [ ] Confirm the imported runtime's dependency versions and import behavior.
 - [x] Implement independent MCP initialize/tools/list verifier (mcp-lab verify); no tools are called.
 - [ ] Run it against the imported runtime and record the 41/42-tool catalogue digest.
-- [ ] Capture the exact tool names and schemas for 41-tool default and 42-tool configured profiles.
+- [x] Implement deterministic tool-name/schema snapshot generation, source-manifest binding and Gitleaks scanning for the active 41/42 profile.
+- [ ] Generate and review the actual 41-tool default and 42-tool configured snapshots on the mini-PC where each profile is available.
 
 ## Phase 2 — Operator workflow
 

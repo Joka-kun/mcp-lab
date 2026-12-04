@@ -181,7 +181,7 @@ def push_migration_branch(root:Path):
     print("PUSH PASS: feat/lean-runtime-migration")
 
 def publish_runtime(root:Path,names:list[str]):
-    paths=["runtime/requirements.lock","runtime/SOURCE-MANIFEST.json",*[f"runtime/{name}" for name in names]]
+    paths=["runtime/requirements.lock","runtime/SOURCE-MANIFEST.json","runtime/TOOL-CATALOGUE.json",*[f"runtime/{name}" for name in names]]
     added=git_run(root,["add","--",*paths],capture=False)
     if added.returncode!=0:raise MigrationError("git add failed; no commit was created")
     staged=git_run(root,["diff","--cached","--quiet"])
@@ -203,18 +203,17 @@ def publish_runtime(root:Path,names:list[str]):
     head=git_run(root,["rev-parse","HEAD"]).stdout.strip();print(f"COMMIT CREATED: {head}")
     push_migration_branch(root)
 
-def verify_imported_runtime(root:Path):
+def verify_imported_runtime(root:Path,created:list[Path]):
     python=root/".venv"/"bin"/"python";verifier=root/"scripts"/"verify_runtime.py"
     if not python.is_file() or not verifier.is_file():
         raise MigrationError("cannot run MCP acceptance: isolated runtime or verifier is missing")
     command=[str(python),str(root/"runtime"/"server.py")]
     try:
         result=subprocess.run([str(python),str(verifier),"--command-json",json.dumps(command),
-            "--redact-env","CONTROL_PLANE_API_KEY","--timeout","30"],
+            "--redact-env","CONTROL_PLANE_API_KEY","--include-catalogue","--timeout","30"],
             cwd=root,capture_output=True,text=True,timeout=150,check=False)
     except subprocess.TimeoutExpired as exc:
         raise MigrationError("imported MCP runtime exceeded the 150-second acceptance deadline") from exc
-    if result.stdout:print(result.stdout.rstrip())
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
     if result.returncode!=0:raise MigrationError("imported runtime failed read-only MCP initialize/tools/list acceptance; nothing was committed")
     try:report=json.loads(result.stdout)
@@ -223,12 +222,30 @@ def verify_imported_runtime(root:Path):
         raise MigrationError("MCP verifier returned an invalid acceptance report")
     digest=report.get("catalogue_sha256")
     names=report.get("tool_names")
-    if (report.get("status")!="PASS" or report.get("tool_count") not in (41,42)
+    catalogue=report.get("catalogue")
+    count=report.get("tool_count")
+    if (report.get("status")!="PASS" or count not in (41,42)
         or report.get("tools_called")!=0 or not isinstance(digest,str) or len(digest)!=64
         or any(char not in "0123456789abcdef" for char in digest)
-        or not isinstance(names,list) or len(names)!=report.get("tool_count")):
+        or not isinstance(names,list) or len(names)!=count
+        or not isinstance(catalogue,list) or len(catalogue)!=count
+        or [row.get("name") for row in catalogue if isinstance(row,dict)]!=names):
         raise MigrationError("imported runtime did not satisfy the 41/42-tool read-only acceptance contract")
-    print(f"READ-ONLY MCP ACCEPTANCE PASS: {report['tool_count']} tools; catalogue SHA-256 {digest}")
+    source_manifest=root/"runtime"/"SOURCE-MANIFEST.json"
+    if not source_manifest.is_file():raise MigrationError("source manifest is missing; cannot bind the catalogue snapshot to the imported runtime")
+    snapshot={
+        "schema_version":1,"source_manifest_sha256":sha256_bytes(read_regular_file(source_manifest)),
+        "server_name":report.get("server_name"),"server_version":report.get("server_version"),
+        "protocol_version":report.get("protocol_version"),"tool_count":count,
+        "catalogue_sha256":digest,"tool_names":names,"tools":catalogue,"tools_called":0
+    }
+    snapshot_bytes=(json.dumps(snapshot,indent=2,sort_keys=True,ensure_ascii=False)+"\n").encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="mcp-lab-catalogue-stage-") as temporary:
+        (Path(temporary)/"TOOL-CATALOGUE.json").write_bytes(snapshot_bytes)
+        scan_secrets(Path(temporary))
+    write_new_file(root/"runtime"/"TOOL-CATALOGUE.json",snapshot_bytes,created)
+    print(f"READ-ONLY MCP ACCEPTANCE PASS: {count} tools; catalogue SHA-256 {digest}")
+    print("TOOL CATALOGUE SNAPSHOT: runtime/TOOL-CATALOGUE.json")
     return report
 
 def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
@@ -265,7 +282,7 @@ def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
                 except OSError:pass
             raise
     if install:
-        try:verify_imported_runtime(root)
+        try:verify_imported_runtime(root,created)
         except MigrationError:
             for path in reversed(created):
                 try:path.unlink()

@@ -73,6 +73,7 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
         "tool_count":len(rows),
         "catalogue_sha256":digest,
         "tool_names":[row["name"] for row in rows],
+        "catalogue":rows,
         "tools_called":0,
     }
 
@@ -81,6 +82,7 @@ def main()->int:
     parser.add_argument("--config",type=Path,default=default_config_path())
     parser.add_argument("--command-json",help="verify a candidate server argv without changing local configuration")
     parser.add_argument("--redact-env",action="append",default=[],help="remove this environment variable from the child server process")
+    parser.add_argument("--include-catalogue",action="store_true",help="include full tool descriptions and input schemas in the JSON report")
     parser.add_argument("--expected-count",type=int,choices=(41,42))
     parser.add_argument("--timeout",type=float,default=30.0)
     args=parser.parse_args()
@@ -98,6 +100,7 @@ def main()->int:
         redacted_env.add("CONTROL_PLANE_API_KEY")
         if args.timeout<=0 or args.timeout>120:raise VerificationError("timeout must be between 0 and 120 seconds")
         result=asyncio.run(verify(command,args.timeout,args.expected_count,redacted_env))
+        if not args.include_catalogue:result.pop("catalogue",None)
         print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     except (VerificationError,OSError,ValueError,asyncio.TimeoutError) as exc:
