@@ -5,16 +5,33 @@
   "description": "Secret-reference-only configuration for the replaceable MCP gateway and local agent access.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "tunnel", "gateway", "agents"],
+  "required": [
+    "schema_version",
+    "tunnel",
+    "gateway",
+    "agents"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": {
+      "const": 1
+    },
     "tunnel": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["profile", "tunnel_id", "runtime_api_key_ref"],
+      "required": [
+        "profile",
+        "tunnel_id",
+        "runtime_api_key_ref"
+      ],
       "properties": {
-        "profile": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
-        "tunnel_id": { "type": "string", "pattern": "^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$" },
+        "profile": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "tunnel_id": {
+          "type": "string",
+          "pattern": "^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$"
+        },
         "runtime_api_key_ref": {
           "type": "string",
           "pattern": "^(?:env:[A-Z_][A-Z0-9_]*|file:/[^\\s]+)$",
@@ -25,35 +42,105 @@
     "gateway": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backends", "routes"],
+      "required": [
+        "backends",
+        "routes"
+      ],
       "properties": {
-        "backends": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/backend" } },
-        "routes": { "type": "array", "items": { "$ref": "#/$defs/route" } },
-        "startup_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 15 },
-        "request_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30 }
+        "backends": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/backend"
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/route"
+          }
+        },
+        "startup_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 15
+        },
+        "request_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 30
+        }
       }
     },
     "agents": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["default_policy", "transports", "http"],
+      "required": [
+        "default_policy",
+        "transports",
+        "http",
+        "principals"
+      ],
       "properties": {
-        "default_policy": { "const": "deny" },
+        "default_policy": {
+          "const": "deny"
+        },
         "transports": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["stdio", "streamable-http"] },
+          "items": {
+            "enum": [
+              "stdio",
+              "streamable-http"
+            ]
+          },
           "minItems": 1
         },
         "http": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["enabled", "host", "port"],
+          "required": [
+            "enabled",
+            "host",
+            "port"
+          ],
           "properties": {
-            "enabled": { "type": "boolean" },
-            "host": { "type": "string", "enum": ["127.0.0.1", "::1", "localhost"], "default": "127.0.0.1" },
-            "port": { "type": "integer", "minimum": 1024, "maximum": 65535 }
+            "enabled": {
+              "type": "boolean"
+            },
+            "host": {
+              "type": "string",
+              "enum": [
+                "127.0.0.1",
+                "::1",
+                "localhost"
+              ],
+              "default": "127.0.0.1"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            }
           }
+        },
+        "principals": {
+          "type": "object",
+          "minProperties": 1,
+          "patternProperties": {
+            "^[a-z][a-z0-9-]{0,31}$": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*){1,4}$"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "description": "Explicit grants for each named agent principal. Missing grants are denied."
         }
       }
     }
@@ -62,14 +149,28 @@
     "backend": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "transport"],
+      "required": [
+        "id",
+        "transport"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
-        "transport": { "enum": ["stdio", "streamable-http"] },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "transport": {
+          "enum": [
+            "stdio",
+            "streamable-http"
+          ]
+        },
         "command": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "description": "argv array; never a shell command string."
         },
         "url": {
@@ -80,54 +181,154 @@
         "env_allowlist": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" },
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
           "description": "Only explicitly approved, non-secret environment variables may cross the backend process boundary."
         },
-        "startup_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
-        "request_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 }
+        "startup_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "request_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "transport": { "const": "stdio" } }, "required": ["transport"] },
-          "then": { "required": ["command"], "not": { "required": ["url"] } }
+          "if": {
+            "properties": {
+              "transport": {
+                "const": "stdio"
+              }
+            },
+            "required": [
+              "transport"
+            ]
+          },
+          "then": {
+            "required": [
+              "command"
+            ],
+            "not": {
+              "required": [
+                "url"
+              ]
+            }
+          }
         },
         {
-          "if": { "properties": { "transport": { "const": "streamable-http" } }, "required": ["transport"] },
-          "then": { "required": ["url"], "not": { "required": ["command"] } }
+          "if": {
+            "properties": {
+              "transport": {
+                "const": "streamable-http"
+              }
+            },
+            "required": [
+              "transport"
+            ]
+          },
+          "then": {
+            "required": [
+              "url"
+            ],
+            "not": {
+              "required": [
+                "command"
+              ]
+            }
+          }
         }
       ]
     },
     "tool_contract": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "description", "permission", "input_schema"],
+      "required": [
+        "name",
+        "description",
+        "permission",
+        "input_schema"
+      ],
       "properties": {
-        "name": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$" },
-        "description": { "type": "string", "minLength": 1, "maxLength": 1024 },
-        "permission": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*){1,4}$" },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "permission": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*){1,4}$"
+        },
         "input_schema": {
           "type": "object",
-          "required": ["type", "properties", "additionalProperties"],
+          "required": [
+            "type",
+            "properties",
+            "additionalProperties"
+          ],
           "properties": {
-            "type": { "const": "object" },
-            "properties": { "type": "object" },
-            "required": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
-            "additionalProperties": { "const": false }
+            "type": {
+              "const": "object"
+            },
+            "properties": {
+              "type": "object"
+            },
+            "required": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "additionalProperties": {
+              "const": false
+            }
           },
           "additionalProperties": true
         },
-        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 30 },
-        "max_output_bytes": { "type": "integer", "minimum": 1, "maximum": 1048576, "default": 65536 }
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 30
+        },
+        "max_output_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "default": 65536
+        }
       }
     },
     "route": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contract", "backend_id", "upstream_name"],
+      "required": [
+        "contract",
+        "backend_id",
+        "upstream_name"
+      ],
       "properties": {
-        "contract": { "$ref": "#/$defs/tool_contract" },
-        "backend_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
-        "upstream_name": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,128}$" }
+        "contract": {
+          "$ref": "#/$defs/tool_contract"
+        },
+        "backend_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        },
+        "upstream_name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,128}$"
+        }
       }
     }
   }
