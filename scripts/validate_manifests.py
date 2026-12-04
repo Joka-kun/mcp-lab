@@ -18,6 +18,7 @@ QUALIFICATION = {"qualified", "partial", "pending", "blocked"}
 COMPATIBILITY = {"pass", "partial", "pending", "hold"}
 TUNNEL_ID = re.compile(r"^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$")
 PROFILE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+PRINCIPAL_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 BACKEND_ID = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 TOOL_NAME = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 UPSTREAM_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_.-]{1,128}$")
@@ -272,6 +273,21 @@ def validate_mcp_lab_config(data: dict[str, Any]) -> list[str]:
             errors.append("mcp-lab config: agents.http must be an object")
         elif http.get("host") not in {"127.0.0.1", "::1", "localhost"}:
             errors.append("mcp-lab config: agents.http must bind to loopback")
+        principals = agents.get("principals")
+        if not isinstance(principals, dict) or not principals:
+            errors.append("mcp-lab config: agents.principals must define at least one principal")
+        else:
+            for subject, grants in principals.items():
+                if not isinstance(subject, str) or not PRINCIPAL_ID.fullmatch(subject):
+                    errors.append("mcp-lab config: agents.principals contains an invalid subject")
+                if not isinstance(grants, list) or any(not isinstance(grant, str) for grant in grants):
+                    errors.append(f"mcp-lab config: grants for {subject} must be an array of capability strings")
+                    continue
+                if len(set(grants)) != len(grants):
+                    errors.append(f"mcp-lab config: grants for {subject} contain duplicates")
+                for grant in grants:
+                    if not PERMISSION.fullmatch(grant):
+                        errors.append(f"mcp-lab config: invalid capability grant for {subject}")
     return errors
 
 
