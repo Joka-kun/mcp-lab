@@ -155,8 +155,8 @@ case "$1" in
       require_image
       compose run --rm -T --no-deps agent "$@"
     else
-      require_image
-      compose run --rm --no-deps cli "$@"
+      echo "Usage: mcp-lab server {run|set}" >&2
+      exit 2
     fi
     ;;
   verify)
@@ -272,8 +272,17 @@ case "$1" in
     echo "mcp-lab: host systemd management was removed; use ./bin/mcp-lab tunnel {start|stop|status|logs}." >&2
     exit 2
     ;;
-  *)
+  setup|config|agent|status)
     require_image
     compose run --rm --no-deps cli "$@"
+    ;;
+  --help|-h)
+    [ "$#" -eq 1 ] || { echo "mcp-lab: help takes no arguments." >&2; exit 2; }
+    require_image
+    compose run --rm --no-deps cli "$@"
+    ;;
+  *)
+    echo "mcp-lab: unknown command or unsupported global option; use project-local configuration and --help." >&2
+    exit 2
     ;;
 esac

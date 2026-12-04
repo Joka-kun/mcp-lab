@@ -39,3 +39,5 @@ For an installed, qualified runtime, `./bin/mcp-lab verify` discovers the actual
 Server launch and discovery verification share the same strict configuration loader. Only a genuinely absent config permits the canonical runtime fallback; malformed, inaccessible, symlinked or non-regular configuration files fail instead of silently checking a different server. Verification resolves the configured executable exactly as local stdio launch does.
 
 SSH config generation only constructs the remote launcher command; it no longer reads or requires a local runtime or local configuration. The remote installation still must be qualified. `--remote-root` without `--ssh-target` is rejected.
+
+The host launcher uses explicit command dispatch and one project-local configuration. Global `--config` overrides are internal-only, not a supported launcher option; unknown commands/options are rejected rather than forwarded to the credential-bearing CLI. Local `server run`, `server set` and `verify` also refuse the tunnel-secret container context. This does not isolate a server started by the official tunnel-client from its own tunnel container.

@@ -151,6 +151,22 @@ class DockerContractTests(unittest.TestCase):
         branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
         self.assertIn('compose run --rm -T --no-deps agent "$@"',branch)
         self.assertNotIn(" cli ",branch)
+    def test_global_options_cannot_dispatch_server_into_operator_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"project";(root/"bin").mkdir(parents=True)
+            shutil.copy2(ROOT/"bin/mcp-lab",root/"bin/mcp-lab")
+            for name in ("Dockerfile","compose.yaml"):(root/name).touch()
+            fake=Path(tmp)/"fake-bin";fake.mkdir();log=Path(tmp)/"docker.log"
+            (fake/"id").write_text('#!/bin/sh\nprintf "1000\\n"\n')
+            (fake/"docker").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\n')
+            for item in fake.iterdir():item.chmod(0o755)
+            env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],"MCP_LAB_TEST_DOCKER_LOG":str(log)}
+            for argv in (["--config","/tmp/other.json","server","run"],["--config=/tmp/other.json","verify"],["--conf","/tmp/other.json","verify"],["--help","server","run"],["server","unknown"]):
+                with self.subTest(argv=argv):
+                    log.write_text("")
+                    result=subprocess.run(["sh",str(root/"bin/mcp-lab"),*argv],env=env,capture_output=True,text=True,timeout=10)
+                    self.assertEqual(result.returncode,2,result.stderr)
+                    self.assertNotIn(" run ",log.read_text())
     def test_tunnel_dispatch_and_docker_inventory_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)/"project";(root/"bin").mkdir(parents=True)

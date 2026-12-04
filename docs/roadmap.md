@@ -377,3 +377,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — unify and strengthen admission receipts
 
 - One JSON parser for deployment, snapshot and catalogue; no new dependencies/files/services. Validate baseline before any candidate execution and preserve explicit offline receipt chain. Real source/deployed parity and reference capture remain the next release gates; do not bypass host access restrictions or fabricate evidence.
+
+| 2026-12-04 | Simplify command dispatch and preserve agent isolation | Replace catch-all CLI forwarding with explicit operator commands; reject unsupported global config overrides and unknown server subcommands. Reuse one agent-context guard for run/set/verify, with negative shell and Python tests. No new files, dependencies or services. Base runtime admission remains blocked on operator-run source parity and independent baseline; CI of this change pending. No production changes. | None |
