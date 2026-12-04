@@ -430,6 +430,7 @@ def component_inventory(
                 )
         inventory.append({
             "id": component_id,
+            "name": component["name"],
             "version": component["version"],
             "integration": component["integration"],
             "status": component["status"],

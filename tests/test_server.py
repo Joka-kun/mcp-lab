@@ -30,11 +30,18 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             status_data = unwrap_result(status)
             self.assertEqual(status_data["core_status"], "ready")
             self.assertEqual(status_data["developer_component_count"], 4)
+            self.assertEqual(status_data["installed_developer_component_count"], 0)
+            self.assertEqual(status_data["agent_side_developer_component_count"], 1)
             self.assertEqual(status_data["qualified_developer_component_count"], 0)
 
             components = await client.call_tool("developer_components", {})
             self.assertIsNotNone(components.structured_content)
-            self.assertEqual(len(unwrap_result(components)), 4)
+            component_data = unwrap_result(components)
+            self.assertEqual(len(component_data), 4)
+            self.assertTrue(all(item["installed"] is False for item in component_data))
+            self.assertTrue(all(item["name"] for item in component_data))
+            superpowers = next(item for item in component_data if item["id"] == "superpowers")
+            self.assertEqual(superpowers["installation_model"], "agent-side")
 
     async def test_real_stdio_initialize_list_and_call(self):
         env = dict(os.environ)

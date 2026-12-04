@@ -27,6 +27,8 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["product"], "MCP Lab")
         self.assertEqual(payload["core_status"], "ready")
         self.assertEqual(payload["developer_component_count"], 4)
+        self.assertEqual(payload["installed_developer_component_count"], 0)
+        self.assertEqual(payload["agent_side_developer_component_count"], 1)
         self.assertEqual(payload["qualified_developer_component_count"], 0)
 
     def test_components_list_reports_installation_and_qualification(self):

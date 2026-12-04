@@ -1,11 +1,14 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from pydantic import BaseModel
 from mcp.server import MCPServer
 
 from mcp_lab import __version__
-from mcp_lab.components import component_summaries
+from mcp_lab.artifacts import component_inventory
 
 
 class LabStatus(BaseModel):
@@ -15,6 +18,8 @@ class LabStatus(BaseModel):
     product_stage: str
     developer_profile_status: str
     developer_component_count: int
+    installed_developer_component_count: int
+    agent_side_developer_component_count: int
     qualified_developer_component_count: int
 
 
@@ -25,12 +30,21 @@ class DeveloperComponent(BaseModel):
     integration: str
     status: str
     qualification: str
+    installed: bool
+    binary: str | None
+    installation_model: str
+
+
+def _current_project_root() -> Path:
+    return Path(os.environ.get("MCP_LAB_ROOT", Path.cwd())).expanduser()
 
 
 def lab_status_snapshot() -> LabStatus:
-    """Build the canonical status snapshot shared by MCP and the local CLI."""
-    components = component_summaries()
+    """Build the canonical status snapshot from the same inventory as the CLI."""
+    components = component_inventory(_current_project_root())
     qualified = sum(item["qualification"] == "qualified" for item in components)
+    installed = sum(item["installed"] for item in components)
+    agent_side = sum(item["installation_model"] == "agent-side" for item in components)
     return LabStatus(
         product="MCP Lab",
         version=__version__,
@@ -38,6 +52,8 @@ def lab_status_snapshot() -> LabStatus:
         product_stage="foundation",
         developer_profile_status="pending" if qualified != len(components) else "qualified",
         developer_component_count=len(components),
+        installed_developer_component_count=installed,
+        agent_side_developer_component_count=agent_side,
         qualified_developer_component_count=qualified,
     )
 
@@ -47,20 +63,20 @@ def create_server() -> MCPServer:
         "MCP Lab",
         instructions=(
             "MCP Lab is a self-hosted AI developer and infrastructure platform. "
-            "The current Core exposes read-only product and component status. "
-            "A component marked candidate or pending is not installed or qualified."
+            "The current Core exposes read-only product and component inventory. "
+            "Installation is distinct from activation and native qualification."
         ),
     )
 
     @server.tool()
     def lab_status() -> LabStatus:
-        """Return the verified status of the MCP Lab Core and Developer profile."""
+        """Return verified Core readiness and Developer component installation counts."""
         return lab_status_snapshot()
 
     @server.tool()
     def developer_components() -> list[DeveloperComponent]:
-        """List the four mandatory upstream Developer Ecosystem components and qualification state."""
-        return [DeveloperComponent(**item) for item in component_summaries()]
+        """List upstream Developer components, installation state and qualification evidence."""
+        return [DeveloperComponent(**item) for item in component_inventory(_current_project_root())]
 
     return server
 
