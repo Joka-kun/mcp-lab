@@ -13,6 +13,7 @@ from mcp_lab_auth import Principal
 from mcp_lab_contracts import BackendRegistry, BackendSpec, ToolContract, ToolRoute
 from mcp_lab_gateway.backend_client import StdioBackendClient
 from mcp_lab_gateway.gateway import (
+    GatewayError,
     GatewayOutputLimitError,
     InvalidToolArgumentsError,
     MCPGateway,
@@ -53,6 +54,20 @@ class StdioBackendClientTests(unittest.TestCase):
             self.assertEqual({tool["name"] for tool in client.tools}, {"health", "echo", "inspect_env"})
             result = client.call_tool("health", {})
             self.assertEqual(result["content"][0]["text"], "ok")
+
+    def test_timed_out_backend_is_terminated_to_prevent_stale_response_reuse(self):
+        spec = BackendSpec(
+            id="primary",
+            transport="stdio",
+            command=(sys.executable, str(FIXTURE)),
+            startup_timeout_seconds=5,
+            request_timeout_seconds=1,
+        )
+        client = StdioBackendClient(spec)
+        with self.assertRaises(Exception):
+            client.call_tool("slow", {})
+        self.assertIsNotNone(client._process.poll())
+        client.close()
 
     def test_runtime_key_is_not_forwarded_to_backend(self):
         spec = BackendSpec(
@@ -144,8 +159,32 @@ class MCPGatewayTests(unittest.TestCase):
 
     def test_unknown_public_tool_is_rejected(self):
         principal = Principal("local-agent", frozenset({"platform:health:read"}))
-        with self.assertRaisesRegex(Exception, "unknown public tool"):
+        with self.assertRaisesRegex(GatewayError, "unknown public tool"):
             self.gateway.call_tool(principal, "missing", {})
+
+    def test_schema_mismatch_blocks_gateway_startup(self):
+        registry = BackendRegistry()
+        registry.register_backend(self.spec)
+        registry.register_route(ToolRoute(
+            contract("health", "platform:health:read", {"extra": {"type": "string"}}),
+            "primary",
+            "health",
+        ))
+        registry.freeze()
+        with self.assertRaisesRegex(GatewayError, "schema mismatch"):
+            MCPGateway(registry, {"primary": self.client})
+
+    def test_missing_upstream_tool_blocks_gateway_startup(self):
+        registry = BackendRegistry()
+        registry.register_backend(self.spec)
+        registry.register_route(ToolRoute(
+            contract("not-present", "platform:health:read"),
+            "primary",
+            "does_not_exist",
+        ))
+        registry.freeze()
+        with self.assertRaisesRegex(GatewayError, "does not provide"):
+            MCPGateway(registry, {"primary": self.client})
 
 
 if __name__ == "__main__":
