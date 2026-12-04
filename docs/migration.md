@@ -8,9 +8,9 @@ Run the image build and preflight explicitly:
 
 ~~~sh
 ./bin/mcp-lab install
-./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
 # Optional inactive candidate, after reviewing the preflight:
-./bin/mcp-lab migrate-home-lab --stage --source-root /absolute/path/to/Home_Lab/source
+./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source
 ~~~
 
 The source path must be absolute and exist. Both modes require an existing project image and do not rebuild it. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
@@ -67,4 +67,4 @@ If acceptance fails, roll back only files created by Phase A. Do not remove pre-
 
 The migration must not import project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests or systemd state.
 
-The canonical Home Lab source remains read-only throughout source admission. No production service or router change is part of migration.
+The canonical existing runtime source remains read-only throughout source admission. No production service or router change is part of migration.
