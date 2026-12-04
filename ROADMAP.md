@@ -24,6 +24,9 @@
 
 No production host, tunnel, router, Home Lab service or user credential was changed in this session.
 
+- 2026-12-05: The native Home Lab toolchain reports Beads 1.3.4, Codebase Memory 0.12.1, OpenSpec 2.3.0 and Superpowers 7.0.2 installed/qualified globally, but its project registry contains 36 projects and no MCP Lab entry. Exact project resolution for “MCP Lab” returns `HOLD_PROJECT_RESOLUTION`. Per `AGENTS.md`, Beads task operations and Codebase Memory impact/index queries for this repository are blocked until the operator enrolls the exact Git checkout. Do not substitute a second task database or custom indexer.
+
+
 ## P0 — Establish the greenfield foundation
 
 - [x] Consolidate roadmap ownership: root ROADMAP.md is canonical; remove the duplicate 32 KB docs/roadmap.md from the active tree. The historical snapshot remains in Git history.
@@ -81,7 +84,7 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 
 ## Next concrete action
 
-Remove the migration/candidate pipeline as one reviewed dependency slice: host launcher commands, control-plane migration dispatch, Docker migration targets, Compose migrator/stager services, CI stages, and migration-only tests. Preserve the generic MCP verifier, checksum-pinned artifact fetcher, and security controls that remain used by the greenfield product. Measure CI duration and image/build graph before and after cleanup. Keep migration material in Git history; do not partially delete files while references remain.
+Enroll `Joka-kun/mcp-lab` as a stable project in the native Home Lab AI-dev registry and bind its exact Git checkout. Then run the required Beads task initialization and Codebase Memory revision/impact queries on the current commit. Once those native receipts exist, retire the migration/candidate pipeline as one reviewed dependency slice, preserving the generic MCP verifier, checksum-pinned artifact fetcher and active security controls. Measure CI duration and image/build graph before and after cleanup.
 
 ## Release gates
 
