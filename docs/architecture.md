@@ -11,7 +11,7 @@ The MCP server owns tools, schemas and application logic. The official tunnel-cl
 ~~~text
 Host
   Docker Engine + Compose
-  bin/mcp-lab (thin dispatcher only)
+  bin/mcp-lab (host lifecycle adapter)
        |
        v
 Project-local Compose project
@@ -31,7 +31,7 @@ No custom gateway, agent-runtime process, database, Redis, message broker, UI or
 
 | Component | Owns | Must not own |
 |---|---|---|
-| Host launcher | Resolve this checkout's root; invoke Compose with an explicit project directory and project identity | Python execution, MCP server, tunnel-client, application state |
+| Host launcher | Resolve this checkout's root; initialize project-local paths; enforce the command allowlist; invoke scoped Compose operations; inspect host Docker metadata for duplicate Tunnel IDs | Python application logic, MCP protocol, tunnel-client process, global Docker cleanup |
 | Docker Compose | Build, start, stop and inspect only this project | Other Compose projects or global Docker cleanup |
 | CLI container | Setup, config, migration, diagnostics and verification | Host Python, host HOME, Docker socket |
 | Tunnel container | Official tunnel-client and its stdio MCP child | A second MCP implementation or another tunnel process for the same Tunnel ID |
@@ -67,7 +67,7 @@ Application code is copied into the image and is not shadowed by a checkout-wide
 - Mount source and deployed runtime read-only only into offline migration jobs. Never execute the host deployment script in the container.
 - Keep secrets out of images, Git, logs, command-line literals and root-level Compose interpolation .env files; use the scoped project-local .secrets layout.
 
-The host wrapper may inspect Docker metadata to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces.
+The host wrapper may inspect Docker metadata and visible host processes to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces. The current POSIX launcher is a nontrivial host lifecycle adapter (313 lines), not merely a dispatcher: it also owns path/state checks and one-off migration/candidate dispatch. Keep Docker/Compose and host-process inspection on the host; after source admission, remove migration-only dispatch from the friend-facing command surface and reassess the remaining launcher.
 
 ## Replaceable server binding
 
@@ -94,7 +94,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 - MCP SDK v2.3.0 remains an isolated candidate.
 - The installed OpenAI tunnel-client v0.0.20 remains the initial container baseline; v0.0.22 remains a candidate pending isolated qualification.
 - Pin container base images and downloaded binaries by immutable digest/SHA-256 for each supported architecture.
-- The Gitleaks version remains pinned at 8.30.1 and runs inside the migration container.
+- Gitleaks remains pinned at 8.30.1 for source admission. Because migration and runtime services currently share one image, the binary and migration scripts are present in the common image; this is temporary maintainer tooling, not a required runtime capability.
 
 ## Migration boundary
 
@@ -137,3 +137,15 @@ The default Docker context uses an explicit allowlist for the Dockerfile, Python
 ### Native process and log lifecycle
 
 The operator CLI execs the selected runtime or official tunnel-client instead of proxying its output or supervising a child. Compose init forwards signals and reaps children. Docker's service-local rotating `local` logger owns tunnel stdout/stderr; application-owned state and optional exported logs stay in the checkout. Do not copy Docker's internal log files or add a custom logger. Upstream: https://docs.docker.com/engine/logging/drivers/local/.
+
+## First-principles findings and post-admission simplification (2026-12-04)
+
+The repository is still a migration scaffold, not a friend-ready runtime: `runtime/` contains only its intentional placeholder and the canonical server has not been imported. Do not describe the current image build as a completed MCP installation.
+
+The reviewed Home Lab source has 38 ordered dynamic registrations and a 41/42-tool environment-dependent contract. Its `server.py` uses FastMCP private attributes (`_tool_manager` and `_mcp_server`) for grouped tools and guarded stdio, pinning the current source to MCP SDK 1.30.0 internals. Keep that access behind the existing narrow compatibility boundary; SDK 2.3.0 remains a candidate until the imported runtime, complete wire catalogue and private-API adapter tests pass.
+
+The source also contains host-specific addresses, absolute state paths and privileged helpers. These must become validated per-install configuration and explicitly enabled capability packs before friends can deploy the same repository safely. The complete module-by-module privilege and dependency audit remains open; see [tool capability inventory](tool-capability-inventory.md).
+
+The shared image currently carries Gitleaks and one-off source migration/candidate scripts because migration jobs reuse the common image. Do not remove them while source admission is blocked. After the runtime has been imported and independently accepted, remove migration-only commands, scripts and Gitleaks from the default friend-facing runtime image; retain the admission pipeline in CI or a maintainer-only path if future upstream imports still require it. Do not add a second image prematurely.
+
+Target remains a modular monolith: one canonical server, explicit capability packs and typed external configuration. Split a capability into another process/container only where the permission boundary or resource profile justifies it. Do not add a gateway, database, Redis or Kubernetes layer to the single-owner v1.
