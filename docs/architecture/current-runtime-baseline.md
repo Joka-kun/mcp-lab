@@ -1,6 +1,6 @@
 # Current runtime baseline
 
-**Snapshot date:** 2026-12-04  
+**Snapshot date:** 2026-12-04
 **Purpose:** record primary-source evidence and operational limits before consolidating the runtime.
 
 ## Verified source and deployment identity
