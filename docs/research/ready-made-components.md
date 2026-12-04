@@ -88,3 +88,23 @@ The existing runtime already delegates task management, specification validation
 - Superpowers: optional agent guidance, not a server daemon.
 
 These are existing source dependencies, not newly approved product dependencies. Their source defaults are not evidence of latest releases or qualified distributable artifacts. See [the capability inventory](../tool-capability-inventory.md) for decomposition and test gates. No new framework is recommended.
+
+
+## Dependency lock generation (2026-12-04)
+
+The canonical Home Lab dependency input is currently exact-version pinned but has no `--hash` entries. The MCP Lab migration selector copies it unchanged as `requirements.lock`, while both candidate and final runtime image targets use pip hash-checking. This is a deterministic build blocker, not a reason to weaken `--require-hashes`.
+
+Use **pip-tools as a build-only lock generator**:
+
+- Keep a small human-maintained `requirements.in` containing application dependencies and exact approved constraints.
+- Separate installer/tooling pins from application runtime dependencies. The current input includes `pip==24.0`; retain it only if the image build-toolchain contract explicitly requires that installer version, not merely as an application dependency.
+- Run a separately pinned and hash-verified `pip-tools` toolchain with `pip-compile --generate-hashes` to produce a standard pip requirements lock.
+- Keep the lock generator out of the product runtime image. Record its exact version and artifact digest with the generated lock.
+- Qualify the generated lock under the target Python version and on every supported architecture; verify that platform markers and wheel availability do not produce an untested environment.
+- Keep `pip install --require-hashes` in both candidate and final runtime image targets. Candidate qualification also runs `pip check`.
+
+This reuses the established pip requirements format rather than introducing a second runtime package manager or a custom lock parser.
+
+Upstream references:
+- pip-tools hash generation: https://pip-tools.readthedocs.io/en/stable/#using-hashes
+- pip hash-checking mode and all-requirements/all-dependencies rules: https://pip.pypa.io/en/stable/topics/secure-installs/
