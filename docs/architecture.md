@@ -106,7 +106,7 @@ The Docker-first baseline is implemented on PR #2. The host launcher is shell-on
 
 The image currently contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and Gitleaks 8.30.1. The canonical MCP runtime and its pinned dependency lock are not yet imported; the Dockerfile installs runtime dependencies only after the approved runtime lock exists. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
 
-CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #240 passed. The image has not yet been deployed to the server; existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [deployment](deployment.md) and [the secrets model](secrets.md).
+CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #240 passed. The image has not yet been deployed to the server; existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [ADR 0007](adr/0007-canonical-runtime-owns-tool-contracts.md), [ready-made components review](research/ready-made-components.md), [deployment](deployment.md) and [the secrets model](secrets.md).
 
 ## Compose service boundaries
 
