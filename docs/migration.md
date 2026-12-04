@@ -81,3 +81,7 @@ The canonical existing runtime source remains read-only throughout source admiss
 ## Export a reference catalogue
 
 For an already installed, independently reviewed MCP Lab runtime, use `./bin/mcp-lab verify --expected-count 41 --include-catalogue > baseline.json` (42 for the enrolled profile). This command uses the installed image in the agent service without rebuilding or exposing the tunnel key. For migration from an existing external runtime, run the reviewed verifier with that runtime's own pinned SDK and command; do not generate the reference from the candidate. A catalogue is discovery evidence only, not a proof of tool behavior. Review it for private content before sharing or committing.
+
+### Catalogue compatibility (version 2)
+
+Capture the independent reference with the current verifier, not a legacy report. The catalogue digest now also covers advertised `outputSchema`, `annotations` and `title` when present. Candidate comparison rejects older catalogue versions. This detects additional discovery-contract drift without calling tools; annotations are descriptive hints, not authorization or evidence of safe execution. Functional, permission and deployment acceptance remain separate gates. See the [MCP tools specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/server/tools.mdx).

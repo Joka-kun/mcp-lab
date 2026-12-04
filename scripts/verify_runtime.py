@@ -9,6 +9,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import default_config_path,default_server_command,load_config,validate_server_command,resolve_executable
 
+CATALOGUE_VERSION=2
+
 class VerificationError(RuntimeError):pass
 
 def command_from_json(raw:str)->tuple[str,...]:
@@ -39,7 +41,20 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
             raise VerificationError(f"tool inputSchema.properties is not an object: {name}")
         if "required" in schema and not isinstance(schema["required"],list):
             raise VerificationError(f"tool inputSchema.required is not an array: {name}")
-        rows.append({"name":name,"description":description,"inputSchema":schema})
+        row={"name":name,"description":description,"inputSchema":schema}
+        # Preserve advertised output and behavior metadata, using wire aliases.
+        for key,alias in (("outputSchema","output_schema"),("annotations","annotations"),("title","title")):
+            value=_field(tool,key)
+            if value is None and alias!=key:value=_field(tool,alias)
+            if value is None:continue
+            if hasattr(value,"model_dump"):
+                value=value.model_dump(mode="json",by_alias=True,exclude_none=True)
+            if key=="title":
+                if not isinstance(value,str):raise VerificationError(f"invalid tool title: {name}")
+            elif not isinstance(value,dict):
+                raise VerificationError(f"invalid tool {key}: {name}")
+            row[key]=value
+        rows.append(row)
     rows.sort(key=lambda row:row["name"])
     canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
     return rows,hashlib.sha256(canonical).hexdigest()
@@ -83,6 +98,7 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
     server_info=getattr(initialized,"serverInfo",None)
     return {
         "status":"PASS",
+        "catalogue_version":CATALOGUE_VERSION,
         "protocol_version":getattr(initialized,"protocolVersion",None),
         "server_name":getattr(server_info,"name",None),
         "server_version":getattr(server_info,"version",None),

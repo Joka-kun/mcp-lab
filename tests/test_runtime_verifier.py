@@ -16,6 +16,31 @@ class RuntimeCatalogueTests(unittest.TestCase):
         self.assertEqual(len(digest),64)
         _,same=catalogue_snapshot(list(reversed(tools)))
         self.assertEqual(digest,same)
+    def test_output_schema_and_annotations_affect_digest(self):
+        tool={"name":"example","description":"","inputSchema":{"type":"object"},
+              "outputSchema":{"type":"object"},"annotations":{"readOnlyHint":True},"title":"Example"}
+        rows,digest=catalogue_snapshot([tool])
+        self.assertEqual(rows,[tool])
+        for key,value in (("outputSchema",{"type":"object","properties":{"x":{"type":"string"}}}),
+                          ("annotations",{"readOnlyHint":False}),("title","Other")):
+            with self.subTest(key=key):
+                self.assertNotEqual(catalogue_snapshot([{**tool,key:value}])[1],digest)
+    def test_sdk_alias_and_annotations_dump(self):
+        class Annotations:
+            def model_dump(self,**kwargs):
+                if kwargs!={"mode":"json","by_alias":True,"exclude_none":True}:
+                    raise AssertionError(kwargs)
+                return {"readOnlyHint":True}
+        tool=SimpleNamespace(name="example",description="",inputSchema={"type":"object"},
+                             output_schema={"type":"object"},annotations=Annotations())
+        rows,_=catalogue_snapshot([tool])
+        self.assertEqual(rows[0]["outputSchema"],{"type":"object"})
+        self.assertEqual(rows[0]["annotations"],{"readOnlyHint":True})
+    def test_invalid_optional_metadata_fails(self):
+        tool={"name":"example","inputSchema":{"type":"object"}}
+        for key,value in (("outputSchema",[]),("annotations","bad"),("title",123)):
+            with self.subTest(key=key),self.assertRaises(VerificationError):
+                catalogue_snapshot([{**tool,key:value}])
     def test_duplicate_tool_names_are_rejected(self):
         tool=SimpleNamespace(name="same",description="",inputSchema={"type":"object"})
         with self.assertRaises(VerificationError):catalogue_snapshot([tool,tool])

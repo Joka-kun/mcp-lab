@@ -7,7 +7,7 @@ from migrate_runtime import (
     EXPECTED_IMPORTED_PYTHON_FILES, EXCLUDED, MigrationError, read_regular_file,
     sha256_bytes, compile_sources,
 )
-from verify_runtime import VerificationError, catalogue_snapshot, verify
+from verify_runtime import CATALOGUE_VERSION, VerificationError, catalogue_snapshot, verify
 
 HEX=re.compile(r"[0-9a-f]{64}")
 MODULE=re.compile(r"[A-Za-z_][A-Za-z0-9_]*\.py")
@@ -56,6 +56,8 @@ def check_candidate(root:Path,digest:str):
 def compare_catalogues(baseline,observed):
     if baseline.get("status")!="PASS" or baseline.get("tools_called")!=0:
         raise VerificationError("baseline must be a successful discovery-only report")
+    if baseline.get("catalogue_version")!=CATALOGUE_VERSION:
+        raise VerificationError("baseline catalogue version mismatch; recapture independently")
     rows=baseline.get("catalogue")
     if not isinstance(rows,list):raise VerificationError("baseline must include full catalogue")
     expected,digest=catalogue_snapshot(rows)

@@ -257,3 +257,9 @@ For every subsequent user request, append a dated row describing what changed, w
 - Consolidated build ownership in Dockerfile and explicit install; normal services reuse one local image. Removed stale CLI/tests/version READMEs and folded nonredundant guidance into current docs. Corrected misleading source-admission instructions and stager mode. Tests added/updated; qualification pending. No source/runtime/tunnel/router or host service mutation.
 
 | 2026-12-04 | Friend-facing documentation and release hygiene | Generalized examples and maintainer references across docs/tests, marked source admission as maintainer-only, added ADR 0007 for one canonical tool registry, and completed a 38-entry functional capability inventory. Manual scan of 34 docs/tests/tooling files found no private host paths/IPs/project names in friend-facing docs; 13-doc relative-link check found zero broken links. CI #153 passed 58 tests and Docker/Compose smoke; Secret scan #360 passed. | None |
+
+## 2026-12-04 — discovery contract coverage
+
+- Reviewed the actual verifier and candidate comparison at 077a2f95. The prior digest omitted output schemas, tool annotations and titles; equal input schemas alone did not establish the advertised contract.
+- Proposed catalogue version 2 with explicit legacy baseline rejection; use SDK wire aliases, no new dependency, no tool calls. Added targeted regression tests and updated migration guidance. CI and real baseline capture remain pending.
+- Next: qualify this change, independently capture the full reference catalogue, stage and build the real source in isolation, then compare and test portable capability behavior. No runtime import, live tunnel, host services or router changes.
