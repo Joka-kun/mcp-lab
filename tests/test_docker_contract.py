@@ -391,6 +391,8 @@ class DockerContractTests(unittest.TestCase):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("USER 65532:65532",dockerfile)
         self.assertNotIn("MCP_LAB_SECRET_PATH",dockerfile)
+        self.assertIn("gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz",dockerfile)
+        self.assertNotIn("gitleaks_$GITLEAKS_VERSION_linux_$gl_arch.tar.gz",dockerfile)
 
 class ResolvedComposeTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MCP_LAB_COMPOSE_INTEGRATION")=="1","native Compose integration job")
