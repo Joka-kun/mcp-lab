@@ -49,9 +49,16 @@ The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 - Generate `SOURCE-MANIFEST.json` from the exact copied bytes.
 - Preserve pre-existing project files and record the precise set created by this staging attempt.
 
-### Phase B — image build and acceptance (not implemented)
+### Phase B — isolated candidate build and offline discovery (implemented; qualification pending)
 
 First validate every candidate file and manifest digest, and build a separate candidate image from the reviewed snapshot. Never build over or switch the active image before acceptance.
+
+~~~sh
+./bin/mcp-lab candidate-build candidate-NAME MANIFEST_SHA256
+./bin/mcp-lab candidate-verify MANIFEST_SHA256 < baseline.json
+~~~
+
+Use the exact candidate basename and digest printed by staging. The baseline must be a separately captured successful discovery report from the reviewed existing runtime including the full 41/42-tool catalogue and its digest (not generated from the candidate itself). Candidate build uses a named BuildKit context, checks exact file hashes again inside the image, scans source and installs hash-pinned dependencies. Offline verification runs the image ID with no network, host mounts or real credentials and emits the source digest, image ID and catalogue. Matching counts alone cannot pass. Paginated catalogues fail closed pending full pagination support. If tools need environment configuration for discovery, the offline gate may HOLD; use reviewed synthetic configuration in a separate future test, never production secrets. This is not promotion, tool behavior verification or live cutover.
 
 - Rebuild the pinned image; install dependencies only during the Docker image build from `runtime/requirements.lock`.
 - Run syntax, dependency and Gitleaks checks in the image.

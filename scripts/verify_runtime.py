@@ -60,6 +60,8 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
         async with ClientSession(read_stream,write_stream) as session:
             initialized=await asyncio.wait_for(session.initialize(),timeout=timeout)
             result=await asyncio.wait_for(session.list_tools(),timeout=timeout)
+            if getattr(result,"nextCursor",None) is not None:
+                raise VerificationError("paginated tools/list is not yet supported; refusing a partial catalogue")
     tools=list(result.tools)
     rows,digest=catalogue_snapshot(tools)
     if expected_count is not None and len(rows)!=expected_count:

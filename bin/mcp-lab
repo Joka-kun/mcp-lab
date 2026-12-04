@@ -150,6 +150,34 @@ case "$1" in
       compose run --rm --build --no-deps cli "$@"
     fi
     ;;
+  candidate-build|candidate-verify)
+    action=$1
+    shift
+    if [ "$action" = candidate-build ]; then
+      [ "$#" -eq 2 ] || { echo "Usage: mcp-lab candidate-build candidate-NAME MANIFEST_SHA256" >&2; exit 2; }
+      name=$1
+      digest=$2
+      case "$name" in candidate-*) ;; *) echo "Invalid candidate name" >&2; exit 2 ;; esac
+      case "$name" in *[!a-zA-Z0-9_-]*) echo "Invalid candidate name" >&2; exit 2 ;; esac
+    else
+      [ "$#" -eq 1 ] || { echo "Usage: mcp-lab candidate-verify MANIFEST_SHA256 < baseline.json" >&2; exit 2; }
+      digest=$1
+    fi
+    case "$digest" in *[!0-9a-f]*|'') echo "Invalid manifest SHA-256" >&2; exit 2 ;; esac
+    [ "${#digest}" -eq 64 ] || { echo "Invalid manifest SHA-256" >&2; exit 2; }
+    candidate_tag="mcp-lab-candidate:$PROJECT_NAME-$digest"
+    if [ "$action" = candidate-build ]; then
+      path="$ROOT/.migration/$name"
+      [ ! -L "$ROOT/.migration" ] && [ ! -L "$path" ] && [ -d "$path" ] || { echo "Candidate directory is missing or symlinked" >&2; exit 2; }
+      docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || { echo "Build the project image first" >&2; exit 2; }
+      docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$MCP_LAB_UID:$MCP_LAB_GID" --mount "type=bind,src=$path,dst=/candidate,readonly" --entrypoint python "mcp-lab:$PROJECT_NAME" /workspace/scripts/qualify_candidate.py check /candidate "$digest"
+      docker buildx build --load --target candidate --build-context "admitted_runtime=$path" --build-arg "SOURCE_MANIFEST_SHA256=$digest" --tag "$candidate_tag" "$ROOT"
+      docker image inspect --format '{{.Id}}' "$candidate_tag"
+    else
+      image_id=$(docker image inspect --format '{{.Id}}' "$candidate_tag")
+      docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=64m --pids-limit 128 --memory 512m --user 65532:65532 -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e XDG_DATA_HOME=/tmp -e XDG_STATE_HOME=/tmp --entrypoint python "$image_id" /workspace/scripts/qualify_candidate.py verify /workspace/runtime "$digest" --image-id "$image_id"
+    fi
+    ;;
   migrate-runtime)
     source_root=${MCP_LAB_SOURCE_ROOT:-}
     need_source=0

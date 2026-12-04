@@ -81,8 +81,20 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("source: ./runtime",stager)
         launcher=(ROOT/"bin"/"mcp-lab").read_text()
         for job in ("migrator","stager"):
-            self.assertIn(f"compose run --rm --no-deps {job} migrate-home-lab",launcher)
+            self.assertIn(f"compose run --rm --no-deps {job} migrate-runtime",launcher)
             self.assertNotIn(f"compose run --rm --build --no-deps {job}",launcher)
+    def test_candidate_uses_separate_image_and_no_secret_mounts(self):
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        self.assertIn("FROM common AS candidate",dockerfile)
+        self.assertIn("COPY --from=admitted_runtime . /workspace/runtime",dockerfile)
+        self.assertIn("FROM common AS runtime",dockerfile)
+        self.assertIn('candidate_tag="mcp-lab-candidate:',launcher)
+        self.assertIn("--target candidate --build-context",launcher)
+        verify=launcher.split('image_id=$(docker image inspect',1)[1].split("    fi",1)[0]
+        self.assertIn("--network none",verify)
+        self.assertIn("--read-only",verify)
+        self.assertNotIn("--mount",verify)
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)

@@ -5,9 +5,12 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- PR #9 candidate implementation `7d4d6ce9` passed CI (47353681851) and Secret scan (47353681819); actual synthetic Compose isolation step passed. Integrated code with the current lean branch, preserving concurrent documentation. Lean branch CI failure at `80241fd9` was one stale test expecting the old migration command (48/49 passed). Candidate patch corrects it. Integrated commit CI remains pending.
+- Separate candidate-build and candidate-verify are implemented. Actual candidate-target build, real runtime import, independent 41/42 baseline capture and parity remain unverified. No production changes.
+
 - Latest previously verified head `ea77b76f`: CI and Secret scan PASS (runs 47352054819 and 47352054821).
 - This increment adds actual Compose isolation checks to CI using synthetic tunnel and server secrets, fixes selected server/lock hash comparison, and implements an offline copy-only stager under ignored `.migration/candidate-*` directories. No active runtime or image is replaced. CI and live-source staging for this increment remain pending.
-- Phase B remains blocked: validate candidate bytes, build a distinct candidate image, compare exact 41/42-tool schemas, and qualify portability before promotion. Source selector parity inside the container remains a live acceptance gate.
+- Phase B implementation exists; execution and qualification remain blocked pending actual candidate build, independent full baseline and portability checks. Source selector parity inside the container remains a live acceptance gate.
 
 - Architecture re-review (2026-12-04): removed all checkout-root bind mounts from CLI/tunnel/agent; previously the agent could read the tunnel secret through `/workspace/.secrets/` despite the read-only mount. Image code is now authoritative. Local agent configuration uses the absolute launcher path, ensuring consistent UID/GID and Compose image identity. Stdio no longer requests an image rebuild; the installed image is required. Added regression tests for explicit mount allowlists and launcher behavior. Current commit CI and live container isolation are unverified; production unchanged.
 - Next security acceptance gate: create only synthetic secrets in an isolated checkout, run actual agent as the owner UID, assert `/workspace/.secrets/runtime-api-key` and `/run/secrets/runtime-api-key` are inaccessible, assert `/run/secrets/server/` is accessible, verify image code is not shadowed, and perform local/SSH stdio handshakes. Shared `.state` and tunnel-child trust boundaries need explicit review before third-party distribution.
@@ -231,3 +234,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Follow-up: check/stage now require the previously installed image instead of implicitly rebuilding its tag; synchronized README and roadmap and linked the concurrent capability inventory.
 
 | 2026-12-04 | Generalize maintainer migration and remove private deployment assumptions | Renamed the maintainer command/script to migrate-runtime, kept host source paths on the host launcher and passed only the container mount path into the migrator, replaced personal SSH/IP/path test fixtures with generic values, and scrubbed owner-specific names/paths from friend-facing docs. Added a generic capability inventory and linked it from product vision. No runtime source, tunnel, service or router changes. CI qualification pending on the updated branch head. | None |
+
+## 2026-12-04 — reconcile independent candidate qualification
+
+- Verified PR #9 CI and secret scan; actual Compose synthetic isolation test passed. Reconciled the candidate implementation with concurrent lean branch documentation, corrected stale command regression and preserved both parent histories. Integrated CI and real candidate build remain pending. No runtime source, host services or production tunnel changed.
