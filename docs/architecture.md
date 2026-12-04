@@ -47,13 +47,13 @@ Local configuration contains only:
 
 The CLI converts that configuration into official tunnel-client flags. Replacing the server updates only server.command. Tunnel ID, Runtime API Key reference and the ChatGPT connector remain unchanged.
 
-A replacement server is not automatically compatible merely because it speaks MCP. It must pass initialize, tools/list, schema and read-only call checks before the binding is changed.
+A replacement server is not automatically compatible merely because it speaks MCP. `mcp-lab server set` launches the candidate and requires initialize, tools/list and input-schema checks before saving the new binding. This protocol check calls no tools. Business-specific read-only smoke calls remain a separate, explicitly selected acceptance step; the CLI never guesses which tools are safe to invoke.
 
 ## Local-agent interoperability
 
 Stdio is the default transport because it requires no listening port and is supported by MCP-compatible local clients that can launch a process. For an agent on another LAN host, use SSH stdio to launch the same server on the mini-PC.
 
-A shared HTTP endpoint is deferred. Add loopback Streamable HTTP only when a concrete client cannot use stdio/SSH and after its authentication boundary is qualified. Do not revive the custom gateway for convenience.
+A shared HTTP endpoint is deferred. The imported legacy runtime may contain an HTTP transport, but MCP Lab does not expose or start it by default. Add loopback Streamable HTTP only when a concrete client cannot use stdio/SSH and after its authentication boundary is qualified. Do not revive the custom gateway for convenience.
 
 The OpenAI tunnel is not required for local agents. They do not receive the Runtime API Key.
 
@@ -67,7 +67,7 @@ The OpenAI tunnel is not required for local agents. They do not receive the Runt
 
 ## Security
 
-- Store the Runtime API Key in a mode-0600 file or an approved environment variable.
+- Store the Runtime API Key in a mode-0600 file for the supervised systemd service. An env: reference is supported for foreground doctor/run commands; systemd installation rejects it unless a separately managed user-manager environment is deliberately configured.
 - Store only a file: or env: reference in config.
 - Never put a literal key in Git, logs, prompts, MCP tool descriptions or command-line arguments.
 - Do not use an Admin API Key for the long-running tunnel daemon.

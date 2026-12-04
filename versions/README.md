@@ -1,6 +1,6 @@
 # Version inventory
 
-- stack.lock.json records upstream, installed, candidate, qualified and production-active versions independently.
+- stack.lock.json records only MCP Lab runtime and required build/security tooling; unrelated Home Lab developer tools do not belong in this product inventory.
 - compatibility.json records tested constraints and unresolved gates.
 - actions.lock.json records immutable GitHub Action commit pins and release tags.
 

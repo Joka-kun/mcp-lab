@@ -13,7 +13,7 @@ Status: source inputs identified; repository import pending.
 - The server has 38 ordered domain registration entries.
 - The read-only smoke contract expects 41 tools by default and 42 when the optional artifact project configuration is enrolled.
 - The stdio server has a transport guard for unsupported discovery methods and is the target ChatGPT/local-agent path.
-- A separate loopback HTTP gateway exists in the old deployment but is not part of the new default architecture.
+- The existing source runtime also exposes a legacy loopback Streamable HTTP transport. MCP Lab's default ChatGPT and local-agent binding is stdio; the legacy HTTP transport is not enabled or promoted by this migration.
 
 ## Source and deployment identity
 

@@ -17,13 +17,13 @@ The output uses the common mcpServers JSON shape with the configured server exec
 
 ## Desktop agent -> mini-PC
 
-For an agent running on the desktop, use SSH stdio to launch the server on the mini-PC:
+For an agent running on the desktop, use SSH stdio to launch the server on the mini-PC. The remote root is mandatory because the desktop's repository path is not necessarily the mini-PC path:
 
 ~~~bash
 ./bin/mcp-lab agent config --ssh-target core@192.168.2.100 --remote-root /home/core/mcp-lab
 ~~~
 
-This generates an MCP stdio configuration using ssh -T and a remote mcp-lab server run command. It requires working SSH key authentication and strict host-key verification. No HTTP port needs to be exposed.
+This generates an MCP stdio configuration using ssh -T, BatchMode=yes and StrictHostKeyChecking=yes. It requires working SSH key authentication and a pre-approved host key in known_hosts. Remote paths are shell-quoted. No HTTP port needs to be exposed.
 
 ## Supported boundary
 

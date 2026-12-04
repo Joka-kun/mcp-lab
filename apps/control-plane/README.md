@@ -6,9 +6,9 @@ Main commands:
 - mcp-lab setup --tunnel-id ... — hidden API-key prompt and local config creation.
 - mcp-lab verify — read-only MCP initialize/tools/list check using the pinned runtime SDK.
 - mcp-lab tunnel doctor / mcp-lab tunnel run — official tunnel-client wrapper.
-- mcp-lab server set --command "python /path/to/server.py" — replace only the local server binding.
+- mcp-lab server set --command "python /path/to/server.py" — verify the candidate through MCP initialize/tools/list, then replace the local server binding only on success.
 - mcp-lab agent config — standard MCP stdio client configuration.
-- mcp-lab service install — create an optional user systemd unit; it does not start it.
+- mcp-lab service install — create an optional user systemd unit with a pinned absolute tunnel-client path; it does not start it.
 - mcp-lab migrate-home-lab --apply --install --publish — selector-gated runtime import.
 
-The CLI never stores a literal API key in JSON or passes it as a literal command argument. The key is held in a mode-0600 file or referenced through an environment variable.
+The CLI never stores a literal API key in JSON or passes it as a literal command argument. The key is held in a mode-0600 file or referenced through an environment variable. The systemd service requires a file: reference because a user service does not inherit an interactive shell environment.

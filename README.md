@@ -54,7 +54,7 @@ Run this on the mini-PC, where the canonical source tree is available. The priva
 git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git ~/mcp-lab && cd ~/mcp-lab && ./bin/mcp-lab migrate-home-lab --apply --install --publish
 ~~~
 
-The migration runs the existing deployment selector's read-only --check, verifies the reviewed selector/server/dependency hashes and collision rule, copies only the 56 active Python modules, scans the staged snapshot with Gitleaks, compiles every module, creates an isolated .venv, syncs pinned dependencies, commits only runtime files and pushes the migration branch.
+The migration runs the existing deployment selector's read-only --check, verifies the reviewed selector/server/dependency hashes and collision rule, copies only the 56 selected Python modules, scans the staged snapshot with Gitleaks, compiles every module, creates an isolated .venv, syncs pinned dependencies, then performs a read-only MCP initialize/tools/list check (41 or 42 tools) before committing and pushing runtime files. A failed protocol check leaves the source untouched and prevents publication.
 
 It does not stop or replace the current server, modify tunnel profiles, change systemd services, delete source files, or migrate project indexes/state. Those projects will be registered again after the new runtime is accepted.
 
@@ -64,12 +64,11 @@ Change only the local server argv:
 
 ~~~bash
 ./bin/mcp-lab server set --command "/opt/another-mcp/.venv/bin/python /opt/another-mcp/server.py"
-./bin/mcp-lab verify  # read-only initialize + tools/list; calls no tools
 ./bin/mcp-lab tunnel doctor
 systemctl --user restart mcp-lab-tunnel.service
 ~~~
 
-The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged. The new server may expose a different tool catalogue; the new server must pass its own MCP checks before switching.
+server set launches the candidate and checks MCP initialize/tools/list before saving the new binding. If it fails, the existing config remains unchanged. This check calls no tools; any business-specific read-only smoke tests are a separate acceptance step. The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
 
 ## Local agents
 

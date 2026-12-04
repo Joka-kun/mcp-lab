@@ -20,7 +20,7 @@ Before switching the active tunnel:
 5. Start one tunnel-client process.
 6. Verify readiness, MCP discovery and a read-only tool call.
 
-Never run old and new tunnel-client processes concurrently with the same Tunnel ID. The CLI refuses to enable the new user service while the known legacy system service is active.
+Never run old and new tunnel-client processes concurrently with the same Tunnel ID. The CLI refuses to enable or restart the service while another tunnel-client process has the same Tunnel ID or an unidentifiable profile-based identity. It never kills an existing process.
 
 ## Stateful changes
 

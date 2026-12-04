@@ -1,8 +1,9 @@
-import hashlib, subprocess, sys, tempfile, unittest
+import hashlib, json, subprocess, sys, tempfile, unittest
+from unittest.mock import patch
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_home_lab_runtime import MigrationError,collect_sources,publish_runtime
+from migrate_home_lab_runtime import MigrationError,collect_sources,publish_runtime,verify_imported_runtime
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -42,6 +43,29 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaises(MigrationError):
                 collect_sources(root,expected_runtime_count=5,candidates=("candidate_only.py",),
                     excluded=frozenset({"excluded.py"}),collision_allow={})
+
+
+class MigrationAcceptanceTests(unittest.TestCase):
+    def test_imported_runtime_requires_41_or_42_tools_and_no_tool_calls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/".venv"/"bin").mkdir(parents=True)
+            (root/".venv"/"bin"/"python").write_text("")
+            (root/"scripts").mkdir();(root/"scripts"/"verify_runtime.py").write_text("")
+            report={"status":"PASS","tool_count":41,"tools_called":0,"catalogue_sha256":"a"*64}
+            completed=subprocess.CompletedProcess([],0,json.dumps(report),"")
+            with patch("migrate_home_lab_runtime.subprocess.run",return_value=completed):
+                result=verify_imported_runtime(root)
+            self.assertEqual(result["tool_count"],41)
+
+    def test_imported_runtime_rejects_unexpected_tool_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/".venv"/"bin").mkdir(parents=True)
+            (root/".venv"/"bin"/"python").write_text("")
+            (root/"scripts").mkdir();(root/"scripts"/"verify_runtime.py").write_text("")
+            report={"status":"PASS","tool_count":43,"tools_called":0,"catalogue_sha256":"a"*64}
+            completed=subprocess.CompletedProcess([],0,json.dumps(report),"")
+            with patch("migrate_home_lab_runtime.subprocess.run",return_value=completed):
+                with self.assertRaises(MigrationError):verify_imported_runtime(root)
 
 
 class MigrationPublishTests(unittest.TestCase):

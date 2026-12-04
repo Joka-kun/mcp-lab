@@ -7,9 +7,16 @@ from typing import Any
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
-from mcp_lab_control.config import default_config_path,default_server_command,load_config
+from mcp_lab_control.config import default_config_path,default_server_command,load_config,validate_server_command,resolve_executable
 
 class VerificationError(RuntimeError):pass
+
+def command_from_json(raw:str)->tuple[str,...]:
+    try:value=json.loads(raw)
+    except json.JSONDecodeError as exc:raise VerificationError("server command must be a JSON argv array") from exc
+    try:command=validate_server_command(value);executable=resolve_executable(command)
+    except ValueError as exc:raise VerificationError(str(exc)) from exc
+    return (executable,*command[1:])
 
 def _field(tool:Any,name:str):
     if isinstance(tool,dict):return tool.get(name)
@@ -37,14 +44,17 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
     canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
     return rows,hashlib.sha256(canonical).hexdigest()
 
-async def verify(command:tuple[str,...],timeout:float,expected_count:int|None)->dict[str,Any]:
+async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,redacted_env:set[str]|None=None)->dict[str,Any]:
     try:
         from mcp import ClientSession,StdioServerParameters
         from mcp.client.stdio import stdio_client
     except ImportError as exc:
         raise VerificationError("MCP Python SDK is not installed; run ./bin/mcp-lab install") from exc
+    child_env=os.environ.copy()
+    for name in (redacted_env or set())|{"MCP_LAB_TUNNEL_CLIENT"}:
+        child_env.pop(name,None)
     parameters=StdioServerParameters(
-        command=command[0],args=list(command[1:]),env=os.environ.copy()
+        command=command[0],args=list(command[1:]),env=child_env
     )
     async with stdio_client(parameters) as (read_stream,write_stream):
         async with ClientSession(read_stream,write_stream) as session:
@@ -69,14 +79,25 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None)->
 def main()->int:
     parser=argparse.ArgumentParser(description="Read-only MCP initialize and tools/list verification")
     parser.add_argument("--config",type=Path,default=default_config_path())
+    parser.add_argument("--command-json",help="verify a candidate server argv without changing local configuration")
+    parser.add_argument("--redact-env",action="append",default=[],help="remove this environment variable from the child server process")
     parser.add_argument("--expected-count",type=int,choices=(41,42))
     parser.add_argument("--timeout",type=float,default=30.0)
     args=parser.parse_args()
     try:
-        config_path=args.config.expanduser()
-        command=load_config(config_path).server_command if config_path.is_file() else default_server_command(ROOT)
+        redacted_env=set(args.redact_env)
+        if args.command_json:
+            command=command_from_json(args.command_json)
+        else:
+            config_path=args.config.expanduser()
+            if config_path.is_file():
+                config=load_config(config_path);command=config.server_command
+                if config.api_key_ref and config.api_key_ref.startswith("env:"):
+                    redacted_env.add(config.api_key_ref[4:])
+            else:command=default_server_command(ROOT)
+        redacted_env.add("CONTROL_PLANE_API_KEY")
         if args.timeout<=0 or args.timeout>120:raise VerificationError("timeout must be between 0 and 120 seconds")
-        result=asyncio.run(verify(command,args.timeout,args.expected_count))
+        result=asyncio.run(verify(command,args.timeout,args.expected_count,redacted_env))
         print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     except (VerificationError,OSError,ValueError,asyncio.TimeoutError) as exc:

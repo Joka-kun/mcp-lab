@@ -21,7 +21,7 @@ The product needs one canonical MCP server reachable from ChatGPT through Secure
 
 Local configuration stores a Tunnel ID, Runtime API Key reference and server argv. Replacing the server changes only the argv. Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
 
-A replacement server may expose a different tool catalogue. It must pass MCP initialize, tools/list, schema and read-only call checks before the binding is changed.
+A replacement server may expose a different tool catalogue. The CLI must pass MCP initialize, tools/list and input-schema checks before changing the binding. No tools are invoked automatically; business-specific read-only smoke tests require an explicit acceptance plan.
 
 ## Consequences
 

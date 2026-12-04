@@ -203,8 +203,27 @@ def publish_runtime(root:Path,names:list[str]):
     head=git_run(root,["rev-parse","HEAD"]).stdout.strip();print(f"COMMIT CREATED: {head}")
     push_migration_branch(root)
 
+def verify_imported_runtime(root:Path):
+    python=root/".venv"/"bin"/"python";verifier=root/"scripts"/"verify_runtime.py"
+    if not python.is_file() or not verifier.is_file():
+        raise MigrationError("cannot run MCP acceptance: isolated runtime or verifier is missing")
+    command=[str(python),str(root/"runtime"/"server.py")]
+    result=subprocess.run([str(python),str(verifier),"--command-json",json.dumps(command),
+        "--redact-env","CONTROL_PLANE_API_KEY","--timeout","30"],
+        cwd=root,capture_output=True,text=True,timeout=150,check=False)
+    if result.stdout:print(result.stdout.rstrip())
+    if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
+    if result.returncode!=0:raise MigrationError("imported runtime failed read-only MCP initialize/tools/list acceptance; nothing was committed")
+    try:report=json.loads(result.stdout)
+    except json.JSONDecodeError as exc:raise MigrationError("MCP verifier did not return a clean JSON acceptance report") from exc
+    if report.get("status")!="PASS" or report.get("tool_count") not in (41,42) or report.get("tools_called")!=0:
+        raise MigrationError("imported runtime did not satisfy the 41/42-tool read-only acceptance contract")
+    print(f"READ-ONLY MCP ACCEPTANCE PASS: {report['tool_count']} tools; catalogue SHA-256 {report['catalogue_sha256']}")
+    return report
+
 def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
     if publish and not apply:raise MigrationError("--publish requires --apply")
+    if publish and not install:raise MigrationError("--publish requires --install so the imported MCP server can be verified before commit")
     if install and not apply:raise MigrationError("--install requires --apply")
     if publish:prepare_publish(root)
     selector,lock_bytes,server_bytes=verify_selector(source)
@@ -235,8 +254,9 @@ def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
                 try:path.unlink()
                 except OSError:pass
             raise
+    if install:verify_imported_runtime(root)
     print(f"RUNTIME IMPORT PASS: {len(selected)} Python files copied; source tree left untouched")
-    print("No indexes, project registry, secrets, tunnel profiles, services or system state were copied.")
+    print("No project indexes, registries, secrets, tunnel profiles, services or system state were copied.")
     if publish:publish_runtime(root,sorted(selected))
     else:print("No Git commit or push performed. Review runtime/ before publishing.")
     return 0

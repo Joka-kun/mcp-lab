@@ -1,7 +1,7 @@
 """Minimal operator CLI: one MCP server, official tunnel-client, standard MCP agents."""
 from __future__ import annotations
 import argparse,getpass,json,os,shlex,shutil,subprocess,sys,tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Sequence
 from .config import (ConfigError,MCPConfig,default_config_path,default_secret_path,default_server_command,
  load_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
@@ -22,9 +22,17 @@ def _config(args):
     validate_secret_available(config.api_key_ref)
     return config
 
+def _resolve_tunnel_client():
+    configured=os.environ.get("MCP_LAB_TUNNEL_CLIENT")
+    binary=configured or shutil.which("tunnel-client")
+    if not binary:raise ConfigError("tunnel-client is not installed or MCP_LAB_TUNNEL_CLIENT is not set")
+    path=Path(binary).expanduser()
+    if not path.is_file() or not os.access(path,os.X_OK):
+        raise ConfigError(f"tunnel-client executable is missing or not executable: {path}")
+    return str(path.resolve())
+
 def _tunnel_argv(config,action,extra=()):
-    binary=shutil.which("tunnel-client")
-    if not binary:raise ConfigError("tunnel-client is not installed or is not on PATH")
+    binary=_resolve_tunnel_client()
     if not config.tunnel_id or not config.api_key_ref:raise ConfigError("Tunnel ID and Runtime API Key reference are required")
     return [binary,action,"--control-plane.tunnel-id",config.tunnel_id,
         "--control-plane.api-key",config.api_key_ref,"--mcp.command",shlex.join(config.server_command),*extra]
@@ -96,13 +104,26 @@ def _server_run(args):
     config=_load_server_config(args)
     return subprocess.run(list(config.server_command),cwd=ROOT,check=False).returncode
 
+def _verify_server_command(command,api_key_ref=None):
+    python=ROOT/".venv"/"bin"/"python"
+    script=ROOT/"scripts"/"verify_runtime.py"
+    if not python.is_file():raise ConfigError("run mcp-lab install before replacing the server")
+    arguments=[str(python),str(script),"--command-json",json.dumps(list(command)),"--timeout","30"]
+    if api_key_ref and api_key_ref.startswith("env:"):
+        arguments.extend(["--redact-env",api_key_ref[4:]])
+    return subprocess.run(arguments,cwd=ROOT,check=False).returncode
+
 def _server_set(args):
     path=Path(args.config or default_config_path()).expanduser()
     config=load_config(path) if path.is_file() else MCPConfig(None,None,default_server_command(ROOT))
-    command=validate_server_command(shlex.split(args.command));executable=resolve_executable(command)
+    requested=validate_server_command(shlex.split(args.command))
+    command=(resolve_executable(requested),*requested[1:])
+    print("VERIFYING candidate MCP server (initialize + tools/list; no tools are called)...")
+    if _verify_server_command(command,config.api_key_ref)!=0:
+        raise ConfigError("candidate MCP server failed verification; the existing server binding was not changed")
     saved=save_config(MCPConfig(config.tunnel_id,config.api_key_ref,command),path)
     print(f"SERVER BINDING UPDATED: {saved}")
-    print(f"New server: {executable}")
+    print(f"Verified server: {command[0]}")
     print("Tunnel ID and Runtime API Key reference are unchanged.")
     print("Restart mcp-lab-tunnel.service to apply the new server binding.")
     return 0
@@ -110,40 +131,92 @@ def _server_set(args):
 def _agent_config(args):
     config=_load_server_config(args)
     if args.ssh_target:
-        remote_root=Path(args.remote_root or ROOT).as_posix()
-        remote_command=shlex.join([f"{remote_root}/bin/mcp-lab","server","run"])
-        command="ssh";arguments=["-T",args.ssh_target,"bash","-lc",remote_command]
-    else:command=config.server_command[0];arguments=list(config.server_command[1:])
+        target=args.ssh_target
+        if not target or target.startswith("-") or any(ch.isspace() or ch in "'\"\x60$;&|<>\\/\x00\r\n" for ch in target):
+            raise ConfigError("SSH target must be a plain user@host or host value")
+        if not args.remote_root:
+            raise ConfigError("--remote-root is required with --ssh-target; the local repository path is not a remote path")
+        remote_root=PurePosixPath(args.remote_root)
+        if not remote_root.is_absolute() or ".." in remote_root.parts or any(ch in args.remote_root for ch in "\x00\r\n"):
+            raise ConfigError("--remote-root must be a clean absolute POSIX path")
+        remote_binary=str(remote_root/"bin"/"mcp-lab")
+        remote_command="exec "+shlex.join([remote_binary,"server","run"])
+        command="ssh"
+        arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",target,remote_command]
+    else:
+        command=resolve_executable(config.server_command)
+        arguments=list(config.server_command[1:])
     print(json.dumps({"mcpServers":{"mcp-lab":{"command":command,"args":arguments}}},indent=2));return 0
 
 def _service_install(args):
-    _config(args);unit_path=Path.home()/".config"/"systemd"/"user"/SERVICE_NAME;executable=ROOT/"bin"/"mcp-lab"
+    config=_config(args)
+    if config.api_key_ref and config.api_key_ref.startswith("env:"):
+        raise ConfigError("user systemd services require a file: Runtime API Key reference; env: references are only supported for foreground commands")
+    tunnel_binary=_resolve_tunnel_client()
+    if any(ch in tunnel_binary for ch in '\\"\r\n'):
+        raise ConfigError("tunnel-client path contains characters unsupported by the generated systemd unit")
+    unit_path=Path.home()/".config"/"systemd"/"user"/SERVICE_NAME;executable=ROOT/"bin"/"mcp-lab"
     if not executable.is_file():raise ConfigError(f"MCP Lab launcher is missing: {executable}")
     if " " in str(executable) or '"' in str(executable):raise ConfigError("repository path with spaces is not supported by the simple systemd unit")
     unit=("[Unit]\nDescription=MCP Lab OpenAI Tunnel\nAfter=network-online.target\nWants=network-online.target\n\n"
         "[Service]\nType=simple\n"+f"WorkingDirectory={ROOT}\nExecStart={executable} tunnel run\n"
-        "Restart=on-failure\nRestartSec=5\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\n\n"
+        +f'Environment="MCP_LAB_TUNNEL_CLIENT={tunnel_binary}"\n'
+        +"Restart=on-failure\nRestartSec=5\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\n\n"
         "[Install]\nWantedBy=default.target\n")
+    if unit_path.exists():
+        if unit_path.is_symlink() or not unit_path.is_file():raise ConfigError("existing service unit is not a regular file")
+        if unit_path.read_text(encoding="utf-8")==unit:
+            print(f"SERVICE UNIT ALREADY CURRENT: {unit_path}");return 0
+        raise ConfigError(f"service unit already exists with different content; back it up and remove it before reinstalling: {unit_path}")
     _write_text(unit_path,unit,0o644)
     print(f"SERVICE UNIT CREATED: {unit_path}")
-    print("No service was started. Stop the old tunnel-client instance before enabling this one.")
+    print("No service was started. The enable command checks for other tunnel-client processes first.")
     print("Next: mcp-lab service enable");return 0
 
-def _legacy_tunnel_active():
-    systemctl=shutil.which("systemctl")
-    if not systemctl:return None
-    for name in ("home-lab-mcp-tunnel.service","homelab-mcp-tunnel.service"):
-        result=subprocess.run([systemctl,"is-active",name],capture_output=True,text=True,check=False)
-        if result.stdout.strip()=="active":return name
-    return None
+def _service_cgroup_pids(systemctl):
+    result=subprocess.run([systemctl,"--user","show","--property=ControlGroup","--value",SERVICE_NAME],
+        capture_output=True,text=True,check=False)
+    group=result.stdout.strip()
+    if result.returncode!=0 or not group or ".." in PurePosixPath(group).parts:return set()
+    pids_file=Path("/sys/fs/cgroup")/group.lstrip("/")/"cgroup.procs"
+    try:return {int(value) for value in pids_file.read_text().split() if value.isdigit()}
+    except OSError:return set()
+
+def _external_tunnel_clients(tunnel_id,*,proc_root=Path("/proc"),exclude_pids=frozenset()):
+    if not proc_root.is_dir():raise ConfigError("cannot inspect /proc; refusing an unverifiable tunnel start")
+    matches=[]
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit() or int(entry.name) in exclude_pids:continue
+        try:raw=(entry/"cmdline").read_bytes()
+        except (FileNotFoundError,ProcessLookupError):continue
+        except PermissionError:continue
+        argv=[item.decode("utf-8","replace") for item in raw.split(b"\\x00") if item]
+        if not argv or Path(argv[0]).name!="tunnel-client":continue
+        active_id=None
+        for index,arg in enumerate(argv):
+            if arg=="--control-plane.tunnel-id" and index+1<len(argv):
+                active_id=argv[index+1];break
+            if arg.startswith("--control-plane.tunnel-id="):
+                active_id=arg.split("=",1)[1];break
+        if active_id is None or active_id==tunnel_id:
+            matches.append((int(entry.name),active_id))
+    return matches
+
+def _assert_no_duplicate_tunnel(config,systemctl):
+    excluded=_service_cgroup_pids(systemctl)
+    active=_external_tunnel_clients(config.tunnel_id,exclude_pids=excluded)
+    if active:
+        details=", ".join(f"PID {pid} ({active_id or 'Tunnel ID not visible'})" for pid,active_id in active)
+        raise ConfigError("another tunnel-client process may already own this Tunnel ID: "+details+
+            ". Stop it manually before enabling or restarting MCP Lab; MCP Lab never kills existing processes.")
 
 def _service_action(args):
     systemctl=shutil.which("systemctl")
     if not systemctl:raise ConfigError("systemctl is not available")
-    if args.action in ("enable","restart"):_config(args)
+    if args.action in ("enable","restart"):
+        config=_config(args)
+        _assert_no_duplicate_tunnel(config,systemctl)
     if args.action=="enable":
-        active=_legacy_tunnel_active()
-        if active:raise ConfigError(f"{active} is active. Stop the existing instance first; one Tunnel ID must have one active tunnel-client.")
         subprocess.run([systemctl,"--user","daemon-reload"],check=True)
         return subprocess.run([systemctl,"--user","enable","--now",SERVICE_NAME],check=False).returncode
     if args.action=="restart":return subprocess.run([systemctl,"--user","restart",SERVICE_NAME],check=False).returncode

@@ -3,23 +3,6 @@
   "verified_at": "2026-12-04",
   "environments": [
     {
-      "id": "host-mini-pc",
-      "name": "Host runtime",
-      "components": {
-        "nodejs": "26.14.0",
-        "uv": "0.13.12"
-      },
-      "status": "verified"
-    },
-    {
-      "id": "pinned-worker",
-      "name": "Pinned qualification worker image",
-      "components": {
-        "nodejs": "22.23.5"
-      },
-      "status": "verified"
-    },
-    {
       "id": "mcp-sdk-poc",
       "name": "Isolated MCP SDK qualification target",
       "components": {
@@ -32,55 +15,17 @@
       "id": "current-mcp-runtime",
       "name": "Existing production MCP runtime",
       "components": {
-        "python": "3.12",
+        "python": "3.12.3",
         "mcp-python-sdk": "1.30.0",
+        "pydantic": "2.14.3",
         "openai-tunnel-client": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
         "stdio": "enabled",
-        "streamable-http": "enabled"
+        "legacy-streamable-http": "present-in-source-not-default"
       },
       "status": "verified"
     }
   ],
   "rules": [
-    {
-      "id": "openspec-node-engine",
-      "component": "openspec",
-      "requirement": "Node.js >=22.20.0",
-      "observations": [
-        {
-          "environment": "host-mini-pc",
-          "version": "26.14.0",
-          "result": "pass"
-        },
-        {
-          "environment": "pinned-worker",
-          "version": "22.23.5",
-          "result": "pass"
-        }
-      ],
-      "status": "pass"
-    },
-    {
-      "id": "openspec-release-qualification",
-      "component": "openspec",
-      "requirement": "Strict validation, broader regression and selector rollback",
-      "observations": [
-        {
-          "check": "strict validation",
-          "result": "pass",
-          "detail": "15 changes across 11 workspaces"
-        },
-        {
-          "check": "broader regression",
-          "result": "pending"
-        },
-        {
-          "check": "selector rollback rehearsal",
-          "result": "pending"
-        }
-      ],
-      "status": "partial"
-    },
     {
       "id": "mcp-sdk-v2-isolation",
       "component": "mcp-python-sdk",
@@ -101,22 +46,6 @@
         }
       ],
       "status": "partial"
-    },
-    {
-      "id": "beads-schema-safety",
-      "component": "beads-cli",
-      "requirement": "Do not apply one-way Beads 1.4.0 schema migration without restore qualification",
-      "observations": [
-        {
-          "version": "1.3.4",
-          "result": "active"
-        },
-        {
-          "version": "1.4.0-rc.4",
-          "result": "excluded"
-        }
-      ],
-      "status": "hold"
     },
     {
       "id": "tunnel-client-0.0.22-qualification",
@@ -143,24 +72,6 @@
       "status": "pending"
     },
     {
-      "id": "dual-transport-shared-runtime",
-      "component": "mcp-python-sdk",
-      "requirement": "stdio and loopback-only Streamable HTTP gateway must serve the same runtime and preserve method guards",
-      "observations": [
-        {
-          "transport": "stdio",
-          "result": "active"
-        },
-        {
-          "transport": "streamable-http",
-          "result": "active",
-          "bind": "127.0.0.1:8808",
-          "security": "bearer + Host/Origin + method guard"
-        }
-      ],
-      "status": "pass"
-    },
-    {
       "id": "tool-count-environment-profile",
       "component": "mcp-python-sdk",
       "requirement": "Use live tools/list count under the exact runtime environment; artifact env yields 42, without it yields 41",
@@ -177,6 +88,26 @@
         }
       ],
       "status": "partial"
+    },
+    {
+      "id": "stdio-canonical-binding",
+      "component": "mcp-python-sdk",
+      "requirement": "MCP Lab must initialize and expose the accepted 41/42-tool catalogue over stdio before the runtime is published",
+      "observations": [
+        {
+          "check": "read-only MCP verifier implementation",
+          "result": "pass"
+        },
+        {
+          "check": "imported runtime initialize/tools/list",
+          "result": "pending"
+        },
+        {
+          "check": "local-agent stdio interoperability",
+          "result": "pending"
+        }
+      ],
+      "status": "pending"
     }
   ]
 }

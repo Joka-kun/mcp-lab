@@ -23,5 +23,5 @@ Each component has separate values for latest stable, installed, candidate, qual
 - Binary archives: exact filename, platform and SHA-256.
 - Container images: immutable digests, never floating tags in production.
 - GitHub Actions: full commit SHA pins recorded in versions/actions.lock.json.
-- Python and Node packages: exact versions and lockfiles.
+- Python packages: exact versions and the imported runtime lockfile. Node.js and unrelated host developer tools are not MCP Lab runtime dependencies.
 - Stateful upgrades require a current backup, restore rehearsal and explicit rollback decision.

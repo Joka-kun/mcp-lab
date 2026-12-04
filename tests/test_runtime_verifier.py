@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from verify_runtime import VerificationError,catalogue_snapshot
+from verify_runtime import VerificationError,catalogue_snapshot,command_from_json
 
 class RuntimeCatalogueTests(unittest.TestCase):
     def test_catalogue_is_sorted_and_hashed_deterministically(self):
@@ -22,5 +22,14 @@ class RuntimeCatalogueTests(unittest.TestCase):
     def test_invalid_input_schema_is_rejected(self):
         tool=SimpleNamespace(name="bad",description="",inputSchema={"type":"string"})
         with self.assertRaises(VerificationError):catalogue_snapshot([tool])
+
+    def test_command_json_validates_and_normalizes_executable(self):
+        command=command_from_json(__import__("json").dumps([sys.executable,"/tmp/server.py"]))
+        self.assertEqual(command,(str(Path(sys.executable).resolve()),"/tmp/server.py"))
+
+    def test_command_json_rejects_non_argv_payloads(self):
+        for raw in ('{"command":"python"}','[""]','not-json'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(VerificationError):command_from_json(raw)
 
 if __name__=="__main__":unittest.main()

@@ -39,7 +39,7 @@ The runtime daemon and ChatGPT connector need Tunnels Read + Use permission. Tun
 systemctl --user restart mcp-lab-tunnel.service
 ~~~
 
-Only the local server command changes. The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged. Do not switch to a new server until it passes MCP initialize, tools/list, schema and read-only call checks.
+server set launches the candidate and verifies MCP initialize, tools/list and input schemas before saving the new command. A failed check leaves the old binding untouched; no tools are called automatically. Any business-specific read-only smoke test is separate. The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
 
 ## Single-instance and request limits
 
@@ -54,7 +54,8 @@ Only the local server command changes. The Tunnel ID, Runtime API Key reference 
 - Do not overwrite homelab2 or homelab.
 - MCP Lab uses its own local config and passes native tunnel-client flags.
 - Do not run MCP Lab and the old tunnel service concurrently with the same Tunnel ID.
-- The CLI's service enable command refuses to start while the known legacy system service is active.
+- The CLI's service enable/restart commands inspect active tunnel-client processes. A process using the same Tunnel ID, or one whose Tunnel ID cannot be established (for example a profile-based launch), blocks the operation. MCP Lab never kills an existing process.
+- The generated systemd unit pins the resolved absolute tunnel-client path. User services require a file: API-key reference; env: references are for foreground commands.
 
 Official references:
 

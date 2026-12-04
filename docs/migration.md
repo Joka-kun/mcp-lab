@@ -18,7 +18,7 @@ The private repository requires GitHub authentication. Use an SSH clone URL inst
 - Authenticated Git access for both clone and push.
 - The reviewed Home Lab source tree mounted at /olympus/hermes-data/projects/Home_Lab/source.
 
-The command does not install Gitleaks or tunnel-client, start services, or change system configuration.
+The command does not install Gitleaks or tunnel-client, start services, or change system configuration. `--publish` requires `--install` so publication cannot precede the MCP handshake. If the handshake fails, the source and production remain untouched and no commit or push is made; imported files and the isolated venv remain in the local clone for inspection.
 
 If migration completes its local commit but pushing fails, fix Git authentication and rerun the command from the existing ~/mcp-lab clone:
 
@@ -38,7 +38,8 @@ Do not clone again: the publisher recognizes the already-imported files and retr
 6. Compiles every Python file without executing the server.
 7. Runs Gitleaks on the staged snapshot.
 8. Creates .venv and synchronizes the pinned runtime dependencies.
-9. Stages only the imported runtime paths, scans the staged diff, commits and pushes this branch.
+9. After installation and copy, launches the imported server through the pinned MCP SDK and performs initialize/tools/list without calling tools; accepts only the 41- or 42-tool runtime contract.
+10. Only after protocol acceptance, stages only the imported runtime paths, scans the staged diff, commits and pushes this branch.
 
 ## What it does not do
 

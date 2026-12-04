@@ -1,10 +1,10 @@
-import argparse,contextlib,io,json,sys,tempfile,unittest
+import argparse,contextlib,io,json,os,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import ConfigError,MCPConfig,load_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret
-from mcp_lab_control.cli import _tunnel_argv,_agent_config
+from mcp_lab_control.cli import _tunnel_argv,_agent_config,_external_tunnel_clients,_server_set,_resolve_tunnel_client
 
 class ConfigTests(unittest.TestCase):
     def test_tunnel_id_accepts_legacy_and_namespaced_forms(self):
@@ -60,7 +60,74 @@ class CommandTests(unittest.TestCase):
                 _agent_config(args)
             entry=json.loads(output.getvalue())["mcpServers"]["mcp-lab"]
             self.assertEqual(entry["command"],"ssh")
-            self.assertEqual(entry["args"][:2],["-T","core@192.168.2.100"])
-            self.assertIn("server run",entry["args"][-1])
+            self.assertEqual(entry["args"][:5],["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes"])
+            self.assertEqual(entry["args"][5],"core@192.168.2.100")
+            self.assertEqual(entry["args"][-1],"exec /home/core/mcp-lab/bin/mcp-lab server run")
+
+    def test_remote_agent_requires_an_explicit_remote_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"runtime").mkdir()
+            (root/"runtime"/"server.py").write_text("print('mcp')\\n")
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="core@mini-pc",remote_root=None)
+            with patch("mcp_lab_control.cli.ROOT",root):
+                with self.assertRaises(ConfigError):_agent_config(args)
+
+    def test_remote_agent_quotes_remote_paths_and_rejects_unsafe_targets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"runtime").mkdir()
+            (root/"runtime"/"server.py").write_text("print('mcp')\\n")
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="core@mini-pc",remote_root="/home/core/mcp lab")
+            output=io.StringIO()
+            with patch("mcp_lab_control.cli.ROOT",root),contextlib.redirect_stdout(output):
+                _agent_config(args)
+            entry=json.loads(output.getvalue())["mcpServers"]["mcp-lab"]
+            self.assertIn("'/home/core/mcp lab/bin/mcp-lab'",entry["args"][-1])
+            args.ssh_target="core@mini-pc;touch /tmp/pwned"
+            with patch("mcp_lab_control.cli.ROOT",root):
+                with self.assertRaises(ConfigError):_agent_config(args)
+
+    def test_server_set_keeps_existing_binding_when_candidate_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json"
+            original=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:/tmp/runtime-api-key",("/usr/bin/python3","/old/server.py"))
+            save_config(original,path)
+            args=argparse.Namespace(config=path,command="/usr/bin/python3 /new/server.py")
+            with patch("mcp_lab_control.cli.resolve_executable",return_value="/usr/bin/python3"), \\
+                 patch("mcp_lab_control.cli._verify_server_command",return_value=1), \\
+                 patch("mcp_lab_control.cli.save_config") as save:
+                with self.assertRaises(ConfigError):_server_set(args)
+                save.assert_not_called()
+            self.assertEqual(load_config(path),original)
+
+    def test_server_set_persists_only_after_candidate_verifies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json"
+            original=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:/tmp/runtime-api-key",("/usr/bin/python3","/old/server.py"))
+            save_config(original,path)
+            args=argparse.Namespace(config=path,command="/usr/bin/python3 /new/server.py")
+            with patch("mcp_lab_control.cli.resolve_executable",return_value="/usr/bin/python3"), \\
+                 patch("mcp_lab_control.cli._verify_server_command",return_value=0) as verify:
+                with contextlib.redirect_stdout(io.StringIO()):_server_set(args)
+            verify.assert_called_once_with(("/usr/bin/python3","/new/server.py"),original.api_key_ref)
+            self.assertEqual(load_config(path).server_command,("/usr/bin/python3","/new/server.py"))
+
+    def test_tunnel_client_override_is_resolved_and_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binary=Path(temporary)/"tunnel-client";binary.write_text("#!/bin/sh\\n");binary.chmod(0o755)
+            with patch.dict(os.environ,{"MCP_LAB_TUNNEL_CLIENT":str(binary)}):
+                self.assertEqual(_resolve_tunnel_client(),str(binary.resolve()))
+
+    def test_external_tunnel_process_detection_blocks_same_or_unknown_id_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            def process(pid,*argv):
+                directory=root/str(pid);directory.mkdir()
+                (directory/"cmdline").write_bytes(b"\\x00".join(x.encode() for x in argv)+b"\\x00")
+            tunnel="tunnel_0123456789abcdef0123456789abcdef"
+            process(101,"/usr/bin/tunnel-client","run","--control-plane.tunnel-id",tunnel)
+            process(102,"/usr/bin/tunnel-client","run","--control-plane.tunnel-id","tunnel_abcdef0123456789abcdef0123456789")
+            process(103,"/usr/bin/tunnel-client","run","--profile","homelab2")
+            self.assertEqual(_external_tunnel_clients(tunnel,proc_root=root),[(101,tunnel),(103,None)])
+            self.assertEqual(_external_tunnel_clients(tunnel,proc_root=root,exclude_pids={101}),[(103,None)])
 
 if __name__=="__main__":unittest.main()

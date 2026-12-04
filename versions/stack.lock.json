@@ -15,143 +15,6 @@
   ],
   "components": [
     {
-      "id": "beads-cli",
-      "name": "Beads CLI",
-      "category": "developer_tool",
-      "upstream": {
-        "repository": "https://github.com/gastownhall/beads",
-        "tag": "v1.3.4",
-        "release_url": "https://github.com/gastownhall/beads/releases/tag/v1.3.4"
-      },
-      "versions": {
-        "latest_stable": "1.3.4",
-        "installed": "1.3.4",
-        "candidate": null,
-        "qualified": "1.3.4",
-        "production_active": "1.3.4"
-      },
-      "status": "active",
-      "qualification": {
-        "status": "qualified",
-        "evidence": [
-          "Host inventory reports v1.3.4 installed",
-          "Official Linux amd64 release asset SHA-256 verified"
-        ],
-        "open_gates": [],
-        "notes": "Keep v1.4.0-rc.4 excluded: the 1.4.0 line requires a one-way Dolt schema migration. No production migration without a separately approved backup and restore drill."
-      },
-      "artifact": {
-        "asset": "beads_1.3.4_linux_amd64.tar.gz",
-        "platform": "linux-amd64",
-        "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a"
-      },
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
-      "id": "codebase-memory-mcp",
-      "name": "Codebase Memory MCP",
-      "category": "developer_tool",
-      "upstream": {
-        "repository": "https://github.com/DeusData/codebase-memory-mcp",
-        "tag": "v0.12.1",
-        "release_url": "https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1"
-      },
-      "versions": {
-        "latest_stable": "0.12.1",
-        "installed": "0.12.1",
-        "candidate": null,
-        "qualified": "0.12.1",
-        "production_active": "0.12.1"
-      },
-      "status": "active",
-      "qualification": {
-        "status": "qualified",
-        "evidence": [
-          "Host inventory reports v0.12.1 installed"
-        ],
-        "open_gates": [],
-        "notes": "Index freshness and runtime contracts remain separate operational checks."
-      },
-      "artifact": null,
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
-      "id": "superpowers",
-      "name": "Superpowers",
-      "category": "developer_tool",
-      "upstream": {
-        "repository": "https://github.com/obra/superpowers",
-        "tag": "v7.0.2",
-        "release_url": "https://github.com/obra/superpowers/releases/tag/v7.0.2"
-      },
-      "versions": {
-        "latest_stable": "7.0.2",
-        "installed": "7.0.2",
-        "candidate": null,
-        "qualified": "7.0.2",
-        "production_active": "7.0.2"
-      },
-      "status": "active",
-      "qualification": {
-        "status": "qualified",
-        "evidence": [
-          "Host inventory reports v7.0.2 installed"
-        ],
-        "open_gates": [],
-        "notes": "Do not reinstall identical release artifacts."
-      },
-      "artifact": null,
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
-      "id": "openspec",
-      "name": "OpenSpec CLI",
-      "category": "developer_tool",
-      "upstream": {
-        "repository": "https://github.com/Fission-AI/OpenSpec",
-        "tag": "v2.3.0",
-        "release_url": "https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0"
-      },
-      "versions": {
-        "latest_stable": "2.3.0",
-        "installed": "2.3.0",
-        "candidate": null,
-        "qualified": null,
-        "production_active": "2.3.0"
-      },
-      "status": "active",
-      "qualification": {
-        "status": "partial",
-        "evidence": [
-          "Strict validation passed for 15 changes across 11 initialized workspaces",
-          "Host Node v26.14.0 and worker Node v22.23.5 satisfy Node >=22.20.0"
-        ],
-        "open_gates": [
-          "Run broader regression suite",
-          "Rehearse selector rollback to v2.2.0"
-        ],
-        "notes": "The active selector is v2.3.0; full qualification is pending both open gates."
-      },
-      "artifact": null,
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
       "id": "gitleaks",
       "name": "Gitleaks",
       "category": "security_tool",
@@ -165,7 +28,7 @@
         "installed": "8.30.1",
         "candidate": null,
         "qualified": "8.30.1",
-        "production_active": "8.30.1"
+        "production_active": null
       },
       "status": "active",
       "qualification": {
@@ -176,111 +39,6 @@
         ],
         "open_gates": [],
         "notes": "Repository secret scanning pins this exact release; no floating latest tag."
-      },
-      "artifact": null,
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
-      "id": "uv",
-      "name": "uv",
-      "category": "python_toolchain",
-      "upstream": {
-        "repository": "https://github.com/astral-sh/uv",
-        "tag": "0.13.12",
-        "release_url": "https://github.com/astral-sh/uv/releases/tag/0.13.12"
-      },
-      "versions": {
-        "latest_stable": "0.13.12",
-        "installed": "0.13.12",
-        "candidate": null,
-        "qualified": "0.13.12",
-        "production_active": "0.13.12"
-      },
-      "status": "active",
-      "qualification": {
-        "status": "qualified",
-        "evidence": [
-          "Owner-run update confirmed uv 0.13.1 -> 0.13.12",
-          "Official x86_64 GNU release asset SHA-256 verified"
-        ],
-        "open_gates": [],
-        "notes": "Self-update target is passed as a positional argument."
-      },
-      "artifact": {
-        "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
-        "platform": "linux-x86_64-gnu",
-        "sha256": "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
-      },
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
-      "id": "nodejs",
-      "name": "Node.js",
-      "category": "runtime",
-      "upstream": {
-        "repository": "https://github.com/nodejs/node",
-        "tag": "v26.14.0",
-        "release_url": "https://nodejs.org/en/download"
-      },
-      "versions": {
-        "latest_stable": "26.14.0",
-        "installed": "26.14.0",
-        "candidate": null,
-        "qualified": "26.14.0",
-        "production_active": "26.14.0"
-      },
-      "status": "active",
-      "qualification": {
-        "status": "qualified",
-        "evidence": [
-          "Host Node v26.14.0 verified",
-          "Pinned worker Node v22.23.5 satisfies OpenSpec >=22.20.0"
-        ],
-        "open_gates": [],
-        "notes": "Worker image version is recorded separately in compatibility.json."
-      },
-      "artifact": null,
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
-      "id": "python-runtime",
-      "name": "Python runtime",
-      "category": "runtime",
-      "upstream": {
-        "repository": "https://github.com/python/cpython",
-        "tag": null,
-        "release_url": "https://www.python.org/downloads/"
-      },
-      "versions": {
-        "latest_stable": null,
-        "installed": null,
-        "candidate": "3.12.16",
-        "qualified": null,
-        "production_active": null
-      },
-      "status": "candidate",
-      "qualification": {
-        "status": "pending",
-        "evidence": [
-          "Python 3.12.16 selected as isolated MCP SDK POC target"
-        ],
-        "open_gates": [
-          "Verify current production interpreter and venv",
-          "Build isolated Python 3.12.16 candidate environment"
-        ],
-        "notes": "No production interpreter change is authorized by this manifest."
       },
       "artifact": null,
       "license": {
@@ -357,6 +115,111 @@
         "notes": "The active system-scope tunnel remains on v0.0.20. No service restart or production profile change is authorized by this manifest."
       },
       "artifact": null,
+      "license": {
+        "spdx_id": null,
+        "review_status": "pending"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "pydantic",
+      "name": "Pydantic",
+      "category": "runtime_dependency",
+      "upstream": {
+        "repository": "https://github.com/pydantic/pydantic",
+        "tag": null,
+        "release_url": "https://github.com/pydantic/pydantic"
+      },
+      "versions": {
+        "latest_stable": null,
+        "installed": "2.14.3",
+        "candidate": null,
+        "qualified": "2.14.3",
+        "production_active": "2.14.3"
+      },
+      "status": "active",
+      "qualification": {
+        "status": "qualified",
+        "evidence": [
+          "Existing runtime baseline records Pydantic 2.14.3",
+          "The source runtime dependency lock is pinned by SHA-256"
+        ],
+        "open_gates": [],
+        "notes": "Keep the existing pin with MCP Python SDK 1.30.0 until the separate SDK upgrade gate is completed."
+      },
+      "artifact": null,
+      "license": {
+        "spdx_id": null,
+        "review_status": "pending"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "python-runtime",
+      "name": "Python runtime",
+      "category": "runtime",
+      "upstream": {
+        "repository": "https://github.com/python/cpython",
+        "tag": null,
+        "release_url": "https://www.python.org/downloads/"
+      },
+      "versions": {
+        "latest_stable": null,
+        "installed": "3.12.3",
+        "candidate": "3.12.16",
+        "qualified": "3.12.3",
+        "production_active": "3.12.3"
+      },
+      "status": "active",
+      "qualification": {
+        "status": "qualified",
+        "evidence": [
+          "Existing runtime baseline records Python 3.12.3",
+          "The imported runtime dependency lock is pinned and checked by SHA-256"
+        ],
+        "open_gates": [
+          "Qualify Python 3.12.16 separately before any interpreter change"
+        ],
+        "notes": "The MCP Lab migration preserves the current Python 3.12 runtime; it does not promote the isolated 3.12.16 candidate."
+      },
+      "artifact": null,
+      "license": {
+        "spdx_id": null,
+        "review_status": "pending"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "uv",
+      "name": "uv",
+      "category": "python_toolchain",
+      "upstream": {
+        "repository": "https://github.com/astral-sh/uv",
+        "tag": "0.13.12",
+        "release_url": "https://github.com/astral-sh/uv/releases/tag/0.13.12"
+      },
+      "versions": {
+        "latest_stable": "0.13.12",
+        "installed": "0.13.12",
+        "candidate": null,
+        "qualified": "0.13.12",
+        "production_active": null
+      },
+      "status": "active",
+      "qualification": {
+        "status": "qualified",
+        "evidence": [
+          "Owner-run update confirmed uv 0.13.1 -> 0.13.12",
+          "Official x86_64 GNU release asset SHA-256 verified"
+        ],
+        "open_gates": [],
+        "notes": "Self-update target is passed as a positional argument."
+      },
+      "artifact": {
+        "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
+        "platform": "linux-x86_64-gnu",
+        "sha256": "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
+      },
       "license": {
         "spdx_id": null,
         "review_status": "pending"

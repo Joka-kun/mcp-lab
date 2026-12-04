@@ -53,7 +53,7 @@ The original source tree is never modified. The script does not use git add . or
 The migration does not copy:
 
 - .git, .venv, __pycache__, build output or caches;
-- project indexes, project registry, project identities or Beads/OpenSpec state;
+- project indexes, project registries, project identities or workflow/task-tracking state;
 - databases, logs, backups, customer/user data or model weights;
 - .env, API keys, private keys, certificates or tunnel profiles;
 - systemd units, sudoers files, root helpers, firewall rules or router configuration;
