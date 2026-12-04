@@ -503,7 +503,7 @@ def main():
     modes.add_argument("--stage",action="store_true",help="copy qualified bytes to an inactive candidate under /migration")
     args=parser.parse_args()
     try:
-        return migrate(args.source_root.expanduser().resolve(),deployed=args.deployed_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
+        return migrate(args.source_root.expanduser(),deployed=args.deployed_root.expanduser(),output=Path("/migration") if args.stage else None)
     except (MigrationError,OSError,subprocess.SubprocessError,UnicodeError) as exc:
         print(f"MIGRATION HOLD: {exc}",file=sys.stderr)
         return 1

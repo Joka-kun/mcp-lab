@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_read_regular_file_at
+from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,main as migration_main,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_read_regular_file_at
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -242,6 +242,19 @@ class RegistrarTests(unittest.TestCase):
                             validate_registrations(root)
 
 class MigrationPreflightTests(unittest.TestCase):
+    def test_cli_preserves_unresolved_source_and_deployed_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            source_real=root/"source-real";source_real.mkdir()
+            deployed_real=root/"deployed-real";deployed_real.mkdir()
+            source_link=root/"source-link";source_link.symlink_to(source_real,target_is_directory=True)
+            deployed_link=root/"deployed-link";deployed_link.symlink_to(deployed_real,target_is_directory=True)
+            argv=["migrate_runtime.py","--check","--source-root",str(source_link),"--deployed-root",str(deployed_link)]
+            with patch("migrate_runtime.sys.argv",argv),patch("migrate_runtime.migrate",return_value=0) as call:
+                self.assertEqual(migration_main(),0)
+            self.assertEqual(call.call_args.args[0],source_link)
+            self.assertEqual(call.call_args.kwargs["deployed"],deployed_link)
+
     def test_read_only_check_qualifies_without_copying(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);source=root/"source"
