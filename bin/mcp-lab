@@ -177,13 +177,17 @@ case "$1" in
     [ -d "$source_root" ] || { echo "mcp-lab: source root does not exist: $source_root" >&2; exit 2; }
     source_root=$(CDPATH= cd -- "$source_root" && pwd -P)
     export MCP_LAB_SOURCE_ROOT="$source_root"
+    if ! docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1; then
+      echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
+      exit 2
+    fi
     if [ "$mode" = stage ]; then
       [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
       (umask 077; mkdir -p "$ROOT/.migration")
       chmod 700 "$ROOT/.migration"
-      compose run --rm --build --no-deps stager migrate-home-lab "$@"
+      compose run --rm --no-deps stager migrate-home-lab "$@"
     else
-      compose run --rm --build --no-deps migrator migrate-home-lab "$@"
+      compose run --rm --no-deps migrator migrate-home-lab "$@"
     fi
     ;;
   service)

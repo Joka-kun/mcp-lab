@@ -26,7 +26,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
 - The old host-oriented apply/install/publish path has been removed. The current migrator is read-only and runs inside Docker; it validates selector parity, pinned hashes, toolchain, syntax and Gitleaks in temporary storage. It does not copy runtime files, create .venv, install dependencies, write manifests or publish Git commits.
-- The current migration has no apply path and creates no runtime files. The future copy-only stager must roll back only files created by that staging attempt; no host or project venv will be retained.
+- The migration has no apply path. The inactive stager creates only new `.migration/candidate-*` directories; no host or project venv is retained. The candidate builder and acceptance/promotion are still pending.
 - The explicit --check preflight runs in the pinned migrator container. The source mount is read-only; the migrator has no writable project mount, no secret mount and uses only tmpfs /tmp for temporary checks.
 - Local-agent configs now launch a stable `mcp-lab server run` wrapper; changing server.command does not require regenerating agent configuration.
 - Server replacement verifies the candidate before saving the new command. SSH stdio requires an explicit remote root, BatchMode and strict host-key checking.
@@ -116,8 +116,8 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 - [x] Replace the old host apply path with a read-only preflight in the pinned migrator container.
 - [x] Run Python syntax and Gitleaks checks in a temporary directory; the preflight writes no project files.
 - [x] Remove host .venv creation, host dependency installation and Git push/publish from the migration script.
-- [ ] Implement a separate copy-only staging job with source read-only and only project runtime/ writable.
-- [ ] Generate SOURCE-MANIFEST.json from the exact copied bytes and preserve all pre-existing files.
+- [x] Implement separate offline copy-only staging with source read-only and only `.migration/` writable (implementation; CI/live qualification pending).
+- [x] Implement SOURCE-MANIFEST.json with Python and lock byte hashes; preserve pre-existing files (CI/live qualification pending).
 - [ ] Rebuild the Docker image with runtime/requirements.lock; install dependencies only during image build.
 - [ ] Run read-only MCP initialize/tools/list for the exact 41/42-tool environment, validate schemas and generate TOOL-CATALOGUE.json.
 - [ ] Bind TOOL-CATALOGUE.json to SOURCE-MANIFEST.json by SHA-256 and publish through an explicit GitHub PR after acceptance.
@@ -188,7 +188,7 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 
 ## Per-request engineering log
 
-Historical rows below describe intermediate prototypes. The host apply/publish path and earlier runtime-catalogue staging prototype were subsequently removed; the current preflight-only status above is authoritative.
+Historical rows below describe intermediate prototypes. The host apply/publish path and earlier runtime-catalogue staging prototype were subsequently removed; the current inactive-staging status above is authoritative.
 
 | Date | Request / increment | Result | Production impact |
 |---|---|---|---|
@@ -228,3 +228,4 @@ For every subsequent user request, append a dated row describing what changed, w
 - Added real Compose mount/credential tests to CI; synthetic fixtures only, no tunnel process started.
 - Fixed selected server and lock identity verification and added inactive staging, exact byte manifest and failure cleanup tests. Stager uses no network, no secrets and no active runtime write mount.
 - Next: CI evidence, live selector/preflight compatibility, independent candidate build and catalogue acceptance. No runtime imported from Home Lab and no production operations performed.
+- Follow-up: check/stage now require the previously installed image instead of implicitly rebuilding its tag; synchronized README and roadmap and linked the concurrent capability inventory.

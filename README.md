@@ -4,9 +4,9 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 ## Current status
 
-The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The latest implementation snapshot is `686323c`.
+The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The current branch includes inactive source staging; see the roadmap and PR checks for the current qualification status.
 
-- CI #106 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
+- Baseline CI #106 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
 - Secret scan #240 passed.
 - The Docker image was built in CI, not installed on the mini-PC. A read-only Home Lab Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
 - No runtime files have been imported. The migration command supports read-only preflight and an explicit inactive staging candidate under `.migration/`. Apply, install and publish migration modes are blocked; candidate acceptance is not implemented.
@@ -30,9 +30,10 @@ See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [deployment](d
 Selected project folder
 ├── bin/mcp-lab             shell-only Docker Compose dispatcher
 ├── Dockerfile              pinned Python + tunnel-client + Gitleaks image
-├── compose.yaml             project-scoped cli/tunnel/agent/migrator jobs
+├── compose.yaml             project-scoped cli/tunnel/agent/migrator/stager jobs
 ├── .state/                  config, HOME/XDG data and logs
 ├── .secrets/                Runtime API Key + server-only env/file secrets
+├── .migration/              inactive source candidates (ignored by Git/build)
 ├── apps/control-plane/      small operator CLI
 ├── runtime/                 future imported canonical MCP runtime
 └── docs/                    architecture, ADR, deployment and roadmap
@@ -64,6 +65,8 @@ Run these from any working directory; the launcher resolves the repository path 
 
 The source root must be an absolute existing directory. The migrator mounts it read-only. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
 
+An explicit `--stage` option copies the qualified snapshot into a new inactive `.migration/candidate-*` directory. Both modes require a previously built image and do not request a rebuild. The live source has not yet been qualified in the new stager.
+
 Do not run `setup`, `tunnel start` or local-agent registration until the two-phase runtime migration and exact MCP acceptance gates are complete. See [migration status](docs/migration.md).
 
 ## Runtime and local agents
@@ -78,6 +81,7 @@ The runtime and its pinned MCP SDK lock are added to the image only after source
 - [ADR 0006 — project-local Docker deployment](docs/adr/0006-project-local-docker-deployment.md)
 - [Deployment](docs/deployment.md)
 - [Runtime migration](docs/migration.md)
+- [Preliminary tool capability inventory](docs/tool-capability-inventory.md)
 - [Tunnel setup](docs/tunnel-setup.md)
 - [Secrets model](docs/secrets.md)
 - [Local agents](docs/local-agents.md)

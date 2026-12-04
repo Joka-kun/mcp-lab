@@ -13,7 +13,7 @@ Run the image build and preflight explicitly:
 ./bin/mcp-lab migrate-home-lab --stage --source-root /absolute/path/to/Home_Lab/source
 ~~~
 
-The source path must be absolute and exist. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
+The source path must be absolute and exist. Both modes require an existing project image and do not rebuild it. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
 ## What the current check verifies
 

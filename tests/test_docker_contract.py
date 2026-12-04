@@ -79,6 +79,10 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("source: ./.state",stager)
         self.assertNotIn("source: ./.secrets",stager)
         self.assertNotIn("source: ./runtime",stager)
+        launcher=(ROOT/"bin"/"mcp-lab").read_text()
+        for job in ("migrator","stager"):
+            self.assertIn(f"compose run --rm --no-deps {job} migrate-home-lab",launcher)
+            self.assertNotIn(f"compose run --rm --build --no-deps {job}",launcher)
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)
