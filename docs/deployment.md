@@ -2,9 +2,11 @@
 
 ## Status
 
-The last fully green pre-split baseline was PR #2 head `1e4fa6c` (CI #222: 119 unit tests, pinned MCP SDK stdio integration, Linux/amd64 image build/smoke, Compose mount and credential isolation; Secret scan #520 passed). The runtime/maintenance image split is now under fresh qualification.
+Latest verified code/test commit: `8052de3` on PR #2 (CI #236 PASS; Secret scan #552 PASS). CI passed 120 unit tests, 16 pinned MCP SDK stdio tests, both image builds/smoke checks, resolved Compose mount boundaries, credential isolation and rejection of an unadmitted candidate build context.
 
-The image has not yet been installed on the test server. A read-only Docker inventory showed existing existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
+The runtime and maintenance download stages are independent: the default runtime downloads only the pinned tunnel-client, while the maintenance image downloads only Gitleaks. The migration/candidate images do not contain tunnel-client; the default runtime contains no Gitleaks or migration-only scripts. The host launcher creates project-local state, so no state-directory/chown layer is baked into the common image.
+
+The image has not yet been installed on the test server. A read-only Docker inventory showed existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
 ## Friend-ready first-run target
 
