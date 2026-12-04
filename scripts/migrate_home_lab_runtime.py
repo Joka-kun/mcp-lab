@@ -110,6 +110,10 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
 def scan_secrets(stage:Path):
     gitleaks=shutil.which("gitleaks")
     if not gitleaks:raise MigrationError("gitleaks is required; install the pinned v8.30.1 binary first")
+    version=subprocess.run([gitleaks,"version"],capture_output=True,text=True,check=False)
+    version_text=(version.stdout or version.stderr).strip()
+    if version.returncode!=0 or "8.30.1" not in version_text:
+        raise MigrationError("expected Gitleaks 8.30.1, found "+(version_text or "unknown"))
     result=subprocess.run([gitleaks,"dir","--redact","--no-banner",str(stage)],capture_output=True,text=True,check=False)
     if result.stdout:print(result.stdout.rstrip())
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
@@ -172,6 +176,11 @@ def publish_runtime(root:Path,names:list[str]):
     paths=["runtime/requirements.lock","runtime/SOURCE-MANIFEST.json",*[f"runtime/{name}" for name in names]]
     added=git_run(root,["add","--",*paths],capture=False)
     if added.returncode!=0:raise MigrationError("git add failed; no commit was created")
+    staged=git_run(root,["diff","--cached","--quiet"])
+    if staged.returncode==0:
+        print("RUNTIME ALREADY COMMITTED: no new files to publish")
+        return
+    if staged.returncode!=1:raise MigrationError("could not inspect staged migration diff")
     result=subprocess.run(["gitleaks","git","--pre-commit","--staged","--redact","--no-banner",str(root)],
         capture_output=True,text=True,check=False)
     if result.stdout:print(result.stdout.rstrip())
