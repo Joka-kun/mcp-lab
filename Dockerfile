@@ -68,8 +68,10 @@ FROM common AS migration
 COPY --from=security-downloads /out/gitleaks /usr/local/bin/gitleaks
 COPY scripts/migrate_runtime.py /workspace/scripts/migrate_runtime.py
 COPY scripts/qualify_candidate.py /workspace/scripts/qualify_candidate.py
-COPY runtime/requirements.in /workspace/runtime/requirements.in
-COPY runtime/requirements.lock /workspace/runtime/requirements.lock
+COPY runtime/requirements.in /workspace/lock-input/requirements.in
+COPY runtime/requirements.lock /workspace/lock-input/requirements.lock
+ENV MCP_LAB_REQUIREMENTS_INPUT=/workspace/lock-input/requirements.in
+ENV MCP_LAB_REQUIREMENTS_LOCK=/workspace/lock-input/requirements.lock
 USER 65532:65532
 
 FROM migration AS candidate
@@ -78,7 +80,7 @@ ARG SOURCE_MANIFEST_SHA256
 COPY --from=admitted_runtime . /workspace/runtime
 RUN python /workspace/scripts/qualify_candidate.py check /workspace/runtime "$SOURCE_MANIFEST_SHA256" \
     && gitleaks dir --redact --no-banner /workspace/runtime \
-    && python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock \
+    && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock \
     && python -m pip check
 LABEL com.mcp-lab.source-manifest-sha256=$SOURCE_MANIFEST_SHA256
 USER 65532:65532
@@ -87,7 +89,7 @@ FROM common AS runtime
 COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY runtime /workspace/runtime
 RUN if [ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]; then \
-      python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock; \
+      python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock; \
     fi \
     && python -m pip check
 USER 65532:65532
