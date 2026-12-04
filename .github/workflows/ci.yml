@@ -25,6 +25,15 @@ jobs:
           python-version: "3.12.16"
       - name: Install MCP Lab and pinned MCP SDK
         run: python -m pip install --disable-pip-version-check --no-input -e .
+      - name: Verify installed MCP Lab CLI
+        env:
+          MCP_LAB_ROOT: ${{ github.workspace }}
+        run: |
+          mcp-lab --version
+          mcp-lab status > "$RUNNER_TEMP/mcp-lab-status.json"
+          mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
+          python -m json.tool "$RUNNER_TEMP/mcp-lab-status.json" > /dev/null
+          python -m json.tool "$RUNNER_TEMP/mcp-lab-components.json" > /dev/null
       - name: Validate component pins
         run: python scripts/validate_components.py
       - name: Run unit and MCP integration tests

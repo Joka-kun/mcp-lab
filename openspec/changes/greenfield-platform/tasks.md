@@ -7,6 +7,7 @@
 - [x] 1.3 Validate the candidate component manifest and prevent unverified promotion.
 - [x] 1.4 Add in-process and stdio initialize/tools/list/tool-call tests.
 - [x] 1.5 Obtain passing GitHub CI evidence for the initial implementation commit.
+- [x] 1.6 Add the installed mcp-lab CLI for status, components list and server run; verify the entry point and real STDIO startup path.
 
 ## 2. Bootstrap native Developer Ecosystem
 

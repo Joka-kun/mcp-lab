@@ -30,7 +30,9 @@ Requires Python 3.12 or later.
 
 ~~~sh
 python -m pip install -e .
-MCP_LAB_ROOT="$PWD" python -m mcp_lab.server
+mcp-lab status
+mcp-lab components list
+mcp-lab server run
 ~~~
 
 The server uses MCP stdio. It writes protocol messages to stdout; diagnostics use the SDK logging facilities on stderr.

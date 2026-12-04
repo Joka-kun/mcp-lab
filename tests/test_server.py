@@ -42,7 +42,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         env["MCP_LAB_ROOT"] = str(ROOT)
         params = StdioServerParameters(
             command=sys.executable,
-            args=["-m", "mcp_lab.server"],
+            args=["-m", "mcp_lab.cli", "server", "run"],
             env=env,
         )
         async with stdio_client(params) as (read, write):

@@ -27,6 +27,21 @@ class DeveloperComponent(BaseModel):
     qualification: str
 
 
+def lab_status_snapshot() -> LabStatus:
+    """Build the canonical status snapshot shared by MCP and the local CLI."""
+    components = component_summaries()
+    qualified = sum(item["qualification"] == "qualified" for item in components)
+    return LabStatus(
+        product="MCP Lab",
+        version=__version__,
+        core_status="ready",
+        product_stage="foundation",
+        developer_profile_status="pending" if qualified != len(components) else "qualified",
+        developer_component_count=len(components),
+        qualified_developer_component_count=qualified,
+    )
+
+
 def create_server() -> MCPServer:
     server = MCPServer(
         "MCP Lab",
@@ -40,17 +55,7 @@ def create_server() -> MCPServer:
     @server.tool()
     def lab_status() -> LabStatus:
         """Return the verified status of the MCP Lab Core and Developer profile."""
-        components = component_summaries()
-        qualified = sum(item["qualification"] == "qualified" for item in components)
-        return LabStatus(
-            product="MCP Lab",
-            version=__version__,
-            core_status="ready",
-            product_stage="foundation",
-            developer_profile_status="pending" if qualified != len(components) else "qualified",
-            developer_component_count=len(components),
-            qualified_developer_component_count=qualified,
-        )
+        return lab_status_snapshot()
 
     @server.tool()
     def developer_components() -> list[DeveloperComponent]:
@@ -60,11 +65,8 @@ def create_server() -> MCPServer:
     return server
 
 
-mcp = create_server()
-
-
 def main() -> None:
-    mcp.run(transport="stdio")
+    create_server().run(transport="stdio")
 
 
 if __name__ == "__main__":

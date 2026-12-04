@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from mcp_lab.cli import main
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class CLITests(unittest.TestCase):
+    def run_cli(self, arguments: list[str]) -> tuple[int, str]:
+        output = StringIO()
+        with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}), redirect_stdout(output):
+            code = main(arguments)
+        return code, output.getvalue()
+
+    def test_status_outputs_canonical_json(self):
+        code, output = self.run_cli(["status"])
+        payload = json.loads(output)
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["product"], "MCP Lab")
+        self.assertEqual(payload["core_status"], "ready")
+        self.assertEqual(payload["developer_component_count"], 4)
+        self.assertEqual(payload["qualified_developer_component_count"], 0)
+
+    def test_components_list_outputs_manifest_summary(self):
+        code, output = self.run_cli(["components", "list"])
+        payload = json.loads(output)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(payload), 4)
+        self.assertEqual(len({item["id"] for item in payload}), 4)
+        self.assertTrue(all(item["status"] == "candidate" for item in payload))
+
+    def test_server_run_starts_canonical_stdio_server(self):
+        server = Mock()
+        with patch("mcp_lab.cli.create_server", return_value=server):
+            code = main(["server", "run"])
+        self.assertEqual(code, 0)
+        server.run.assert_called_once_with(transport="stdio")
+
+    def test_version_option_reports_installed_version(self):
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(SystemExit) as raised:
+            main(["--version"])
+        self.assertEqual(raised.exception.code, 0)
+        self.assertIn("0.1.0", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
