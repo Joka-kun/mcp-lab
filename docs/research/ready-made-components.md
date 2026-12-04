@@ -59,7 +59,7 @@ Do not build a generic MCP gateway, container orchestrator, admin dashboard, ser
 3. Does it support the selected stdio-first tunnel and local-agent model?
 4. Does it add a new gateway or registry that duplicates an existing one?
 5. What privileges, host mounts, network exposure and credentials does it require?
-6. What is its CPU/RAM footprint on a small VPS/mini-PC?
+6. What is its CPU/RAM footprint on a small self-hosted server?
 7. Are license, release cadence, security advisories and dependency provenance acceptable?
 8. Can it be pinned, tested, upgraded and rolled back reproducibly?
 9. Does it support the architectures we actually qualify?
