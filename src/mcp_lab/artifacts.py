@@ -1,0 +1,395 @@
+"""Install checksum-pinned upstream binaries into project-local state.
+
+Only verified release archives are read. Archive paths are never extracted:
+the installer copies one explicitly allowlisted regular-file member into a
+versioned project-local directory and writes an installation receipt.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from mcp_lab.components import load_manifest, validate_manifest
+
+_ARCHITECTURES = {
+    "x86_64": "linux/amd64",
+    "amd64": "linux/amd64",
+    "aarch64": "linux/arm64",
+    "arm64": "linux/arm64",
+}
+_EXECUTABLES = {
+    "beads": ("bd",),
+    "openspec": ("openspec", "openspec-linux-x64", "openspec-linux-arm64"),
+    "codebase-memory": ("codebase-memory-mcp",),
+}
+_CANONICAL_EXECUTABLE = {
+    "beads": "bd",
+    "openspec": "openspec",
+    "codebase-memory": "codebase-memory-mcp",
+}
+_ALLOWED_REDIRECT_HOSTS = {
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+}
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SAFE_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
+_MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+_MAX_BINARY_BYTES = 512 * 1024 * 1024
+_CHUNK_SIZE = 1024 * 1024
+
+
+class ArtifactError(RuntimeError):
+    """A pinned artifact could not be installed safely."""
+
+
+def linux_architecture(system: str | None = None, machine: str | None = None) -> str:
+    """Return the manifest key for a supported Linux host architecture."""
+    selected_system = system or platform.system()
+    selected_machine = (machine or platform.machine()).lower()
+    if selected_system.lower() != "linux" or selected_machine not in _ARCHITECTURES:
+        raise ArtifactError(
+            f"unsupported host platform: {selected_system}/{selected_machine}; "
+            "supported targets are linux/amd64 and linux/arm64"
+        )
+    return _ARCHITECTURES[selected_machine]
+
+
+def _safe_directory_chain(root: Path, parts: tuple[str, ...]) -> Path:
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ArtifactError(f"refusing symlinked state directory: {current}")
+        try:
+            current.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        if current.is_symlink() or not current.is_dir():
+            raise ArtifactError(f"state path is not a real directory: {current}")
+    return current
+
+
+def _project_root(value: Path) -> Path:
+    root = value.expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ArtifactError(f"project root is not a directory: {root}")
+    return root
+
+
+def _component(manifest: dict[str, Any], component_id: str) -> dict[str, Any]:
+    for item in manifest["components"]:
+        if item["id"] == component_id:
+            return item
+    if component_id == "superpowers":
+        raise ArtifactError("Superpowers is agent-side; install it through the selected agent harness")
+    raise ArtifactError(f"unsupported Developer Ecosystem component: {component_id}")
+
+
+def _artifact_for(
+    component: dict[str, Any],
+    architecture: str,
+) -> dict[str, Any]:
+    artifacts = component.get("artifacts")
+    artifact = artifacts.get(architecture) if isinstance(artifacts, dict) else None
+    if not isinstance(artifact, dict):
+        raise ArtifactError(f"{component['id']} has no pinned artifact for {architecture}")
+    if not isinstance(artifact.get("size_bytes"), int) or artifact["size_bytes"] <= 0:
+        raise ArtifactError(f"{component['id']} artifact has an invalid pinned size")
+    if not isinstance(artifact.get("sha256"), str) or not _SHA256.fullmatch(artifact["sha256"]):
+        raise ArtifactError(f"{component['id']} artifact has an invalid SHA-256 pin")
+    if not isinstance(artifact.get("url"), str):
+        raise ArtifactError(f"{component['id']} artifact URL is missing")
+    if not isinstance(artifact.get("name"), str) or not artifact["name"].endswith(".tar.gz"):
+        raise ArtifactError(f"{component['id']} must use a pinned .tar.gz release archive")
+    return artifact
+
+
+def _validate_release_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "github.com"
+        or "/releases/download/" not in parsed.path
+        or parsed.username
+        or parsed.password
+    ):
+        raise ArtifactError("artifact URL must be an official HTTPS GitHub release asset URL")
+
+
+def _download_verified(
+    url: str,
+    expected_size: int,
+    expected_sha256: str,
+    destination: Path,
+) -> None:
+    _validate_release_url(url)
+    if expected_size > _MAX_ARCHIVE_BYTES:
+        raise ArtifactError("pinned archive exceeds the installer size limit")
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/octet-stream",
+            "User-Agent": "MCP-Lab-artifact-installer/0.1",
+        },
+    )
+    digest = hashlib.sha256()
+    received = 0
+    try:
+        with urlopen(request, timeout=60) as response:
+            final_host = urlsplit(response.geturl()).hostname
+            if final_host not in _ALLOWED_REDIRECT_HOSTS:
+                raise ArtifactError(f"release redirected to an untrusted host: {final_host}")
+            with destination.open("xb") as output:
+                while True:
+                    chunk = response.read(_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    if received > expected_size or received > _MAX_ARCHIVE_BYTES:
+                        raise ArtifactError("download exceeded the pinned archive size")
+                    digest.update(chunk)
+                    output.write(chunk)
+                output.flush()
+                os.fsync(output.fileno())
+    except ArtifactError:
+        raise
+    except Exception as exc:
+        raise ArtifactError(f"could not download pinned artifact: {type(exc).__name__}") from exc
+    if received != expected_size:
+        raise ArtifactError(
+            f"artifact size mismatch: expected {expected_size}, received {received}"
+        )
+    actual_sha256 = digest.hexdigest()
+    if actual_sha256 != expected_sha256:
+        raise ArtifactError("artifact SHA-256 does not match the pinned digest")
+
+
+def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: int) -> None:
+    copied = 0
+    with destination.open("xb") as output:
+        while True:
+            chunk = source.read(_CHUNK_SIZE)
+            if not chunk:
+                break
+            copied += len(chunk)
+            if copied > maximum or copied > expected_size:
+                raise ArtifactError("extracted executable exceeded its declared size")
+            output.write(chunk)
+        output.flush()
+        os.fsync(output.fileno())
+    if copied != expected_size or copied == 0:
+        raise ArtifactError("archive executable size did not match its header")
+
+
+def _extract_executable(archive_path: Path, destination: Path, allowed_names: tuple[str, ...]) -> None:
+    matches: list[tarfile.TarInfo] = []
+    try:
+        with tarfile.open(archive_path, mode="r:gz") as archive:
+            for index, member in enumerate(archive):
+                if index >= 10000:
+                    raise ArtifactError("archive contains too many entries")
+                name = member.name
+                path = PurePosixPath(name)
+                if "\\" in name or path.is_absolute() or ".." in path.parts:
+                    if path.name in allowed_names:
+                        raise ArtifactError("archive executable has an unsafe member path")
+                    continue
+                if path.name in allowed_names:
+                    if not member.isfile() or member.size <= 0 or member.size > _MAX_BINARY_BYTES:
+                        raise ArtifactError("archive executable is not a bounded regular file")
+                    matches.append(member)
+            if len(matches) != 1:
+                raise ArtifactError(
+                    f"archive must contain exactly one expected executable; found {len(matches)}"
+                )
+            source = archive.extractfile(matches[0])
+            if source is None:
+                raise ArtifactError("could not read executable from release archive")
+            with source:
+                _copy_bounded(source, destination, _MAX_BINARY_BYTES, matches[0].size)
+    except ArtifactError:
+        raise
+    except (OSError, tarfile.TarError) as exc:
+        raise ArtifactError("release archive is not a valid gzip tar archive") from exc
+    destination.chmod(0o755)
+
+
+def _installed_binary(
+    target: Path,
+    component_id: str,
+    version: str,
+    architecture: str,
+    artifact: dict[str, Any],
+) -> Path | None:
+    if target.is_symlink():
+        raise ArtifactError(f"refusing symlinked component installation: {target}")
+    if not target.exists():
+        return None
+    binary_name = _CANONICAL_EXECUTABLE[component_id]
+    binary = target / "bin" / binary_name
+    receipt = target / "install.json"
+    if binary.is_symlink() or receipt.is_symlink():
+        raise ArtifactError(f"refusing symlink inside component installation: {target}")
+    try:
+        data = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    expected = {
+        "schema_version": 1,
+        "component_id": component_id,
+        "version": version,
+        "platform": architecture,
+        "artifact_sha256": artifact["sha256"],
+        "binary_path": f"bin/{binary_name}",
+    }
+    if any(data.get(key) != value for key, value in expected.items()):
+        return None
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return None
+    return binary
+
+
+def component_install_status(
+    project_root: Path,
+    component_id: str,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> Path | None:
+    manifest = load_manifest(manifest_path)
+    validate_manifest(manifest)
+    component = _component(manifest, component_id)
+    architecture = linux_architecture(system, machine)
+    artifact = _artifact_for(component, architecture)
+    root = _project_root(project_root)
+    state = root / ".state"
+    components = state / "components"
+    target = components / component_id / component["version"] / architecture.replace("/", "_")
+    if state.is_symlink() or components.is_symlink():
+        raise ArtifactError("refusing symlinked MCP Lab state directory")
+    return _installed_binary(target, component_id, component["version"], architecture, artifact)
+
+
+def install_component(
+    project_root: Path,
+    component_id: str,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> Path:
+    """Install one verified candidate without activating or qualifying it."""
+    manifest = load_manifest(manifest_path)
+    validate_manifest(manifest)
+    component = _component(manifest, component_id)
+    architecture = linux_architecture(system, machine)
+    artifact = _artifact_for(component, architecture)
+    root = _project_root(project_root)
+    if not _SAFE_SEGMENT.fullmatch(component_id) or not _SAFE_SEGMENT.fullmatch(component["version"]):
+        raise ArtifactError("component identity or version is not a safe path segment")
+
+    version_root = _safe_directory_chain(
+        root,
+        (".state", "components", component_id, component["version"]),
+    )
+    target = version_root / architecture.replace("/", "_")
+    existing = _installed_binary(target, component_id, component["version"], architecture, artifact)
+    if existing is not None:
+        return existing
+    if target.exists() or target.is_symlink():
+        raise ArtifactError(
+            f"installation path already exists but its receipt is invalid; refusing to overwrite: {target}"
+        )
+
+    stage = Path(tempfile.mkdtemp(prefix=".install-", dir=version_root))
+    try:
+        archive_path = stage / "artifact.tar.gz"
+        _download_verified(
+            artifact["url"],
+            artifact["size_bytes"],
+            artifact["sha256"],
+            archive_path,
+        )
+        binary_name = _CANONICAL_EXECUTABLE[component_id]
+        binary_dir = stage / "bin"
+        binary_dir.mkdir(mode=0o700)
+        binary_path = binary_dir / binary_name
+        _extract_executable(archive_path, binary_path, _EXECUTABLES[component_id])
+        archive_path.unlink()
+        receipt = {
+            "schema_version": 1,
+            "component_id": component_id,
+            "version": component["version"],
+            "platform": architecture,
+            "artifact_name": artifact["name"],
+            "artifact_sha256": artifact["sha256"],
+            "binary_path": f"bin/{binary_name}",
+        }
+        receipt_path = stage / "install.json"
+        with receipt_path.open("x", encoding="utf-8") as output:
+            json.dump(receipt, output, sort_keys=True, separators=(",", ":"))
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        receipt_path.chmod(0o600)
+        os.replace(stage, target)
+    except Exception:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
+    if installed is None:
+        raise ArtifactError("installed candidate failed its post-install receipt check")
+    return installed
+
+
+def component_inventory(
+    project_root: Path,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> list[dict[str, Any]]:
+    manifest = load_manifest(manifest_path)
+    validate_manifest(manifest)
+    root = _project_root(project_root)
+    architecture = linux_architecture(system, machine)
+    inventory: list[dict[str, Any]] = []
+    for component in manifest["components"]:
+        component_id = component["id"]
+        binary = None
+        if component_id in _EXECUTABLES:
+            artifact = _artifact_for(component, architecture)
+            target = (
+                root / ".state" / "components" / component_id
+                / component["version"] / architecture.replace("/", "_")
+            )
+            state = root / ".state"
+            components = state / "components"
+            if state.is_symlink() or components.is_symlink():
+                raise ArtifactError("refusing symlinked MCP Lab state directory")
+            binary = _installed_binary(
+                target, component_id, component["version"], architecture, artifact
+            )
+        inventory.append({
+            "id": component_id,
+            "version": component["version"],
+            "integration": component["integration"],
+            "qualification": component["verification"]["status"],
+            "installed": binary is not None,
+            "binary": str(binary) if binary else None,
+            "installation_model": "agent-side" if component_id == "superpowers" else "project-local",
+        })
+    return inventory
