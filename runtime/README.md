@@ -16,6 +16,6 @@ The server uses the official MCP Python SDK 2.3.0 over STDIO. It validates the s
 
 ## Verification and status
 
-The Core has unit/contract tests and a real STDIO verifier. The runtime image must also start this exact server and pass `tools/list` discovery before this slice is considered qualified.
+The Core has unit/contract tests and a real STDIO verifier. CI #463 runs the exact server from the built runtime image; the verifier passes with exactly two tools. This first slice is qualified in CI, not a production deployment.
 
 This first slice is not a production deployment. The old `apps/control-plane` CLI and Compose scaffolding remain transitional integration code; production tunnel cutover and host capability enablement require separate approval and acceptance evidence.
