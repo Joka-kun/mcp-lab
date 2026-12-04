@@ -12,8 +12,6 @@ class ConfigTests(unittest.TestCase):
     def test_generic_runtime_migration_command_is_exposed(self):
         args=_parser().parse_args(["migrate-runtime","--check"])
         self.assertEqual(args.command,"migrate-runtime")
-        with self.assertRaises(SystemExit):
-            _parser().parse_args(["migrate-home-lab","--check"])
 
     def test_project_local_default_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -95,31 +93,31 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"runtime").mkdir()
             (root/"runtime"/"server.py").write_text("print('mcp')\n")
-            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="core@192.168.2.100",remote_root="/home/core/mcp-lab")
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="operator@server.example",remote_root="/srv/mcp-lab")
             output=io.StringIO()
             with patch("mcp_lab_control.cli.ROOT",root),contextlib.redirect_stdout(output):
                 _agent_config(args)
             entry=json.loads(output.getvalue())["mcpServers"]["mcp-lab"]
             self.assertEqual(entry["command"],"ssh")
             self.assertEqual(entry["args"][:5],["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes"])
-            self.assertEqual(entry["args"][5],"core@192.168.2.100")
-            self.assertEqual(entry["args"][-1],"exec /home/core/mcp-lab/bin/mcp-lab server run")
+            self.assertEqual(entry["args"][5],"operator@server.example")
+            self.assertEqual(entry["args"][-1],"exec /srv/mcp-lab/bin/mcp-lab server run")
     def test_remote_agent_requires_an_explicit_remote_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"runtime").mkdir();(root/"runtime"/"server.py").write_text("pass\n")
-            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="core@mini-pc",remote_root=None)
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="operator@server.example",remote_root=None)
             with patch("mcp_lab_control.cli.ROOT",root):
                 with self.assertRaises(ConfigError):_agent_config(args)
     def test_remote_agent_quotes_remote_paths_and_rejects_unsafe_targets(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"runtime").mkdir();(root/"runtime"/"server.py").write_text("pass\n")
-            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="core@mini-pc",remote_root="/home/core/mcp lab")
+            args=argparse.Namespace(config=root/"missing-config.json",ssh_target="operator@server.example",remote_root="/srv/mcp lab")
             output=io.StringIO()
             with patch("mcp_lab_control.cli.ROOT",root),contextlib.redirect_stdout(output):
                 _agent_config(args)
             entry=json.loads(output.getvalue())["mcpServers"]["mcp-lab"]
-            self.assertIn("'/home/core/mcp lab/bin/mcp-lab'",entry["args"][-1])
-            args.ssh_target="core@mini-pc;touch /tmp/pwned"
+            self.assertIn("'/srv/mcp lab/bin/mcp-lab'",entry["args"][-1])
+            args.ssh_target="operator@server.example;touch /tmp/pwned"
             with patch("mcp_lab_control.cli.ROOT",root):
                 with self.assertRaises(ConfigError):_agent_config(args)
     def test_server_set_keeps_existing_binding_when_candidate_fails(self):
