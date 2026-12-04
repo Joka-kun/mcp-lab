@@ -145,6 +145,25 @@ class DeploymentParityTests(unittest.TestCase):
         self.assertNotIn('["bash",str(selector)',source)
 
 class RegistrarTests(unittest.TestCase):
+    def test_compile_and_registrar_validation_reuse_one_ast_per_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\\n")
+            (root/"worker.py").write_text("def register(mcp): pass\\n")
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \\
+                 patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read:
+                parsed=compile_sources(root)
+                self.assertEqual(validate_registrations(root,parsed),1)
+                self.assertEqual(read.call_count,2)
+                self.assertEqual({call.args[0].name for call in read.call_args_list},{"server.py","worker.py"})
+
+    def test_compile_still_rejects_compile_time_syntax_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"invalid.py").write_text("return 1\\n")
+            with self.assertRaisesRegex(MigrationError,"syntax check failed for invalid.py"):
+                compile_sources(root)
+
     def test_literal_table_is_checked_without_running_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
