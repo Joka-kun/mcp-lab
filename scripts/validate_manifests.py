@@ -20,7 +20,7 @@ TUNNEL_ID = re.compile(r"^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$")
 PROFILE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 PRINCIPAL_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 BACKEND_ID = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
-TOOL_NAME = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
+TOOL_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 UPSTREAM_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_.-]{1,128}$")
 PERMISSION = re.compile(r"^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*){1,4}$")
 ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
@@ -277,6 +277,9 @@ def validate_mcp_lab_config(data: dict[str, Any]) -> list[str]:
         if not isinstance(principals, dict) or not principals:
             errors.append("mcp-lab config: agents.principals must define at least one principal")
         else:
+            for required_subject in ("openai-tunnel", "local-agent"):
+                if required_subject not in principals:
+                    errors.append(f"mcp-lab config: agents.principals must define {required_subject}")
             for subject, grants in principals.items():
                 if not isinstance(subject, str) or not PRINCIPAL_ID.fullmatch(subject):
                     errors.append("mcp-lab config: agents.principals contains an invalid subject")
