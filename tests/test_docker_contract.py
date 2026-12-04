@@ -24,6 +24,19 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("/var/run/docker.sock",compose)
         self.assertNotIn("network_mode: host",compose)
         self.assertIn('image: "mcp-lab:${MCP_LAB_PROJECT_NAME:-local}"',compose)
+    def test_agent_gets_server_secrets_but_not_openai_tunnel_key(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        agent=compose.split("\n  agent:",1)[1].split("\n  migrator:",1)[0]
+        tunnel=compose.split("\n  tunnel:",1)[1].split("\n  agent:",1)[0]
+        self.assertIn("./.secrets/server.env",agent)
+        self.assertIn("source: ./.secrets/server",agent)
+        self.assertIn("target: /run/secrets/server",agent)
+        self.assertIn("read_only: true",agent)
+        self.assertNotIn("source: ./.secrets\n",agent)
+        self.assertIn("./.secrets/server.env",tunnel)
+        self.assertIn("source: ./.secrets\n",tunnel)
+        self.assertIn("target: /run/secrets",tunnel)
+        self.assertIn("read_only: true",tunnel)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
         migrator=compose.split("\n  migrator:",1)[1]

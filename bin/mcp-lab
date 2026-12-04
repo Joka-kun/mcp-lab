@@ -12,14 +12,22 @@ if [ ! -f "$ROOT/compose.yaml" ] || [ ! -f "$ROOT/Dockerfile" ]; then
   echo "mcp-lab: compose.yaml or Dockerfile is missing from $ROOT" >&2
   exit 2
 fi
-for path in "$ROOT/.state" "$ROOT/.secrets" "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs"; do
+for path in "$ROOT/.state" "$ROOT/.secrets" "$ROOT/.secrets/server" "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs"; do
   if [ -L "$path" ]; then
     echo "mcp-lab: refusing symlinked project-local path: $path" >&2
     exit 2
   fi
 done
-mkdir -p "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs" "$ROOT/.secrets"
-chmod 700 "$ROOT/.state" "$ROOT/.secrets"
+mkdir -p "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs" "$ROOT/.secrets/server"
+chmod 700 "$ROOT/.state" "$ROOT/.secrets" "$ROOT/.secrets/server"
+if [ -L "$ROOT/.secrets/server.env" ] || { [ -e "$ROOT/.secrets/server.env" ] && [ ! -f "$ROOT/.secrets/server.env" ]; }; then
+  echo "mcp-lab: .secrets/server.env must be a regular, non-symlink file." >&2
+  exit 2
+fi
+if [ ! -e "$ROOT/.secrets/server.env" ]; then
+  (umask 077; : > "$ROOT/.secrets/server.env")
+fi
+chmod 600 "$ROOT/.secrets/server.env"
 
 command -v docker >/dev/null 2>&1 || { echo "mcp-lab: Docker Engine is required." >&2; exit 2; }
 docker compose version >/dev/null 2>&1 || { echo "mcp-lab: Docker Compose plugin v2 is required." >&2; exit 2; }

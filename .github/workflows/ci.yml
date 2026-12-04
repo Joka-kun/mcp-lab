@@ -32,6 +32,9 @@ jobs:
       - name: Validate Docker launcher and Compose
         run: |
           sh -n bin/mcp-lab
+          mkdir -p .secrets/server
+          : > .secrets/server.env
+          chmod 600 .secrets/server.env
           docker compose --project-directory . --project-name mcp-lab-ci -f compose.yaml config --quiet
       - name: Build and smoke-test the container image
         run: |

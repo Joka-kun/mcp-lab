@@ -37,6 +37,8 @@ x-common: &common
 services:
   cli:
     <<: *common
+    env_file:
+      - ./.secrets/server.env
     volumes:
       - type: bind
         source: .
@@ -46,11 +48,17 @@ services:
         source: ./.state
         target: /workspace/.state
       - type: bind
+        source: ./.secrets/server
+        target: /run/secrets/server
+        read_only: true
+      - type: bind
         source: ./.secrets
         target: /run/secrets
 
   tunnel:
     <<: *common
+    env_file:
+      - ./.secrets/server.env
     command: ["tunnel","run"]
     restart: unless-stopped
     labels:
@@ -77,6 +85,8 @@ services:
 
   agent:
     <<: *common
+    env_file:
+      - ./.secrets/server.env
     command: ["server","run"]
     stdin_open: true
     tty: false
