@@ -432,17 +432,32 @@ def snapshot_manifest(files:dict[str,bytes],metadata:dict)->bytes:
     return (json.dumps(manifest,indent=2,sort_keys=True)+"\n").encode("utf-8")
 
 def write_snapshot(target:Path,files:dict[str,bytes],manifest:bytes):
-    # The completion marker is written only after every payload file is verified.
-    for name,data in [*sorted(files.items()),(MANIFEST_NAME,manifest)]:
-        with (target/name).open("xb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if read_regular_file(target/name)!=data:
-            raise MigrationError("staged file digest mismatch")
-    fd=os.open(target,os.O_RDONLY|getattr(os,"O_DIRECTORY",0))
-    try:os.fsync(fd)
-    finally:os.close(fd)
+    """Create and verify every file relative to one pinned staging directory."""
+    target=Path(target)
+    directory_fd=_open_directory(target)
+    try:
+        entries=[*sorted(files.items()),(MANIFEST_NAME,manifest)]
+        for name,data in entries:
+            if not isinstance(name,str) or Path(name).name!=name or name in {"",".",".."}:
+                raise MigrationError("invalid staging basename")
+            flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)
+            try:file_fd=os.open(name,flags,0o666,dir_fd=directory_fd)
+            except OSError as exc:raise MigrationError("cannot create staged file: "+name) from exc
+            try:
+                if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                    raise MigrationError("staged target is not a regular file: "+name)
+                remaining=memoryview(data)
+                while remaining:
+                    try:written=os.write(file_fd,remaining)
+                    except InterruptedError:continue
+                    if written<=0:raise OSError("short write while staging "+name)
+                    remaining=remaining[written:]
+                os.fsync(file_fd)
+            finally:os.close(file_fd)
+            if _read_regular_file_at(directory_fd,name,MAX_SOURCE_FILE_BYTES,str(target/name))!=data:
+                raise MigrationError("staged file digest mismatch")
+        os.fsync(directory_fd)
+    finally:os.close(directory_fd)
 
 def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict,*,manifest:bytes|None=None)->Path:
     """Write a new inactive candidate, preserving all other directories."""
@@ -477,10 +492,10 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     check_runtime_toolchain()
     payload={**selected,"requirements.lock":product_lock_bytes}
     manifest=snapshot_manifest(payload,metadata)
+    parsed_sources=compile_source_bytes(selected)
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
         write_snapshot(stage,payload,manifest)
-        parsed_sources=compile_source_bytes(selected)
         count=validate_registrations(stage,parsed_sources)
         print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
         scan_secrets(stage)

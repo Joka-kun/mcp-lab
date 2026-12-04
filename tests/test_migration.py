@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,main as migration_main,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_read_regular_file_at
+from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,main as migration_main,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_open_directory,_read_regular_file_at
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -295,6 +295,20 @@ class MigrationPreflightTests(unittest.TestCase):
             candidate,=output.iterdir()
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
             self.assertEqual((candidate/"requirements.lock").read_bytes(),b"product-lock\n")
+    def test_snapshot_writer_pins_directory_and_verifies_each_file_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            files={"server.py":b"pass\\n","requirements.lock":b"locked\\n"}
+            original=_read_regular_file_at
+            with patch("migrate_runtime._open_directory",wraps=_open_directory) as opened, \\
+                 patch("migrate_runtime._read_regular_file_at",wraps=original) as reads:
+                target=stage_snapshot(root,files,{"schema_version":1})
+            opened.assert_called_once_with(target)
+            names=[call.args[1] for call in reads.call_args_list]
+            self.assertEqual(names,["requirements.lock","server.py","SOURCE-MANIFEST.json"])
+            for name,data in files.items():
+                self.assertEqual((target/name).read_bytes(),data)
+
     def test_stage_refuses_changed_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -328,7 +342,7 @@ class MigrationPreflightTests(unittest.TestCase):
     def test_stage_failure_removes_only_new_candidate(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);existing=root/"existing";existing.write_text("keep")
-            with patch("migrate_runtime.read_regular_file",return_value=b"changed"):
+            with patch("migrate_runtime._read_regular_file_at",return_value=b"changed"):
                 with self.assertRaisesRegex(MigrationError,"digest mismatch"):
                     stage_snapshot(root,{"server.py":b"pass"}, {})
             self.assertEqual(list(root.iterdir()),[existing])
