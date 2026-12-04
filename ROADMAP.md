@@ -6,6 +6,8 @@
 
 ## Current verified state
 
+- 2026-12-04: CI #433 (`47426538710`) and Secret scan #784 (`47426538661`) passed on commit `5b75479`: 176 unit tests, Developer Ecosystem manifest validation, OpenSpec v2.3.0 standalone validation, 16 real MCP SDK 1.30.0 stdio tests, isolated SDK 2.3.0 compatibility probe, dependency-lock regeneration, Docker builds and Compose credential/mount isolation. The SDK 2.3.0 result is a synthetic compatibility probe, not yet the new product Core.
+
 - [x] Reassessed the repository and product mission from first principles.
 - [x] Selected a modular-monolith architecture with one canonical MCP Core.
 - [x] Defined the AI Infrastructure and AI Developer Platform as equal product domains.
@@ -14,7 +16,7 @@
 - [x] Pinned exact Linux amd64/arm64 artifact hashes and Superpowers source commit in versions/developer-ecosystem.lock.json.
 - [x] Added an OpenSpec change record and architecture decisions for the greenfield product.
 - [x] Added a validator and unit tests for the mandatory component manifest.
-- [ ] Run the new manifest and OpenSpec checks in GitHub CI; do not treat source creation as a passing test.
+- [x] Run the new manifest and OpenSpec checks in GitHub CI; CI #433 and Secret scan #784 passed.
 - [ ] Install and qualify the Developer profile using real upstream binaries.
 - [ ] Implement and run the new MCP Core.
 
@@ -22,7 +24,7 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 
 ## P0 — Establish the greenfield foundation
 
-- [ ] Run CI for the new manifest validator and OpenSpec change; fix every failure.
+- [x] Run CI for the new manifest validator and OpenSpec change; CI #433 and Secret scan #784 passed.
 - [ ] Audit current migration-specific files and references; remove only files proven unused by the new product.
 - [ ] Replace migration-first install/CLI commands with profile-based product lifecycle.
 - [ ] Rebuild the dependency lock for the official MCP Python SDK v2.3.0.

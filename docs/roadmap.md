@@ -8,6 +8,7 @@ The root [ROADMAP.md](../ROADMAP.md) is the canonical current roadmap. This file
 - Defined AI Infrastructure and AI Developer Platform as equal product domains.
 - Made Beads, OpenSpec, Codebase Memory and Superpowers mandatory Developer profile components.
 - Pinned exact Linux amd64/arm64 release artifacts and the Superpowers source commit.
+- CI #433 and Secret scan #784 passed: 176 unit tests, pinned manifest validation, OpenSpec v2.3.0 validation, existing MCP/Compose checks. Native upstream end-to-end workflows remain pending.
 - Added the OpenSpec greenfield change and independent manifest validation.
 - Runtime implementation, component installation and end-to-end acceptance remain pending.
 
