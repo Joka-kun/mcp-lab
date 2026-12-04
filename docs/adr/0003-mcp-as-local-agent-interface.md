@@ -7,7 +7,7 @@
 
 MCP is the vendor-neutral interface for local agents. Agents are clients, not separate server implementations.
 
-- Use stdio when an agent can launch a local process.
+- Use stdio when an agent can launch a local process. Generated configurations launch the stable MCP Lab CLI wrapper so the server binding can change without rewriting client configuration.
 - Use SSH stdio when a client on another LAN host needs to launch the server on the mini-PC.
 - Add Streamable HTTP only when a concrete client cannot use stdio/SSH stdio.
 - Keep tool definitions and business logic in one canonical MCP server.

@@ -59,8 +59,6 @@ def _setup(args):
         raise ConfigError(f"tunnel config already exists: {config_path}; use --force to replace it")
     if args.api_key_ref:
         key_ref=validate_api_key_ref(args.api_key_ref);validate_secret_available(key_ref)
-    elif os.environ.get("CONTROL_PLANE_API_KEY"):
-        key_ref="env:CONTROL_PLANE_API_KEY"
     else:
         secret_path=default_secret_path()
         if secret_path.exists() and not args.replace_key:
@@ -115,7 +113,7 @@ def _verify_server_command(command,api_key_ref=None):
 
 def _server_set(args):
     path=Path(args.config or default_config_path()).expanduser()
-    config=load_config(path) if path.is_file() else MCPConfig(None,None,default_server_command(ROOT))
+    config=load_config(path) if path.is_file() else MCPConfig(None,None,())
     requested=validate_server_command(shlex.split(args.command))
     command=(resolve_executable(requested),*requested[1:])
     print("VERIFYING candidate MCP server (initialize + tools/list; no tools are called)...")
@@ -144,8 +142,9 @@ def _agent_config(args):
         command="ssh"
         arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",target,remote_command]
     else:
-        command=resolve_executable(config.server_command)
-        arguments=list(config.server_command[1:])
+        resolve_executable(config.server_command)
+        command=sys.executable
+        arguments=[str(ROOT/"bin"/"mcp-lab"),"server","run"]
     print(json.dumps({"mcpServers":{"mcp-lab":{"command":command,"args":arguments}}},indent=2));return 0
 
 def _service_install(args):
@@ -155,11 +154,12 @@ def _service_install(args):
     tunnel_binary=_resolve_tunnel_client()
     if any(ch in tunnel_binary for ch in '\\"\r\n'):
         raise ConfigError("tunnel-client path contains characters unsupported by the generated systemd unit")
-    unit_path=Path.home()/".config"/"systemd"/"user"/SERVICE_NAME;executable=ROOT/"bin"/"mcp-lab"
+    unit_path=Path.home()/".config"/"systemd"/"user"/SERVICE_NAME;executable=ROOT/"bin"/"mcp-lab";python=Path(sys.executable).resolve()
     if not executable.is_file():raise ConfigError(f"MCP Lab launcher is missing: {executable}")
-    if " " in str(executable) or '"' in str(executable):raise ConfigError("repository path with spaces is not supported by the simple systemd unit")
+    if any(" " in str(path) or '"' in str(path) for path in (ROOT,executable,python)):
+        raise ConfigError("repository or interpreter path with spaces is not supported by the simple systemd unit")
     unit=("[Unit]\nDescription=MCP Lab OpenAI Tunnel\nAfter=network-online.target\nWants=network-online.target\n\n"
-        "[Service]\nType=simple\n"+f"WorkingDirectory={ROOT}\nExecStart={executable} tunnel run\n"
+        "[Service]\nType=simple\n"+f"WorkingDirectory={ROOT}\nExecStart={python} {executable} tunnel run\n"
         +f'Environment="MCP_LAB_TUNNEL_CLIENT={tunnel_binary}"\n'
         +"Restart=on-failure\nRestartSec=5\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\n\n"
         "[Install]\nWantedBy=default.target\n")
@@ -189,8 +189,12 @@ def _external_tunnel_clients(tunnel_id,*,proc_root=Path("/proc"),exclude_pids=fr
         if not entry.name.isdigit() or int(entry.name) in exclude_pids:continue
         try:raw=(entry/"cmdline").read_bytes()
         except (FileNotFoundError,ProcessLookupError):continue
-        except PermissionError:continue
-        argv=[item.decode("utf-8","replace") for item in raw.split(b"\\x00") if item]
+        except PermissionError:
+            try:process_name=(entry/"comm").read_text(encoding="utf-8").strip()
+            except OSError:continue
+            if process_name=="tunnel-client":matches.append((int(entry.name),None))
+            continue
+        argv=[item.decode("utf-8","replace") for item in raw.split(b"\x00") if item]
         if not argv or Path(argv[0]).name!="tunnel-client":continue
         active_id=None
         for index,arg in enumerate(argv):
@@ -260,10 +264,11 @@ def _status(args):
     print(f"Repository: {ROOT}")
     print(f"Runtime server: {'present' if (ROOT/'runtime/server.py').is_file() else 'not migrated'}")
     print(f"Config: {Path(args.config or default_config_path()).expanduser()}")
-    binary=shutil.which("tunnel-client")
+    try:binary=_resolve_tunnel_client()
+    except ConfigError:binary=None
     if binary:
         result=subprocess.run([binary,"--version"],capture_output=True,text=True,check=False)
-        print(f"tunnel-client: {(result.stdout or result.stderr).strip()}")
+        print(f"tunnel-client: {(result.stdout or result.stderr).strip()} ({binary})")
     else:print("tunnel-client: not found")
     config_path=Path(args.config or default_config_path()).expanduser()
     if config_path.is_file():

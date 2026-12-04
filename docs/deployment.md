@@ -11,7 +11,7 @@ MCP Lab deploys as a user-owned Python runtime plus the official tunnel-client.
 ./bin/mcp-lab service install
 ~~~
 
-mcp-lab service install writes a user systemd unit with the resolved absolute tunnel-client path but does not start it. Use a file: Runtime API Key reference for systemd; env: references are not inherited from the interactive shell. Before enabling or restarting, MCP Lab checks /proc for other tunnel-client processes. A process with the same Tunnel ID or an unknown profile-based identity blocks the operation. MCP Lab never stops or kills another process.
+mcp-lab service install writes a user systemd unit with resolved absolute Python and tunnel-client paths but does not start it. Use a file: Runtime API Key reference for systemd; env: references are not inherited from the interactive shell. Before enabling or restarting, MCP Lab checks /proc for other tunnel-client processes. A process with the same Tunnel ID or an unknown profile-based identity blocks the operation. MCP Lab never stops or kills another process.
 
 ~~~bash
 ./bin/mcp-lab service enable

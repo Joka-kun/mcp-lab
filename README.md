@@ -78,6 +78,8 @@ Generate a standard MCP stdio configuration:
 ./bin/mcp-lab agent config
 ~~~
 
+The generated local entry launches the stable `mcp-lab server run` wrapper, not the current server executable. Replacing `server.command` therefore does not require updating local-agent configuration. The wrapper also fixes the working directory.
+
 For an agent running on the desktop, generate an SSH stdio configuration:
 
 ~~~bash

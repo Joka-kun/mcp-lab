@@ -55,7 +55,7 @@ server set launches the candidate and verifies MCP initialize, tools/list and in
 - MCP Lab uses its own local config and passes native tunnel-client flags.
 - Do not run MCP Lab and the old tunnel service concurrently with the same Tunnel ID.
 - The CLI's service enable/restart commands inspect active tunnel-client processes. A process using the same Tunnel ID, or one whose Tunnel ID cannot be established (for example a profile-based launch), blocks the operation. MCP Lab never kills an existing process.
-- The generated systemd unit pins the resolved absolute tunnel-client path. User services require a file: API-key reference; env: references are for foreground commands.
+- The generated systemd unit pins the resolved absolute Python interpreter and tunnel-client paths. User services require a file: API-key reference; env: references are for foreground commands.
 
 Official references:
 

@@ -51,7 +51,7 @@ A replacement server is not automatically compatible merely because it speaks MC
 
 ## Local-agent interoperability
 
-Stdio is the default transport because it requires no listening port and is supported by MCP-compatible local clients that can launch a process. For an agent on another LAN host, use SSH stdio to launch the same server on the mini-PC.
+Stdio is the default transport because it requires no listening port and is supported by MCP-compatible local clients that can launch a process. Generated local entries launch the stable `bin/mcp-lab server run` wrapper, which forwards stdio and fixes the working directory; changing `server.command` does not invalidate saved agent configuration. For an agent on another LAN host, use SSH stdio to launch the same wrapper on the mini-PC.
 
 A shared HTTP endpoint is deferred. The imported legacy runtime may contain an HTTP transport, but MCP Lab does not expose or start it by default. Add loopback Streamable HTTP only when a concrete client cannot use stdio/SSH and after its authentication boundary is qualified. Do not revive the custom gateway for convenience.
 

@@ -13,7 +13,7 @@ Generate a standard MCP client snippet. This works after the runtime import and 
 ./bin/mcp-lab agent config
 ~~~
 
-The output uses the common mcpServers JSON shape with the configured server executable and argv. Paste it into the local agent's MCP configuration. The agent does not need the Tunnel ID or Runtime API Key.
+The output uses the common mcpServers JSON shape and launches the stable `bin/mcp-lab server run` wrapper through the current Python interpreter. The wrapper forwards stdio to the configured server and fixes the working directory. Replacing `server.command` does not require regenerating agent configuration. Paste it into the local agent's MCP configuration. The agent does not need the Tunnel ID or Runtime API Key.
 
 ## Desktop agent -> mini-PC
 

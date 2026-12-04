@@ -208,17 +208,27 @@ def verify_imported_runtime(root:Path):
     if not python.is_file() or not verifier.is_file():
         raise MigrationError("cannot run MCP acceptance: isolated runtime or verifier is missing")
     command=[str(python),str(root/"runtime"/"server.py")]
-    result=subprocess.run([str(python),str(verifier),"--command-json",json.dumps(command),
-        "--redact-env","CONTROL_PLANE_API_KEY","--timeout","30"],
-        cwd=root,capture_output=True,text=True,timeout=150,check=False)
+    try:
+        result=subprocess.run([str(python),str(verifier),"--command-json",json.dumps(command),
+            "--redact-env","CONTROL_PLANE_API_KEY","--timeout","30"],
+            cwd=root,capture_output=True,text=True,timeout=150,check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise MigrationError("imported MCP runtime exceeded the 150-second acceptance deadline") from exc
     if result.stdout:print(result.stdout.rstrip())
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
     if result.returncode!=0:raise MigrationError("imported runtime failed read-only MCP initialize/tools/list acceptance; nothing was committed")
     try:report=json.loads(result.stdout)
     except json.JSONDecodeError as exc:raise MigrationError("MCP verifier did not return a clean JSON acceptance report") from exc
-    if report.get("status")!="PASS" or report.get("tool_count") not in (41,42) or report.get("tools_called")!=0:
+    if not isinstance(report,dict):
+        raise MigrationError("MCP verifier returned an invalid acceptance report")
+    digest=report.get("catalogue_sha256")
+    names=report.get("tool_names")
+    if (report.get("status")!="PASS" or report.get("tool_count") not in (41,42)
+        or report.get("tools_called")!=0 or not isinstance(digest,str) or len(digest)!=64
+        or any(char not in "0123456789abcdef" for char in digest)
+        or not isinstance(names,list) or len(names)!=report.get("tool_count")):
         raise MigrationError("imported runtime did not satisfy the 41/42-tool read-only acceptance contract")
-    print(f"READ-ONLY MCP ACCEPTANCE PASS: {report['tool_count']} tools; catalogue SHA-256 {report['catalogue_sha256']}")
+    print(f"READ-ONLY MCP ACCEPTANCE PASS: {report['tool_count']} tools; catalogue SHA-256 {digest}")
     return report
 
 def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
@@ -254,7 +264,13 @@ def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
                 try:path.unlink()
                 except OSError:pass
             raise
-    if install:verify_imported_runtime(root)
+    if install:
+        try:verify_imported_runtime(root)
+        except MigrationError:
+            for path in reversed(created):
+                try:path.unlink()
+                except OSError:pass
+            raise
     print(f"RUNTIME IMPORT PASS: {len(selected)} Python files copied; source tree left untouched")
     print("No project indexes, registries, secrets, tunnel profiles, services or system state were copied.")
     if publish:publish_runtime(root,sorted(selected))
