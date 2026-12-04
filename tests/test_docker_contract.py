@@ -1,0 +1,38 @@
+import unittest
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class DockerContractTests(unittest.TestCase):
+    def test_host_launcher_is_a_shell_compose_dispatcher(self):
+        launcher=(ROOT/"bin"/"mcp-lab").read_text()
+        self.assertTrue(launcher.startswith("#!/bin/sh"))
+        self.assertIn("docker compose",launcher)
+        self.assertIn("MCP_LAB_HOST_PROJECT_ROOT",launcher)
+        self.assertNotIn("systemctl",launcher)
+        self.assertNotIn("python -m",launcher)
+        self.assertIn("run as the project owner",launcher)
+    def test_compose_has_non_root_readonly_container_boundary(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        self.assertIn("user:",compose)
+        self.assertIn("read_only: true",compose)
+        self.assertIn("cap_drop:",compose)
+        self.assertIn("no-new-privileges:true",compose)
+        self.assertIn("create_host_path: false",compose)
+        self.assertIn("com.mcp-lab.tunnel-id",compose)
+        self.assertNotIn("ports:",compose)
+        self.assertNotIn("/var/run/docker.sock",compose)
+        self.assertNotIn("network_mode: host",compose)
+    def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)
+        for digest in (
+            "2f06ce5a17425c74a827e7038692936e973ae388e7eec728c40efee1fb5f139d",
+            "2d89946c23111eb910f1bd4e7c5c4bfedfd73ac0dc9828aefc36294cfeae491f",
+            "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+            "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+        ):
+            self.assertIn(digest,dockerfile)
+        self.assertIn("USER 65532:65532",dockerfile)
+
+if __name__=="__main__":unittest.main()

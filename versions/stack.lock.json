@@ -4,7 +4,7 @@
   "product": {
     "name": "MCP Lab",
     "repository": "Joka-kun/mcp-lab",
-    "stage": "runtime-migration"
+    "stage": "docker-runtime-baseline"
   },
   "version_states": [
     "latest_stable",
@@ -38,9 +38,17 @@
           "Official release checksum manifest verified"
         ],
         "open_gates": [],
-        "notes": "Repository secret scanning pins this exact release; no floating latest tag."
+        "notes": "The container image pins official v8.30.1 Linux release assets by SHA-256 for amd64/arm64; no floating latest tag."
       },
-      "artifact": null,
+      "artifact": {
+        "asset": "gitleaks_8.30.1_linux_x64.tar.gz",
+        "platform": "linux/amd64",
+        "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+        "sha256_by_arch": {
+          "linux/amd64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+          "linux/arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+        }
+      },
       "license": {
         "spdx_id": null,
         "review_status": "pending"
@@ -112,9 +120,17 @@
           "Pass doctor and MCP stdio smoke tests",
           "Prepare rollback to the current installed version"
         ],
-        "notes": "The active system-scope tunnel remains on v0.0.20. No service restart or production profile change is authorized by this manifest."
+        "notes": "The container baseline pins the currently production-active v0.0.20 release assets by SHA-256 for amd64/arm64. v0.0.22 remains a candidate and is not promoted."
       },
-      "artifact": null,
+      "artifact": {
+        "asset": "tunnel-client-v0.0.20-linux-amd64.zip",
+        "platform": "linux/amd64",
+        "sha256": "2f06ce5a17425c74a827e7038692936e973ae388e7eec728c40efee1fb5f139d",
+        "sha256_by_arch": {
+          "linux/amd64": "2f06ce5a17425c74a827e7038692936e973ae388e7eec728c40efee1fb5f139d",
+          "linux/arm64": "2d89946c23111eb910f1bd4e7c5c4bfedfd73ac0dc9828aefc36294cfeae491f"
+        }
+      },
       "license": {
         "spdx_id": null,
         "review_status": "pending"
@@ -180,9 +196,14 @@
         "open_gates": [
           "Qualify Python 3.12.16 separately before any interpreter change"
         ],
-        "notes": "The MCP Lab migration preserves the current Python 3.12 runtime; it does not promote the isolated 3.12.16 candidate."
+        "notes": "The Docker image pins Python 3.12.16 by multi-architecture manifest digest as a candidate. Production remains on Python 3.12.3 until the imported runtime passes its exact 41/42-tool MCP acceptance contract."
       },
-      "artifact": null,
+      "artifact": {
+        "asset": "python:3.12.16-slim-bookworm",
+        "platform": "linux/amd64,linux/arm64",
+        "sha256": "44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+        "candidate_version": "3.12.16"
+      },
       "license": {
         "spdx_id": null,
         "review_status": "pending"

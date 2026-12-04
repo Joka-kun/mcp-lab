@@ -13,7 +13,7 @@ jobs:
   validate:
     name: Validate manifests and repository contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +29,16 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Compile Python tooling and packages
         run: python -m compileall -q scripts tests apps/control-plane/src
+      - name: Validate Docker launcher and Compose
+        run: |
+          sh -n bin/mcp-lab
+          docker compose --project-directory . --project-name mcp-lab-ci -f compose.yaml config --quiet
+      - name: Build and smoke-test the container image
+        run: |
+          docker build --pull --tag mcp-lab:ci .
+          docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, sys; assert sys.version_info[:2] == (3, 12)'
+          docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
+          docker run --rm --entrypoint gitleaks mcp-lab:ci version
       - name: Validate workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'

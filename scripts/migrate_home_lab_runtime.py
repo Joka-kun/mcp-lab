@@ -5,7 +5,7 @@ import argparse, hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 from typing import Iterable
 
-DEFAULT_SOURCE_ROOT=Path("/olympus/hermes-data/projects/Home_Lab/source")
+DEFAULT_SOURCE_ROOT=Path(os.environ.get("MCP_LAB_SOURCE_ROOT","/source"))
 EXPECTED_SELECTOR_SHA256="2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c"
 EXPECTED_SERVER_SHA256="bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286"
 EXPECTED_LOCK_SHA256="5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11"
@@ -141,188 +141,40 @@ def check_runtime_toolchain():
         raise MigrationError("the available interpreter is not Python 3.12")
     print(f"BUILD TOOLCHAIN PASS: {version}")
 
-def install_runtime(repository_root:Path,lock_path:Path):
-    venv=repository_root/".venv";uv=shutil.which("uv")
-    if uv:
-        if not venv.exists():subprocess.run([uv,"venv","--python","3.12",str(venv)],cwd=repository_root,check=True)
-        command=[uv,"pip","sync","--python",str(venv/"bin"/"python"),str(lock_path)]
-    else:
-        python=shutil.which("python3.12")
-        if not python:raise MigrationError("Python 3.12 or uv is required")
-        if not venv.exists():subprocess.run([python,"-m","venv",str(venv)],cwd=repository_root,check=True)
-        command=[str(venv/"bin"/"python"),"-m","pip","install","-r",str(lock_path)]
-    subprocess.run(command,cwd=repository_root,check=True)
-    check=subprocess.run([str(venv/"bin"/"python"),"-c",
-        "import importlib.metadata as m; import mcp.server.fastmcp; "
-        "assert m.version('mcp')=='1.30.0'; assert m.version('pydantic')=='2.14.3'; "
-        "print('RUNTIME DEPENDENCIES PASS: mcp=1.30.0 pydantic=2.14.3')"],
-        cwd=repository_root,capture_output=True,text=True,check=False)
-    if check.stdout:print(check.stdout.rstrip())
-    if check.stderr:print(check.stderr.rstrip(),file=sys.stderr)
-    if check.returncode!=0:raise MigrationError("runtime dependency/import qualification failed")
-
-def write_new_file(destination:Path,data:bytes,created:list[Path]):
-    if destination.exists():
-        if destination.is_symlink() or not destination.is_file():raise MigrationError(f"destination is not a regular file: {destination}")
-        if destination.read_bytes()!=data:raise MigrationError(f"destination already exists with different content: {destination}")
-        return
-    fd=os.open(destination,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0),0o644)
-    try:
-        with os.fdopen(fd,"wb") as handle:handle.write(data);handle.flush();os.fsync(handle.fileno())
-    except Exception:
-        try:destination.unlink()
-        except FileNotFoundError:pass
-        raise
-    created.append(destination)
-
-def git_run(root:Path,args:list[str],capture=True):
-    return subprocess.run(["git",*args],cwd=root,capture_output=capture,text=True,check=False)
-
-def prepare_publish(root:Path):
-    if not (root/".git").exists():raise MigrationError("--publish requires a Git clone")
-    branch=git_run(root,["branch","--show-current"]).stdout.strip()
-    if branch!="feat/lean-runtime-migration":raise MigrationError(f"publish is restricted to feat/lean-runtime-migration, current branch is {branch!r}")
-    remote=git_run(root,["remote","get-url","origin"]).stdout.strip()
-    if "github.com:Joka-kun/mcp-lab" not in remote and "github.com/Joka-kun/mcp-lab" not in remote:
-        raise MigrationError("origin must point to the private Joka-kun/mcp-lab repository")
-    if git_run(root,["status","--porcelain"]).stdout.strip():raise MigrationError("Git worktree must be clean before migration publish")
-    if not git_run(root,["config","user.name"]).stdout.strip() or not git_run(root,["config","user.email"]).stdout.strip():
-        raise MigrationError("configure git user.name and user.email before using --publish")
-
-def push_migration_branch(root:Path):
-    head=git_run(root,["rev-parse","HEAD"]).stdout.strip()
-    if not head:raise MigrationError("could not resolve local migration commit")
-    pushed=git_run(root,["push","-u","origin","HEAD"])
-    if pushed.returncode!=0:
-        raise MigrationError(f"commit {head} exists locally but push failed; authenticate and run git push -u origin HEAD")
-    print("PUSH PASS: feat/lean-runtime-migration")
-
-def publish_runtime(root:Path,names:list[str]):
-    paths=["runtime/requirements.lock","runtime/SOURCE-MANIFEST.json","runtime/TOOL-CATALOGUE.json",*[f"runtime/{name}" for name in names]]
-    added=git_run(root,["add","--",*paths],capture=False)
-    if added.returncode!=0:raise MigrationError("git add failed; no commit was created")
-    staged=git_run(root,["diff","--cached","--quiet"])
-    if staged.returncode==0:
-        print("RUNTIME ALREADY COMMITTED: no new files to publish")
-        # A previous attempt may have committed successfully but failed to push.
-        # Always retry the push so the migration command is safe to re-run.
-        push_migration_branch(root)
-        return
-    if staged.returncode!=1:raise MigrationError("could not inspect staged migration diff")
-    result=subprocess.run(["gitleaks","git","--pre-commit","--staged","--redact","--no-banner",str(root)],
-        capture_output=True,text=True,check=False)
-    if result.stdout:print(result.stdout.rstrip())
-    if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
-    if result.returncode!=0:raise MigrationError("staged secret scan failed; review staged files before committing")
-    if git_run(root,["diff","--cached","--check"]).returncode!=0:raise MigrationError("git diff --cached --check failed")
-    if git_run(root,["commit","-m","feat(runtime): import canonical MCP runtime baseline"]).returncode!=0:
-        raise MigrationError("Git commit failed; staged files were left for inspection")
-    head=git_run(root,["rev-parse","HEAD"]).stdout.strip();print(f"COMMIT CREATED: {head}")
-    push_migration_branch(root)
-
-def verify_imported_runtime(root:Path,created:list[Path]):
-    python=root/".venv"/"bin"/"python";verifier=root/"scripts"/"verify_runtime.py"
-    if not python.is_file() or not verifier.is_file():
-        raise MigrationError("cannot run MCP acceptance: isolated runtime or verifier is missing")
-    command=[str(python),str(root/"runtime"/"server.py")]
-    try:
-        result=subprocess.run([str(python),str(verifier),"--command-json",json.dumps(command),
-            "--redact-env","CONTROL_PLANE_API_KEY","--include-catalogue","--timeout","30"],
-            cwd=root,capture_output=True,text=True,timeout=150,check=False)
-    except subprocess.TimeoutExpired as exc:
-        raise MigrationError("imported MCP runtime exceeded the 150-second acceptance deadline") from exc
-    if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
-    if result.returncode!=0:raise MigrationError("imported runtime failed read-only MCP initialize/tools/list acceptance; nothing was committed")
-    try:report=json.loads(result.stdout)
-    except json.JSONDecodeError as exc:raise MigrationError("MCP verifier did not return a clean JSON acceptance report") from exc
-    if not isinstance(report,dict):
-        raise MigrationError("MCP verifier returned an invalid acceptance report")
-    digest=report.get("catalogue_sha256")
-    names=report.get("tool_names")
-    catalogue=report.get("catalogue")
-    count=report.get("tool_count")
-    if (report.get("status")!="PASS" or count not in (41,42)
-        or report.get("tools_called")!=0 or not isinstance(digest,str) or len(digest)!=64
-        or any(char not in "0123456789abcdef" for char in digest)
-        or not isinstance(names,list) or len(names)!=count
-        or not isinstance(catalogue,list) or len(catalogue)!=count
-        or [row.get("name") for row in catalogue if isinstance(row,dict)]!=names):
-        raise MigrationError("imported runtime did not satisfy the 41/42-tool read-only acceptance contract")
-    source_manifest=root/"runtime"/"SOURCE-MANIFEST.json"
-    if not source_manifest.is_file():raise MigrationError("source manifest is missing; cannot bind the catalogue snapshot to the imported runtime")
-    snapshot={
-        "schema_version":1,"source_manifest_sha256":sha256_bytes(read_regular_file(source_manifest)),
-        "server_name":report.get("server_name"),"server_version":report.get("server_version"),
-        "protocol_version":report.get("protocol_version"),"tool_count":count,
-        "catalogue_sha256":digest,"tool_names":names,"tools":catalogue,"tools_called":0
-    }
-    snapshot_bytes=(json.dumps(snapshot,indent=2,sort_keys=True,ensure_ascii=False)+"\n").encode("utf-8")
-    with tempfile.TemporaryDirectory(prefix="mcp-lab-catalogue-stage-") as temporary:
-        (Path(temporary)/"TOOL-CATALOGUE.json").write_bytes(snapshot_bytes)
-        scan_secrets(Path(temporary))
-    write_new_file(root/"runtime"/"TOOL-CATALOGUE.json",snapshot_bytes,created)
-    print(f"READ-ONLY MCP ACCEPTANCE PASS: {count} tools; catalogue SHA-256 {digest}")
-    print("TOOL CATALOGUE SNAPSHOT: runtime/TOOL-CATALOGUE.json")
-    return report
-
-def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
-    if publish and not apply:raise MigrationError("--publish requires --apply")
-    if publish and not install:raise MigrationError("--publish requires --install so the imported MCP server can be verified before commit")
-    if install and not apply:raise MigrationError("--install requires --apply")
-    if publish:prepare_publish(root)
+def migrate(root:Path,source:Path):
     selector,lock_bytes,server_bytes=verify_selector(source)
     selected,metadata=collect_sources(source)
-    if sha256_bytes(server_bytes)!=metadata["server_sha256"]:raise MigrationError("server identity changed during preflight")
+    if sha256_bytes(server_bytes)!=metadata["server_sha256"]:
+        raise MigrationError("server identity changed during preflight")
     print(f"MIGRATION PREFLIGHT PASS: {len(selected)} Python files, {len(metadata['selected_candidate_inputs'])} candidate-only modules, {len(EXCLUDED)} excluded module")
     print(f"Selector SHA-256: {EXPECTED_SELECTOR_SHA256}")
     print("Source deployment parity: PASS (read-only selector --check)")
     check_runtime_toolchain()
-    with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-stage-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
-        for name,data in selected.items():(stage/name).write_bytes(data)
+        for name,data in selected.items():
+            (stage/name).write_bytes(data)
         (stage/"requirements.lock").write_bytes(lock_bytes)
-        manifest=(json.dumps(metadata,indent=2,sort_keys=True)+"\n").encode()
-        (stage/"SOURCE-MANIFEST.json").write_bytes(manifest)
-        compile_sources(stage);scan_secrets(stage)
-        if not apply:
-            print("DRY RUN PASS: source parity, toolchain, syntax and Gitleaks checks completed")
-            print("DRY RUN ONLY: no runtime files, venv, services, tunnel profiles or Git commits were changed")
-            return 0
-        if install:install_runtime(root,stage/"requirements.lock")
-        destination=root/"runtime"
-        if destination.is_symlink():raise MigrationError("runtime destination must not be a symlink")
-        destination.mkdir(parents=True,exist_ok=True);created=[]
-        try:
-            for name in sorted(selected):write_new_file(destination/name,selected[name],created)
-            write_new_file(destination/"requirements.lock",lock_bytes,created)
-            write_new_file(destination/"SOURCE-MANIFEST.json",manifest,created)
-        except Exception:
-            for path in reversed(created):
-                try:path.unlink()
-                except OSError:pass
-            raise
-    if install:
-        try:verify_imported_runtime(root,created)
-        except (MigrationError,OSError):
-            for path in reversed(created):
-                try:path.unlink()
-                except OSError:pass
-            raise
-    print(f"RUNTIME IMPORT PASS: {len(selected)} Python files copied; source tree left untouched")
-    print("No project indexes, registries, secrets, tunnel profiles, services or system state were copied.")
-    if publish:publish_runtime(root,sorted(selected))
-    else:print("No Git commit or push performed. Review runtime/ before publishing.")
+        (stage/"SOURCE-MANIFEST.json").write_text(json.dumps(metadata,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+        compile_sources(stage)
+        scan_secrets(stage)
+    print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
+    print("No runtime files, project state, image, service, tunnel profile or Git ref was changed.")
     return 0
 
 def main():
-    parser=argparse.ArgumentParser(description="Import the exact deployed MCP runtime into MCP Lab")
+    parser=argparse.ArgumentParser(description="Run read-only source qualification inside the MCP Lab migration container")
     parser.add_argument("--source-root",type=Path,default=DEFAULT_SOURCE_ROOT)
-    parser.add_argument("--apply",action="store_true",help="perform the copy; default is read-only preflight")
-    parser.add_argument("--install",action="store_true",help="create .venv and sync pinned runtime dependencies")
-    parser.add_argument("--publish",action="store_true",help="commit only runtime files and push the migration branch")
-    args=parser.parse_args();root=Path(__file__).resolve().parents[1]
-    try:return migrate(root,args.source_root.expanduser().resolve(),apply=args.apply,install=args.install,publish=args.publish)
+    parser.add_argument("--check",action="store_true",help="run read-only source qualification")
+    args=parser.parse_args()
+    if not args.check:
+        parser.error("only --check is supported; runtime apply is reserved for the two-phase Docker migration pipeline")
+    root=Path(__file__).resolve().parents[1]
+    try:
+        return migrate(root,args.source_root.expanduser().resolve())
     except (MigrationError,OSError,subprocess.CalledProcessError,UnicodeError) as exc:
-        print(f"MIGRATION HOLD: {exc}",file=sys.stderr);return 1
+        print(f"MIGRATION HOLD: {exc}",file=sys.stderr)
+        return 1
 
-if __name__=="__main__":raise SystemExit(main())
+if __name__=="__main__":
+    raise SystemExit(main())

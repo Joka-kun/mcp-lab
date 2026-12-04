@@ -1,11 +1,11 @@
 # Runtime import target
 
-This directory receives the selector-defined canonical MCP runtime through:
+This directory receives the selector-defined canonical MCP runtime through the containerized migration pipeline.
 
-./bin/mcp-lab migrate-home-lab --apply --install --publish
+The current migration stage is read-only. It verifies source-selector parity, pinned source hashes, module selection, Python syntax and Gitleaks without copying files or creating a virtual environment. The next migration stage will copy only approved runtime files and the pinned dependency lock into this directory, build the image, and run the exact MCP initialize/tools/list acceptance contract.
 
-The import is copy-only. It preserves current runtime modules and selected candidate modules byte-for-byte, records their SHA-256 values in SOURCE-MANIFEST.json, and installs pinned dependencies into the repository-local .venv. After a successful read-only MCP handshake, it also writes TOOL-CATALOGUE.json with the exact tool names, descriptions and input schemas for the accepted 41/42-tool profile.
+The Docker image installs runtime dependencies from runtime/requirements.lock during image build. No host or project-root .venv is created.
 
-The migration deliberately excludes project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests and systemd state.
+The import deliberately excludes project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests and systemd state.
 
 The source runtime is not refactored during import. Its current tool surface and environment-specific assumptions are qualified in later steps before production cutover.
