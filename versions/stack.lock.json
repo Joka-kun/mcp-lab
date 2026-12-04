@@ -325,6 +325,43 @@
         "review_status": "pending"
       },
       "verified_at": "2026-12-04"
+    },
+    {
+      "id": "openai-tunnel-client",
+      "name": "OpenAI Tunnel Client",
+      "category": "transport_runtime",
+      "upstream": {
+        "repository": "https://github.com/openai/tunnel-client",
+        "tag": "v0.0.22",
+        "release_url": "https://github.com/openai/tunnel-client/releases/tag/v0.0.22"
+      },
+      "versions": {
+        "latest_stable": "0.0.22",
+        "installed": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
+        "candidate": "0.0.22",
+        "qualified": null,
+        "production_active": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b"
+      },
+      "status": "candidate",
+      "qualification": {
+        "status": "pending",
+        "evidence": [
+          "Official v0.0.22 stable release published 2026-12-02"
+        ],
+        "open_gates": [
+          "Review v0.0.22 release notes and asset checksums",
+          "Install in an isolated profile without replacing the active tunnel",
+          "Pass doctor and MCP stdio smoke tests",
+          "Prepare rollback to the current installed version"
+        ],
+        "notes": "The active system-scope tunnel remains on v0.0.20. No service restart or production profile change is authorized by this manifest."
+      },
+      "artifact": null,
+      "license": {
+        "spdx_id": null,
+        "review_status": "pending"
+      },
+      "verified_at": "2026-12-04"
     }
   ]
 }
