@@ -146,8 +146,8 @@ def _open_private_parent(parent:Path)->int:
                 try:os.mkdir(component,0o700,dir_fd=fd)
                 except FileExistsError:pass
                 child=os.open(component,flags,dir_fd=fd)
-            _check_private_directory(child)
             previous=fd;fd=child;os.close(previous)
+            _check_private_directory(fd)
         return fd
     except ConfigError:
         os.close(fd);raise
@@ -189,10 +189,12 @@ def _write_private_file(target:Path,payload:bytes,*,replace:bool)->Path:
     except ConfigError:raise
     except OSError as exc:raise ConfigError(f"private file write failed: {target}") from exc
     finally:
-        if file_fd is not None:os.close(file_fd)
-        try:os.unlink(temporary,dir_fd=parent_fd)
-        except FileNotFoundError:pass
-        os.close(parent_fd)
+        try:
+            if file_fd is not None:os.close(file_fd)
+        finally:
+            try:os.unlink(temporary,dir_fd=parent_fd)
+            except FileNotFoundError:pass
+            finally:os.close(parent_fd)
     return requested
 
 def save_config(config:MCPConfig,path:str|Path|None=None)->Path:
