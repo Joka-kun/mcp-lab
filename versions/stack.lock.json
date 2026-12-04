@@ -242,7 +242,7 @@
         ],
         "open_gates": [
           "Complete real candidate image build and hash-checked installation from the exact admitted 56-file snapshot; source/deployed Compose adapter mismatch currently blocks admission.",
-          "Keep dependency compiler inputs outside the candidate runtime file inventory."
+          "Verify runtime image installation after canonical server.py is admitted; retain binary-only installation and pip check."
         ],
         "notes": "Build-only lock compiler. uv is downloaded only by the CI lock-generation script and is not installed or copied into runtime or maintenance images or required on operator hosts. The lock pipeline is qualified; real candidate admission remains blocked by source provenance."
       },
