@@ -129,15 +129,47 @@ def verify_deployed(deployed:Path,selected:dict[str,bytes]):
     if any(manifest.get(k)!=v for k,v in EXPECTED_DEPLOYED_VERSIONS.items()):
         raise MigrationError("deployment version stamp changed; review the baseline")
     expected={name:sha256_bytes(value) for name,value in selected.items()}
-    if manifest.get("files")!=expected:
-        raise MigrationError("deployment manifest does not match selected source hashes")
+    recorded=manifest.get("files")
+    if not isinstance(recorded,dict) or any(
+        not isinstance(name,str) or Path(name).name!=name or not name.endswith(".py")
+        or not isinstance(digest,str) or len(digest)!=64
+        or any(ch not in "0123456789abcdef" for ch in digest)
+        for name,digest in recorded.items()
+    ):
+        raise MigrationError("invalid deployment manifest file inventory")
     present={path.name for path in deployed.iterdir() if path.name.endswith(".py")}
+    errors=[]
+    if set(expected)!=set(recorded):
+        errors.append("deployment manifest does not match selected source hashes: missing="+
+            repr(sorted(set(expected)-set(recorded)))+" extra="+repr(sorted(set(recorded)-set(expected))))
     if present!=set(expected):
-        raise MigrationError("deployed Python inventory mismatch: missing="+str(sorted(set(expected)-present))+
-            " extra="+str(sorted(present-set(expected))))
-    for name,digest in sorted(expected.items()):
-        if sha256_bytes(read_regular_file(deployed/name))!=digest:
-            raise MigrationError("deployed file digest mismatch: "+name)
+        errors.append("deployed Python inventory mismatch: missing="+repr(sorted(set(expected)-present))+
+            " extra="+repr(sorted(present-set(expected))))
+    # Compare only expected files. Never open extra, unadmitted files.
+    source_drift=[];deployed_drift=[];manifest_drift=[];all_different=[];unrecorded_drift=[]
+    for name in sorted(set(expected)&present):
+        source_hash=expected[name]
+        recorded_hash=recorded.get(name)
+        deployed_hash=sha256_bytes(read_regular_file(deployed/name))
+        if recorded_hash is None:
+            if source_hash!=deployed_hash:unrecorded_drift.append(name)
+        elif source_hash==recorded_hash==deployed_hash:
+            continue
+        elif recorded_hash==deployed_hash:source_drift.append(name)
+        elif source_hash==recorded_hash:deployed_drift.append(name)
+        elif source_hash==deployed_hash:manifest_drift.append(name)
+        else:all_different.append(name)
+    if source_drift:
+        errors.append("deployment manifest does not match selected source hashes (source differs; deployed matches manifest): "+repr(source_drift))
+    if deployed_drift:
+        errors.append("deployed file digest mismatch (source matches manifest): "+repr(deployed_drift))
+    if manifest_drift:
+        errors.append("deployment manifest does not match selected source hashes (source matches deployed): "+repr(manifest_drift))
+    if all_different:
+        errors.append("all three hashes differ: "+repr(all_different))
+    if unrecorded_drift:
+        errors.append("deployed file digest mismatch (no manifest entry): "+repr(unrecorded_drift))
+    if errors:raise MigrationError("; ".join(errors))
     return sha256_bytes(raw)
 
 def scan_secrets(stage:Path):
