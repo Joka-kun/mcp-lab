@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copy the exact selector-defined MCP runtime into MCP Lab; never mutate the source."""
 from __future__ import annotations
-import argparse, hashlib, json, os, shutil, stat, subprocess, sys, tempfile
+import argparse, ast, hashlib, json, os, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 from typing import Iterable
 
@@ -13,6 +13,7 @@ EXPECTED_SERVER_SHA256="bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc
 EXPECTED_LOCK_SHA256="5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11"
 EXPECTED_RUNTIME_PYTHON_FILES=51
 EXPECTED_IMPORTED_PYTHON_FILES=56
+EXPECTED_REGISTRATIONS=38
 MAX_SOURCE_FILE_BYTES=2*1024*1024
 CANDIDATES=("homelab_artifact_intake_candidate.py","homelab_git_receipts_candidate.py",
  "homelab_scoped_router_candidate.py","homelab_artifact_reservation_candidate.py",
@@ -150,6 +151,39 @@ def compile_sources(stage:Path):
         try:compile(read_regular_file(path),str(path),"exec")
         except (SyntaxError,ValueError) as exc:raise MigrationError(f"Python syntax check failed for {path.name}: {exc}") from exc
 
+def validate_registrations(stage:Path)->int:
+    """Check the pinned runtime's literal dynamic registrar table without importing code."""
+    try:
+        tree=ast.parse(read_regular_file(stage/"server.py"),filename="server.py")
+        values=[]
+        for node in tree.body:
+            if isinstance(node,ast.AnnAssign) and isinstance(node.target,ast.Name) and node.target.id=="REGISTRATIONS":
+                values.append(node.value)
+            elif isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="REGISTRATIONS" for t in node.targets):
+                values.append(node.value)
+        if len(values)!=1:raise MigrationError("expected one literal REGISTRATIONS table")
+        entries=ast.literal_eval(values[0])
+    except (SyntaxError,ValueError,TypeError) as exc:
+        raise MigrationError("invalid literal REGISTRATIONS table") from exc
+    if not isinstance(entries,(tuple,list)) or len(entries)!=EXPECTED_REGISTRATIONS:
+        raise MigrationError("unexpected registrar count")
+    seen=set()
+    for entry in entries:
+        if not isinstance(entry,(tuple,list)) or len(entry)!=2 or not all(isinstance(v,str) and v.isidentifier() for v in entry):
+            raise MigrationError("invalid registrar entry")
+        module,name=entry
+        if module in seen:raise MigrationError("duplicate registrar module: "+module)
+        seen.add(module)
+        path=stage/(module+".py")
+        if not path.is_file():raise MigrationError("missing registrar module: "+module)
+        try:
+            module_tree=ast.parse(read_regular_file(path),filename=path.name)
+        except (SyntaxError,ValueError) as exc:
+            raise MigrationError("invalid registrar source: "+module) from exc
+        if not any(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==name for node in module_tree.body):
+            raise MigrationError("missing top-level registrar definition: "+module+"."+name)
+    return len(entries)
+
 def check_runtime_toolchain():
     if sys.version_info[:2]!=(3,12):
         raise MigrationError("migration must run on the image's Python 3.12 interpreter")
@@ -213,6 +247,8 @@ def migrate(root:Path,source:Path,*,deployed:Path,output:Path|None=None):
         stage=Path(temporary)
         write_snapshot(stage,payload,manifest)
         compile_sources(stage)
+        count=validate_registrations(stage)
+        print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
         scan_secrets(stage)
     print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
     if output is not None:

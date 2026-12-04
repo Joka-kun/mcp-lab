@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed integrated cleanup/offline parity at 0a563a28: CI #183 (47361297582) and Secret scan #434 (47361297683) PASS. Reconciled tested PR #16 (CI #170, Secret scan #404) into the same tree: static validation of all 38 literal dynamic registrations during preflight and candidate check, using only Python AST; preserves full catalogue format 2, exact source/deployed hash comparison and shared snapshot writer. Added negative registrar tests and retained candidate tamper tests. No additional file/service/dependency; no source deletion based on direct imports alone. New combined CI pending. Actual source import and runtime qualification remain open.
+
 - 2026-12-04: confirmed `9b28dbdc` CI 47360522629 and Secret scan 47360522472 PASS, including removal of duplicate CI lock. Verified SDK v1.30.0 list_tools signature at upstream tag. Added real two-page stdio integration in disposable CI-only SDK environment, single finite total timeout, always-redacted tunnel key and strict optional config loading. No new production files/dependencies/services; transitive test dependencies are not production locked. New CI pending; no live runtime or tunnel changes.
 
 - 2026-12-04: verified base 9b28dbdc CI #179 (47360522629), Secret scan #426 (47360522472), PR #15 CI #180 (47360540960), Secret scan #428 (47360540944), PR #17 CI #178 (47360389481) and Secret scan #424 (47360389525), all PASS. Consolidated previously qualified offline parity and cleanup into the integration tree: deleted pyproject.toml and docs/source-admission.md, removed uv product entry, preserved updated selector pin and all source admission rules in docs/migration.md, retained canonical workflow YAML pin checks, native logging, agent-only selection, full catalogue v2 and combined regression tests. Combined tree requires fresh CI. No source import, service restart or live configuration changes.
@@ -347,3 +349,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Exercise real pinned SDK and raw synthetic stdio fixture without another server implementation in production; retain complete catalogue, zero tool calls and credential-redaction tests. Simplify timeout handling and reuse optional config loader. Next: verify CI, then independently capture real source catalogue and qualify candidate. No runtime promotion.
 
 - Preserved concurrent verifier/CI changes from 57ba199 during final integration; new combined CI required.
+
+## 2026-12-04 — validate dynamic registrar closure before source admission
+
+- One static validator reused by both migration and candidate build. Reject missing module, missing definition, duplicate entries and nonliteral/incorrect table without running legacy imports. Scope is the pinned legacy snapshot; do not constrain unrelated replacement MCP servers. Preserve deployed audit and prior cleanup. Next: verify combined CI, run real source/deployed byte comparison and capture independent discovery baseline; then remove dead code with indirect-consumer and behavior tests. Production untouched.
