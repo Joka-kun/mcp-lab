@@ -67,7 +67,7 @@ def validate_manifest(data: Any) -> None:
         if not isinstance(verification, dict):
             raise ValueError(f"{component_id}: qualification must be an object")
         qualification = verification.get("status")
-        if qualification not in {"pending", "partial", "qualified"}:
+        if not isinstance(qualification, str) or qualification not in {"pending", "partial", "qualified"}:
             raise ValueError(f"{component_id}: qualification status must be pending, partial or qualified")
         required = verification.get("required")
         if not isinstance(required, list) or any(
