@@ -4,7 +4,7 @@
 
 MCP Lab imports only the exact runtime inputs selected by the current deployment script. It does not migrate the surrounding project workspace or operational state.
 
-The canonical source root on the mini-PC is:
+The canonical source root on the test server is:
 
 operator-selected source directory (mounted read-only as /source)
 
@@ -13,10 +13,10 @@ The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 2dfea78bde
 ## Exact selection
 
 - runtime/: 51 top-level Python files.
-- Excluded: homelab_fcc_temporary.py.
+- Excluded: one temporary module explicitly excluded by the source selector.
 - Included runtime modules: 50.
 - Active candidate list: seven names from the deployment selector.
-- homelab_scoped_router_candidate.py exists in both source roots with different bytes. The selector pins the two SHA-256 prefixes and explicitly chooses the runtime copy.
+- one duplicate candidate module exists in both source roots with different bytes. The selector pins the two SHA-256 prefixes and explicitly chooses the runtime copy.
 - Six candidate-only modules are added.
 - Expected imported Python file count: 56.
 
