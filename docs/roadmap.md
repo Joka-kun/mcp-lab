@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: unified tunnel start/restart guard and rejected surplus arguments for all tunnel subcommands. Docker inventory and own-container process inspection failures now abort startup. Added fake-Docker tests (no live service actions), retained no-build, duplicate tunnel and explicit restart semantics. CI pending. No new files/dependencies or production changes.
+
 - 2026-12-04: confirmed integrated `746c1c68` CI 47362017970 and Secret scan 47362017625 PASS, and PR #19 `a45c517f` CI 47361963696 and Secret scan 47361963885 PASS. Integrated exact PR #19 non-roadmap blobs while preserving independent registrar validation and manifest cleanup. Removed redundant `.python-version`, shared strict config binding, SSH onboarding independent from local runtime. Combined CI pending; no source import or production changes.
 
 - 2026-12-04: Confirmed integrated 746c1c6 CI 47362017970 and Secret scan 47362017625 PASS. Working tree has 52 tracked files; removed obsolete pyproject.toml, docs/source-admission.md, versions/actions.lock.json and schemas/stack-lock.schema.json. Product manifest contains five components, no uv. Closed redundant PR #18 and #16 after confirming cleanup, registrar gate and tests are integrated; preserve source/deployed parity and exact SDK catalogue gate. Runtime still contains only its placeholder, source admission and independent baseline capture remain blocking. No production changes.
@@ -367,3 +369,5 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Consolidate verified cleanup and registrar integrity | Confirmed integrated 746c1c6 CI 47362017970 and Secret scan 47362017625 PASS. Working tree has 52 tracked files; removed obsolete pyproject.toml, docs/source-admission.md, versions/actions.lock.json and schemas/stack-lock.schema.json. Product manifest contains five components, no uv. Closed redundant PR #18 and #16 after confirming cleanup, registrar gate and tests are integrated; preserve source/deployed parity and exact SDK catalogue gate. Runtime still contains only its placeholder, source admission and independent baseline capture remain blocking. No production changes. | None |
 
 | 2026-12-04 | Integrate verified PR #19 | Preserve parallel manifest and registrar improvements; integrate qualified binding/SSH changes and remove redundant Python hint. Combined CI pending. | No production change |
+
+| 2026-12-04 | Unify tunnel lifecycle | One shared start/restart path, fail closed on Docker inventory errors and invalid args, add synthetic regression tests. Host process scan remains best-effort, not a distributed lock. | No production change |

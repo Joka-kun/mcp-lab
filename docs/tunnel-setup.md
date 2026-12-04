@@ -50,3 +50,5 @@ Upstream references:
 - https://github.com/openai/tunnel-client/blob/master/docs/connectors.md
 
 The tunnel's stdout/stderr are retained by Docker's `local` logging driver with a 10m per-file / 3-file rotation policy. There is no Python tee or automatic duplicate `tunnel.log`. To retain a snapshot inside the project directory, run `docker compose` through the scoped lifecycle command or export the stream with `./bin/mcp-lab tunnel logs > .state/logs/tunnel-export.log` and stop following with Ctrl+C. Old project log files are not deleted automatically. Arbitrary native run-flag overrides are not part of the CLI; the binding and loopback health address come from validated configuration.
+
+Start, run and restart share one lifecycle guard; all tunnel subcommands reject extra arguments. Failed Docker container inventory or own-container process inspection aborts startup rather than being treated as an empty result. The host process scan remains best-effort, and is not an atomic distributed ownership lock.

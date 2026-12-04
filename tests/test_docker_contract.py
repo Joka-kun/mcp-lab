@@ -151,6 +151,49 @@ class DockerContractTests(unittest.TestCase):
         branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
         self.assertIn('compose run --rm -T --no-deps agent "$@"',branch)
         self.assertNotIn(" cli ",branch)
+    def test_tunnel_dispatch_and_docker_inventory_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"project";(root/"bin").mkdir(parents=True)
+            shutil.copy2(ROOT/"bin/mcp-lab",root/"bin/mcp-lab")
+            # Scope the fixture to an empty synthetic proc tree, not the live host.
+            launcher=root/"bin/mcp-lab"
+            launcher.write_text(launcher.read_text().replace("/proc/[0-9]*/cmdline",str(root/"empty-proc/[0-9]*/cmdline")))
+            (root/"empty-proc").mkdir()
+            for name in ("Dockerfile","compose.yaml"):(root/name).touch()
+            fake=Path(tmp)/"fake-bin";fake.mkdir()
+            log=Path(tmp)/"docker.log"
+            (fake/"id").write_text('#!/bin/sh\nprintf "1000\\n"\n')
+            (fake/"docker").write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\n'
+                'case "$*" in\n'
+                '  *"config tunnel-id") printf "tunnel_0123456789abcdef0123456789abcdef\\n" ;;\n'
+                '  ps*) [ "${FAIL_PS:-0}" = 0 ] || exit 9 ;;\n'
+                'esac\n')
+            for item in fake.iterdir():item.chmod(0o755)
+            env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],"MCP_LAB_TEST_DOCKER_LOG":str(log)}
+            def run(args,fail=False):
+                log.write_text("")
+                result=subprocess.run(["sh",str(launcher),"tunnel",*args],
+                    env={**env,"FAIL_PS":"1" if fail else "0"},capture_output=True,text=True,timeout=10)
+                return result,log.read_text()
+            for action in ("start","run","restart","stop","status","logs","doctor"):
+                with self.subTest(action=action):
+                    result,calls=run([action,"unexpected"])
+                    self.assertEqual(result.returncode,2,result.stderr)
+                    self.assertNotIn(" run ",calls)
+                    self.assertNotIn(" up ",calls)
+                    self.assertNotIn(" stop ",calls)
+            for action in ("start","run","restart"):
+                with self.subTest(action=action):
+                    result,calls=run([action],fail=True)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertNotIn(" up ",calls)
+                    result,calls=run([action])
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertEqual(calls.count("config tunnel-id"),1)
+                    self.assertIn(" up -d --no-build ",calls)
+                    self.assertEqual("--force-recreate" in calls,action=="restart")
+
     def test_tunnel_uses_native_bounded_logging(self):
         compose=(ROOT/"compose.yaml").read_text()
         tunnel=compose.split("\n  tunnel:",1)[1].split("\n  agent:",1)[0]

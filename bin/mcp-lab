@@ -60,7 +60,8 @@ require_image() {
 
 check_duplicate_tunnel() {
   tunnel_id=$1
-  for container in $(docker ps --filter "label=com.mcp-lab.managed=true" --filter "label=com.mcp-lab.tunnel-id=$tunnel_id" -q); do
+  containers=$(docker ps --filter "label=com.mcp-lab.managed=true" --filter "label=com.mcp-lab.tunnel-id=$tunnel_id" -q) || return 1
+  for container in $containers; do
     owner=$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$container" 2>/dev/null || true)
     if [ "$owner" != "$PROJECT_NAME" ]; then
       echo "mcp-lab: another Compose project already owns Tunnel ID $tunnel_id (container $container); no process was stopped." >&2
@@ -68,8 +69,10 @@ check_duplicate_tunnel() {
     fi
   done
   own_pids=""
-  for container in $(docker ps --filter "label=com.docker.compose.project=$PROJECT_NAME" -q); do
-    pids=$(docker top "$container" -eo pid 2>/dev/null | awk 'NR > 1 {printf "%s ", $1}' || true)
+  containers=$(docker ps --filter "label=com.docker.compose.project=$PROJECT_NAME" -q) || return 1
+  for container in $containers; do
+    process_list=$(docker top "$container" -eo pid) || return 1
+    pids=$(printf '%s\n' "$process_list" | awk 'NR > 1 {printf "%s ", $1}')
     own_pids="$own_pids $pids"
   done
   for cmdline in /proc/[0-9]*/cmdline; do
@@ -98,7 +101,7 @@ start_tunnel() {
   tunnel_id=$(compose run --rm --no-deps cli config tunnel-id)
   export MCP_LAB_TUNNEL_ID="$tunnel_id"
   check_duplicate_tunnel "$tunnel_id"
-  compose up -d --no-build tunnel
+  compose up -d --no-build "$@" tunnel
 }
 
 if [ "$#" -eq 0 ]; then
@@ -115,18 +118,13 @@ case "$1" in
     shift
     action=${1:-}
     [ "$#" -gt 0 ] && shift || true
+    [ "$#" -eq 0 ] || { echo "mcp-lab: tunnel subcommands take no arguments." >&2; exit 2; }
     case "$action" in
       start|run)
-        [ "$#" -eq 0 ] || { echo "mcp-lab: tunnel start takes no arguments." >&2; exit 2; }
         start_tunnel
         ;;
       restart)
-        require_image
-        [ "$#" -eq 0 ] || { echo "mcp-lab: tunnel restart takes no arguments." >&2; exit 2; }
-        tunnel_id=$(compose run --rm --no-deps cli config tunnel-id)
-        export MCP_LAB_TUNNEL_ID="$tunnel_id"
-        check_duplicate_tunnel "$tunnel_id"
-        compose up -d --no-build --force-recreate tunnel
+        start_tunnel --force-recreate
         ;;
       stop)
         compose stop tunnel
