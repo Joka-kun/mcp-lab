@@ -1,31 +1,39 @@
-# ADR 0004: Direct MCP server binding as the default
+# ADR 0004: Direct MCP binding for the first-party Core
 
-- Status: Accepted
-- Date: 2026-12-04
-- Supersedes: ADR 0002
+- **Status:** Partially superseded by [ADR 0008](0008-greenfield-platform-architecture.md).
+- **Date:** 2026-12-04.
+- **Historical scope:** The first-party MCP Lab endpoint.
 
 ## Context
 
-The product needs one canonical MCP server reachable from ChatGPT through Secure MCP Tunnel and from local MCP-compatible agents. The official tunnel-client already supports binding a local stdio command or MCP URL to a tunnel. Reimplementing MCP transport, JSON-RPC, tunnel polling or response delivery adds a second protocol stack without a demonstrated requirement.
+The earlier design assumed that every MCP capability would be served by one canonical MCP server. The Greenfield product now includes upstream components with different native integration types: CLI, agent skills and independent MCP servers.
+
+The official OpenAI tunnel-client already supports local stdio commands and MCP URLs. Reimplementing tunnel authentication, polling, JSON-RPC transport or response delivery would duplicate an established component.
 
 ## Decision
 
-- One canonical MCP server owns tools, schemas and application logic.
-- The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT connector transport.
-- A small local CLI owns setup, config validation, doctor, server selection, local-agent snippets and service lifecycle.
-- Local agents connect directly to the same server over stdio; remote LAN clients can use SSH stdio.
-- Streamable HTTP is optional and deferred until a real local client requires it.
-- Use the existing production MCP SDK version until the actual 41/42-tool runtime passes a separate upgrade gate.
+- MCP Lab's own first-party tools are exposed by a small MCP Lab Core.
+- The official tunnel-client owns OpenAI tunnel authentication, polling, response delivery and ChatGPT connector transport.
+- The control CLI owns setup, config validation, diagnostics, component lifecycle and local-agent configuration.
+- Local agents may connect directly to native upstream MCP servers over stdio; remote agents may use SSH stdio.
+- Upstream MCP servers remain independently runnable and updateable.
+- Use tunnel-client multi-channel bindings only after qualifying the exact release and verifying the actual ChatGPT connector channel-routing behavior.
+- If a single ChatGPT endpoint is required and direct channel routing is unavailable, use a narrow explicit composition adapter only for the selected upstream tools. Do not build a generic MCP gateway.
+- Streamable HTTP remains optional until a real consumer requires it.
 
 ## Replacement contract
 
-Local configuration stores a Tunnel ID, Runtime API Key reference and server argv. Replacing the server changes only the argv. Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
+Replacing the first-party MCP Lab Core must not change the Tunnel ID or Runtime API Key reference.
 
-A replacement server may expose a different tool catalogue. The CLI must pass MCP initialize, tools/list and input-schema checks before changing the binding. No tools are invoked automatically; business-specific read-only smoke tests require an explicit acceptance plan.
+Upstream capability versions and configurations are managed independently. A change to one upstream must not silently change the first-party Core's schemas or other upstreams.
+
+Every endpoint must pass MCP initialize, tools/list, schema and real tool-call tests before it is declared ready.
 
 ## Consequences
 
-- No custom gateway or duplicate tool registry in the default architecture.
+- No custom tunnel implementation.
+- No universal tool registry duplicating upstream tool contracts.
+- The first-party Core owns only its own tools and narrow product adapters.
 - Local agents do not need OpenAI tunnel credentials.
-- Stdio avoids listening ports and keeps the initial deployment small.
-- The old gateway prototype remains research history and is not a production dependency.
+- No assumption that every capability belongs in one process.
+- The legacy 41/42-tool catalogue is not a compatibility requirement for the Greenfield product.
