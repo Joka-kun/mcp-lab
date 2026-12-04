@@ -149,3 +149,14 @@ The source also contains host-specific addresses, absolute state paths and privi
 The shared image currently carries Gitleaks and one-off source migration/candidate scripts because migration jobs reuse the common image. Do not remove them while source admission is blocked. After the runtime has been imported and independently accepted, remove migration-only commands, scripts and Gitleaks from the default friend-facing runtime image; retain the admission pipeline in CI or a maintainer-only path if future upstream imports still require it. Do not add a second image prematurely.
 
 Target remains a modular monolith: one canonical server, explicit capability packs and typed external configuration. Split a capability into another process/container only where the permission boundary or resource profile justifies it. Do not add a gateway, database, Redis or Kubernetes layer to the single-owner v1.
+### Imported runtime host-capability compatibility gate
+
+Do not import all 38 registrations into the default container profile unchanged. The source currently contains incompatible host-bound capabilities:
+
+- The admin wrapper requires `sudo -n` and an external root-owned `/usr/local/libexec/homelab-admin` helper. That helper and its policy are not part of the runtime-only source selection, and the MCP Lab image has no `sudo` or host-helper mount.
+- Host maintenance calls the Docker CLI and performs privileged container operations. The developer workflow module explicitly connects to `/var/run/docker.sock`. The MCP Lab image intentionally contains no Docker CLI and Compose intentionally does not mount the Docker socket.
+- These modules cannot be made functional by simply copying their Python files. Do not weaken the core isolation by adding a general Docker socket mount or running the MCP server as root.
+
+Introduce a capability manifest before import: each pack must declare its execution target (container or host), privilege level, required binaries, secrets, filesystem roots, network access, optional dependencies, enablement default and invocation tests. Keep the portable unprivileged packs in the canonical container. Keep router/admin/Docker/developer operations disabled by default until a narrow host-side helper or a separately reviewed host integration exists. The installer should explain which packs are unavailable and why, rather than advertising tools that cannot execute.
+
+The current admin wrapper also allows a 1-GiB JSON payload before invoking a helper whose input limit is 280 KiB; align these limits and bound output before exposing the pack. The FD-pinned helper candidate improves path safety but has a 1-GiB read limit and is not qualified. Review its actual resource need and run its regression suite before adopting it.
