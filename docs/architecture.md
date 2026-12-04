@@ -64,7 +64,7 @@ Application code is copied into the image and is not shadowed by a checkout-wide
 - Drop Linux capabilities and enable no-new-privileges.
 - Do not use privileged mode, host networking, a Docker socket mount or public MCP ports.
 - Do not mount the whole host home directory.
-- Mount the existing Home Lab source root read-only and only into the migration job.
+- Mount the existing existing runtime source root read-only and only into the migration job.
 - Keep secrets out of images, Git, logs, command-line literals and root-level Compose interpolation .env files; use the scoped project-local .secrets layout.
 
 The host wrapper may inspect Docker metadata to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces.
@@ -98,7 +98,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 
 ## Migration boundary
 
-The current migration job is a read-only preflight. It receives the canonical Home Lab source root as a read-only mount, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager and acceptance job remain future work; the stager may write only the project runtime/ destination after preflight. Do not mount the Docker socket into an application container to orchestrate its own build.
+The current migration job is a read-only preflight. It receives the canonical existing runtime source root as a read-only mount, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager and acceptance job remain future work; the stager may write only the project runtime/ destination after preflight. Do not mount the Docker socket into an application container to orchestrate its own build.
 
 ## Implementation status
 
@@ -106,7 +106,7 @@ The Docker-first baseline is implemented on PR #2. The host launcher is shell-on
 
 The image currently contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and Gitleaks 8.30.1. The canonical MCP runtime and its pinned dependency lock are not yet imported; the Dockerfile installs runtime dependencies only after the approved runtime lock exists. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
 
-CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #240 passed. The image has not yet been deployed to the mini-PC; existing Home Lab containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [deployment](deployment.md) and [the secrets model](secrets.md).
+CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #240 passed. The image has not yet been deployed to the mini-PC; existing existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [deployment](deployment.md) and [the secrets model](secrets.md).
 
 ## Compose service boundaries
 
