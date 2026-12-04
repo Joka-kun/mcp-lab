@@ -4,15 +4,14 @@ import argparse,getpass,json,os,shlex,shutil,subprocess,sys
 from pathlib import Path, PurePosixPath
 from typing import Sequence
 from .config import (ConfigError,MCPConfig,default_config_path,default_secret_path,default_server_command,
- load_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
+ load_config,load_optional_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
  validate_server_command,validate_tunnel_id,write_secret)
 
 ROOT=Path(os.environ.get("MCP_LAB_ROOT",str(Path(__file__).resolve().parents[4]))).resolve()
 
 def _load_server_config(args):
     path=Path(args.config or default_config_path()).expanduser()
-    if path.is_file():return load_config(path)
-    return MCPConfig(None,None,default_server_command(ROOT))
+    return load_optional_config(path) or MCPConfig(None,None,default_server_command(ROOT))
 
 def _config(args):
     config=load_config(args.config)
@@ -42,9 +41,13 @@ def _tunnel_argv(config,action,extra=()):
 def _setup(args):
     tunnel_id=validate_tunnel_id(args.tunnel_id or input("Tunnel ID: ").strip())
     config_path=Path(args.config or default_config_path()).expanduser()
-    existing=load_config(config_path) if config_path.is_file() else None
+    existing=load_optional_config(config_path)
     if existing and existing.tunnel_id and not args.force:
         raise ConfigError(f"tunnel config already exists: {config_path}; use --force to replace it")
+    if args.server_command:server_command=validate_server_command(shlex.split(args.server_command))
+    elif existing:server_command=existing.server_command
+    else:server_command=default_server_command(ROOT)
+    resolve_executable(server_command)
     if args.api_key_ref:
         key_ref=validate_api_key_ref(args.api_key_ref);validate_secret_available(key_ref)
     else:
@@ -56,10 +59,6 @@ def _setup(args):
             confirm=getpass.getpass("Repeat Runtime API Key: ")
             if secret!=confirm:raise ConfigError("API keys do not match")
             write_secret(secret,secret_path,replace=args.replace_key);key_ref="file:"+str(secret_path)
-    if args.server_command:server_command=validate_server_command(shlex.split(args.server_command))
-    elif existing:server_command=existing.server_command
-    else:server_command=default_server_command(ROOT)
-    resolve_executable(server_command)
     saved=save_config(MCPConfig(tunnel_id,key_ref,server_command),config_path)
     print(f"CONFIG CREATED: {saved}")
     print(f"Tunnel ID: {tunnel_id}")
@@ -121,7 +120,7 @@ def _server_set(args):
     if os.environ.get("MCP_LAB_SECRET_PATH") or Path("/run/secrets/runtime-api-key").exists():
         raise ConfigError("server set requires the agent container without the tunnel secret")
     path=Path(args.config or default_config_path()).expanduser()
-    config=load_config(path) if path.is_file() else None
+    config=load_optional_config(path)
     tunnel_id=config.tunnel_id if config else None
     api_key_ref=config.api_key_ref if config else None
     requested=validate_server_command(shlex.split(args.command))
@@ -191,8 +190,8 @@ def _status(args):
         print(f"tunnel-client: {(result.stdout or result.stderr).strip()} ({binary})")
     else:print("tunnel-client: not found in container")
     config_path=Path(args.config or default_config_path()).expanduser()
-    if config_path.is_file():
-        config=load_config(config_path)
+    config=load_optional_config(config_path)
+    if config is not None:
         print(f"Server command: {shlex.join(config.server_command)}")
         if config.tunnel_id:print(f"Tunnel ID: {config.tunnel_id}")
         else:print("Tunnel: not configured")

@@ -5,7 +5,9 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- Product cleanup: removed unused root Python packaging metadata and its image copy, removed uv from the active product component inventory after the running-interpreter migration simplification. Existing runtime dependency lock and Python version pin retained. PR #16 CI and Secret scan PASS at 1b48665b; runtime source admission still HOLD. CI for this cleanup pending.
+- Product cleanup proposed in PR #17: remove unused root packaging manifest and uv product entry; keep Python/runtime lock. CI pending. Production unchanged.
+
+- 2026-12-04: confirmed `f24b114e` CI 47358669424 and Secret scan 47358669165 PASS. Consolidated duplicate config/key file writers, atomic create-only key publication, strict config validation before save, fail-closed optional config reads and nonblocking special-file rejection. Setup validates server executable before changing the key. Added regression tests; new CI pending. Config and key are not a cross-file transaction. No new files/dependencies/services; production untouched.
 
 - 2026-12-04: confirmed CI 47357694161 and Secret scan 47357694184 PASS at `0c05945a` including default-deny Docker context and rejected candidate-build probe. Simplified source admission to one manifest serializer and one snapshot writer for both scanned preflight and inactive staging. Removed the unused external uv/Python probe and duplicate per-file hash bookkeeping; bounded Gitleaks subprocesses and checked exact version. Regression tests assert identical scanned/staged bytes and refusal of changed manifests. New CI pending; no source import or production operations.
 
@@ -295,7 +297,13 @@ For every subsequent user request, append a dated row describing what changed, w
 
 | 2026-12-04 | Reconcile full SDK wire catalogue with current runtime branch | Preserve PR #14 integration, source migration improvements and canonical history. Full SDK serialization is preferred to manual field duplication (PR #10). Retain general count range and exact legacy migration gate; require independently recaptured format-2 baseline. Integrated CI not yet verified; no runtime or production changes. | None |
 
+## 2026-12-04 — simplify private configuration persistence
+
+- One atomic writer for both config and key files; initial key creation uses a no-clobber hard link in the same directory. Reject invalid config before writing, broken symlinks, special files and non-integer schema versions. Validate server before secret side effects. Preserve current CLI and independent local-agent path. New CI pending; no runtime source or production changes.
+
 ## 2026-12-04 — remove obsolete host packaging layer
 
 - Audited Dockerfile, build-context allowlist, CLI/launcher, migration and verification scripts, workflows, tests and component inventory. Root pyproject.toml contained only metadata, empty dependencies and an unused uv pin; no package build/install consumes it. Removed the file, its Docker COPY and allowlist entry, and the obsolete uv product component. Runtime dependencies remain owned by the admitted requirements.lock and pip --require-hashes; Python version pin retained. Added regression checks and updated versioning documentation. No new files or dependencies.
 - Previous PR #16 CI 47358827465 and Secret scan 47358827451 passed; PR #13 CI passed. PR #15 addresses source parity independently and still requires reviewed selector identity. Next: reconcile outstanding PRs, qualify exact source and import; then consolidate proven duplicate runtime adapters. No source, tunnel, service or production changes.
+
+- Synced with concurrent configuration/credential transaction improvements at 0ebcb77d; preserved existing history and tests.
