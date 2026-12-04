@@ -13,6 +13,36 @@ if [ ! -f "$ROOT/compose.yaml" ] || [ ! -f "$ROOT/Dockerfile" ]; then
   exit 2
 fi
 
+_mcp_reject_symlink_components() {
+  _mcp_label=$1
+  _mcp_path=$2
+  case "$_mcp_path" in
+    /*) ;;
+    *) echo "mcp-lab: $_mcp_label path must be absolute." >&2; return 1 ;;
+  esac
+  case "$_mcp_path" in
+    *//*) echo "mcp-lab: $_mcp_label path must not contain empty components." >&2; return 1 ;;
+  esac
+  _mcp_current=
+  _mcp_rest=${_mcp_path#/}
+  while [ -n "$_mcp_rest" ]; do
+    case "$_mcp_rest" in
+      */*) _mcp_component=${_mcp_rest%%/*}; _mcp_rest=${_mcp_rest#*/} ;;
+      *) _mcp_component=$_mcp_rest; _mcp_rest= ;;
+    esac
+    [ -n "$_mcp_component" ] || continue
+    case "$_mcp_component" in
+      .|..) echo "mcp-lab: $_mcp_label path must not contain '.' or '..' components." >&2; return 1 ;;
+    esac
+    _mcp_current="$_mcp_current/$_mcp_component"
+    if [ -L "$_mcp_current" ]; then
+      echo "mcp-lab: refusing symlinked $_mcp_label path component: $_mcp_current" >&2
+      return 1
+    fi
+  done
+  [ -d "$_mcp_path" ] || { echo "mcp-lab: $_mcp_label path is not an existing directory." >&2; return 1; }
+}
+
 usage() {
   cat <<'EOF'
 Usage: ./bin/mcp-lab COMMAND [ARGS...]
@@ -302,15 +332,13 @@ case "$1" in
       /*) ;;
       *) echo "mcp-lab: source root must be an absolute path." >&2; exit 2 ;;
     esac
-    [ -d "$source_root" ] || { echo "mcp-lab: source root does not exist: $source_root" >&2; exit 2; }
-    source_root=$(CDPATH= cd -- "$source_root" && pwd -P)
+    _mcp_reject_symlink_components "source root" "$source_root" || exit 2
     export MCP_LAB_SOURCE_ROOT="$source_root"
     case "$deployed_root" in
       /*) ;;
       *) echo "mcp-lab: pass an absolute --deployed-root or set MCP_LAB_DEPLOYED_ROOT." >&2; exit 2 ;;
     esac
-    [ -d "$deployed_root" ] || { echo "mcp-lab: deployed root does not exist." >&2; exit 2; }
-    deployed_root=$(CDPATH= cd -- "$deployed_root" && pwd -P)
+    _mcp_reject_symlink_components "deployed root" "$deployed_root" || exit 2
     export MCP_LAB_DEPLOYED_ROOT="$deployed_root"
     require_migration_image
     if [ "$mode" = stage ]; then

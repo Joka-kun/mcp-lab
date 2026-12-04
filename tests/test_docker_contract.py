@@ -193,6 +193,34 @@ class DockerContractTests(unittest.TestCase):
                     result,calls=run(args)
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertIn(expected,calls)
+            source_link=Path(tmp)/"source-link"
+            source_link.symlink_to(source,target_is_directory=True)
+            deployed_link=Path(tmp)/"deployed-link"
+            deployed_link.symlink_to(deployed,target_is_directory=True)
+            source_parent=Path(tmp)/"source-parent"
+            source_parent.mkdir()
+            nested_source=source_parent/"nested"
+            nested_source.mkdir()
+            source_parent_link=Path(tmp)/"source-parent-link"
+            source_parent_link.symlink_to(source_parent,target_is_directory=True)
+            deployed_parent=Path(tmp)/"deployed-parent"
+            deployed_parent.mkdir()
+            nested_deployed=deployed_parent/"nested"
+            nested_deployed.mkdir()
+            deployed_parent_link=Path(tmp)/"deployed-parent-link"
+            deployed_parent_link.symlink_to(deployed_parent,target_is_directory=True)
+            for args in (
+                ["--source-root",str(source_link),"--deployed-root",str(deployed)],
+                ["--source-root",str(source),"--deployed-root",str(deployed_link)],
+                ["--source-root",str(source_parent_link/"nested"),"--deployed-root",str(deployed)],
+                ["--source-root",str(source),"--deployed-root",str(deployed_parent_link/"nested")],
+                ["--source-root",str(source_parent/".."/"source"),"--deployed-root",str(deployed)],
+            ):
+                with self.subTest(symlinked_path=args):
+                    result,calls=run(args)
+                    self.assertEqual(result.returncode,2,result.stderr)
+                    self.assertIn("path",result.stderr)
+                    self.assertNotIn(" run ",calls)
     def test_server_set_runs_in_agent_not_tunnel_credential_container(self):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
