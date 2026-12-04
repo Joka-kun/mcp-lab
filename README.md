@@ -62,7 +62,8 @@ Agent orchestration, memory, generic tool-execution services, database, Redis, m
 - [x] 75 unit tests pass on the last qualified prototype commit.
 - [x] Independent clean-sheet architecture review and direct-binding baseline.
 - [ ] Exact source admission for the existing runtime.
-- [ ] Isolated MCP SDK 2.3.0 qualification against the current 42-tool contract.
+- [x] Isolated MCP SDK 2.3.0 POC over in-process, stdio and Streamable HTTP; modern protocol and tool schema verified.
+- [ ] Full 42-tool contract qualification against the current runtime.
 - [ ] Thin operator CLI over official tunnel-client init/doctor/run.
 - [ ] Direct local-agent parity over stdio and loopback Streamable HTTP.
 - [ ] Performance, failure-recovery and rollback qualification.

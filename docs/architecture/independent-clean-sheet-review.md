@@ -1,7 +1,7 @@
 # Independent Clean-Sheet Architecture Review
 
-**Review date:** 2026-12-04  
-**Status:** architecture baseline selected; source migration and production cutover remain blocked  
+**Review date:** 2026-12-04
+**Status:** architecture baseline selected; source migration and production cutover remain blocked
 **Scope:** MCP Lab repository, its current implementation, the existing deployed MCP runtime, tunnel-client behavior, and relevant open-source alternatives.
 
 ## Executive decision
@@ -124,6 +124,20 @@ These findings are recorded for a future, source-admitted change. The production
 - [MCPJungle](https://github.com/mcpjungle/MCPJungle) is a more focused multi-server gateway, but still introduces a dedicated gateway and Docker-based operational layer.
 - [Supergateway](https://github.com/supercorp-ai/supergateway) and [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) solve transport bridging, which the official tunnel-client already supports for the ChatGPT path.
 - [Official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) provides the protocol boundary. If a facade is later justified, use its Client and Server APIs rather than hand-writing JSON-RPC.
+
+## 6. Isolated official SDK v2 proof of concept
+
+The isolated POC under experiments/sdk-v2-poc passed its protocol checks in CI #50:
+
+- In-process Client-to-MCPServer.
+- stdio Client launching a real server subprocess.
+- Streamable HTTP Client connecting to a loopback server.
+- Modern protocol negotiation: 2026-07-28.
+- Tool discovery, generated input schema and tool calls.
+
+This confirms that official MCP SDK 2.3.0 can replace the prototype's hand-written protocol client/server for these transport paths. It does **not** prove compatibility with the existing 42-tool runtime, the live OpenAI tunnel, authentication, performance under load or production deployment.
+
+CI #50 passed all 75 existing unit tests and the SDK POC. Its final repository diff check correctly failed on three trailing-whitespace lines in this report and the Roadmap. Those documentation lines are removed in the follow-up; CI must pass again before this increment is qualified.
 
 ## 6. Recommended target architecture
 

@@ -1,13 +1,13 @@
 # Roadmap
 
-**Last updated:** 2026-12-04 (UTC+03:00)  
+**Last updated:** 2026-12-04 (UTC+03:00)
 **Update rule:** this is the canonical project status. Every meaningful engineering request updates current status, next actions and the append-only request log before work is handed back.
 
 ## Current implementation snapshot
 
 - Active branch: feat/replaceable-runtime-local-agents.
 - PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft and is retained as a custom-gateway prototype.
-- The prototype has 75 passing unit tests. CI #48 passed 75 tests, manifest validation, compileall, YAML and diff checks on documentation commit 88d24a1; secret scan #120 passed on the same commit.
+- The prototype has 75 passing unit tests. CI #50 passed all 75 tests and the isolated official SDK v2.3.0 POC (in-process, stdio and Streamable HTTP); the new full-PR diff check then caught three trailing-whitespace lines in documentation. Secret scan #124 passed on commit 5643ef2; the whitespace fix is being requalified.
 - Independent review selected direct tunnel-client binding to one canonical MCP server as the default architecture.
 - No production tunnel, profile, MCP server, systemd unit, port or router was changed.
 - Source admission of the existing runtime remains HOLD pending an exact, exhaustive path/hash/license/test manifest.
@@ -44,7 +44,7 @@
 
 ## Phase 2 — Official MCP SDK qualification
 
-- [ ] Build an isolated Python 3.12 candidate using official MCP SDK 2.3.0.
+- [x] Build an isolated official MCP SDK 2.3.0 POC and verify in-process, stdio and Streamable HTTP with modern protocol 2026-07-28.
 - [ ] Compare it against the current production SDK 1.30.0 without upgrading production.
 - [ ] Verify initialize, modern discovery, tools/list, tools/call, cancellation and disconnect.
 - [ ] Use jsonschema for full JSON Schema validation; remove the partial custom validator from the target path.
@@ -120,5 +120,6 @@ A task is complete only with:
 | 2026-12-04 | Gateway hardening | Per-tool timeouts, 4 MiB upstream message bound, 32-message response queue, 10,000-tool catalogue limit, backend stream cleanup; CI #47 passed 75 tests and secret scan #118 passed on pre-review HEAD | None |
 | 2026-12-04 | Independent clean-sheet review | Inspected repository and PR, deployed runtime hash, tool-surface evidence, tunnel-client limits, official MCP SDK and gateway alternatives. Selected direct binding as default; custom gateway retained as prototype. Identified source-admission HOLD and HTTP-wrapper hardening findings. | None |
 | 2026-12-04 | Architecture documentation qualification | Added clean-sheet review, ADR 0004 and updated README, architecture, runtime baseline, local-agent and tunnel setup docs. CI #48 passed 75 tests and repository checks; secret scan #120 passed on commit 88d24a1. | None |
+| 2026-12-04 | Official MCP SDK v2.3.0 POC | CI #50 passed 75 unit tests and the isolated SDK POC over in-process, stdio and Streamable HTTP; modern protocol 2026-07-28, tool discovery/schema/calls passed. The full-PR diff check then exposed three trailing-whitespace lines in docs; the follow-up removes them. Secret scan #124 passed on 5643ef2. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
