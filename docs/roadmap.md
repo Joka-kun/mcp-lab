@@ -134,13 +134,20 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 
 ## Phase 3 — Runtime portability and local agents
 
-- [ ] Audit absolute paths, host IPs, environment variables and state roots in the imported modules.
-- [ ] Move host-specific values into one local config file without changing tool schemas.
-- [ ] Preserve default-deny behavior for privileged operations.
+- [ ] Create a machine-readable per-tool capability map for all 38 registrar modules and the 41/42 live tool surface: pack, schema, dependencies, credentials, paths, network targets, privileges, timeout and readiness.
+- [ ] Classify capabilities into core operations, infrastructure, artifacts/projects, domain integrations and developer workflow packs; preserve supported contracts while making personal integrations optional/configurable.
+- [ ] Audit every selected source file for absolute paths, host IPs, usernames, environment variables, secrets, subprocess/SSH use, Docker socket access and state roots.
+- [ ] Replace developer-specific endpoints, usernames, project IDs and paths with validated per-install configuration; never ship the owner's defaults.
+- [ ] Isolate Docker/host administration behind a narrowly scoped optional helper; do not mount /var/run/docker.sock or host root into the core container.
+- [ ] Preserve default-deny behavior for privileged operations and add negative authorization tests.
+- [ ] Keep MCP SDK 1.30.0 pinned until the actual imported grouped runtime passes the full 41/42-tool contract; synthetic SDK v2 tests do not qualify it.
+- [ ] Inventory actual consumers of the legacy loopback Streamable HTTP transport; retain an optional loopback adapter only if a required client needs it.
 - [ ] Test MCP stdio with two independent local clients.
 - [ ] Test SSH stdio from the desktop to the mini-PC.
 - [ ] Verify tools/list parity and read-only calls.
 - [ ] Re-register project identities and rebuild indexes after the move, as requested.
+
+**Preliminary finding (2026-12-04):** the complete server.py and a bounded first-pass scan of all 38 registrar modules found personal IPs/SSH targets, /home/core paths, domain-specific MyJustice/MIDI/Tyan/Olympus/VPN/VPS integrations and a large Home Lab control-plane module that accesses the Docker socket. This is a portability/security gate, not permission to bulk-copy and run the modules unchanged.
 
 ## Phase 4 — Production cutover
 
