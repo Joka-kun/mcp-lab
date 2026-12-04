@@ -10,8 +10,13 @@
       {
         "id": "primary",
         "transport": "stdio",
-        "command": ["/usr/bin/python3", "/opt/mcp-backend/server.py"],
-        "env_allowlist": ["PATH"],
+        "command": [
+          "/usr/bin/python3",
+          "/opt/mcp-backend/server.py"
+        ],
+        "env_allowlist": [
+          "PATH"
+        ],
         "startup_timeout_seconds": 15,
         "request_timeout_seconds": 30
       }
@@ -40,11 +45,22 @@
   },
   "agents": {
     "default_policy": "deny",
-    "transports": ["stdio", "streamable-http"],
+    "transports": [
+      "stdio",
+      "streamable-http"
+    ],
     "http": {
       "enabled": false,
       "host": "127.0.0.1",
       "port": 8765
+    },
+    "principals": {
+      "openai-tunnel": [
+        "platform:health:read"
+      ],
+      "local-agent": [
+        "platform:health:read"
+      ]
     }
   }
 }
