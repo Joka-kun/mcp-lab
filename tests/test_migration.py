@@ -1,8 +1,8 @@
-import hashlib, sys, tempfile, unittest
+import hashlib, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_home_lab_runtime import MigrationError,collect_sources
+from migrate_home_lab_runtime import MigrationError,collect_sources,publish_runtime
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -42,5 +42,37 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaises(MigrationError):
                 collect_sources(root,expected_runtime_count=5,candidates=("candidate_only.py",),
                     excluded=frozenset({"excluded.py"}),collision_allow={})
+
+
+class MigrationPublishTests(unittest.TestCase):
+    def test_publish_retries_push_when_commit_already_exists_locally(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/"repo";root.mkdir()
+            remote=Path(temporary)/"origin.git"
+            subprocess.run(["git","init","--bare",str(remote)],check=True,capture_output=True,text=True)
+            def git(*args):
+                return subprocess.run(["git",*args],cwd=root,check=True,capture_output=True,text=True)
+            git("init","-b","feat/lean-runtime-migration")
+            git("config","user.name","MCP Lab Test")
+            git("config","user.email","mcp-lab-test@example.invalid")
+            runtime=root/"runtime";runtime.mkdir()
+            (runtime/"server.py").write_text("print('server')\\n")
+            (runtime/"requirements.lock").write_text("mcp==1.30.0\\n")
+            (runtime/"SOURCE-MANIFEST.json").write_text("{}\\n")
+            git("add","runtime")
+            git("commit","-m","migration commit created before a failed push")
+            git("remote","add","origin",str(remote))
+
+            publish_runtime(root,["server.py"])
+            local_head=git("rev-parse","HEAD").stdout.strip()
+            remote_head=subprocess.run(
+                ["git","--git-dir",str(remote),"rev-parse","refs/heads/feat/lean-runtime-migration"],
+                check=True,capture_output=True,text=True
+            ).stdout.strip()
+            self.assertEqual(remote_head,local_head)
+
+            # A second retry is a no-op push, not a second migration commit.
+            publish_runtime(root,["server.py"])
+            self.assertEqual(git("rev-parse","HEAD").stdout.strip(),local_head)
 
 if __name__=="__main__":unittest.main()

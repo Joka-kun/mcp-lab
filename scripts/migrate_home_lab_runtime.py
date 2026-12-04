@@ -172,6 +172,14 @@ def prepare_publish(root:Path):
     if not git_run(root,["config","user.name"]).stdout.strip() or not git_run(root,["config","user.email"]).stdout.strip():
         raise MigrationError("configure git user.name and user.email before using --publish")
 
+def push_migration_branch(root:Path):
+    head=git_run(root,["rev-parse","HEAD"]).stdout.strip()
+    if not head:raise MigrationError("could not resolve local migration commit")
+    pushed=git_run(root,["push","-u","origin","HEAD"])
+    if pushed.returncode!=0:
+        raise MigrationError(f"commit {head} exists locally but push failed; authenticate and run git push -u origin HEAD")
+    print("PUSH PASS: feat/lean-runtime-migration")
+
 def publish_runtime(root:Path,names:list[str]):
     paths=["runtime/requirements.lock","runtime/SOURCE-MANIFEST.json",*[f"runtime/{name}" for name in names]]
     added=git_run(root,["add","--",*paths],capture=False)
@@ -179,6 +187,9 @@ def publish_runtime(root:Path,names:list[str]):
     staged=git_run(root,["diff","--cached","--quiet"])
     if staged.returncode==0:
         print("RUNTIME ALREADY COMMITTED: no new files to publish")
+        # A previous attempt may have committed successfully but failed to push.
+        # Always retry the push so the migration command is safe to re-run.
+        push_migration_branch(root)
         return
     if staged.returncode!=1:raise MigrationError("could not inspect staged migration diff")
     result=subprocess.run(["gitleaks","git","--pre-commit","--staged","--redact","--no-banner",str(root)],
@@ -190,9 +201,7 @@ def publish_runtime(root:Path,names:list[str]):
     if git_run(root,["commit","-m","feat(runtime): import canonical MCP runtime baseline"]).returncode!=0:
         raise MigrationError("Git commit failed; staged files were left for inspection")
     head=git_run(root,["rev-parse","HEAD"]).stdout.strip();print(f"COMMIT CREATED: {head}")
-    if git_run(root,["push","-u","origin","HEAD"],capture=False).returncode!=0:
-        raise MigrationError(f"commit {head} exists locally but push failed; authenticate and run git push -u origin HEAD")
-    print("PUSH PASS: feat/lean-runtime-migration")
+    push_migration_branch(root)
 
 def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
     if publish and not apply:raise MigrationError("--publish requires --apply")
