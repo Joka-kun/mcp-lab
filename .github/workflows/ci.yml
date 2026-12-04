@@ -57,6 +57,7 @@ jobs:
       - name: Install pinned Beads CLI
         env:
           BEADS_SHA256: "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a"
+          BD_DISABLE_METRICS: "1"
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/beads-linux-amd64.tar.gz"
@@ -72,7 +73,9 @@ jobs:
           chmod 0755 "$binary"
           "$binary" version
           echo "BEADS_BIN=$binary" >> "$GITHUB_ENV"
-      - name: Exercise Beads task, dependency, claim and close lifecycle
+      - name: Exercise Beads task, dependency, backup and restore lifecycle
+        env:
+          BD_DISABLE_METRICS: "1"
         run: bash scripts/ci/smoke_beads.sh
       - name: Check whitespace errors
         run: git diff --check

@@ -11,8 +11,8 @@
 ## 2. Bootstrap native Developer Ecosystem
 
 - [ ] 2.1 Initialize the project-owned Beads workspace and create real task/dependency records.
-- [x] 2.2 Verify the Beads 1.3.4 amd64 artifact and isolated init/create/dependency/ready/claim/close workflow in CI without modifying AGENTS.md.
-- [ ] 2.3 Verify the arm64 artifact and exercise canonical Dolt sync plus backup/restore.
+- [x] 2.2 Verify the Beads 1.3.4 amd64 artifact and isolated init/create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI without modifying AGENTS.md.
+- [ ] 2.3 Initialize the canonical Beads workspace, verify Dolt remote push/pull and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
 - [ ] 2.5 Exercise the OpenSpec proposal/validate/archive lifecycle in an isolated project copy.
 - [ ] 2.6 Install Codebase Memory 0.12.1 portable binary, index this exact revision and verify SHA/coverage.

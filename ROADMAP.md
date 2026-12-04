@@ -31,7 +31,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - The manifest validator rejects boolean schema_version values instead of accepting Python's True == 1 behavior.
 - Contributor and agent instructions reflect the actual project layout and the risk of OpenSpec init/update rewriting agent files.
 - OpenSpec strict validation is qualified in CI. Its full proposal/validate/archive lifecycle remains pending.
-- Canonical Beads workspace initialization, ARM64 execution and Dolt backup/restore remain pending. Codebase Memory indexing and Superpowers skill discovery remain pending.
+- Canonical Beads workspace initialization, ARM64 execution and remote Dolt push/pull remain pending. Scratch Dolt backup/restore now passes. Codebase Memory indexing and Superpowers skill discovery remain pending.
 - No uv.lock is committed yet; a hash-locked transitive dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -50,7 +50,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Reject boolean schema versions.
 - [x] Correct stale contributor instructions to match the current project layout.
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
-- [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, claim/close and AGENTS.md preservation.
+- [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, claim/close, Dolt backup/restore and AGENTS.md preservation.
 
 ## P0 — Reliable CI and security signal
 
@@ -71,7 +71,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 - [ ] Initialize the project-owned Beads workspace and create real task/dependency records.
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close lifecycle in CI.
-- [ ] Verify Beads ARM64 execution, canonical Dolt remote sync and backup/restore.
+- [ ] Verify Beads ARM64 execution and canonical Dolt remote push/pull.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [ ] Install Codebase Memory 0.12.1 portable binaries; index this exact Git revision and verify checksum, status and coverage.

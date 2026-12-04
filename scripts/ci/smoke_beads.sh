@@ -13,6 +13,7 @@ export HOME="$root/home"
 export GIT_CONFIG_GLOBAL="$root/gitconfig"
 export GIT_CONFIG_NOSYSTEM=1
 export CI=true
+export BD_DISABLE_METRICS=1
 touch "$GIT_CONFIG_GLOBAL"
 
 init_workspace() {
