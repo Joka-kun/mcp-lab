@@ -12,6 +12,39 @@ if [ ! -f "$ROOT/compose.yaml" ] || [ ! -f "$ROOT/Dockerfile" ]; then
   echo "mcp-lab: compose.yaml or Dockerfile is missing from $ROOT" >&2
   exit 2
 fi
+
+usage() {
+  cat <<'EOF'
+Usage: ./bin/mcp-lab COMMAND [ARGS...]
+
+Project setup:
+  install                         Build the pinned project image
+  setup --tunnel-id ID            Configure this installation's OpenAI tunnel
+  config {show|validate|tunnel-id}
+  status                          Show project-local configuration
+
+MCP server and agents:
+  server {run|set}                Run or select the local MCP server
+  verify [--expected-count N]     Verify MCP stdio discovery without tool calls
+  agent config [--ssh-target HOST --remote-root PATH]
+
+Tunnel:
+  tunnel {start|stop|restart|status|logs|doctor}
+
+Runtime migration:
+  migrate-runtime [--check|--stage] --source-root PATH --deployed-root PATH
+  candidate-build NAME MANIFEST_SHA256
+  candidate-verify MANIFEST_SHA256 < baseline.json
+
+Run from the project checkout as a non-root user. Docker Compose v2 is required
+for operational commands. Help does not require Docker or create project state.
+EOF
+}
+
+if [ "$#" -eq 0 ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+  usage
+  exit 0
+fi
 for path in "$ROOT/.state" "$ROOT/.secrets" "$ROOT/.secrets/server" "$ROOT/.state/home" "$ROOT/.state/config" "$ROOT/.state/data" "$ROOT/.state/state" "$ROOT/.state/logs"; do
   if [ -L "$path" ]; then
     echo "mcp-lab: refusing symlinked project-local path: $path" >&2
@@ -103,10 +136,6 @@ start_tunnel() {
   check_duplicate_tunnel "$tunnel_id"
   compose up -d --no-build "$@" tunnel
 }
-
-if [ "$#" -eq 0 ]; then
-  set -- --help
-fi
 
 case "$1" in
   install)
@@ -273,11 +302,6 @@ case "$1" in
     exit 2
     ;;
   setup|config|agent|status)
-    require_image
-    compose run --rm --no-deps cli "$@"
-    ;;
-  --help|-h)
-    [ "$#" -eq 1 ] || { echo "mcp-lab: help takes no arguments." >&2; exit 2; }
     require_image
     compose run --rm --no-deps cli "$@"
     ;;

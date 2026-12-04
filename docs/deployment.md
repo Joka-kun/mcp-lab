@@ -116,3 +116,5 @@ The common stage no longer explicitly requests Bash as an additional OS package;
 ## Shared OS base
 
 A single pinned Python base stage installs CA certificates once. The download stage extends it with curl/unzip/tar only for fetching and unpacking pinned release archives; the common runtime stage inherits the CA-enabled base without repeating apt metadata refresh or package installation. Download utilities remain outside the final common/runtime layers. This avoids duplicate OS-package work while preserving a single runtime image for CLI, tunnel, agent and offline migration jobs.
+
+The host launcher handles `./bin/mcp-lab --help` (and no arguments) before checking Docker or creating `.state`/`.secrets`. First-run discovery is therefore available before the image is built. Operational commands still require Docker Engine and Compose v2.

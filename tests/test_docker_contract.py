@@ -17,6 +17,25 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("systemctl",launcher)
         self.assertNotIn("python -m",launcher)
         self.assertIn("run as the project owner",launcher)
+    def test_help_is_available_before_docker_without_creating_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/"project";(root/"bin").mkdir(parents=True)
+            shutil.copy2(ROOT/"bin/mcp-lab",root/"bin/mcp-lab")
+            for name in ("Dockerfile","compose.yaml"):(root/name).touch()
+            fake=Path(temporary)/"fake-bin";fake.mkdir()
+            log=Path(temporary)/"docker.log"
+            (fake/"id").write_text('#!/bin/sh\nprintf "1000\\n"\n')
+            (fake/"docker").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\n')
+            for item in fake.iterdir():item.chmod(0o755)
+            env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],"MCP_LAB_TEST_DOCKER_LOG":str(log)}
+            for argv in ([],["--help"],["-h"]):
+                with self.subTest(argv=argv):
+                    result=subprocess.run(["sh",str(root/"bin/mcp-lab"),*argv],env=env,capture_output=True,text=True,timeout=10)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertIn("Usage: ./bin/mcp-lab",result.stdout)
+                    self.assertFalse((root/".state").exists())
+                    self.assertFalse((root/".secrets").exists())
+                    self.assertFalse(log.exists())
     def test_compose_has_non_root_readonly_container_boundary(self):
         compose=(ROOT/"compose.yaml").read_text()
         self.assertIn("user:",compose)
