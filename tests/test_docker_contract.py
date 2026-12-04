@@ -345,11 +345,14 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("tunnel-client",migration)
         self.assertIn("migrate_runtime.py",migration)
         self.assertIn("qualify_candidate.py",migration)
+        self.assertIn("COPY runtime/requirements.in /workspace/runtime/requirements.in",migration)
+        self.assertIn("COPY runtime/requirements.lock /workspace/runtime/requirements.lock",migration)
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
         self.assertLess(candidate.index("USER root"),candidate.index("python -m pip install"))
         self.assertIn("USER 65532:65532",candidate)
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("COPY --from=downloads /out/tunnel-client",runtime)
+        self.assertIn("[ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]",runtime)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
