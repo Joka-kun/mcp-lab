@@ -80,8 +80,10 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("source: ./.secrets",stager)
         self.assertNotIn("source: ./runtime",stager)
         launcher=(ROOT/"bin"/"mcp-lab").read_text()
+        self.assertIn('export MCP_LAB_SOURCE_ROOT="$source_root"',launcher)
         for job in ("migrator","stager"):
-            self.assertIn(f"compose run --rm --no-deps {job} migrate-runtime",launcher)
+            self.assertIn(f"compose run --rm --no-deps {job} migrate-runtime --check",launcher)
+            self.assertNotIn(f"compose run --rm --no-deps {job} migrate-runtime \"$@\"",launcher)
             self.assertNotIn(f"compose run --rm --build --no-deps {job}",launcher)
     def test_candidate_uses_separate_image_and_no_secret_mounts(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
