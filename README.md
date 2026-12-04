@@ -15,9 +15,9 @@ The four mandatory Developer Ecosystem components are Beads, OpenSpec, Codebase 
 
 The greenfield product architecture and first read-only MCP Core slice are implemented. The Core uses the official MCP Python SDK 2.3.0 and exposes exactly two read-only tools: `health` and `capabilities`.
 
-The latest verified commit, `0a79cd3`, passed CI #581 ([run](https://github.com/Joka-kun/mcp-lab/actions/runs/47443951847)) and Secret Scan #934 ([run](https://github.com/Joka-kun/mcp-lab/actions/runs/47443951920)). CI verified 118 unit tests (115 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 SDK 2.3.0 Core contract tests, the updated standalone-replacement OpenSpec requirements, real STDIO discovery, Docker build/smoke tests and Compose credential/mount isolation. The runtime image measured 68,579,388 bytes; the exact-file Docker build context measured 87.65 kB, with all 14 image-contract checks passing and zero synthetic probe files admitted.
+The latest verified baseline is commit `1a80af0`: CI #585 ([run](https://github.com/Joka-kun/mcp-lab/actions/runs/47444265239)) and Secret Scan #940 ([run](https://github.com/Joka-kun/mcp-lab/actions/runs/47444265275)) both passed. CI verified 118 unit tests (115 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 SDK 2.3.0 Core contract tests, OpenSpec validation, real STDIO discovery, Docker build/smoke tests and Compose credential/mount isolation. The runtime image measured 68,579,408 bytes; the exact-file Docker build context measured 87.65 kB, with zero synthetic probe files admitted.
 
-The Developer profile installer, native end-to-end workflows for all four upstream components, Infrastructure capabilities, complete authorization/audit model and clean-room replacement acceptance are **not yet complete**. Current verification is determined by CI for the selected Git commit; see [GitHub Actions](https://github.com/Joka-kun/mcp-lab/actions). A production cutover is deliberately deferred until clean installation, feature acceptance, backup/restore and rollback gates pass.
+The active branch contains follow-up documentation corrections and a new documentation regression test; those follow-up commits have not yet received a fresh CI run. The Developer profile installer, native end-to-end workflows for all four upstream components, Infrastructure capabilities, complete authorization/audit model and clean-room replacement acceptance are **not yet complete**. Current verification is determined by CI for the exact selected Git commit; see [GitHub Actions](https://github.com/Joka-kun/mcp-lab/actions). A production cutover is deliberately deferred until clean installation, feature acceptance, backup/restore and rollback gates pass.
 
 ## Target architecture
 
@@ -75,6 +75,10 @@ Profiles are installation/configuration boundaries, not separate products or a r
 - [Product vision](docs/product-vision.md)
 - [Architecture](docs/architecture.md)
 - [Developer Ecosystem](docs/developer-ecosystem.md)
+- [Deployment](docs/deployment.md)
+- [Local agents](docs/local-agents.md)
+- [Secrets](docs/secrets.md)
+- [Recovery and rollback](docs/recovery-and-rollback.md)
 - [Ready-made component research](docs/research/ready-made-components.md)
 - [Architecture decisions](docs/adr/)
 - [OpenSpec change](openspec/changes/greenfield-mcp-lab/)
