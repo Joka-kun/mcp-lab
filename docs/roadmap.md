@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: CI #231 reached the new image-stage contract test and found a test-only false positive: checking for substring `tar` also matched `TARGETARCH`/other identifiers in the tunnel download stage. Narrowed the assertion to the actual tar package-install and extraction commands; no Dockerfile/runtime defect was indicated. Fresh CI pending.
+
 - 2026-12-04: CI #226 and Secret scan #529 passed for the first runtime/maintenance split: 120 unit tests, 16 pinned SDK stdio tests, native Compose mount boundary, runtime and maintenance image smoke, secret isolation and rejected candidate context. Follow-up refinement now decouples download stages fully: runtime target alone downloads tunnel-client; maintenance target alone downloads Gitleaks; migration/candidate images do not contain tunnel-client. Removed the common-image state-directory/chown layer because the host launcher creates project state and Compose bind-mounts it. Candidate build explicitly returns to root for dependency installation and then drops to UID 65532 in the final candidate image. Fresh CI pending.
 
 - 2026-12-04: audited `homelab_admin.py`, the installed root helper source and FD-pinned helper candidate, `homelab_maintenance.py`, and the Docker access path in `homelab_ai_dev.py`. Confirmed these are not executable in the target MCP Lab container: it has no sudo, no Docker CLI and no Docker socket mount, while the source modules require a root helper or Docker daemon. Recorded the 1-GiB wrapper/read limits, cross-pack `tracked_project_write` dependency, and owner-specific maintenance actions. Decision: no Docker socket or root runtime; introduce a capability manifest and keep host-admin/developer packs disabled until a narrow host-side integration is qualified. Syntax checks passed; candidate tests were not executed. No source, router or production changes.
@@ -556,3 +558,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Removed the common-stage `mkdir/chown` layer for project state and `/run/secrets`. The host launcher creates the project directories and Compose bind-mounts them; the offline migration job uses tmpfs paths. Mutable state is no longer duplicated inside the image or needlessly chowned during build.
 - Candidate target now explicitly switches to root for pip installation and switches back to UID 65532 for the final candidate image; this protects the dependency-install path after the maintenance stage's non-root default.
 - CI asserts positive and negative image contents for both targets and the build-user transition. No runtime source, host or production changes.
+
+## 2026-12-04 — make the build-tool exclusion test token-specific
+
+- CI #231 unit tests failed only because the maintenance-stage test searched for the generic substring `tar` in the tunnel download block; this also matches unrelated identifiers such as `TARGETARCH`. Replaced it with exact checks for tar extraction and the apt package list. Rerun full CI and secret scan.
