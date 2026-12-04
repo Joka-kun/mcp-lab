@@ -238,3 +238,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — reconcile independent candidate qualification
 
 - Verified PR #9 CI and secret scan; actual Compose synthetic isolation test passed. Reconciled the candidate implementation with concurrent lean branch documentation, corrected stale command regression and preserved both parent histories. Integrated CI and real candidate build remain pending. No runtime source, host services or production tunnel changed.
+
+| 2026-12-04 | CI-driven migration command correction | CI #141 caught one stale Docker contract assertion after the command rename. Updated the assertion and fixed the host launcher to consume the host source path, mount it read-only at /source, and pass only --check into the container. The host path is no longer forwarded as a container argv path. Re-run pending; no runtime/host services touched. | None |
