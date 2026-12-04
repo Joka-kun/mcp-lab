@@ -30,7 +30,7 @@ class CandidateTests(unittest.TestCase):
                  patch("qualify_candidate.validate_registrations",wraps=validate_registrations) as validate_check:
                 check_candidate(path,digest)
             compile_check.assert_called_once()
-            self.assertIs(validate_check.call_args.args[1],compiled["asts"])
+            self.assertIs(validate_check.call_args.args[0],compiled["asts"])
 
     def test_candidate_rejects_symlinked_root(self):
         with tempfile.TemporaryDirectory() as tmp:

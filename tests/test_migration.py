@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,main as migration_main,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_open_directory,_read_regular_file_at
+from migrate_runtime import MigrationError,collect_sources,compile_source_bytes,migrate,main as migration_main,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_open_directory,_read_regular_file_at
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -196,8 +196,9 @@ class RegistrarTests(unittest.TestCase):
                 patch("migrate_runtime.EXPECTED_REGISTRATIONS",1),
                 patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read,
             ):
-                parsed=compile_sources(root)
-                self.assertEqual(validate_registrations(root,parsed),1)
+                sources={name:read_regular_file(root/name) for name in ("server.py","worker.py")}
+                parsed=compile_source_bytes(sources)
+                self.assertEqual(validate_registrations(parsed),1)
                 self.assertEqual(read.call_count,2)
                 self.assertEqual({call.args[0].name for call in read.call_args_list},{"server.py","worker.py"})
 
@@ -206,25 +207,28 @@ class RegistrarTests(unittest.TestCase):
             root=Path(tmp)
             (root/"invalid.py").write_text("return 1\n")
             with self.assertRaisesRegex(MigrationError,"syntax check failed for invalid.py"):
-                compile_sources(root)
+                compile_source_bytes({"invalid.py":read_regular_file(root/"invalid.py")})
 
     def test_literal_table_is_checked_without_running_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/"server.py").write_text("REGISTRATIONS: tuple = (('worker', 'register'),)\nraise RuntimeError('not executed')\n")
             (root/"worker.py").write_text("raise RuntimeError('not executed')\ndef register(mcp): pass\n")
+            parsed=compile_source_bytes({name:read_regular_file(root/name) for name in ("server.py","worker.py")})
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1):
-                self.assertEqual(validate_registrations(root),1)
+                self.assertEqual(validate_registrations(parsed),1)
     def test_missing_module_or_registrar_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\n")
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1):
-                with self.assertRaisesRegex(MigrationError,"missing registrar module"):
-                    validate_registrations(root)
+                parsed=compile_source_bytes({"server.py":read_regular_file(root/"server.py")})
+                with self.assertRaisesRegex(MigrationError,"missing syntax-checked source"):
+                    validate_registrations(parsed)
                 (root/"worker.py").write_text("def other(mcp): pass\n")
+                parsed=compile_source_bytes({name:read_regular_file(root/name) for name in ("server.py","worker.py")})
                 with self.assertRaisesRegex(MigrationError,"missing top-level registrar"):
-                    validate_registrations(root)
+                    validate_registrations(parsed)
     def test_duplicate_and_nonliteral_table_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -237,9 +241,9 @@ class RegistrarTests(unittest.TestCase):
                     ("REGISTRATIONS = [('../worker','register'),('worker','register')]","invalid registrar entry"),
                 ):
                     with self.subTest(source=source):
-                        (root/"server.py").write_text(source)
+                        parsed=compile_source_bytes({"server.py":source.encode(),"worker.py":b"def register(mcp): pass\n"})
                         with self.assertRaisesRegex(MigrationError,error):
-                            validate_registrations(root)
+                            validate_registrations(parsed)
 
 class MigrationPreflightTests(unittest.TestCase):
     def test_cli_preserves_unresolved_source_and_deployed_paths(self):
@@ -274,7 +278,7 @@ class MigrationPreflightTests(unittest.TestCase):
             toolchain.assert_called_once()
             compile_check.assert_called_once_with({"server.py":server})
             registry_check.assert_called_once()
-            self.assertIs(registry_check.call_args.args[1],parsed)
+            self.assertIs(registry_check.call_args.args[0],parsed)
             secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())

@@ -367,28 +367,15 @@ def compile_source_bytes(sources:dict[str,bytes])->dict[str,ast.Module]:
         parsed[name]=tree
     return parsed
 
-def compile_sources(stage:Path)->dict[str,ast.Module]:
-    """Compile each staged module once and retain its AST for registrar checks."""
-    sources={}
-    for path in sorted(stage.glob("*.py")):
-        sources[path.name]=read_regular_file(path)
-    return compile_source_bytes(sources)
-
-def validate_registrations(stage:Path,parsed_sources:dict[str,ast.Module]|None=None)->int:
-    """Check the literal registrar table without imports or duplicate source parsing."""
+def validate_registrations(parsed_sources:dict[str,ast.Module])->int:
+    """Validate literal registrar definitions using only the syntax-checked AST snapshot."""
+    if not isinstance(parsed_sources,dict):
+        raise MigrationError("missing syntax-checked source map")
     def source_tree(name:str)->ast.Module:
-        path=stage/name
-        if parsed_sources is not None:
-            tree=parsed_sources.get(name)
-            if not isinstance(tree,ast.Module):
-                raise MigrationError("missing syntax-checked source: "+name)
-            return tree
-        if not path.is_file():
-            raise MigrationError("missing registrar module: "+Path(name).stem)
-        try:
-            return ast.parse(read_regular_file(path),filename=path.name)
-        except (SyntaxError,ValueError) as exc:
-            raise MigrationError("invalid registrar source: "+Path(name).stem) from exc
+        tree=parsed_sources.get(name)
+        if not isinstance(tree,ast.Module):
+            raise MigrationError("missing syntax-checked source: "+name)
+        return tree
 
     try:
         tree=source_tree("server.py")
@@ -496,7 +483,7 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
         write_snapshot(stage,payload,manifest)
-        count=validate_registrations(stage,parsed_sources)
+        count=validate_registrations(parsed_sources)
         print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
         scan_secrets(stage)
     print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")

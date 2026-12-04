@@ -56,7 +56,7 @@ def check_candidate(root:Path,digest:str):
             if name.endswith(".py"):captured[name]=data
         _assert_pinned_directory(parent_fd,root.name,root_fd,before,"candidate directory")
         parsed_sources=compile_source_bytes(captured)
-        validate_registrations(root,parsed_sources)
+        validate_registrations(parsed_sources)
         return manifest
     finally:
         if root_fd is not None:os.close(root_fd)
