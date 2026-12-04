@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector
+from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -89,6 +89,32 @@ class MigrationPreflightTests(unittest.TestCase):
             toolchain.assert_called_once();compile_check.assert_called_once();secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())
+    def test_stage_reuses_exact_scanned_manifest_and_payload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);output=root/"migration";output.mkdir()
+            server=b"pass\n";lock=b"locked\n"
+            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            scanned={}
+            def scan(path):
+                scanned.update({p.name:p.read_bytes() for p in path.iterdir()})
+            with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)), \
+                 patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)), \
+                 patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.scan_secrets",side_effect=scan):
+                self.assertEqual(migrate(root,root/"source",output=output),0)
+            candidate,=output.iterdir()
+            self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
+    def test_stage_refuses_changed_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            with self.assertRaisesRegex(MigrationError,"preflight manifest differs"):
+                stage_snapshot(root,{"server.py":b"pass\n"},{},manifest=b"{}")
+            self.assertFalse(list(root.iterdir()))
+    def test_uses_running_interpreter_not_external_uv_or_python(self):
+        with patch("migrate_runtime.sys.version_info",(3,12,16)), patch("migrate_runtime.subprocess.run") as run:
+            check_runtime_toolchain()
+            run.assert_not_called()
+        with patch("migrate_runtime.sys.version_info",(3,13,0)):
+            with self.assertRaisesRegex(MigrationError,"Python 3.12"):check_runtime_toolchain()
     def test_selected_server_must_match_pinned_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);server=b"original";lock=b"lock"
