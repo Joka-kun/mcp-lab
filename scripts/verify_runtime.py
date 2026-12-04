@@ -44,7 +44,7 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None)->
     except ImportError as exc:
         raise VerificationError("MCP Python SDK is not installed; run ./bin/mcp-lab install") from exc
     parameters=StdioServerParameters(
-        command=command[0],args=list(command[1:]),env=os.environ.copy(),cwd=str(ROOT)
+        command=command[0],args=list(command[1:]),env=os.environ.copy()
     )
     async with stdio_client(parameters) as (read_stream,write_stream):
         async with ClientSession(read_stream,write_stream) as session:
