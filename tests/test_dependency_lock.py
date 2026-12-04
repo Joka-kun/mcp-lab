@@ -26,7 +26,7 @@ class RuntimeDependencyLockTests(unittest.TestCase):
             self.assertNotIn(normalized, parsed, entry)
             parsed[normalized] = version
 
-        self.assertEqual(len(parsed), 29)
+        self.assertEqual(len(parsed), 1)
         self.assertNotIn("pip", parsed)
         self.assertEqual(parsed["mcp"], "2.3.0")
         self.assertEqual(parsed["cryptography"], "50.0.2")
