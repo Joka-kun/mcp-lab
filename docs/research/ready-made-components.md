@@ -132,23 +132,45 @@ The legacy runtime's framework coupling is concentrated in `server.py`:
 - The 38 registrar modules receive the server object as an argument and register through its tool API; they do not import FastMCP or MCP SDK types directly.
 - No resource, prompt or custom-route registration calls were found in the runtime modules.
 
-The current server uses the private tool manager to retrieve Tool objects for grouped dispatch, then removes the original tool names. It also uses the private low-level server to run a custom stdio input filter for the `server/discover` probe. These are concentrated maintenance risks, not a reason to rewrite all 38 registrars.
+The current server uses the private tool manager to retrieve Tool objects for grouped dispatch, then removes the original tool names. It also uses the private low-level server to filter the control-plane's bare `server/discover` stdio probe. These are concentrated maintenance risks, not a reason to rewrite all 38 registrars.
 
 ### Upstream options
 
 | Option | Verified upstream state | Architectural assessment |
 |---|---|---|
-| [Official MCP Python SDK v2.3.0](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0) | Stable, MIT. Adds native `server/discover` handling and dual-era protocol support. Its `MCPServer` exposes public tool registration, removal, listing, calling and stdio run APIs. The old FastMCP import was removed/renamed to `MCPServer`; protocol types moved to `mcp_types`. | Preferred migration candidate. It removes the need for the custom unknown-method stdio filter. It has no public `get_tool`; a two-instance in-process pattern can avoid that gap: one unexposed `MCPServer` receives the original registrations and dispatches them through public `call_tool`, while a second public `MCPServer` exposes only grouped wrappers. This prevents direct-call bypass without private tool objects. |
-| [FastMCP v3.4.12](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12) | Latest stable 3.x reviewed. Its slim package depends on MCP SDK 1.x (`mcp<2`). | Preserves a FastMCP-style API but remains on the old protocol line; it does not remove the `server/discover` compatibility filter. Not a useful upgrade target for this issue. |
+| [Official MCP Python SDK v2.3.0](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0) | Stable, MIT. Adds dual-era protocol support and native modern `server/discover`. Its `MCPServer` exposes public tool registration, removal, listing, calling and stdio APIs. The old FastMCP import was removed/renamed to `MCPServer`; protocol types moved to `mcp_types`. | Preferred migration candidate for public APIs and protocol compatibility, not for dependency reduction. It has no public `get_tool`; a two-instance in-process pattern avoids that gap. |
+| [FastMCP v3.4.12](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12) | Latest stable 3.x reviewed. Its slim package depends on MCP SDK 1.x (`mcp<2`). | Preserves a FastMCP-style API but remains on the old protocol line; it does not solve the modern discovery/legacy probe boundary. Not a useful upgrade target for this issue. |
 | [FastMCP v4.2.7a3](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a3) | Pre-release. Its slim package depends on MCP SDK 2.x and exposes public `get_tool`/tool-call methods. | Easiest FastMCP-shaped migration and a useful reference, but a pre-release plus a larger framework surface is not appropriate for the stable friend-facing product. Do not adopt it for v1. |
+
+### Protocol behavior verified by the POC
+
+The SDK v2 dual-era stdio loop distinguishes the modern protocol from the legacy protocol using the first request:
+
+- A modern `server/discover` request must carry `params._meta` with `io.modelcontextprotocol/protocolVersion=2026-07-28` and `io.modelcontextprotocol/clientCapabilities`. Streamable HTTP also requires matching `MCP-Protocol-Version` and `Mcp-Method` headers.
+- The current control-plane probe is a bare `server/discover` request with ID `openai-mcp-discover` and no modern envelope. The SDK returns JSON-RPC `-32601 Method not found` under the legacy path; the same stdio connection then successfully completes `initialize`, `notifications/initialized` and `tools/list`. This is the behavior the old private stdio filter was preserving.
+- The committed [SDK v2 probe](https://github.com/Joka-kun/mcp-lab/blob/feat/lean-runtime-migration/scripts/probe_mcp_sdk_v2.py) checks both modern and legacy paths, the default localhost Host allowlist, and rejection of an untrusted Host. CI #259 passed.
+
+This supports removing the custom filter in a future v2 migration, but not from the current v1 runtime. The exact deployed tunnel-client request sequence and the admitted runtime still need end-to-end verification.
+
+### Grouped-tool design
+
+Prototype two in-process `MCPServer` instances. Register all 38 source modules on an internal registry server that is never run or exposed as a transport. Build group descriptions from its public `list_tools()` result; each public grouped wrapper dispatches through the internal server's public `call_tool(original_name, arguments, context=...)`. The external server registers only grouped wrappers and is the only server passed to `run_stdio_async()`.
+
+The SDK v2 `call_tool()` returns `CallToolResult`, and its result converter preserves a returned `CallToolResult` unchanged ([call implementation](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/server.py), [result conversion](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/utilities/func_metadata.py)). This avoids private tool objects and prevents direct-call bypass: original names do not exist on the public server. It adds one in-process registry object, not another process or service. Keep the current no-context-tools restriction until context propagation is explicitly tested.
+
+### Dependency footprint
+
+One clean CI resolution on 2026-12-04 installed 29 distributions for `mcp==1.30.0` and 28 for `mcp==2.3.0`. The v1 SDK wheel was 234 kB; v2 was 368 kB plus a separate 69 kB `mcp-types` wheel. V2 replaces dependencies such as `httpx`, `httpcore`, `httpx-sse`, `pydantic-settings`, `python-dotenv` and `certifi` with `httpx2`, `httpcore2`, `mcp-types`, `opentelemetry-api` and `truststore`. This is not a meaningful dependency-count or package-size reduction. These are point-in-time resolver results, not a hash-locked comparison; measure installed footprint after candidate locking.
 
 ### Decision and acceptance gate
 
-Keep the current production baseline at MCP SDK 1.30.0 until a reproducible migration spike passes. The preferred candidate is the official MCP SDK v2.3.0 directly, not a gateway and not FastMCP 4 prerelease.
+Keep the current production baseline at MCP SDK 1.30.0. The CI-only [synthetic probe](https://github.com/Joka-kun/mcp-lab/blob/feat/lean-runtime-migration/scripts/probe_mcp_sdk_v2.py) passed on CI #259. It covers sync/async dispatch, original-tool argument validation, no direct-call bypass, grouped `CallToolResult` passthrough, modern discovery over stdio and Streamable HTTP, the bare control-plane probe followed by legacy initialize/notifications/tools-list on the same stdio stream, and HTTP Host security.
 
-Prototype two in-process `MCPServer` instances. Register all 38 source modules on an internal registry server that is never run or exposed as a transport. Build the group descriptions from its public `list_tools()` result; each public grouped wrapper dispatches through the internal server's public `call_tool(original_name, arguments, context=...)`. The external server registers only the grouped wrappers and is the only server passed to `run_stdio_async()`. The SDK v2 `call_tool()` returns `CallToolResult`, and its result converter preserves a returned `CallToolResult` unchanged ([call implementation](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/server.py), [result conversion](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/utilities/func_metadata.py)). This avoids private tool objects and prevents direct-call bypass: original names do not exist on the public server. It adds one in-process registry object, not another process or service. Keep the current no-context-tools restriction until context propagation is explicitly tested. If this public-API-only pattern does not preserve validation and output semantics, retain the current pin rather than replacing one private dependency with another.
+This remains a compatibility POC, not runtime qualification. It does not import the real 38 registrars or prove context injection, structured-output parity, per-tool semantics or the complete 41/42-tool catalogue. Before migration:
 
-A committed CI harness now verifies the synthetic two-server public-API pattern: sync/async dispatch, original-tool argument validation, no direct-call bypass, `server/discover` and legacy initialize over stdio, Streamable HTTP and default Host rejection. A separate control-plane compatibility test sends `server/discover` before initialize and confirms that initialize and `tools/list` still work on the same legacy connection. This remains a compatibility POC: it does not import the real 38 registrars or prove context injection, structured-output parity, per-tool semantics or the complete 41/42-tool catalogue. After exact source admission, compare the full catalogue digest and representative behavior across all 38 modules.
+1. Admit the exact 56-file runtime snapshot and compare the complete 41/42-tool catalogue digest and representative behavior across all 38 modules.
+2. Verify context propagation, structured outputs and error semantics against real runtime tools.
+3. Generate a hash-locked SDK v2 candidate input; compare transitive dependency footprint, startup, memory and latency against v1.
+4. Approve a separate runtime migration, compatibility and rollback plan.
 
 No SDK version change is approved by this review. A newer SDK release or a passing synthetic echo test alone is not evidence of runtime compatibility.
-
