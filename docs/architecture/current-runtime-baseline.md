@@ -3,52 +3,66 @@
 **Snapshot date:** 2026-12-04  
 **Purpose:** record verified integration constraints before consolidating implementation.
 
-## Runtime shape
+## Runtime shape and source of truth
 
-- The current service is an MCP stdio server built on FastMCP.
+- The canonical MCP runtime source is a FastMCP server module maintained in the existing source tree. Deployment stages this source into a generated runtime directory; do not edit the deployed copy in place.
+- Systemd units, the privileged helper and its policy/configuration have a separate source area. Installed system files are generated artifacts, not the source of truth.
+- The service-data directory is not the application source root.
 - Production uses Python 3.12 and MCP Python SDK v1.30.0.
-- The active connector surface has 74 tools registered through 37 registrar modules.
-- The surface includes general environment operations, one SSHFS recovery operation and domain-specific tools.
-- The current process is launched by the existing system-scope tunnel service; it is not an HTTP MCP endpoint.
-- The runtime uses a pinned container base image. Its digest must be inventoried before any new image is proposed.
+- The core runtime is served through **two transports**: the existing stdio tunnel and a separate Streamable HTTP gateway. Both load the same runtime module; the gateway does not duplicate tool logic.
+- The HTTP gateway is loopback-only (127.0.0.1:8808), requires a bearer token, validates Host/Origin and applies a method guard intended to match stdio behavior. Secret values and private host credentials are never stored in this repository.
 
-These figures describe the observed baseline, not a target design. MCP Lab must not preserve a tool merely because it exists today; every capability needs an owner, contract, permission model and test.
+## Tool-surface count
+
+The accepted smoke contract expects **42 tools** when the artifact environment is configured. The HTTP health gate reports **41** when the artifact environment variables are absent. This is an environment-dependent surface, not proof of a missing tool.
+
+Use the live tools/list response and the exact runtime environment as the authority. Do not copy stale catalogue counts into the platform design. The smoke harness checks initialize, tools/list, unknown-method handling, ping/session survival, a real read-only health call, unknown-tool handling, unknown-notification handling, clean exit and log hygiene. This is a valuable compatibility gate, not full feature coverage.
+
+## Transport and contract observations
+
+- The HTTP gateway imports the same FastMCP runtime and calls its Streamable HTTP app builder.
+- It currently obtains the allowed-method set through a private runtime helper. This creates a fragile internal coupling between transport and runtime.
+- MCP Lab should define a stable, explicit method/tool registry and permission contract that both transports consume. Do not duplicate tool definitions or rely on undocumented SDK internals.
+- The current runtime has synchronous tool handlers and a shared subprocess helper using blocking subprocess execution. This is a measurable optimization target, not proof of the concurrency root cause.
 
 ## Concurrency finding
 
-Concurrent read-only MCP calls have produced initialization/remote-response failures, while a sequential read-only call succeeded in the same observation window. The failure is confirmed; its root cause is not.
+Concurrent read-only MCP calls have produced initialization/remote-response failures, while sequential calls succeeded in the same observation window. The failure is confirmed; its root cause is not.
 
-The current implementation contains synchronous handlers and blocking subprocess calls. Event-loop blocking is a plausible contributor, but a connector/session race or tunnel reconnect issue has not been ruled out.
+Possible contributors include event-loop blocking in synchronous handlers, protocol/session negotiation races and tunnel reconnect behavior. None is proven.
 
 Required investigation:
 
 1. Reproduce with a raw MCP client against the same stdio process.
 2. Separate initialize/session negotiation from tool-call concurrency.
-3. Measure handler duration and identify blocking subprocess/file operations.
-4. Compare bounded thread offload for synchronous handlers against the current behavior.
+3. Measure handler duration, subprocess duration and event-loop lag.
+4. Compare bounded worker-thread offload for blocking handlers against current behavior.
 5. Test cancellation, timeout, reconnect and duplicate-response handling.
-6. Only then compare an isolated SDK v2 candidate.
+6. Compare both transports using the same read-only tool contract.
+7. Only then compare an isolated SDK v2 candidate.
 
 Do not treat an SDK major upgrade as an automatic fix for transport or session failures.
 
-## Compatibility boundary
+## Version and compatibility boundary
 
 - Production MCP SDK remains v1.30.0.
 - MCP SDK v2.3.0 is a candidate only.
 - The candidate target is an isolated Python 3.12.16 environment.
 - Acceptance requires dependency/import checks and the existing 42-tool read-only stdio contract.
-- No production lockfile, virtual environment, source file or running service changes until a separate migration is reviewed and approved.
+- The installed tunnel client is v0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b; v0.0.22 is the latest stable upstream release and is recorded as a candidate. Do not restart or replace the active system-scope tunnel until an isolated profile passes doctor, transport and rollback checks.
+- OpenSpec v2.3.0 is active with broader regression and selector-rollback gates still open. uv v0.13.12 is active.
+- No production lockfile, virtual environment, source file, tunnel profile or running service changes until a separate migration is reviewed and approved.
 
 See [the component lock](../../versions/stack.lock.json) and [compatibility matrix](../../versions/compatibility.json).
 
 ## Security and operations constraints
 
-- Existing user-scoped and privileged file operations are separate authorization domains. They must not be merged into a confused-deputy API.
+- User-scoped and privileged file operations are separate authorization domains. They must not be merged into a confused-deputy API.
 - The owner-enrolled host execution path is effectively root-equivalent and is excluded from generic development automation.
-- No generic shell, arbitrary Docker command or unrestricted production deploy is part of MCP Lab's design.
-- Keep the existing system-scope tunnel and production runtime untouched during source inventory and candidate testing.
+- No generic shell, arbitrary Docker command, arbitrary path access or unrestricted production deploy is part of MCP Lab's design.
+- Keep the existing system-scope tunnel, both active transports and production runtime untouched during source inventory and candidate testing.
 - A source release that changes the active MCP server requires backup, exact source/artifact hashes, protocol and tool-contract tests, an explicit cutover plan and a tested rollback path.
 
-## Next optimization target
+## First optimization target
 
-The first runtime optimization should be a measured, isolated concurrency investigation. Establish p50/p95/p99 latency, timeout/error rate, CPU/RAM use and behavior under parallel read-only calls before changing handlers or transport architecture.
+Build the tool contract and default-deny permission boundary independently of the SDK. Then implement one read-only vertical slice and expose it through both transports. Benchmark 1, 2, 4 and 8 concurrent clients with p50/p95/p99 latency, timeout/error rate, CPU/RAM use, handler duration and event-loop lag before changing the existing runtime.

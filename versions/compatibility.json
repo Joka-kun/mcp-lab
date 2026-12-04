@@ -27,6 +27,18 @@
         "mcp-python-sdk": "2.3.0"
       },
       "status": "planned"
+    },
+    {
+      "id": "current-mcp-runtime",
+      "name": "Existing production MCP runtime",
+      "components": {
+        "python": "3.12",
+        "mcp-python-sdk": "1.30.0",
+        "openai-tunnel-client": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
+        "stdio": "enabled",
+        "streamable-http": "enabled"
+      },
+      "status": "verified"
     }
   ],
   "rules": [
@@ -125,6 +137,42 @@
         }
       ],
       "status": "pending"
+    },
+    {
+      "id": "dual-transport-shared-runtime",
+      "component": "mcp-python-sdk",
+      "requirement": "stdio and loopback-only Streamable HTTP gateway must serve the same runtime and preserve method guards",
+      "observations": [
+        {
+          "transport": "stdio",
+          "result": "active"
+        },
+        {
+          "transport": "streamable-http",
+          "result": "active",
+          "bind": "127.0.0.1:8808",
+          "security": "bearer + Host/Origin + method guard"
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "id": "tool-count-environment-profile",
+      "component": "mcp-python-sdk",
+      "requirement": "Use live tools/list count under the exact runtime environment; artifact env yields 42, without it yields 41",
+      "observations": [
+        {
+          "environment": "artifact environment configured",
+          "tool_count": 42,
+          "result": "pass"
+        },
+        {
+          "environment": "artifact environment absent",
+          "tool_count": 41,
+          "result": "expected reduced surface"
+        }
+      ],
+      "status": "partial"
     }
   ]
 }
