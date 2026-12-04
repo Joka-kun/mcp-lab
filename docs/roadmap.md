@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Implemented independent BuildKit candidate image, manifest/file integrity verification and offline exact 41/42-tool catalogue comparison against an independently captured baseline. No host mounts, network or credentials in candidate discovery. New CI, actual candidate build and live baseline capture remain pending; no promotion or production changes.
+
 - Latest previously verified head `ea77b76f`: CI and Secret scan PASS (runs 47352054819 and 47352054821).
 - This increment adds actual Compose isolation checks to CI using synthetic tunnel and server secrets, fixes selected server/lock hash comparison, and implements an offline copy-only stager under ignored `.migration/candidate-*` directories. No active runtime or image is replaced. CI and live-source staging for this increment remain pending.
 - Phase B remains blocked: validate candidate bytes, build a distinct candidate image, compare exact 41/42-tool schemas, and qualify portability before promotion. Source selector parity inside the container remains a live acceptance gate.
@@ -229,3 +231,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Fixed selected server and lock identity verification and added inactive staging, exact byte manifest and failure cleanup tests. Stager uses no network, no secrets and no active runtime write mount.
 - Next: CI evidence, live selector/preflight compatibility, independent candidate build and catalogue acceptance. No runtime imported from private infrastructure and no production operations performed.
 - Follow-up: check/stage now require the previously installed image instead of implicitly rebuilding its tag; synchronized README and roadmap and linked the concurrent capability inventory.
+
+## 2026-12-04 — independent candidate qualification
+
+- Added candidate-build/candidate-verify, exact file integrity checks and same-count schema drift regression tests. Fixed the old migration command expectation in Docker tests. Next: CI, live source qualification, independently captured baseline, portability and both profile tests. Production untouched.

@@ -9,7 +9,7 @@ The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`
 - Baseline CI #106 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
 - Secret scan #240 passed.
 - The Docker image was built in CI, not installed on the test server. A read-only existing host Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
-- No runtime files have been imported. The migration command supports read-only preflight and an explicit inactive staging candidate under `.migration/`. Apply, install and publish migration modes are blocked; candidate acceptance is not implemented.
+- No runtime files have been imported. The migration command supports read-only preflight and an explicit inactive staging candidate under `.migration/`. Apply, install and publish migration modes are blocked; candidate build and offline catalogue comparison are implemented but not yet qualified.
 - No production tunnel, existing runtime source, router or production service was changed.
 
 The image pins a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
@@ -89,3 +89,5 @@ The runtime and its pinned MCP SDK lock are added to the image only after source
 - [Versioning](docs/versioning.md)
 - [Roadmap](docs/roadmap.md)
 - [Pinned stack manifest](versions/stack.lock.json)
+
+Candidate build and discovery verification: see [migration](docs/migration.md). Neither command promotes the candidate.

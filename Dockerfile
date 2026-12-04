@@ -28,7 +28,7 @@ RUN set -eux; \
     test -n "$gl_bin"; install -m 0755 "$gl_bin" /out/gitleaks; \
     /out/tunnel-client --version; /out/gitleaks version
 
-FROM ${PYTHON_BASE_IMAGE} AS runtime
+FROM ${PYTHON_BASE_IMAGE} AS common
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/workspace/apps/control-plane/src \
@@ -49,14 +49,26 @@ COPY --from=downloads /out/gitleaks /usr/local/bin/gitleaks
 WORKDIR /workspace
 COPY apps/control-plane/src /workspace/apps/control-plane/src
 COPY scripts /workspace/scripts
-COPY runtime /workspace/runtime
 COPY pyproject.toml /workspace/pyproject.toml
 
-RUN if [ -f /workspace/runtime/requirements.lock ]; then \
-      python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock; \
-    fi \
-    && mkdir -p /workspace/.state/home /workspace/.state/config /workspace/.state/data /workspace/.state/state /workspace/.state/logs /run/secrets \
+RUN mkdir -p /workspace/.state/home /workspace/.state/config /workspace/.state/data /workspace/.state/state /workspace/.state/logs /run/secrets \
     && chown -R 65532:65532 /workspace/.state /run/secrets
 
-USER 65532:65532
 ENTRYPOINT ["python","-m","mcp_lab_control.cli"]
+
+FROM common AS candidate
+ARG SOURCE_MANIFEST_SHA256
+COPY --from=admitted_runtime . /workspace/runtime
+RUN python /workspace/scripts/qualify_candidate.py check /workspace/runtime "$SOURCE_MANIFEST_SHA256" \
+    && gitleaks dir --redact --no-banner /workspace/runtime \
+    && python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock \
+    && python -m pip check
+LABEL com.mcp-lab.source-manifest-sha256=$SOURCE_MANIFEST_SHA256
+USER 65532:65532
+
+FROM common AS runtime
+COPY runtime /workspace/runtime
+RUN if [ -f /workspace/runtime/requirements.lock ]; then \
+      python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock; \
+    fi
+USER 65532:65532
