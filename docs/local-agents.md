@@ -33,3 +33,5 @@ Do not register the config until the runtime import and protocol acceptance have
 See [the secrets model](secrets.md) for the separation between server credentials and the OpenAI tunnel key.
 
 For an installed, qualified runtime, `./bin/mcp-lab verify` discovers the actual catalogue without assuming a fixed number of tools. An optional `--expected-count N` accepts any exact count from 0 to 4096. The 41/42-tool restriction belongs only to the maintainer migration qualification, not ordinary installations. Discovery does not execute tools or prove their functional readiness.
+
+`./bin/mcp-lab server set --command '…'` runs the discovery check in the existing agent container, not the credential-bearing operator CLI. It can initialize a server-only binding even when the canonical runtime has not been imported, provided the alternative executable and its dependencies are installed in the image. Only trusted candidate code should be selected: discovery starts a process, with access to agent state and server-specific credentials; it is not an execution sandbox. Existing bindings remain unchanged on verification failure. No tunnel is restarted automatically.

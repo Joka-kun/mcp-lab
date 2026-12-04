@@ -117,14 +117,19 @@ def _verify_server_command(command,api_key_ref=None):
     return subprocess.run(arguments,cwd=ROOT,check=False).returncode
 
 def _server_set(args):
+    # Candidate code must never execute in the tunnel credential container.
+    if os.environ.get("MCP_LAB_SECRET_PATH") or Path("/run/secrets/runtime-api-key").exists():
+        raise ConfigError("server set requires the agent container without the tunnel secret")
     path=Path(args.config or default_config_path()).expanduser()
-    config=load_config(path) if path.is_file() else MCPConfig(None,None,default_server_command(ROOT))
+    config=load_config(path) if path.is_file() else None
+    tunnel_id=config.tunnel_id if config else None
+    api_key_ref=config.api_key_ref if config else None
     requested=validate_server_command(shlex.split(args.command))
     command=(resolve_executable(requested),*requested[1:])
     print("VERIFYING candidate MCP server (initialize + tools/list; no tools are called)...")
-    if _verify_server_command(command,config.api_key_ref)!=0:
+    if _verify_server_command(command,api_key_ref)!=0:
         raise ConfigError("candidate MCP server failed verification; the existing server binding was not changed")
-    saved=save_config(MCPConfig(config.tunnel_id,config.api_key_ref,command),path)
+    saved=save_config(MCPConfig(tunnel_id,api_key_ref,command),path)
     print(f"SERVER BINDING UPDATED: {saved}")
     print(f"Verified server: {command[0]}")
     print("Tunnel ID and Runtime API Key reference are unchanged.")
