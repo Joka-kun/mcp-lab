@@ -7,7 +7,7 @@ from typing import Any
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
-from mcp_lab_control.config import default_config_path,default_server_command,load_optional_config,validate_server_command,resolve_executable
+from mcp_lab_control.config import default_config_path,load_server_config,validate_server_command,resolve_executable
 
 CATALOGUE_FORMAT=2
 
@@ -123,13 +123,10 @@ def main()->int:
         if args.command_json:
             command=command_from_json(args.command_json)
         else:
-            config_path=args.config.expanduser()
-            config=load_optional_config(config_path)
-            if config is not None:
-                command=config.server_command
-                if config.api_key_ref and config.api_key_ref.startswith("env:"):
-                    redacted_env.add(config.api_key_ref[4:])
-            else:command=default_server_command(ROOT)
+            config=load_server_config(args.config,ROOT)
+            command=(resolve_executable(config.server_command),*config.server_command[1:])
+            if config.api_key_ref and config.api_key_ref.startswith("env:"):
+                redacted_env.add(config.api_key_ref[4:])
         result=asyncio.run(verify(command,args.timeout,args.expected_count,redacted_env))
         if not args.include_catalogue:result.pop("catalogue",None)
         print(json.dumps(result,indent=2,ensure_ascii=False))
