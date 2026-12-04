@@ -45,7 +45,7 @@ Selected project folder
 - All application processes run in containers. Containers use a non-root UID, read-only root filesystem, dropped capabilities and no-new-privileges.
 - No Docker socket, host network, privileged mode, host-home mount or published MCP port.
 - The one-shot CLI service has write access to `.secrets`; the tunnel service mounts it read-only. Local agents receive only `.secrets/server.env` and `.secrets/server/`, never the OpenAI Runtime API Key.
-- Tunnel logs are written to `.state/logs/tunnel.log` and remain available through scoped Compose logs.
+- Tunnel stdout/stderr use Docker's local rotating log driver (10 MB × 3 files); access through scoped Compose logs. Application-owned state remains in the project folder. Export logs explicitly into `.state/logs/` if needed; Docker's internal log storage is engine-managed.
 - The migrator preflight mounts the source read-only and has no writable project mount; temporary syntax and Gitleaks checks use container `/tmp`.
 
 ## Safe commands available now

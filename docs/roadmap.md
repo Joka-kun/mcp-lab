@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed `378dc06b` CI 47359655171 and Secret scan 47359655123 PASS. Removed duplicate tunnel log tee and Python process relay; use direct exec for tunnel and local MCP stdio, Compose init and Docker native rotating local logger. Fixed stale recovery instructions. No new files/dependencies/services; historical log files remain untouched. Engine-managed logs are outside project state; export optional snapshots under .state/logs. New CI pending; no deployment or runtime import.
+
 - 2026-12-04: developer workflow source review: 3,113-line main module plus five supporting modules (4,630 lines total footprint, partial transitive review). Identified native Beads/OpenSpec/codebase-memory/Git responsibilities, historical dispatch and qualification-file dependencies, scoped subprocess and Docker boundary, and a minimal optional pack with explicit engineering acceptance invariants. Defined synthetic vertical slice and measurable comparison in capability inventory; updated ready-made component research. No imported runtime refactor or production change. Next: finish supporting source/consumer review and independent baseline capture before implementing consolidation.
 
 - 2026-12-04: confirmed `f24b114e` CI 47358669424 and Secret scan 47358669165 PASS. Consolidated duplicate config/key file writers, atomic create-only key publication, strict config validation before save, fail-closed optional config reads and nonblocking special-file rejection. Setup validates server executable before changing the key. Added regression tests; new CI pending. Config and key are not a cross-file transaction. No new files/dependencies/services; production untouched.
@@ -302,3 +304,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - One atomic writer for both config and key files; initial key creation uses a no-clobber hard link in the same directory. Reject invalid config before writing, broken symlinks, special files and non-integer schema versions. Validate server before secret side effects. Preserve current CLI and independent local-agent path. New CI pending; no runtime source or production changes.
 
 | 2026-12-04 | Developer workflow architecture review | Source-based decomposition of 6 files, native tool ownership, historical compatibility candidates, bounded execution, clean-install and negative acceptance tests. Updated existing capability inventory and alternatives research. No code removal or performance claim. | No production change |
+
+## 2026-12-04 — native process/log lifecycle
+
+- Replaced custom subprocess relay and duplicate persistent tunnel log with native process exec and Docker local logging (10m × 3). Removed unreachable tunnel run extra-flag parser; retain configured loopback health listener. Tests cover exec argv and bounded logging; actual live tunnel lifecycle remains unqualified. Source: https://docs.docker.com/engine/logging/drivers/local/. No production changes.

@@ -86,26 +86,17 @@ def _tunnel_doctor(args):
     return subprocess.run(_tunnel_argv(_config(args),"doctor",("--explain",)),cwd=ROOT,check=False).returncode
 
 def _tunnel_run(args):
-    config=_config(args);extra=list(args.extra or ())
-    if extra and extra[0]=="--":extra=extra[1:]
-    log_dir=ROOT/".state"/"logs"
-    if (ROOT/".state").is_symlink() or log_dir.is_symlink():
-        raise ConfigError("project-local log path must not use symlinks")
-    log_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
-    log_path=log_dir/"tunnel.log"
-    if log_path.is_symlink():raise ConfigError("tunnel log path must not be a symlink")
-    command=_tunnel_argv(config,"run",extra)
-    with log_path.open("ab") as log:
-        process=subprocess.Popen(command,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-        assert process.stdout is not None
-        for line in iter(process.stdout.readline,b""):
-            log.write(line);log.flush()
-            sys.stdout.buffer.write(line);sys.stdout.flush()
-        return process.wait()
+    config=_config(args)
+    command=_tunnel_argv(config,"run")
+    # Compose init forwards termination directly to the real process.
+    os.chdir(ROOT)
+    os.execv(command[0],command)
 
 def _server_run(args):
     config=_load_server_config(args)
-    return subprocess.run(list(config.server_command),cwd=ROOT,check=False).returncode
+    command=(resolve_executable(config.server_command),*config.server_command[1:])
+    os.chdir(ROOT)
+    os.execv(command[0],command)
 
 def _verify_server_command(command,api_key_ref=None):
     script=ROOT/"scripts"/"verify_runtime.py"
@@ -214,7 +205,7 @@ def _parser():
     tunnel=sub.add_parser("tunnel",help="run or diagnose the official OpenAI tunnel-client")
     tunnel_sub=tunnel.add_subparsers(dest="tunnel_action",required=True)
     doctor=tunnel_sub.add_parser("doctor");doctor.set_defaults(handler=_tunnel_doctor)
-    run=tunnel_sub.add_parser("run");run.add_argument("extra",nargs=argparse.REMAINDER);run.set_defaults(handler=_tunnel_run)
+    run=tunnel_sub.add_parser("run");run.set_defaults(handler=_tunnel_run)
     server=sub.add_parser("server",help="select or run the canonical MCP server")
     server_sub=server.add_subparsers(dest="server_action",required=True)
     server_run=server_sub.add_parser("run");server_run.set_defaults(handler=_server_run)

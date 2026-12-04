@@ -39,7 +39,7 @@ The launcher derives the checkout root from its own location, creates local stat
 | `.state/config.json` | Tunnel ID reference and canonical server argv; mode 0600 |
 | `.state/home/` | Container HOME |
 | `.state/config/`, `.state/data/`, `.state/state/` | XDG configuration and application state |
-| `.state/logs/tunnel.log` | Tunnel-client stdout/stderr |
+| `.state/logs/` | Application logs and optional operator exports; no duplicate tunnel-client log |
 | `.secrets/runtime-api-key` | OpenAI Runtime API Key; file mode 0600, available only to CLI and tunnel containers |
 | `.secrets/server.env` | Server-only environment variables; file mode 0600, injected into CLI/tunnel/agent containers |
 | `.secrets/server/` | Server-only file credentials; directory mode 0700, mounted read-only into tunnel and agent containers |
@@ -106,3 +106,5 @@ These tunnel commands are implemented but must not be used until the canonical r
 The current branch has not changed the existing existing runtime source, production tunnel, router, firewall or existing Docker projects.
 
 Build context is default-deny: only explicitly admitted application/runtime inputs enter the normal Docker context. Do not keep credentials in admitted Python or lock files. CI checks synthetic excluded files and rejection of an unadmitted named candidate context.
+
+Tunnel and local stdio processes replace the Python dispatcher with `exec`, preserving the existing Compose init boundary and avoiding a custom stdout relay. Tunnel output uses Docker's native local driver with 10m × 3 rotation. Engine-managed logs are not part of project-local application state or backup. No Docker daemon configuration is changed.
