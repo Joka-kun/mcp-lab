@@ -5,7 +5,13 @@ The migration is run on the mini-PC because the canonical source tree is local t
 ## Command
 
 ~~~bash
-git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git ~/mcp-lab && cd ~/mcp-lab && ./bin/mcp-lab migrate-home-lab --apply --install --publish
+git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git ~/mcp-lab && cd ~/mcp-lab
+
+# Read-only preflight
+./bin/mcp-lab migrate-home-lab
+
+# Apply only after the preflight passes
+./bin/mcp-lab migrate-home-lab --apply --install --publish
 ~~~
 
 The private repository requires GitHub authentication. Use an SSH clone URL instead if the mini-PC already has an authorized GitHub SSH key.
