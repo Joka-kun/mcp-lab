@@ -8,8 +8,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Repository: private Joka-kun/mcp-lab.
 - Main remains unchanged at 76a7d57.
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
-- Current code snapshot: bf3fa72; final documentation snapshot: 7f666e0; product PR #2 remains Draft. Temporary validation PRs #3, #4 and #5 were closed after their CI runs.
-- CI #66 passed on the code snapshot and CI #68 passed on the final documentation snapshot: 18/18 unit tests, manifest validation, Python compileall, workflow YAML and diff check. Secret scans #160 and #164 passed.
+- Current verified code/docs snapshot: 93f4949; current branch head before this Roadmap-only update: 62a7aeb. Product PR #2 remains Draft. Temporary validation PRs #3–#7 are closed.
+- CI #75 and #76 passed on snapshot 93f4949: 21/21 unit tests, manifest validation, Python compileall, workflow YAML and diff check. Secret scans #178 and #180 passed.
 - PR #1 remains Draft as a historical custom-gateway prototype; it is not the selected architecture and must not be merged as the product runtime.
 - The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
@@ -18,6 +18,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
 - The migration script runs the selector's read-only --check before copying, scans the staging tree with Gitleaks, syntax-checks all modules, installs an isolated venv, and stages only the imported runtime files.
+- mcp-lab verify performs independent MCP initialize/tools/list over stdio, validates unique names and object input schemas, and prints a deterministic catalogue SHA-256 without calling tools. It runs with the pinned venv SDK and does not require OpenAI tunnel credentials.
 - No runtime files have been imported yet. No tunnel profile, service, port, firewall or router has been changed.
 - Project indexes and registries are intentionally not migrated; the user approved re-registering projects after the runtime move.
 
@@ -37,7 +38,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Create a clean implementation branch from main instead of inheriting the gateway prototype.
 - [x] Select direct binding to the official tunnel-client as the default.
 - [x] Define stdio-first local-agent integration and SSH stdio for another LAN host.
-- [x] Pass CI for the new minimal CLI and migration tooling (CI #66, 18/18 tests; Secret scan #160).
+- [x] Pass CI for the minimal CLI, migration and verifier (CI #75/#76, 21/21 tests; Secret scans #178/#180).
 - [ ] Review and merge the lean implementation PR separately from PR #1.
 
 ## Phase 1 — Runtime migration
@@ -106,6 +107,7 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 | 2026-12-04 | Source/deployment review | Located exact selector; verified server and lock hashes; found 50 active runtime modules plus six candidate-only modules, one exclusion and one collision rule | None |
 | 2026-12-04 | Lean migration implementation | Created feat/lean-runtime-migration from main; added minimal operator CLI, copy-only migration tooling, source parity/Gitleaks/syntax/dependency gates, local-agent config and updated docs. Runtime source not yet copied. | None |
 | 2026-12-04 | CLI and migration hardening | Added optional tunnel configuration so local MCP agents do not need OpenAI credentials; added SSH stdio tests, pinned Gitleaks 8.30.1 preflight and idempotent publish behavior. CI #66 passed 18/18 tests, manifest validation, compileall, YAML and diff-check; Secret scan #160 passed. Product PR #2 remains Draft. | None |
-| 2026-12-04 | Final documentation validation | Updated the permanent roadmap and migration status. CI #68 passed on 7f666e0 with 18/18 tests, manifest validation, compileall, workflow YAML and diff-check; Secret scan #164 passed. The subsequent roadmap-only update is recorded separately from runtime qualification. | None |
+| 2026-12-04 | Final documentation validation | Updated the permanent roadmap and migration status. CI #68 passed on 7f666e0 with 18/18 tests, manifest validation, compileall, workflow YAML and diff-check; Secret scan #164 passed. | None |
+| 2026-12-04 | Read-only MCP runtime verifier | Added mcp-lab verify using the pinned MCP SDK client. It launches the selected server over stdio, performs initialize and tools/list, validates unique names and object input schemas, and prints a deterministic catalogue digest without calling tools. CI #75/#76 passed 21/21 tests; Secret scans #178/#180 passed on snapshot 93f4949. Actual imported runtime verification remains pending. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
