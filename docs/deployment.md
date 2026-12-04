@@ -74,7 +74,7 @@ The host wrapper checks Compose labels and scans visible host process arguments 
 ./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-Both source and deployed runtime paths must be absolute and exist. The host wrapper resolves both to physical paths before passing them to Compose. The migrator mounts both read-only, has no network and no writable project mount.
+Both source and deployed runtime paths must be absolute existing directories. The host wrapper resolves both, then the offline migrator mounts both read-only with no writable project mount.
 
 After the two-phase runtime migration and exact MCP acceptance pass, the remaining operator commands will be:
 
@@ -104,3 +104,5 @@ These tunnel commands are implemented but must not be used until the canonical r
 4. Only then perform a separately approved tunnel cutover with a rollback plan.
 
 The current branch has not changed the existing existing runtime source, production tunnel, router, firewall or existing Docker projects.
+
+Build context is default-deny: only explicitly admitted application/runtime inputs enter the normal Docker context. Do not keep credentials in admitted Python or lock files. CI checks synthetic excluded files and rejection of an unadmitted named candidate context.

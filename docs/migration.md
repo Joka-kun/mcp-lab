@@ -15,11 +15,11 @@ Run the image build and preflight explicitly:
 ./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-The source and deployed runtime paths must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The host launcher resolves both physical paths, then Compose mounts them at `/source` and `/deployed` read-only. Both migration services have no network. The original host deployment script is not executed; its pinned selection rules and the deployed manifest are checked against actual file bytes. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
+The source and deployed runtime paths must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The launcher resolves both paths and Compose mounts them at `/source` and `/deployed` read-only. Both jobs have no network. The pinned legacy selector is inspected as data, never executed. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
 ## What the current check verifies
 
-1. The pinned source selector and exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
+1. Pinned selector, exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
 2. Pinned selector and source hashes.
 3. The selected runtime/candidate module set and exclusion rules.
 4. Python 3.12 toolchain availability inside the image.
@@ -44,9 +44,9 @@ The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 
 - Run only after the read-only preflight passes.
 - Use a dedicated stager Compose job; do not make the preflight container writable.
-- Mount the admitted source read-only.
+- Mount the admitted source and deployed runtime read-only.
 - Mount only `.migration/` as the writable destination, not active `runtime/`; the stager has no network or secret mount.
-- Each attempt creates a unique candidate directory. The manifest is written last and records the exact Python and lock byte hashes. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
+- Each attempt creates a unique candidate directory. The same canonical manifest and payload bytes used for syntax and Gitleaks checks are written during staging; the manifest is written last and every file is read back. The migration checks the running Python 3.12 interpreter, not an external uv executable. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
 - Copy the selector-approved runtime files and pinned dependency lock byte-for-byte.
 - Generate `SOURCE-MANIFEST.json` from the exact copied bytes.
 - Preserve pre-existing project files and record the precise set created by this staging attempt.

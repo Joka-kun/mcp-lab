@@ -5,7 +5,13 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- 2026-12-04: CI #158 and Secret scan #372 PASS at 5934d20. Live read-only inspection found the legacy selector now hashes to b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 (reviewed pin remains unchanged). It hard-codes original host paths and interpreter. Actual deployed manifest records 56 files, Python 3.12.3, MCP 1.30.0 and Pydantic 2.14.3. Replaced host selector execution with an offline direct comparison of source/deployment files, exact manifest and version stamp using two read-only mounts; added negative tests. Current source pin drift remains HOLD until separately reviewed; no live import or service changes. New CI pending.
+- 2026-12-04: CI #165 (47358290975) and Secret scan #391 (47358290980) PASS at a298d97. Reconciled PR #15 with this verified integration head: retained canonical snapshot serialization/readback, source symlink/FIFO checks, default-deny build context and its tests, and added direct offline source/deployed parity. Explicit second read-only mount; no network, old host script or interpreter execution. Legacy selector drift remains HOLD (observed b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 vs reviewed 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c); deployed manifest observed 56 modules and versions 3.12.3/1.30.0/2.14.3. Integrated CI pending; no runtime or host mutation.
+
+- 2026-12-04: confirmed CI 47357694161 and Secret scan 47357694184 PASS at `0c05945a` including default-deny Docker context and rejected candidate-build probe. Simplified source admission to one manifest serializer and one snapshot writer for both scanned preflight and inactive staging. Removed the unused external uv/Python probe and duplicate per-file hash bookkeeping; bounded Gitleaks subprocesses and checked exact version. Regression tests assert identical scanned/staged bytes and refusal of changed manifests. New CI pending; no source import or production operations.
+
+- 2026-12-04: read-only canonical source audit completed for five registrar modules; pinned server registration verified. Three 61-line versioned environment adapters repeat SSH execution/validation; consolidate only after admission, retaining operation contracts. Found confirmation-description mismatch, 325-second run deadline, hash-check/reopen gap and privileged adapter output/request bounds. Documented concrete acceptance gates in tool-capability-inventory.md. PR #10/#12 independent CI/secret scans passed; PR #11 changed concurrently, so no overwrite or blind merge. No source/runtime/production mutations.
+
+- 2026-12-04: verified preceding head `5934d20d` CI 47356538152 and Secret scan 47356536692 PASS. Default-deny normal Docker context introduced; CI tests synthetic excluded files and a rejected named candidate build. Migration now rejects dangling candidate and parent directory symlinks, non-regular files without blocking, honors an explicit empty collision allowlist, and handles subprocess timeouts. New CI pending; live source/runtime and production untouched.
 
 - 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
 
@@ -269,6 +275,20 @@ For every subsequent user request, append a dated row describing what changed, w
 - Raw evidence: launcher, Compose file, candidate qualifier, Docker contract tests and current-head CI records. The existing direct MCP design remains preferred; the reviewed gateways would duplicate it. No new dependency or service introduced.
 - Next: qualify the independently captured reference catalogue and real staged candidate, then test portable configuration and clean independent deployment. Do not promote or start a tunnel before acceptance.
 
-## 2026-12-04 — portable source/deployment parity
+| 2026-12-04 | Clean-sheet product portability audit | Reviewed actual main and PR #2 trees, Compose, Dockerfile, launcher, CLI and candidate verifier. Removed the private 41/42-count restriction from generic verification; kept exact legacy catalogue acceptance in the isolated migration qualifier. Added CLI forwarding and invalid-count regression tests, updated local-agent documentation. Previous head CI and secret scan confirmed successful; integration branch CI pending. Remaining blockers: imported runtime absent, candidate promotion and portable capability implementation pending, server binding verification must be isolated from tunnel credentials. No live migration, deployment or host mutation. | None |
 
-- Replaced execution of the legacy host deployment script with direct data verification, no extra dependency; both migrator and stager have no network. Required explicit deployed root; no host interpreter or production paths in product defaults. Reject missing/extra/changed files, bad manifests and non-regular input. Recorded version stamp is evidence, not a live interpreter probe. Next: review the changed selector and independently capture current live catalogue before staging; do not silently repin.
+## 2026-12-04 — minimize Docker build input and harden source admission
+
+- Replaced broad denylist with explicit Docker input allowlist; no new dependencies or services. Added real build-time negative tests for secret-shaped files and unadmitted named candidate contexts, plus migration regression tests. Retained all essential source files, lock/manifest and runtime placeholder. Live source qualification and independent reference capture remain open. No production changes.
+
+- Follow-up: keep Docker context exceptions file-specific, not directory-wide, because matching parent directories can re-include their contents. CI synthetic file checks must pass before qualification. See https://docs.docker.com/build/concepts/context/.
+
+| 2026-12-04 | Focused source portability and parallel PR review | Five complete registrar reads; three near-duplicate versioned adapters, confirmation mismatch, helper and subprocess boundaries identified. Documented consolidation and negative tests; preserve concurrent verifier changes. Runtime import still pending. | No production change |
+
+## 2026-12-04 — unify migration snapshot contract
+
+- One payload/manifest contract and one snapshot writer; retain exact byte and source checkpoints, candidate isolation, scan and qualification gates. No new files, dependencies or services. Tests cover identical scanned/staged content, changed manifest rejection and interpreter validation. Next: CI and independent source/candidate qualification. Live source remains unqualified.
+
+## 2026-12-04 — reconcile offline source parity with concurrent simplification
+
+- PR #15 is the integration path for offline parity; retain the shared snapshot writer, single manifest and all parallel hardening. No extra service/dependency. Next: verify CI, review selector drift and capture independent live MCP catalogue; merge only after checks and conflict review. No production cutover.

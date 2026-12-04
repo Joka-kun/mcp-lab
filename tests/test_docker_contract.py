@@ -167,6 +167,16 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("--network none",verify)
         self.assertIn("--read-only",verify)
         self.assertNotIn("--mount",verify)
+    def test_build_context_defaults_to_deny(self):
+        rules=(ROOT/".dockerignore").read_text().splitlines()
+        rules=[line for line in rules if line and not line.startswith("#")]
+        self.assertEqual(rules[0],"**")
+        self.assertEqual(set(rules[1:]),{
+            "!Dockerfile","!pyproject.toml",
+            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/*.py",
+            "!runtime/*.py","!runtime/requirements.lock",
+            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
+        })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)

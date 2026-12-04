@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,verify_deployed,EXPECTED_DEPLOYED_VERSIONS
+from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -42,6 +42,35 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaises(MigrationError):
                 collect_sources(root,expected_runtime_count=5,candidates=("candidate_only.py",),
                     excluded=frozenset({"excluded.py"}),collision_allow={})
+
+    def test_explicit_empty_collision_allowlist_rejects_default_collision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);self._fixture(root)
+            a=(root/"runtime/collision.py").read_bytes()
+            b=(root/"candidates/collision.py").read_bytes()
+            allow={"collision.py":(sha256_bytes(a)[:12],sha256_bytes(b)[:12])}
+            with patch("migrate_runtime.COLLISION_ALLOW",allow):
+                with self.assertRaisesRegex(MigrationError,"unreviewed basename collision"):
+                    collect_sources(root,expected_runtime_count=4,candidates=("collision.py","candidate_only.py"),
+                        excluded=frozenset({"excluded.py"}),collision_allow={},expected_imported_count=4)
+    def test_dangling_candidate_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);self._fixture(root)
+            (root/"candidates/active.py").symlink_to(root/"missing")
+            with self.assertRaisesRegex(MigrationError,"symlinked candidate"):
+                collect_sources(root,expected_runtime_count=4,candidates=("active.py",),
+                    excluded=frozenset({"excluded.py"}),expected_imported_count=3)
+    @unittest.skipUnless(hasattr(os,"mkfifo"),"POSIX FIFO")
+    def test_fifo_rejected_without_waiting_for_writer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"pipe.py";os.mkfifo(path)
+            with self.assertRaisesRegex(MigrationError,"not a regular file"):
+                read_regular_file(path)
+    def test_selector_parent_symlink_is_rejected_before_execution(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"deployment").symlink_to(root/"missing")
+            with self.assertRaisesRegex(MigrationError,"symlinked source directory"):
+                verify_selector(root)
 
 class DeploymentParityTests(unittest.TestCase):
     def test_exact_bytes_and_manifest_required(self):
@@ -92,6 +121,33 @@ class MigrationPreflightTests(unittest.TestCase):
             toolchain.assert_called_once();compile_check.assert_called_once();secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())
+    def test_stage_reuses_exact_scanned_manifest_and_payload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);output=root/"migration";output.mkdir()
+            server=b"pass\n";lock=b"locked\n"
+            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            scanned={}
+            def scan(path):
+                scanned.update({p.name:p.read_bytes() for p in path.iterdir()})
+            with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)), \
+                 patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)), \
+                 patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.scan_secrets",side_effect=scan):
+                with patch("migrate_runtime.verify_deployed",return_value="a"*64):
+                    self.assertEqual(migrate(root,root/"source",deployed=root/"deployed",output=output),0)
+            candidate,=output.iterdir()
+            self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
+    def test_stage_refuses_changed_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            with self.assertRaisesRegex(MigrationError,"preflight manifest differs"):
+                stage_snapshot(root,{"server.py":b"pass\n"},{},manifest=b"{}")
+            self.assertFalse(list(root.iterdir()))
+    def test_uses_running_interpreter_not_external_uv_or_python(self):
+        with patch("migrate_runtime.sys.version_info",(3,12,16)), patch("migrate_runtime.subprocess.run") as run:
+            check_runtime_toolchain()
+            run.assert_not_called()
+        with patch("migrate_runtime.sys.version_info",(3,13,0)):
+            with self.assertRaisesRegex(MigrationError,"Python 3.12"):check_runtime_toolchain()
     def test_selected_server_must_match_pinned_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);server=b"original";lock=b"lock"

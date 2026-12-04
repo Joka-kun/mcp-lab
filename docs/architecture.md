@@ -64,7 +64,7 @@ Application code is copied into the image and is not shadowed by a checkout-wide
 - Drop Linux capabilities and enable no-new-privileges.
 - Do not use privileged mode, host networking, a Docker socket mount or public MCP ports.
 - Do not mount the whole host home directory.
-- Mount the source and deployed runtime roots read-only, only into offline migration jobs. Never execute the host deployment script inside the container.
+- Mount source and deployed runtime read-only only into offline migration jobs. Never execute the host deployment script in the container.
 - Keep secrets out of images, Git, logs, command-line literals and root-level Compose interpolation .env files; use the scoped project-local .secrets layout.
 
 The host wrapper may inspect Docker metadata to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces.
@@ -98,7 +98,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 
 ## Migration boundary
 
-The current migration job is a read-only preflight. It receives the source and deployed runtime roots as read-only mounts, has no network, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager is implemented and writes only inactive .migration/candidate-* snapshots. Candidate build and offline discovery comparison are implemented as separate commands; real-source qualification and promotion remain pending. Do not mount the Docker socket into an application container to orchestrate its own build.
+The current migration job is a read-only preflight. It receives source and deployed runtime roots as read-only mounts, has no network, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager is implemented and writes only inactive .migration/candidate-* snapshots. Candidate build and offline discovery comparison are implemented as separate commands; real-source qualification and promotion remain pending. Do not mount the Docker socket into an application container to orchestrate its own build.
 
 ## Implementation status
 
@@ -129,3 +129,7 @@ The optional stager writes only a new `.migration/candidate-*` directory, exclud
 ### One explicit image build
 
 The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds one shared runtime image; diagnostics, stdio and tunnel lifecycle reuse it. Candidate build remains separate. No extra build service or repeated per-service build configuration is needed.
+
+### Minimal build context
+
+The default Docker context uses an explicit allowlist for the Dockerfile, Python sources and reviewed runtime lock/manifest/catalogue. Arbitrary project files, docs, tests, local state and non-code credentials are excluded by default. Extending the runtime beyond its flat Python module layout requires a reviewed allowlist change. The named candidate context is separate and must pass exact source inventory/digest checks before and inside the build. Code files themselves still require secret scanning; this is not a substitute for review.
