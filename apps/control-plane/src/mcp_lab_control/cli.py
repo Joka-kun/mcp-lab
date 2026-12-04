@@ -68,11 +68,9 @@ def _parser() -> argparse.ArgumentParser:
     agent_serve = agent_sub.add_parser("serve", help="serve MCP tools to a local agent")
     agent_serve.add_argument("--transport", choices=["stdio"], default="stdio")
     _add_config_argument(agent_serve)
-    agent_serve.add_argument("--principal", default="local-agent")
 
     agent_config = agent_sub.add_parser("config", help="print a generic MCP client configuration")
     agent_config.add_argument("--transport", choices=["stdio"], default="stdio")
-    agent_config.add_argument("--principal", default="local-agent")
     _add_config_argument(agent_config)
     agent_config.add_argument("--format", choices=["json"], default="json")
 
@@ -96,7 +94,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_stdio_gateway(args.config, args.principal)
 
         if args.command == "agent" and args.agent_action == "serve":
-            return _run_stdio_gateway(args.config, args.principal)
+            # Local agents are pinned to the least-privileged principal. They
+            # cannot choose another configured principal through CLI arguments.
+            return _run_stdio_gateway(args.config, "local-agent")
 
         if args.command == "agent" and args.agent_action == "config":
             command = {
@@ -109,8 +109,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.transport,
                     "--config",
                     str(args.config.expanduser().resolve()),
-                    "--principal",
-                    args.principal,
                 ],
             }
             print(json.dumps({"mcpServers": {"mcp-lab": command}}, indent=2))

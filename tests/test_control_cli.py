@@ -21,7 +21,6 @@ class ControlCliTests(unittest.TestCase):
             result = main([
                 "agent", "config",
                 "--transport", "stdio",
-                "--principal", "local-agent",
                 "--config", "/tmp/mcp-lab-test-config.json",
             ])
         self.assertEqual(result, 0)
@@ -29,8 +28,8 @@ class ControlCliTests(unittest.TestCase):
         server = data["mcpServers"]["mcp-lab"]
         self.assertEqual(server["command"], sys.executable)
         self.assertEqual(server["args"][1:4], ["agent", "serve", "--transport"])
-        self.assertIn("--principal", server["args"])
-        self.assertIn("local-agent", server["args"])
+        self.assertNotIn("--principal", server["args"])
+        self.assertNotIn("openai-tunnel", output.getvalue())
         self.assertNotIn("api_key", output.getvalue().lower())
 
 
