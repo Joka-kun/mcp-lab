@@ -91,7 +91,7 @@ services:
         target: /run/secrets/server
         read_only: true
 
-  migrator:
+  migrator: &migration-job
     <<: *common
     network_mode: none
     environment:
@@ -103,13 +103,15 @@ services:
       XDG_DATA_HOME: /tmp/data
       XDG_STATE_HOME: /tmp/state
     volumes:
-      - type: bind
+      - &migration-source
+        type: bind
         source: "${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"
         target: /source
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
+      - &migration-deployed
+        type: bind
         source: "${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"
         target: /deployed
         read_only: true
@@ -117,29 +119,10 @@ services:
           create_host_path: false
 
   stager:
-    <<: *common
-    network_mode: none
-    environment:
-      <<: *common-env
-      MCP_LAB_SOURCE_ROOT: /source
-      MCP_LAB_DEPLOYED_ROOT: /deployed
-      HOME: /tmp
-      XDG_CONFIG_HOME: /tmp/config
-      XDG_DATA_HOME: /tmp/data
-      XDG_STATE_HOME: /tmp/state
+    <<: *migration-job
     volumes:
-      - type: bind
-        source: "${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"
-        target: /source
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: "${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"
-        target: /deployed
-        read_only: true
-        bind:
-          create_host_path: false
+      - *migration-source
+      - *migration-deployed
       - type: bind
         source: ./.migration
         target: /migration

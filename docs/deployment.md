@@ -108,3 +108,5 @@ The current branch has not changed the existing existing runtime source, product
 Build context is default-deny: only explicitly admitted application/runtime inputs enter the normal Docker context. Do not keep credentials in admitted Python or lock files. CI checks synthetic excluded files and rejection of an unadmitted named candidate context.
 
 Tunnel and local stdio processes replace the Python dispatcher with `exec`, preserving the existing Compose init boundary and avoiding a custom stdout relay. Tunnel output uses Docker's native local driver with 10m × 3 rotation. Engine-managed logs are not part of project-local application state or backup. No Docker daemon configuration is changed.
+
+The offline `migrator` and `stager` share one Compose definition and the same two read-only source mounts. The stager alone adds the writable inactive `.migration` directory; neither job receives server or tunnel credentials. CI verifies the resolved native Compose JSON model, including exact mount targets, read-only flags and network isolation, rather than relying solely on source text.

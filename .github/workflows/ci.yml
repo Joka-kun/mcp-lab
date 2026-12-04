@@ -86,7 +86,7 @@ jobs:
           mkdir -p .secrets/server
           : > .secrets/server.env
           chmod 600 .secrets/server.env
-          docker compose --project-directory . --project-name mcp-lab-ci -f compose.yaml config --quiet
+          MCP_LAB_COMPOSE_INTEGRATION=1 python tests/test_docker_contract.py ResolvedComposeTests -v
       - name: Build and smoke-test the container image
         run: |
           set -eu
