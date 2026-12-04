@@ -10,7 +10,8 @@ from unittest.mock import patch
 from mcp import Client, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from mcp_lab.server import create_server, lab_status_snapshot
+from mcp_lab.server import create_server
+from mcp_lab.status import lab_status_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,7 +71,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
                 clear=False,
             ):
-                with patch("mcp_lab.server.component_inventory", return_value=[
+                with patch("mcp_lab.status.component_inventory", return_value=[
                     {
                         "qualification": "pending",
                         "installed": False,

@@ -33,6 +33,40 @@ The filesystem cache is not flushed. These are fresh-process measurements under 
 5. Repeat runs before treating a small change as a regression or improvement.
 6. Do not add CI pass/fail latency thresholds until a stable reference runner and noise budget are established.
 
+## Baseline and lazy-import comparison
+
+Both reports used the same GitHub Actions hosted-runner class, with 3 measured samples after 1 warm-up. These are directional observations, not a paired benchmark or a product SLO.
+
+### Before lazy server imports — PR #28, CI run 47448600295
+
+| Operation | Median | p95 |
+|---|---:|---:|
+| CLI status | 729.7 ms | 730.5 ms |
+| CLI components list | 1,130.1 ms | 1,131.4 ms |
+| MCP initialize | 668.6 ms | 673.3 ms |
+| MCP tools/list | 2.39 ms | 2.42 ms |
+| MCP lab_status call | 8.02 ms | 8.44 ms |
+| MCP session total | 680.7 ms | 685.0 ms |
+
+### After lazy server imports — PR #29, CI run 47449312407
+
+| Operation | Median | p95 |
+|---|---:|---:|
+| CLI status | 86.0 ms | 90.8 ms |
+| CLI components list | 489.1 ms | 489.9 ms |
+| MCP initialize | 714.8 ms | 725.6 ms |
+| MCP tools/list | 2.58 ms | 2.58 ms |
+| MCP lab_status call | 8.53 ms | 8.54 ms |
+| MCP session total | 727.2 ms | 737.8 ms |
+
+### Interpretation
+
+- CLI status improved by approximately 88.2%; components list improved by approximately 56.7%.
+- The CLI now imports the lightweight status module rather than loading MCP SDK transport and schema code for commands that do not start a server.
+- MCP server initialization did not improve; it still has to load the MCP SDK. The higher observed value in the second run is not attributed to the change.
+- Individual MCP tool-call latency stayed in the same single-digit-millisecond range.
+- The sample count is intentionally small for CI smoke validation. Repeat on a controlled reference host before setting targets or accepting small differences as regressions.
+
 ## Current acceptance gaps
 
 The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent throughput, indexing duration or recovery time. Add those only when the product has a concrete lifecycle path and a reproducible measurement method. No performance target is considered met until it has a recorded baseline and a repeatable comparison.

@@ -5,6 +5,8 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+import subprocess
+import sys
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -72,7 +74,7 @@ class CLITests(unittest.TestCase):
 
     def test_status_returns_failure_when_local_state_is_unavailable(self):
         output = StringIO()
-        with patch("mcp_lab.server.list_workspaces", side_effect=PermissionError("private state")):
+        with patch("mcp_lab.status.list_workspaces", side_effect=PermissionError("private state")):
             with redirect_stdout(output):
                 code = main(["status"])
         payload = json.loads(output.getvalue())
@@ -110,9 +112,25 @@ class CLITests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("--require-fresh needs at least one --coverage-path", stderr.getvalue())
 
+    def test_importing_cli_does_not_import_mcp_server(self):
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = str(ROOT / "src")
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; import mcp_lab.cli; assert 'mcp_lab.server' not in sys.modules",
+            ],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
     def test_server_run_starts_canonical_stdio_server(self):
         server = Mock()
-        with patch("mcp_lab.cli.create_server", return_value=server):
+        with patch("mcp_lab.server.create_server", return_value=server):
             code = main(["server", "run"])
         self.assertEqual(code, 0)
         server.run.assert_called_once_with(transport="stdio")
