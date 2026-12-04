@@ -31,13 +31,21 @@ class BackendInvoker(Protocol):
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
 
 
+def _is_json_number(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
 def _validate_value(value: Any, schema: dict[str, Any], path: str) -> None:
     expected = schema.get("type")
     matches = {
         "string": lambda v: isinstance(v, str),
         "boolean": lambda v: isinstance(v, bool),
         "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
-        "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v),
+        "number": _is_json_number,
         "object": lambda v: isinstance(v, dict),
         "array": lambda v: isinstance(v, list),
         "null": lambda v: v is None,
