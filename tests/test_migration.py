@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations
+from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -184,8 +184,8 @@ class MigrationPreflightTests(unittest.TestCase):
             root=Path(temporary);source=root/"source"
             server=b"print('mcp')\n"
             lock=b"mcp==1.30.0\n"
-            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
-            with patch("migrate_runtime.verify_selector",return_value=(lock,server)):
+            metadata={"server_sha256":sha256_bytes(server),"source_runtime_freeze_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            with patch("migrate_runtime.verify_selector",return_value=(lock,server)), patch("migrate_runtime.load_product_lock",return_value=b"product-lock\n"):
                 with patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)):
                     with patch("migrate_runtime.check_runtime_toolchain") as toolchain:
                         with patch("migrate_runtime.compile_sources") as compile_check, patch("migrate_runtime.validate_registrations",return_value=38) as registry_check:
@@ -200,17 +200,19 @@ class MigrationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);output=root/"migration";output.mkdir()
             server=b"pass\n";lock=b"locked\n"
-            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            metadata={"server_sha256":sha256_bytes(server),"source_runtime_freeze_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
             scanned={}
             def scan(path):
                 scanned.update({p.name:p.read_bytes() for p in path.iterdir()})
             with patch("migrate_runtime.verify_selector",return_value=(lock,server)), \
                  patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)), \
+                 patch("migrate_runtime.load_product_lock",return_value=b"product-lock\n"), \
                  patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.validate_registrations",return_value=38), patch("migrate_runtime.scan_secrets",side_effect=scan):
                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
                     self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
             candidate,=output.iterdir()
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
+            self.assertEqual((candidate/"requirements.lock").read_bytes(),b"product-lock\\n")
     def test_stage_refuses_changed_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -226,7 +228,7 @@ class MigrationPreflightTests(unittest.TestCase):
     def test_selected_server_must_match_pinned_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);server=b"original";lock=b"lock"
-            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            metadata={"server_sha256":sha256_bytes(server),"source_runtime_freeze_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
             with patch("migrate_runtime.verify_selector",return_value=(lock,server)), patch("migrate_runtime.collect_sources",return_value=({"server.py":b"changed"},metadata)):
                 with self.assertRaisesRegex(MigrationError,"selected server identity"):
                     migrate(root/"source",deployed=root/"deployed")
@@ -254,5 +256,39 @@ class MigrationPreflightTests(unittest.TestCase):
         self.assertNotIn("def publish_runtime",source)
         self.assertNotIn("def verify_imported_runtime",source)
         self.assertNotIn(".venv",source)
+
+class ProductLockValidationTests(unittest.TestCase):
+    def test_hash_lock_is_bound_to_source_freeze_and_application_input(self):
+        source=b"mcp==1.30.0\npip==24.0\n"
+        application=b"mcp==1.30.0\n"
+        lock=(b"mcp==1.30.0 \\\n    --hash=sha256:"+b"a"*64+b"\n"
+              b"pywin32==312 ; sys_platform == 'win32' \\\n    --hash=sha256:"+b"b"*64+b"\n")
+        with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
+            validate_product_lock(source,application,lock)
+
+    def test_hash_lock_rejects_missing_hashes(self):
+        source=b"mcp==1.30.0\npip==24.0\n"
+        application=b"mcp==1.30.0\n"
+        lock=b"mcp==1.30.0\n"
+        with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
+            with self.assertRaisesRegex(MigrationError,"at least one SHA-256 hash"):
+                validate_product_lock(source,application,lock)
+
+    def test_hash_lock_rejects_source_pin_drift(self):
+        source=b"mcp==1.30.0\npip==24.0\n"
+        application=b"mcp==1.31.0\n"
+        lock=b"mcp==1.30.0 \\\n    --hash=sha256:"+b"a"*64+b"\n"
+        with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
+            with self.assertRaisesRegex(MigrationError,"do not match the deployed source freeze"):
+                validate_product_lock(source,application,lock)
+
+    def test_hash_lock_rejects_malformed_hash(self):
+        source=b"mcp==1.30.0\npip==24.0\n"
+        application=b"mcp==1.30.0\n"
+        lock=b"mcp==1.30.0 \\\n    --hash=sha256:bad\n"
+        with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
+            with self.assertRaisesRegex(MigrationError,"invalid hash record"):
+                validate_product_lock(source,application,lock)
+
 
 if __name__=="__main__":unittest.main()
