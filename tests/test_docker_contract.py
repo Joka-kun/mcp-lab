@@ -9,6 +9,11 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 
 class DockerContractTests(unittest.TestCase):
+    def test_host_entrypoints_keep_executable_mode(self):
+        for relative in ("bin/mcp-lab","scripts/compile_runtime_lock.sh"):
+            with self.subTest(path=relative):
+                self.assertTrue(os.stat(ROOT/relative).st_mode & 0o111, f"{relative} must remain executable")
+
     def test_host_launcher_is_a_shell_compose_dispatcher(self):
         launcher=(ROOT/"bin"/"mcp-lab").read_text()
         self.assertTrue(launcher.startswith("#!/bin/sh"))

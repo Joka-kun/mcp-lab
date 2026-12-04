@@ -52,6 +52,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — restored executable mode for the direct host launcher `bin/mcp-lab` and added a regression check for both host entrypoints (`bin/mcp-lab`, `scripts/compile_runtime_lock.sh`). This prevents a Git tree update from silently turning the documented `./bin/mcp-lab` command into a permission failure.
 - 2026-12-04 — moved the 29-pin build-only dependency input to top-level `lock-input/requirements.in`; runtime image now carries only admitted runtime files and `requirements.lock`, while the migration image alone receives the input. Added CI and Docker contract assertions for the absence of build inputs from the runtime image.
 - 2026-12-04 — CI #332 / Secret scan #683 passed after the no-follow private-write hardening: 149 unit tests in 0.707 s, 16 SDK stdio tests, protocol probes, both images, Compose isolation and dependency-lock checks. Runtime image 55,054,773 B; maintenance image 53,569,740 B.
 - 2026-12-04 — cleanup audit after the artifact-fetcher consolidation found 59 tracked files, including two intentional build/test-only files (`scripts/fetch_pinned_artifact.py` and `tests/test_fetch_pinned_artifact.py`). No tracked cache, bytecode or generated binary artifacts were found; `.dockerignore` remains default-deny. No file was deleted because no tracked item was proven dead across build inputs, tests, migration, docs or rollback references.
