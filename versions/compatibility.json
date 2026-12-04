@@ -87,12 +87,12 @@
       "requirement": "SDK 2.3.0 must pass isolated Python 3.12.16 dependency/import checks and 42-tool read-only stdio contract",
       "observations": [
         {
-          "check": "candidate environment",
-          "result": "not_started"
+          "check": "isolated SDK 2.3.0 synthetic health/echo POC",
+          "result": "pass"
         },
         {
-          "check": "42-tool contract",
-          "result": "not_started"
+          "check": "existing 41/42-tool runtime parity",
+          "result": "pending"
         },
         {
           "check": "production SDK",
@@ -100,7 +100,7 @@
           "version": "1.30.0"
         }
       ],
-      "status": "pending"
+      "status": "partial"
     },
     {
       "id": "beads-schema-safety",
@@ -130,6 +130,10 @@
         {
           "version": "0.0.22",
           "result": "candidate"
+        },
+        {
+          "check": "new MCP Lab command binding",
+          "result": "pending"
         },
         {
           "check": "production tunnel restart",

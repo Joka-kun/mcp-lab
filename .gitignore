@@ -40,3 +40,7 @@ docker-compose.override.yml
 Thumbs.db
 .idea/
 .vscode/
+
+# MCP Lab local runtime and migration metadata
+runtime/__pycache__/
+.runtime-stage-*/

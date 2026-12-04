@@ -1,7 +1,7 @@
 [project]
 name = "mcp-lab"
-version = "0.1.0"
-description = "Unified self-hosted MCP and AI infrastructure platform"
+version = "0.2.0"
+description = "One canonical MCP server and operator CLI for ChatGPT Tunnel and local agents"
 requires-python = ">=3.12,<3.13"
 dependencies = []
 

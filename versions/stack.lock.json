@@ -4,7 +4,7 @@
   "product": {
     "name": "MCP Lab",
     "repository": "Joka-kun/mcp-lab",
-    "stage": "foundation"
+    "stage": "runtime-migration"
   },
   "version_states": [
     "latest_stable",
@@ -307,15 +307,15 @@
       },
       "status": "candidate",
       "qualification": {
-        "status": "pending",
+        "status": "partial",
         "evidence": [
-          "Official v2.3.0 stable release verified"
+          "Production runtime baseline is mcp 1.30.0 and Pydantic 2.14.3",
+          "Isolated MCP SDK 2.3.0 synthetic health/echo POC passed in-process, stdio and Streamable HTTP"
         ],
         "open_gates": [
-          "Build isolated Python 3.12.16 environment",
-          "Run dependency and import checks",
-          "Pass existing 42-tool read-only stdio contract",
-          "Review source changes required by SDK v2"
+          "Import the exact 56-file runtime snapshot",
+          "Pass the existing 41/42-tool MCP initialize/tools/list contract",
+          "Review SDK v2 migration changes before production promotion"
         ],
         "notes": "Production remains on SDK v1.30.0 until a separate migration is approved."
       },

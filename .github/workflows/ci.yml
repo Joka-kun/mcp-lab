@@ -28,7 +28,7 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Compile Python tooling and packages
-        run: python -m compileall -q scripts tests packages
+        run: python -m compileall -q scripts tests apps/control-plane/src
       - name: Validate workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'
