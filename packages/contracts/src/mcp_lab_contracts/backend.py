@@ -43,6 +43,10 @@ class ToolRouteNotFoundError(KeyError):
     """Raised when a public tool name has no configured route."""
 
 
+class BackendRegistryFrozenError(RegistryFrozenError):
+    """Raised when a frozen backend registry is modified."""
+
+
 def _is_loopback(host: str) -> bool:
     if host.lower() == "localhost":
         return True
@@ -53,8 +57,8 @@ def _is_loopback(host: str) -> bool:
 
 
 def _validate_backend_url(value: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > 2048:
-        raise BackendConfigurationError("backend URL must contain 1-2048 characters")
+    if not isinstance(value, str) or not value or len(value) > 2048 or any(ch.isspace() for ch in value):
+        raise BackendConfigurationError("backend URL must contain 1-2048 non-whitespace characters")
     try:
         parsed = urlsplit(value)
         # Accessing .port also validates malformed/out-of-range ports.
@@ -75,14 +79,16 @@ def _validate_backend_url(value: str) -> str:
 
 
 def _validate_env_allowlist(values: tuple[str, ...]) -> tuple[str, ...]:
-    if len(set(values)) != len(values):
-        raise BackendConfigurationError("environment allowlist contains duplicates")
+    seen: set[str] = set()
     for name in values:
         if not isinstance(name, str) or not _ENV_NAME.fullmatch(name):
             raise BackendConfigurationError("environment allowlist entries must be uppercase variable names")
+        if name in seen:
+            raise BackendConfigurationError("environment allowlist contains duplicates")
+        seen.add(name)
         if name.startswith(_SECRET_PREFIXES) or _SECRET_SUFFIX.search(name):
             raise BackendConfigurationError(f"secret-bearing environment variable is not passable: {name}")
-    return tuple(sorted(values))
+    return tuple(sorted(seen))
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,14 +118,21 @@ class BackendSpec:
 
         if isinstance(self.command, str):
             raise BackendConfigurationError("stdio command must be an argv tuple, never a shell string")
-        command = tuple(self.command)
+        try:
+            command = tuple(self.command)
+        except TypeError as exc:
+            raise BackendConfigurationError("stdio command must be an argv sequence") from exc
         if any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in command):
             raise BackendConfigurationError("stdio command arguments must be non-empty strings without NUL")
         object.__setattr__(self, "command", command)
 
         if isinstance(self.env_allowlist, str):
             raise BackendConfigurationError("environment allowlist must be a sequence of variable names")
-        allowlist = _validate_env_allowlist(tuple(self.env_allowlist))
+        try:
+            allowlist_values = tuple(self.env_allowlist)
+        except TypeError as exc:
+            raise BackendConfigurationError("environment allowlist must be a sequence of variable names") from exc
+        allowlist = _validate_env_allowlist(allowlist_values)
         object.__setattr__(self, "env_allowlist", allowlist)
 
         if transport is BackendTransport.STDIO:
@@ -130,7 +143,7 @@ class BackendSpec:
         else:
             if command:
                 raise BackendConfigurationError("HTTP backend cannot define a stdio command")
-            if self.env_allowlist:
+            if allowlist:
                 raise BackendConfigurationError("HTTP backend cannot inherit local process environment")
             if self.url is None:
                 raise BackendConfigurationError("streamable-http backend requires a URL")
@@ -179,7 +192,7 @@ class BackendRegistry:
 
     def _ensure_mutable(self) -> None:
         if self._frozen:
-            raise RegistryFrozenError("backend registry is frozen")
+            raise BackendRegistryFrozenError("backend registry is frozen")
 
     def register_backend(self, backend: BackendSpec) -> None:
         self._ensure_mutable()
