@@ -4,7 +4,7 @@
 
 The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2 (Draft). CI #106 passed 41 unit tests, Compose validation, a Linux/amd64 image build and smoke checks for the non-root image user, tunnel-client and Gitleaks. Secret scan #240 passed.
 
-The image has not yet been installed on the mini-PC. A read-only Docker inventory showed existing Home Lab containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
+The image has not yet been installed on the mini-PC. A read-only Docker inventory showed existing existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
 ## Friend-ready first-run target
 
@@ -69,7 +69,7 @@ The host wrapper checks Compose labels and scans visible host process arguments 
 ./bin/mcp-lab status
 
 # Run source parity, toolchain, syntax and Gitleaks checks in the read-only migrator.
-./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
 ~~~
 
 The migration source path must be absolute and exist. The host wrapper resolves it to a physical path before passing it to Compose. The migrator container mounts it read-only and has no writable project mount.
@@ -101,4 +101,4 @@ These tunnel commands are implemented but must not be used until the canonical r
 3. Verify local and SSH stdio agent handshakes.
 4. Only then perform a separately approved tunnel cutover with a rollback plan.
 
-The current branch has not changed the existing Home Lab source, production tunnel, router, firewall or existing Docker projects.
+The current branch has not changed the existing existing runtime source, production tunnel, router, firewall or existing Docker projects.
