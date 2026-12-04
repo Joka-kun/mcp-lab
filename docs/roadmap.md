@@ -10,7 +10,6 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
 - Product PR #2 remains Draft on feat/lean-runtime-migration; latest code hardening commit is 1d567b4. PR #1 remains Draft as the historical Gateway prototype. Temporary validation PRs #3–#7 are closed.
 - CI #79 passed on 3a2fa94; CI #80 passed on code hardening commit 1d567b4, including manifest validation, unit tests, compileall, workflow YAML and diff-check. Secret scans #186 and #188 passed on their respective PR snapshots.
-- PR #1 remains Draft as a historical custom-gateway prototype; it is not the selected architecture and must not be merged as the product runtime.
 - The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
 - Native tunnel-client flags used by the CLI were checked against the exact upstream v0.0.20 tag (commit c2144b0904980bcbae2636cdca4f4167e9818e0b, matching the installed build); actual local doctor execution remains pending.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
