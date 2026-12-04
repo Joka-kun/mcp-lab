@@ -48,8 +48,8 @@ These capabilities must not shape the MVP unless a concrete use case demonstrate
 
 ### MCP Lab repository
 
-- At the start of the review, PR #1 was Draft, 70 commits ahead of main and changed 33 files. This review added two documentation files; the current PR has 71 commits and 35 changed files.
-- The branch tree contained 68 files at review start and 70 files after the review report and ADR were added.
+- At the start of the review, PR #1 was Draft, 70 commits ahead of main and changed 33 files. The review and SDK POC now bring it to 76 commits and 39 changed files.
+- The branch tree contained 68 files at review start and 74 files after the report, ADR and isolated SDK POC were added.
 - CI run #47 passed 75 unit tests, manifest checks, Python compilation, workflow YAML checks and diff checks on the pre-review documentation HEAD.
 - CI run #48 passed the same checks and 75 unit tests on review documentation commit 88d24a1.
 - Secret scan run #120 passed on review documentation commit 88d24a1.
@@ -137,7 +137,7 @@ The isolated POC under experiments/sdk-v2-poc passed its protocol checks in CI #
 
 This confirms that official MCP SDK 2.3.0 can replace the prototype's hand-written protocol client/server for these transport paths. It does **not** prove compatibility with the existing 42-tool runtime, the live OpenAI tunnel, authentication, performance under load or production deployment.
 
-CI #50 passed all 75 existing unit tests and the SDK POC, then correctly failed the newly effective full-PR diff check on three trailing-whitespace lines in this report and the Roadmap. Those lines were removed. CI #52 subsequently passed all 75 tests, the SDK POC, pip dependency check, compilation, workflow YAML validation and the full-PR diff check. Secret scan #128 passed on commit 35fd0f2.
+CI #50 passed all 75 existing unit tests and the SDK POC, then correctly failed the newly effective full-PR diff check on three trailing-whitespace lines in this report and the Roadmap. Those lines were removed. CI #52 and the subsequent CI #53 both passed all 75 tests, the SDK POC, pip dependency check, compilation, workflow YAML validation and the full-PR diff check. Secret scan #130 passed on current documentation commit ca230f2.
 
 ## 6. Recommended target architecture
 

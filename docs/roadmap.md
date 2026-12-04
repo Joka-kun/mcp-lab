@@ -7,8 +7,8 @@
 
 - Active branch: feat/replaceable-runtime-local-agents.
 - PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft and is retained as a custom-gateway prototype.
-- CI #52 passed all 75 unit tests, the isolated official SDK v2.3.0 POC (in-process, stdio and Streamable HTTP), pip dependency consistency, compileall, workflow YAML and the full-PR diff check.
-- Secret scan #128 passed on commit 35fd0f2. CI #50's whitespace finding was fixed and requalified by #52.
+- CI #53 passed all 75 unit tests, the isolated official SDK v2.3.0 POC (in-process, stdio and Streamable HTTP), pip dependency consistency, compileall, workflow YAML and the full-PR diff check.
+- Secret scan #130 passed on current documentation commit ca230f2. CI #50's whitespace finding was fixed and requalified by #52 and #53.
 - Independent review selected direct tunnel-client binding to one canonical MCP server as the default architecture.
 - No production tunnel, profile, MCP server, systemd unit, port or router was changed.
 - Source admission of the existing runtime remains HOLD pending an exact, exhaustive path/hash/license/test manifest.
@@ -121,6 +121,6 @@ A task is complete only with:
 | 2026-12-04 | Gateway hardening | Per-tool timeouts, 4 MiB upstream message bound, 32-message response queue, 10,000-tool catalogue limit, backend stream cleanup; CI #47 passed 75 tests and secret scan #118 passed on pre-review HEAD | None |
 | 2026-12-04 | Independent clean-sheet review | Inspected repository and PR, deployed runtime hash, tool-surface evidence, tunnel-client limits, official MCP SDK and gateway alternatives. Selected direct binding as default; custom gateway retained as prototype. Identified source-admission HOLD and HTTP-wrapper hardening findings. | None |
 | 2026-12-04 | Architecture documentation qualification | Added clean-sheet review, ADR 0004 and updated README, architecture, runtime baseline, local-agent and tunnel setup docs. CI #48 passed 75 tests and repository checks; secret scan #120 passed on commit 88d24a1. | None |
-| 2026-12-04 | Official MCP SDK v2.3.0 POC | CI #50 passed 75 unit tests and the isolated SDK POC over in-process, stdio and Streamable HTTP; modern protocol 2026-07-28, tool discovery/schema/calls passed. The full-PR diff check exposed three trailing-whitespace lines in docs. CI #52 then passed 75 tests, the SDK POC, pip check, compileall, YAML and full-PR diff after the fix; secret scan #128 passed on 35fd0f2. | None |
+| 2026-12-04 | Official MCP SDK v2.3.0 POC | CI #50 passed 75 unit tests and the isolated SDK POC over in-process, stdio and Streamable HTTP; modern protocol 2026-07-28, tool discovery/schema/calls passed. The full-PR diff check exposed three trailing-whitespace lines in docs. CI #52 and #53 then passed 75 tests, the SDK POC, pip check, compileall, YAML and full-PR diff after the fix; secret scan #130 passed on ca230f2. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
