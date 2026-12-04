@@ -1,61 +1,65 @@
-# One-command runtime migration
+# Runtime migration
 
-## Status: blocked pending Docker-first implementation
+## Status: read-only preflight implemented; apply remains blocked
 
-The owner requires the complete MCP Lab application to run inside Docker from the selected project folder. The current migration implementation still creates a host .venv, invokes host Python/Gitleaks and assumes host-side paths. It does not satisfy that requirement.
+The old host-oriented apply/install/publish path has been removed. The current migration tool is deliberately limited to read-only qualification inside the pinned Docker image. It does not create a virtual environment, copy runtime files, install dependencies, write manifests or publish Git commits.
 
-**Do not run the current migration apply/install/publish command.** The command has not been run, and the original Home Lab source and production services remain untouched.
+Run the image build and preflight explicitly:
 
-## Target command surface
-
-After the container migration runner is implemented, the mini-PC workflow will be:
-
-~~~bash
-git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git /path/to/project
-cd /path/to/project
-
-# Read-only preflight inside the pinned migration container
-./bin/mcp-lab migrate-home-lab --check
-
-# Apply only after the preflight and container build pass
-./bin/mcp-lab migrate-home-lab --apply --publish
+~~~sh
+./bin/mcp-lab install
+./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
 ~~~
 
-The checkout may be placed in any user-selected project directory. The command must not depend on /root, the caller's HOME, a host Python installation or a globally installed tunnel-client.
+The source path must be absolute and exist. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
-## Required migration design
+## What the current check verifies
 
-1. The host launcher resolves the checkout root and invokes a project-scoped Compose migration job.
-2. The canonical source root is mounted read-only at a fixed container path such as /source; the repository checkout is the only writable source destination.
-3. The selector's read-only parity check, pinned source hashes, module selection, collision rule, syntax compilation and Gitleaks scan run inside the migration container.
-4. The migration copies only the 56 approved Python modules, dependency lock and generated source manifest. It never moves or deletes the original source.
-5. The project image is built with the exact imported dependency lock and pinned MCP SDK.
-6. MCP initialize/tools/list acceptance runs in a container with zero tool calls and accepts only the 41-tool default or 42-tool configured profile.
-7. The exact tool catalogue and input schemas are recorded, bound to the source manifest by SHA-256 and scanned with Gitleaks.
-8. Publication occurs only after all gates pass. Git authentication must be supplied without copying private keys or tokens into the image or repository.
+1. The source selector and deployed source parity.
+2. Pinned selector and source hashes.
+3. The selected runtime/candidate module set and exclusion rules.
+4. Python 3.12 toolchain availability inside the image.
+5. Python syntax compilation in a temporary directory.
+6. Gitleaks scanning in the temporary directory.
 
-The migration orchestrator must not mount the Docker socket into an application container. The host-side launcher may sequence Compose build/run operations; application logic and runtime checks remain containerized.
+A successful check means only that the selected source snapshot is internally consistent and passes these preflight checks. It does not mean the runtime has been imported or that the MCP protocol is accepted.
 
-## Deliberate exclusions
+## Blocked operations
 
-The migration does not copy:
-- .git, host virtual environments, caches or build output;
-- project indexes, project registries, project identities or workflow/task-tracking state;
-- databases, logs, backups, user data or model weights;
-- .env, API keys, private keys, certificates or tunnel profiles;
-- systemd units, sudoers files, root helpers, firewall rules or router configuration;
-- generated deployment output or unrelated host files.
+- `--apply`, `--install` and `--publish` are rejected.
+- No host or project `.venv` is created.
+- No project runtime files, source files, indexes, manifests or tool catalogues are written.
+- No Git push is performed by a container.
+- No tunnel profile, service, production process, router or firewall is changed.
 
-All MCP Lab config, mutable data and logs are stored under the selected project directory. The original source tree remains available for rollback.
+## Required two-phase pipeline
 
-## Acceptance gates
+The next implementation is tracked separately in Beads as `hl7565c2b-eew`.
 
-- Container image builds reproducibly for the supported mini-PC architecture.
-- Container processes run as non-root and have no Docker socket or host-home mount.
-- Source mount is read-only and project checkout is the only writable migration target.
-- Gitleaks 8.30.1 and syntax checks pass on the exact staged snapshot.
-- Dependency/import checks pass in the built image.
-- MCP initialize/tools/list passes for the exact 41/42-tool profile; no tools are called during protocol acceptance.
-- Tool catalogue hash matches the manifest binding.
-- Local agent stdio and desktop-to-mini-PC SSH stdio pass.
-- Existing tunnel-client and production service remain untouched until a separate cutover is approved.
+### Phase A — copy-only staging
+
+- Run only after the read-only preflight passes.
+- Use a dedicated stager Compose job; do not make the preflight container writable.
+- Mount the admitted source read-only.
+- Mount only the project-local `runtime/` destination writable.
+- Copy the selector-approved runtime files and pinned dependency lock byte-for-byte.
+- Generate `SOURCE-MANIFEST.json` from the exact copied bytes.
+- Preserve pre-existing project files and record the precise set created by this staging attempt.
+
+### Phase B — image build and acceptance
+
+- Rebuild the pinned image; install dependencies only during the Docker image build from `runtime/requirements.lock`.
+- Run syntax, dependency and Gitleaks checks in the image.
+- Run read-only MCP initialize and tools/list with the exact source environment.
+- Require the observed tool surface to match the accepted 41/42 profile; do not infer tool count from registrar count.
+- Validate unique tool names and object input schemas.
+- Generate deterministic `TOOL-CATALOGUE.json` and bind it to `SOURCE-MANIFEST.json` by SHA-256.
+- Publish through a separate explicit GitHub commit/PR action after acceptance. The migrator container must not push Git.
+
+If acceptance fails, roll back only files created by Phase A. Do not remove pre-existing files, source files, production state or any other project. Runtime cutover is a separate approved operation with an explicit rollback plan.
+
+## Exclusions
+
+The migration must not import project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests or systemd state.
+
+The canonical Home Lab source remains read-only throughout source admission. No production service or router change is part of migration.

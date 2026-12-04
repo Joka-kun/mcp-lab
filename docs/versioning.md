@@ -25,3 +25,10 @@ Each component has separate values for latest stable, installed, candidate, qual
 - GitHub Actions: full commit SHA pins recorded in versions/actions.lock.json.
 - Python packages: exact versions and the imported runtime lockfile. Node.js and unrelated host developer tools are not MCP Lab runtime dependencies.
 - Stateful upgrades require a current backup, restore rehearsal and explicit rollback decision.
+
+
+## Container base qualification
+
+The Docker image pins Python 3.12.16 slim Bookworm by multi-architecture manifest digest as a candidate. This does not promote the production runtime: the production-qualified Python remains 3.12.3 until the imported runtime passes the exact MCP initialize/tools/list contract.
+
+The image pins official tunnel-client v0.0.20 and Gitleaks 8.30.1 release archives by per-architecture SHA-256. CI has built and smoke-tested linux/amd64. The arm64 checksums are recorded, but an arm64 image build is still pending. See [stack.lock.json](../versions/stack.lock.json).

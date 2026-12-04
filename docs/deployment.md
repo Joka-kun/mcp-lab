@@ -1,55 +1,86 @@
-# Deployment
+# Docker-first deployment
 
-## Deployment contract
+## Status
 
-MCP Lab must run from any directory into which the repository is placed. The checkout directory is the project boundary and the source of truth for application-owned files.
+The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2 (Draft). CI #103 passed 41 unit tests, Compose validation, a Linux/amd64 image build and smoke checks for the non-root image user, tunnel-client and Gitleaks. Secret scan #234 passed.
 
-The host prerequisites are Docker Engine and the Docker Compose plugin. Python, uv, Gitleaks and tunnel-client are container dependencies; they must not be installed or invoked as host application runtimes.
+The image has not yet been installed on the mini-PC. A read-only Docker inventory showed existing Home Lab containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
-**Implementation status: HOLD.** The current PR still has host-based .venv, ~/.config and user-systemd code. Do not run the old install/service/migration apply commands until the Docker implementation is complete.
+## Host prerequisites
+
+- Docker Engine.
+- Docker Compose plugin v2.
+- A normal non-root user with permission to access Docker.
+
+The launcher refuses to run as root and never retries through sudo. It does not need host Python, uv, Gitleaks or tunnel-client. If Docker access is unavailable, fix the user's normal Docker permissions rather than running MCP Lab with sudo.
 
 ## Project-local layout
 
-~~~text
-mcp-lab/
-  bin/mcp-lab             # host-side Compose dispatcher only
-  compose.yaml
-  Dockerfile
-  runtime/                # imported canonical MCP runtime
-  apps/                   # operator CLI source
-  .state/                 # config, mutable data, logs and container HOME
-  .secrets/               # mode-0600 secret files; never committed
+The launcher derives the checkout root from its own location, creates local state directories and derives a unique Compose project name from the resolved project path. The image tag is also project-scoped, so two checkouts do not overwrite each other's local image tag.
+
+| Project path | Purpose |
+|---|---|
+| `.state/config.json` | Tunnel ID reference and canonical server argv; mode 0600 |
+| `.state/home/` | Container HOME |
+| `.state/config/`, `.state/data/`, `.state/state/` | XDG configuration and application state |
+| `.state/logs/tunnel.log` | Tunnel-client stdout/stderr |
+| `.secrets/runtime-api-key` | Runtime API Key file; directory mode 0700, file mode 0600 |
+
+All paths are relative to the selected checkout. No `/root`, host HOME, host `~/.config`, host virtual environment or host systemd unit is used.
+
+## Compose service boundaries
+
+| Service | Writable project mounts | Read-only mounts / restrictions |
+|---|---|---|
+| `cli` | `.state`, `.secrets` | Checkout read-only; non-root; no Docker socket |
+| `tunnel` | `.state` | Checkout read-only; `.secrets` read-only; no published health/MCP port |
+| `agent` | `.state` | Checkout read-only; no secret mount; stdio only |
+| `migrator` | None | Source read-only; root filesystem read-only; temporary checks use tmpfs `/tmp` |
+
+Every service uses a read-only root filesystem, dropped Linux capabilities and `no-new-privileges`. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The internal tunnel health listener binds only to container loopback.
+
+The host wrapper checks Compose labels and scans visible host process arguments before starting/restarting a Tunnel ID. If an external container or legacy host process has the same or an unprovable Tunnel ID, startup is refused. It never kills or stops a process owned by another project.
+
+## Commands
+
+~~~sh
+# Build all service images; no containers are started.
+./bin/mcp-lab install
+
+# Read current project-local status.
+./bin/mcp-lab status
+
+# Run source parity, toolchain, syntax and Gitleaks checks in the read-only migrator.
+./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
 ~~~
 
-The state and secret directories are created under the checkout. The launcher resolves the project root from its own location and always supplies an explicit Compose project directory. It must not rely on the caller's current directory or write under /root.
+The migration source path must be absolute and exist. The host wrapper resolves it to a physical path before passing it to Compose. The migrator container mounts it read-only and has no writable project mount.
 
-## Target operator workflow
+After the two-phase runtime migration and exact MCP acceptance pass, the remaining operator commands will be:
 
-After the container implementation lands, the intended workflow is:
-
-~~~bash
-./bin/mcp-lab install
-./bin/mcp-lab setup --tunnel-id tunnel_0123456789abcdef0123456789abcdef
-./bin/mcp-lab config validate
+~~~sh
+./bin/mcp-lab setup --tunnel-id tunnel_...
 ./bin/mcp-lab tunnel doctor
 ./bin/mcp-lab tunnel start
 ./bin/mcp-lab tunnel status
+./bin/mcp-lab tunnel logs
 ~~~
 
-The long-running tunnel is a Compose service. Stop, status and logs operations are scoped to this project's Compose identity. No user systemd unit is installed.
+These tunnel commands are implemented but must not be used until the canonical runtime has been imported and accepted. `setup` stores the API key in the project-local secret mount; the long-running tunnel service sees that mount read-only.
 
-## Container requirements
+## Image qualification
 
-- Non-root UID/GID matching the project owner.
-- Project-local writable mounts only.
-- Runtime API Key mounted read-only into the tunnel service.
-- Read-only source mount for migration.
-- No host network, privileged mode, Docker socket or published MCP port.
-- Container images and downloaded binaries pinned by digest/SHA-256.
-- No writes to global host config, home directories or unrelated project roots.
+- Python 3.12.16 slim Bookworm is pinned by a multi-architecture manifest digest as a candidate. The production runtime remains on Python 3.12.3 until imported-runtime acceptance.
+- Official OpenAI tunnel-client v0.0.20 release archives are pinned by SHA-256 for amd64 and arm64.
+- Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64.
+- CI currently builds and smoke-tests linux/amd64. An arm64 build remains a separate qualification gate.
+- Runtime dependencies are installed during image build from `runtime/requirements.lock` once the approved migration stage creates that file. No host dependency installation is part of deployment.
 
-Docker Engine's own image/layer cache remains managed by Docker; application config, secrets, state and logs remain inside the selected project folder.
+## Current hold points
 
-## Replacement and rollback
+1. Build the image on the mini-PC without starting a service; compare the runtime UID and project-local paths.
+2. Complete the separate two-phase copy-only migration and exact 41/42-tool MCP acceptance.
+3. Verify local and SSH stdio agent handshakes.
+4. Only then perform a separately approved tunnel cutover with a rollback plan.
 
-A replacement MCP server is verified inside the container before its command is persisted. The old tunnel identity remains unchanged. Production cutover and rollback are separate from repository migration and require explicit acceptance.
+The current branch has not changed the existing Home Lab source, production tunnel, router, firewall or existing Docker projects.

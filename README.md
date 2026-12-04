@@ -1,89 +1,78 @@
 # MCP Lab
 
-**One canonical MCP server, the official OpenAI tunnel-client, a small operator CLI, and standard MCP access for local agents — deployed from one project folder with Docker Compose.**
+One canonical MCP server, the official OpenAI tunnel-client, a small operator CLI, and standard MCP access for local agents — deployed from one project folder with Docker Compose.
 
 ## Current status
 
-The Docker-first deployment requirement was accepted on 2026-12-04. The current PR still contains a host-oriented implementation (host .venv, host tunnel-client, ~/.config and optional user systemd). Container support is not implemented yet.
+The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The latest implementation snapshot is `c356ddc`.
 
-**Do not run the existing migration apply/install/publish, install, or service-install commands until the Docker-first implementation and its acceptance tests are complete.** The migration command has not been run; production remains untouched.
+- CI #103 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
+- Secret scan #234 passed.
+- The Docker image was built in CI, not installed on the mini-PC. A read-only Home Lab Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
+- No runtime files have been imported. The current migration command is read-only preflight only. Apply, install and publish migration modes are blocked.
+- No production tunnel, Home Lab source, router or production service was changed.
 
-See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md) and the [roadmap](docs/roadmap.md).
+The image pins a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
 
-## Target architecture
+See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [deployment](docs/deployment.md), [migration](docs/migration.md) and the [roadmap](docs/roadmap.md).
+
+## Architecture
 
 ~~~text
-Project folder
-  bin/mcp-lab  -> thin Docker Compose dispatcher
-  compose.yaml
-  Dockerfile
-  .state/      -> project-local config, state and logs
-  .secrets/    -> project-local secret files (never committed)
-
-Docker Compose
-  CLI job       -> setup, doctor, migration, verification
-  tunnel        -> official tunnel-client -> MCP server over stdio
-  agent job     -> same MCP server over stdio for local agents
+Selected project folder
+├── bin/mcp-lab             shell-only Docker Compose dispatcher
+├── Dockerfile              pinned Python + tunnel-client + Gitleaks image
+├── compose.yaml             project-scoped cli/tunnel/agent/migrator jobs
+├── .state/                  config, HOME/XDG data and logs
+├── .secrets/                Runtime API Key file (0600)
+├── apps/control-plane/      small operator CLI
+├── runtime/                 future imported canonical MCP runtime
+└── docs/                    architecture, ADR, deployment and roadmap
 ~~~
 
-- The MCP server owns tools, schemas and application logic.
-- The official tunnel-client owns Tunnel ID authentication, polling, response delivery and ChatGPT transport.
-- Docker Compose owns application lifecycle.
-- Local agents use standard MCP stdio; remote desktop clients may use SSH stdio.
-- No custom gateway, second tool registry, Redis, broker, database or published MCP port is required.
+- The host launcher resolves its own checkout root and invokes Docker Compose with a deterministic project identity derived from that root.
+- Each checkout gets its own Compose project and image tag; there are no fixed container names or global Compose operations.
+- The host launcher refuses root/sudo execution. It does not run host Python, MCP server or tunnel-client.
+- All application processes run in containers. Containers use a non-root UID, read-only root filesystem, dropped capabilities and no-new-privileges.
+- No Docker socket, host network, privileged mode, host-home mount or published MCP port.
+- The tunnel service mounts the Runtime API Key read-only. Only the one-shot setup CLI has write access to `.secrets`.
+- Tunnel logs are written to `.state/logs/tunnel.log` and remain available through scoped Compose logs.
+- The migrator preflight mounts the source read-only and has no writable project mount; temporary syntax and Gitleaks checks use container `/tmp`.
 
-The host launcher must only resolve the project directory and invoke Docker Compose. It must not run Python, the MCP server or tunnel-client on the host.
+## Safe commands available now
 
-## Project-local storage
+Run these from any working directory; the launcher resolves the repository path itself.
 
-- .state/config.json: non-secret runtime configuration.
-- .state/data/ and .state/logs/: mutable application state and logs.
-- .secrets/runtime-api-key: Runtime API Key with mode 0600; mounted read-only into the tunnel container as /run/secrets/runtime-api-key.
-- Container HOME and XDG directories point inside .state/.
-- No dependency on the caller's home directory or a fixed checkout path.
-
-## Security boundary
-
-- Containers run as the invoking non-root UID/GID.
-- Read-only container root filesystem where practical, dropped capabilities and no-new-privileges.
-- No privileged containers, host networking, Docker socket mount or public MCP port.
-- The Home Lab source tree is mounted read-only only for the migration job.
-- Tunnel credentials are never placed in Git, command-line literals, image layers or ordinary environment files.
-
-## Target operator workflow
-
-The following is the intended command surface; it becomes usable after the Docker implementation lands:
-
-~~~bash
+~~~sh
+# Build the pinned image only; does not start a service.
 ./bin/mcp-lab install
-./bin/mcp-lab migrate-home-lab --check
-./bin/mcp-lab migrate-home-lab --apply --publish
-./bin/mcp-lab setup --tunnel-id tunnel_0123456789abcdef0123456789abcdef
-./bin/mcp-lab tunnel doctor
-./bin/mcp-lab tunnel start
-./bin/mcp-lab tunnel status
+
+# Inspect the project-local deployment/configuration state.
+./bin/mcp-lab status
+
+# Read-only source qualification in the migrator container.
+./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
 ~~~
 
-The migration remains copy-only. It must preserve the original source and pass source parity, Gitleaks, syntax, dependency, MCP initialize/tools/list (41/42 tools), and catalogue-hash acceptance before publication.
+The source root must be an absolute existing directory. The migrator mounts it read-only. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
 
-## Replace the MCP server later
+Do not run `setup`, `tunnel start` or local-agent registration until the two-phase runtime migration and exact MCP acceptance gates are complete. See [migration status](docs/migration.md).
 
-The local config contains the Tunnel ID, a Runtime API Key file reference and the server argv. Replacing the server changes only the server command. The tunnel identity and ChatGPT connector remain unchanged.
+## Runtime and local agents
 
-The candidate server must pass initialize, tools/list and input-schema checks before the binding is saved. This protocol check calls no tools.
+The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT transport. It launches the canonical MCP server over stdio. Local agents use the same server through standard MCP stdio; remote agents use SSH stdio. No second tool registry or custom gateway is required.
 
-## Local agents
+The runtime and its pinned MCP SDK lock are added to the image only after source admission and copy-only staging. Replacing the canonical server remains a configuration change; it must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
 
-Local agents launch the same canonical MCP server through an ephemeral Compose stdio job. They do not need the OpenAI tunnel or its Runtime API Key. A desktop agent may use SSH stdio to launch the same Compose job on the mini-PC.
+## Project records
 
-## Documentation
-
-- [Roadmap](docs/roadmap.md)
 - [Architecture](docs/architecture.md)
-- [Current runtime baseline](docs/architecture/current-runtime-baseline.md)
+- [ADR 0006 — project-local Docker deployment](docs/adr/0006-project-local-docker-deployment.md)
 - [Deployment](docs/deployment.md)
+- [Runtime migration](docs/migration.md)
 - [Tunnel setup](docs/tunnel-setup.md)
 - [Local agents](docs/local-agents.md)
-- [Migration and source admission](docs/migration.md)
 - [Recovery and rollback](docs/recovery-and-rollback.md)
-- [Architecture decisions](docs/adr/)
+- [Versioning](docs/versioning.md)
+- [Roadmap](docs/roadmap.md)
+- [Pinned stack manifest](versions/stack.lock.json)
