@@ -22,7 +22,7 @@ The target guided first-run command is `./bin/mcp-lab install --interactive`; it
 
 See [product vision](docs/product-vision.md) and [ready-made component review](docs/research/ready-made-components.md).
 
-See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [deployment](docs/deployment.md), [migration](docs/migration.md) and the [roadmap](docs/roadmap.md).
+See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [ADR 0007](docs/adr/0007-canonical-runtime-owns-tool-contracts.md), [deployment](docs/deployment.md), [migration](docs/migration.md) and the [roadmap](docs/roadmap.md).
 
 ## Architecture
 
