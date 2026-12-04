@@ -97,7 +97,7 @@ jobs:
           trap 'rm -f runtime/ci-context-probe.key scripts/ci-context-probe.env apps/control-plane/src/mcp_lab_control/ci-context-probe.txt' EXIT
           docker build --pull --target runtime --tag mcp-lab:ci .
           docker run --rm --entrypoint python mcp-lab:ci -c 'from pathlib import Path; assert Path("/workspace/runtime/README.md").is_file(); assert Path("/workspace/scripts/qualify_candidate.py").is_file(); assert not Path("/workspace/scripts/validate_manifests.py").exists(); assert not any(Path("/workspace").rglob("ci-context-probe.*"))'
-          docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532'
+          docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; from pathlib import Path; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532; assert Path("/bin/sh").exists()'
           docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
           docker run --rm --entrypoint gitleaks mcp-lab:ci version
       - name: Verify actual Compose mount and credential isolation

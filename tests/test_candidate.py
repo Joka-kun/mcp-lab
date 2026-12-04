@@ -59,16 +59,17 @@ class CandidateTests(unittest.TestCase):
         def report(rows):
             normalized,digest=catalogue_snapshot(rows)
             return {**baseline,"catalogue":rows,"tool_count":len(normalized),"catalogue_sha256":digest}
-        self.assertEqual(compare_catalogues(baseline,report(list(reversed(rows)))),digest)
+        reference=validated_catalogue(baseline,"baseline")
+        self.assertEqual(compare_catalogues(reference,report(list(reversed(rows)))),digest)
         changed=json.loads(json.dumps(rows));changed[0]["inputSchema"]["properties"]={"x":{"type":"string"}}
-        with self.assertRaisesRegex(VerificationError,"changed"):compare_catalogues(baseline,report(changed))
-        with self.assertRaisesRegex(VerificationError,"baseline"):compare_catalogues({**baseline,"catalogue_sha256":"0"*64},report(rows))
+        with self.assertRaisesRegex(VerificationError,"changed"):compare_catalogues(reference,report(changed))
+        with self.assertRaisesRegex(VerificationError,"baseline"):validated_catalogue({**baseline,"catalogue_sha256":"0"*64},"baseline")
         for field,value in (("outputSchema",{"type":"object"}),("annotations",{"readOnlyHint":True})):
             changed=json.loads(json.dumps(rows));changed[0][field]=value
             with self.subTest(field=field),self.assertRaisesRegex(VerificationError,"changed"):
-                compare_catalogues(baseline,report(changed))
+                compare_catalogues(reference,report(changed))
         with self.assertRaisesRegex(VerificationError,"format mismatch"):
-            compare_catalogues({**baseline,"catalogue_format":1},report(rows))
+            validated_catalogue({**baseline,"catalogue_format":1},"baseline")
         for field,value in (("tools_called",False),("status","HOLD"),("tool_count",42),("catalogue_sha256","0"*64)):
             with self.subTest(field=field),self.assertRaisesRegex(VerificationError,"candidate"):
-                compare_catalogues(baseline,{**report(rows),field:value})
+                compare_catalogues(reference,{**report(rows),field:value})

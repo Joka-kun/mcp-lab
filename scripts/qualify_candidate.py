@@ -63,7 +63,8 @@ def validated_catalogue(report,role):
     return rows,digest
 
 def compare_catalogues(baseline,observed):
-    expected,digest=validated_catalogue(baseline,"baseline")
+    """Compare against the independently validated reference snapshot."""
+    expected,digest=baseline
     actual,actual_digest=validated_catalogue(observed,"candidate")
     old={x["name"]:x for x in expected};new={x["name"]:x for x in actual}
     if old!=new:
@@ -89,9 +90,8 @@ def main():
             raise VerificationError("candidate image ID required")
         raw=sys.stdin.buffer.read(LIMIT+1)
         if len(raw)>LIMIT:raise VerificationError("baseline report too large")
-        baseline=read_json_object(raw)
-        validated_catalogue(baseline,"baseline")
-        observed=asyncio.run(verify((sys.executable,str(args.root/"server.py")),30,baseline["tool_count"]))
+        baseline=validated_catalogue(read_json_object(raw),"baseline")
+        observed=asyncio.run(verify((sys.executable,str(args.root/"server.py")),30,len(baseline[0])))
         digest=compare_catalogues(baseline,observed)
         print(json.dumps({**observed,"source_manifest_sha256":args.digest,
               "candidate_image_id":args.image_id,"baseline_catalogue_sha256":digest,
