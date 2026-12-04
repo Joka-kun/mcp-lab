@@ -79,21 +79,21 @@ def verify_beads(binary):
         beads_dir.mkdir(); home.mkdir()
         env = os.environ.copy()
         env.update({"BEADS_DIR": str(beads_dir), "HOME": str(home)})
-        run([binary, "init", "--quiet", "--stealth"], env=env, timeout=120)
-        parent = extract_beads_id(run([binary, "create", "MCP Lab CI smoke parent", "-p", "0"], env=env))
-        child = extract_beads_id(run([binary, "create", "MCP Lab CI smoke child", "-p", "1"], env=env))
-        run([binary, "dep", "add", child, parent], env=env)
-        ready_before = run([binary, "ready", "--json"], env=env)
+        run([binary, "init", "--quiet", "--stealth"], cwd=root, env=env, timeout=120)
+        parent = extract_beads_id(run([binary, "create", "MCP Lab CI smoke parent", "-p", "0"], cwd=root, env=env))
+        child = extract_beads_id(run([binary, "create", "MCP Lab CI smoke child", "-p", "1"], cwd=root, env=env))
+        run([binary, "dep", "add", child, parent], cwd=root, env=env)
+        ready_before = run([binary, "ready", "--json"], cwd=root, env=env)
         if parent not in ready_before or child in ready_before:
             raise RuntimeError("Beads did not enforce the parent/child blocker.")
-        run([binary, "update", parent, "--claim"], env=env)
-        run([binary, "close", parent, "CI smoke complete"], env=env)
+        run([binary, "update", parent, "--claim"], cwd=root, env=env)
+        run([binary, "close", parent, "CI smoke complete"], cwd=root, env=env)
         ready_after = run([binary, "ready", "--json"], env=env)
         if child not in ready_after:
             raise RuntimeError("Closing the Beads blocker did not make the child task ready.")
-        run([binary, "update", child, "--claim"], env=env)
-        run([binary, "close", child, "CI smoke complete"], env=env)
-        doctor = run([binary, "doctor"], env=env, timeout=120)
+        run([binary, "update", child, "--claim"], cwd=root, env=env)
+        run([binary, "close", child, "CI smoke complete"], cwd=root, env=env)
+        doctor = run([binary, "doctor"], cwd=root, env=env, timeout=120)
     return {"version": version, "parent_task": parent, "child_task": child,
             "doctor": doctor[-500:], "result": "pass"}
 
