@@ -78,6 +78,14 @@ jobs:
           python -m venv "$sdk_env"
           "$sdk_env/bin/python" -m pip install --disable-pip-version-check 'mcp==1.30.0'
           MCP_LAB_SDK_INTEGRATION=1 "$sdk_env/bin/python" -m unittest discover -s tests -p test_runtime_verifier.py -v
+      - name: Probe MCP SDK v2.3.0 grouped facade and transports
+        run: |
+          set -eu
+          sdk_v2_env=$(mktemp -d)
+          trap 'rm -rf "$sdk_v2_env"' EXIT
+          python -m venv "$sdk_v2_env"
+          "$sdk_v2_env/bin/python" -m pip install --disable-pip-version-check 'mcp==2.3.0'
+          "$sdk_v2_env/bin/python" scripts/probe_mcp_sdk_v2.py
       - name: Compile Python tooling and packages
         run: python -m compileall -q scripts tests apps/control-plane/src
       - name: Validate Docker launcher and Compose
