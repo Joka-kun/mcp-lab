@@ -73,7 +73,7 @@ Do not run `setup`, `tunnel start` or local-agent registration until the two-pha
 
 The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT transport. It launches the canonical MCP server over stdio. Local agents use the same server through standard MCP stdio; remote agents use SSH stdio. No second tool registry or custom gateway is required.
 
-The product hash lock is committed and CI-qualified. The runtime image carries the lock but installs application dependencies only when canonical server.py is admitted. The maintenance image reads lock inputs from /workspace/lock-input; the stager verifies source-freeze parity and the product-lock digest, then places only requirements.lock in the candidate runtime inventory. Replacing the canonical server remains a configuration change; it must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
+The product hash lock is committed and CI-qualified. The runtime image carries the lock but installs application dependencies only when canonical server.py is admitted. After installation and `pip check`, the final runtime image removes `pip` and `ensurepip`; the separate maintenance image retains package tooling for qualification. The maintenance image reads lock inputs from /workspace/lock-input; the stager verifies source-freeze parity and the product-lock digest, then places only requirements.lock in the candidate runtime inventory. Replacing the canonical server remains a configuration change; it must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
 
 ## Project records
 
