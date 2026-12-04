@@ -91,6 +91,7 @@ jobs:
           echo "----- BEGIN UNIVERSAL RUNTIME LOCK -----"
           cat "$RUNNER_TEMP/runtime-requirements.lock"
           echo "----- END UNIVERSAL RUNTIME LOCK -----"
+          cmp runtime/requirements.lock "$RUNNER_TEMP/runtime-requirements.lock"
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Exercise pinned MCP SDK over real stdio
@@ -130,6 +131,7 @@ jobs:
           docker build --pull --target runtime --tag mcp-lab:ci .
           docker run --rm --entrypoint python mcp-lab:ci -c 'import importlib.util; from pathlib import Path; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None; assert not Path("/usr/local/bin/pip").exists(); assert Path("/workspace/runtime/README.md").is_file(); assert not Path("/workspace/runtime/requirements.in").exists(); assert not Path("/workspace/lock-input").exists(); assert Path("/workspace/scripts/verify_runtime.py").is_file(); assert Path("/usr/local/bin/tunnel-client").is_file(); assert Path("/etc/ssl/certs/ca-certificates.crt").is_file(); assert not Path("/workspace/scripts/migrate_runtime.py").exists(); assert not Path("/workspace/scripts/qualify_candidate.py").exists(); assert not Path("/usr/local/bin/gitleaks").exists(); assert not Path("/workspace/scripts/validate_manifests.py").exists(); assert not any(Path("/workspace").rglob("ci-context-probe.*"))'
           docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; from pathlib import Path; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532; assert Path("/bin/sh").exists()'
+          docker run --rm --entrypoint python mcp-lab:ci /workspace/scripts/verify_runtime.py --command-json '["python","/workspace/runtime/server.py"]' --expected-count 2 --timeout 20
           docker run --rm --entrypoint python mcp-lab:ci /workspace/scripts/verify_runtime.py --command-json '["python","/workspace/runtime/server.py"]' --expected-count 2 --timeout 20
           docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
           docker build --pull --target migration --tag mcp-lab-migration:ci .

@@ -11,7 +11,7 @@ The four mandatory Developer Ecosystem components are Beads, OpenSpec, Codebase 
 
 ## Current implementation status
 
-The repository is undergoing a greenfield product pivot. The first-principles architecture, upstream component selection, version pins, OpenSpec change record and Developer Ecosystem manifest validator are committed. CI #434 and Secret scan #785 pass on commit `5f8aba5`, including the Developer Ecosystem manifest tests and OpenSpec 2.3.0 validation. The production MCP Core, Developer profile installer and end-to-end workflows are **not yet complete**. The previous migration-oriented scaffold is reference material only and is not the product architecture.
+The repository is undergoing a greenfield product pivot. The first-principles architecture, upstream component selection, version pins, OpenSpec change record and Developer Ecosystem manifest validator are committed. CI #434 and Secret scan #785 pass on commit `5f8aba5`, including the Developer Ecosystem manifest tests and OpenSpec 2.3.0 validation. The first read-only MCP Core slice (`health` and `capabilities`) is now present with SDK 2.3.0 tests, but its runtime lock and container qualification are still in progress. The production Core, Developer profile installer and end-to-end workflows are **not yet complete**. The previous migration-oriented scaffold is reference material only and is not the product architecture.
 
 No production service, tunnel, router, host configuration or existing Home Lab project has been modified as part of this reassessment.
 
