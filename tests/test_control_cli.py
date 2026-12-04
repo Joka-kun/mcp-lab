@@ -75,6 +75,21 @@ class ConfigTests(unittest.TestCase):
                     with self.assertRaisesRegex(ConfigError,message):
                         validate_secret_available("file:"+str(path))
 
+    def test_secret_validation_rejects_symlinked_ancestor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);real=root/"real";real.mkdir()
+            key=real/"runtime-api-key";key.write_text("synthetic-runtime-key-material");key.chmod(0o600)
+            link=root/"redirect";link.symlink_to(real,target_is_directory=True)
+            with self.assertRaisesRegex(ConfigError,"symlink components"):
+                validate_secret_available("file:"+str(link/"runtime-api-key"))
+
+    def test_secret_validation_rejects_nonsticky_group_writable_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary)/"unsafe";parent.mkdir();parent.chmod(0o777)
+            key=parent/"runtime-api-key";key.write_text("synthetic-runtime-key-material");key.chmod(0o600)
+            with self.assertRaisesRegex(ConfigError,"group/world-writable"):
+                validate_secret_available("file:"+str(key))
+
     def test_secret_file_rejects_symlink_without_following(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)

@@ -128,13 +128,13 @@ def _check_private_directory(fd:int)->None:
         if not mode&stat.S_ISVTX or info.st_uid not in (0,os.geteuid()):
             raise ConfigError("private file path must not traverse group/world-writable directories")
 
-def _open_private_parent(parent:Path)->int:
-    """Open/create each directory component without following symlinks."""
+def _open_private_parent(parent:Path, *, create:bool=True)->int:
+    """Open every directory component without symlinks; create only for writes."""
     if not parent.is_absolute():parent=Path.cwd()/parent
     if ".." in parent.parts:raise ConfigError("private file parent must not contain '..'")
     directory_flag=getattr(os,"O_DIRECTORY",0);nofollow_flag=getattr(os,"O_NOFOLLOW",0)
     if not directory_flag or not nofollow_flag:
-        raise ConfigError("safe private writes require O_DIRECTORY and O_NOFOLLOW")
+        raise ConfigError("safe private paths require O_DIRECTORY and O_NOFOLLOW")
     flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|directory_flag|nofollow_flag
     try:fd=os.open("/",flags)
     except OSError as exc:raise ConfigError("private file root is not accessible") from exc
@@ -143,6 +143,7 @@ def _open_private_parent(parent:Path)->int:
         for component in parent.parts[1:]:
             try:child=os.open(component,flags,dir_fd=fd)
             except FileNotFoundError:
+                if not create:raise
                 try:os.mkdir(component,0o700,dir_fd=fd)
                 except FileExistsError:pass
                 child=os.open(component,flags,dir_fd=fd)
@@ -218,11 +219,18 @@ def validate_secret_available(api_key_ref:str)->None:
     path=Path(match.group(1))
     nofollow=getattr(os,"O_NOFOLLOW",None)
     if nofollow is None:raise ConfigError("safe Runtime API Key validation requires O_NOFOLLOW")
-    flags=os.O_RDONLY|nofollow|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NONBLOCK",0)
-    try:fd=os.open(path,flags)
-    except OSError as exc:raise ConfigError(f"Runtime API Key file is not accessible or is a symlink: {path}") from exc
-    try:info=os.fstat(fd)
-    finally:os.close(fd)
+    if not path.name or path.name in {".",".."}:
+        raise ConfigError("Runtime API Key reference must point to a regular file")
+    parent_fd=_open_private_parent(path.parent,create=False)
+    file_fd=None
+    try:
+        flags=os.O_RDONLY|nofollow|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NONBLOCK",0)
+        try:file_fd=os.open(path.name,flags,dir_fd=parent_fd)
+        except OSError as exc:raise ConfigError(f"Runtime API Key file is not accessible or is a symlink: {path}") from exc
+        info=os.fstat(file_fd)
+    finally:
+        if file_fd is not None:os.close(file_fd)
+        os.close(parent_fd)
     if not stat.S_ISREG(info.st_mode):raise ConfigError("Runtime API Key reference must point to a regular file")
     if info.st_uid!=os.geteuid():raise ConfigError("Runtime API Key file must be owned by the current user")
     mode=stat.S_IMODE(info.st_mode)
