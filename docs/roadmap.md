@@ -43,6 +43,39 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 7. Production changes have a separate backup, rollback and explicit cutover.
 8. A replacement MCP server passes initialize/tools/list verification before its server.command becomes active.
 9. Generated local-agent configuration remains stable when server.command changes.
+10. A friend can deploy an independent installation on a clean supported Linux server using one guided command and only their own credentials.
+11. The ChatGPT tunnel is optional; local agents work over standard stdio without the OpenAI Runtime API Key.
+12. The full supported tool profile matches the captured 41/42-tool baseline, with every external dependency and missing credential reported clearly.
+13. Current HTTP consumers are inventoried before any transport is removed; HTTP remains optional and loopback-only if a required client needs it.
+14. Status, diagnostics, update, backup, restore and rollback are tested on an independent installation.
+15. License, dependency notices, support matrix and friend-facing documentation are complete before public release.
+
+
+## Friend-ready product target
+
+MCP Lab is intended to be shared as an independent self-hosted installation, not as a copy of the owner's Home Lab.
+
+Target first-run command (not implemented yet):
+
+~~~bash
+git clone https://github.com/Joka-kun/mcp-lab.git
+cd mcp-lab
+./bin/mcp-lab install --interactive
+~~~
+
+The interactive installer must preflight Docker/Compose and the host, create project-local state and secrets, accept the operator's own Tunnel ID/API Key when ChatGPT connectivity is wanted, build/start only this checkout's Compose project, run tunnel doctor where configured, verify MCP initialize/tools/list and print connection instructions. Current install behavior builds the pinned image only; do not describe the target wizard as available until it is implemented and tested.
+
+Each friend gets their own project directory, Compose identity, secrets, Tunnel ID and Runtime API Key. The product must not depend on the developer's username, paths, hostname, IP, SSH keys, private network, router, Home Lab services or credentials.
+
+The OpenAI tunnel is optional. Local agents use standard stdio and remote agents can use SSH stdio. The existing production runtime's loopback Streamable HTTP consumers must be inventoried before deciding whether that optional transport can be retired; v1 does not publish an MCP port by default.
+
+## Ready-made components review
+
+- Adopted for v1: Docker Engine/Compose, official OpenAI tunnel-client, official MCP SDK after runtime compatibility qualification, Gitleaks and a thin project-local CLI.
+- Custom MCP gateway: rejected as the default v1 design after the independent clean-sheet review in PR #1. Keep that branch as research, not a production dependency.
+- Docker MCP Gateway and ToolHive: evaluate only if MCP Lab needs multiple upstream servers or stronger per-server isolation than the current Compose boundaries provide. Do not add both or create a nested gateway.
+- IBM ContextForge and agentgateway: reference/future options for multi-user registry, federation or advanced edge policy; not v1 dependencies.
+- Full comparison and adoption gates: [ready-made components review](research/ready-made-components.md).
 
 ## Phase 0 — Architecture and repository simplification
 
@@ -114,6 +147,18 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [ ] Rehearse rollback to the previous server command and profile.
 - [ ] Only then promote the new service; do not change router configuration as part of this migration.
 
+
+## Phase 5 — Independent operator release
+
+- [ ] Define and test the initial supported OS/architecture matrix; do not advertise arm64 until an image build and runtime test pass.
+- [ ] Implement one guided install command that performs preflight, local configuration, secret setup, image build, optional tunnel doctor/start and MCP readiness verification.
+- [ ] Add an explicit capability/readiness report for all tools, including missing credentials and optional dependencies.
+- [ ] Test a fresh installation on a second independent server/account with no access to the developer's Home Lab.
+- [ ] Test restart/reboot, update from the previous release, backup, restore and rollback.
+- [ ] Finish quick-start, configuration, troubleshooting, security and recovery documentation.
+- [ ] Complete dependency/license/third-party notice review before making the repository public or distributing a release.
+- [ ] Publish immutable versioned artifacts and a clear support policy.
+
 ## Explicit non-goals
 
 - No custom MCP Gateway by default.
@@ -153,3 +198,5 @@ Historical rows below describe intermediate prototypes. The host apply/publish p
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
 
 | 2026-12-04 | Docker-first container baseline and secret isolation | Added pinned Dockerfile and checksummed tunnel-client/Gitleaks assets; project-scoped Compose services/image tag; shell-only launcher; project-local state and split OpenAI/server secrets; non-root/read-only boundaries; host duplicate Tunnel ID guard; read-only migrator with no writable project mount. CI #106 passed 41/41 tests and linux/amd64 image build/smoke; Secret scan #240 passed. Beads Docker task hl7565c2b-oef is in progress; two-phase migration task hl7565c2b-eew blocks apply. Mini-PC deployment and production cutover not run. | None |
+
+| 2026-12-04 | Friend-ready product goal and ready-made component review | Owner clarified that MCP Lab must be a complete independent self-hosted product for friends. Added product vision and upstream component review; aligned acceptance with the selected Docker-first direct tunnel-client architecture. No source runtime, Docker services, tunnel or router changed. Branch feat/lean-runtime-migration / PR #2. | None |
