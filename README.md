@@ -6,7 +6,7 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 The Docker-first migration scaffold is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). It is not yet a friend-ready MCP installation: the canonical runtime has not been imported, and full 41/42-tool acceptance and guided onboarding remain release gates. The Docker image has been built in CI, not installed on the test server. Canonical CI evidence and release gates live in the [roadmap](docs/roadmap.md).
 
-The images pin a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. The default runtime downloads only tunnel-client and excludes Gitleaks/migration scripts; the separate maintenance image downloads Gitleaks and excludes tunnel-client. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
+The images pin a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. The default runtime downloads only tunnel-client and excludes Gitleaks/migration scripts; the separate maintenance image downloads Gitleaks and excludes tunnel-client. The committed universal dependency lock is regenerated and compared in CI; binary-only wheel coverage is verified on Linux amd64 and arm64. Runtime dependencies install only when the canonical server.py is admitted, so the current placeholder image remains lean. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The Docker image build currently qualifies linux/amd64; the arm64 image build remains pending.
 
 ## Independent self-hosted installs
 
@@ -73,7 +73,7 @@ Do not run `setup`, `tunnel start` or local-agent registration until the two-pha
 
 The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT transport. It launches the canonical MCP server over stdio. Local agents use the same server through standard MCP stdio; remote agents use SSH stdio. No second tool registry or custom gateway is required.
 
-The runtime and its pinned MCP SDK lock are added to the image only after source admission and copy-only staging. Replacing the canonical server remains a configuration change; it must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
+The product hash lock is committed and CI-qualified. The runtime image carries the lock but installs application dependencies only when canonical server.py is admitted. The maintenance image reads lock inputs from /workspace/lock-input; the stager verifies source-freeze parity and the product-lock digest, then places only requirements.lock in the candidate runtime inventory. Replacing the canonical server remains a configuration change; it must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
 
 ## Project records
 
