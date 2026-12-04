@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 from typing import Sequence
 from .config import (ConfigError,MCPConfig,default_config_path,default_secret_path,default_server_command,
  load_config,load_optional_config,load_server_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
- validate_server_command,validate_tunnel_id,write_secret)
+ validate_server_command,validate_tunnel_id,write_secret,server_environment)
 
 ROOT=Path(os.environ.get("MCP_LAB_ROOT",str(Path(__file__).resolve().parents[4]))).resolve()
 
@@ -91,11 +91,17 @@ def _tunnel_run(args):
     os.chdir(ROOT)
     os.execv(command[0],command)
 
+def _require_agent_context():
+    if os.environ.get("MCP_LAB_SECRET_PATH") or Path("/run/secrets/runtime-api-key").exists():
+        raise ConfigError("server execution and verification require the agent container without the tunnel secret")
+
 def _server_run(args):
+    _require_agent_context()
     config=_load_server_config(args)
     command=(resolve_executable(config.server_command),*config.server_command[1:])
+    redacted={config.api_key_ref[4:]} if config.api_key_ref and config.api_key_ref.startswith("env:") else set()
     os.chdir(ROOT)
-    os.execv(command[0],command)
+    os.execve(command[0],command,server_environment(redacted))
 
 def _verify_server_command(command,api_key_ref=None):
     script=ROOT/"scripts"/"verify_runtime.py"
@@ -106,9 +112,7 @@ def _verify_server_command(command,api_key_ref=None):
     return subprocess.run(arguments,cwd=ROOT,check=False).returncode
 
 def _server_set(args):
-    # Candidate code must never execute in the tunnel credential container.
-    if os.environ.get("MCP_LAB_SECRET_PATH") or Path("/run/secrets/runtime-api-key").exists():
-        raise ConfigError("server set requires the agent container without the tunnel secret")
+    _require_agent_context()
     path=Path(args.config or default_config_path()).expanduser()
     config=load_optional_config(path)
     tunnel_id=config.tunnel_id if config else None
@@ -162,6 +166,7 @@ def _migrate(args):
     return subprocess.run(command,cwd=ROOT,check=False).returncode
 
 def _verify(args):
+    _require_agent_context()
     script=ROOT/"scripts"/"verify_runtime.py"
     if not script.is_file():raise ConfigError("runtime verifier is missing from the container image")
     command=[sys.executable,str(script),"--config",str(args.config)]

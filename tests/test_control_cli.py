@@ -107,12 +107,14 @@ class CommandTests(unittest.TestCase):
             chdir.assert_called_once()
             popen.assert_not_called()
     def test_stdio_replaces_cli_process_without_stdout_proxy(self):
-        config=MCPConfig(None,None,("python","/workspace/runtime/server.py"))
-        with patch("mcp_lab_control.cli._load_server_config",return_value=config), \
+        config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","env:TEST_PRIVATE_ENV",("python","/workspace/runtime/server.py"))
+        env={"CONTROL_PLANE_API_KEY":"synthetic-private","TEST_PRIVATE_ENV":"synthetic-private","MCP_LAB_TUNNEL_CLIENT":"/unused","TEST_SERVER_ENV":"fixture"}
+        with patch.dict(os.environ,env,clear=True), \
+             patch("mcp_lab_control.cli._load_server_config",return_value=config), \
              patch("mcp_lab_control.cli.resolve_executable",return_value="/usr/local/bin/python"), \
-             patch("mcp_lab_control.cli.os.chdir"),patch("mcp_lab_control.cli.os.execv") as execute:
+             patch("mcp_lab_control.cli.os.chdir"),patch("mcp_lab_control.cli.os.execve") as execute:
             _server_run(argparse.Namespace())
-            execute.assert_called_once_with("/usr/local/bin/python",("/usr/local/bin/python","/workspace/runtime/server.py"))
+            execute.assert_called_once_with("/usr/local/bin/python",("/usr/local/bin/python","/workspace/runtime/server.py"),{"TEST_SERVER_ENV":"fixture"})
     def test_tunnel_run_rejects_native_flag_overrides(self):
         with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
             _parser().parse_args(["tunnel","run","--","--health.listen-addr","0.0.0.0:8080"])
@@ -205,6 +207,13 @@ class CommandTests(unittest.TestCase):
              patch("mcp_lab_control.cli._verify_server_command") as verify:
             with self.assertRaisesRegex(ConfigError,"agent container"):_server_set(args)
             verify.assert_not_called()
+    def test_server_run_and_verify_refuse_tunnel_credential_context(self):
+        for argv in (["server","run"],["verify"]):
+            args=_parser().parse_args(argv)
+            with self.subTest(argv=argv), patch.dict(os.environ,{"MCP_LAB_SECRET_PATH":"/run/secrets/runtime-api-key"}), \
+                 patch("mcp_lab_control.cli.os.execve") as execute, patch("mcp_lab_control.cli.subprocess.run") as run:
+                with self.assertRaisesRegex(ConfigError,"agent container"):args.handler(args)
+                execute.assert_not_called();run.assert_not_called()
     def test_server_set_can_initialize_without_canonical_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json"

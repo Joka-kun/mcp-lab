@@ -28,6 +28,13 @@ def _project_root()->Path:
     configured=os.environ.get("MCP_LAB_ROOT")
     return Path(configured).expanduser().resolve() if configured else Path(__file__).resolve().parents[4]
 
+def server_environment(redacted_env:set[str]|None=None)->dict[str,str]:
+    """Environment for a local MCP child, excluding tunnel-only variables."""
+    env=os.environ.copy()
+    for name in (redacted_env or set())|{"MCP_LAB_TUNNEL_CLIENT","CONTROL_PLANE_API_KEY"}:
+        env.pop(name,None)
+    return env
+
 def default_config_path()->Path:
     configured=os.environ.get("MCP_LAB_CONFIG_PATH")
     return Path(configured).expanduser() if configured else _project_root()/".state"/"config.json"
