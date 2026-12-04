@@ -154,7 +154,7 @@ class MigrationSelectionTests(unittest.TestCase):
     def test_selector_parent_symlink_is_rejected_before_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"deployment").symlink_to(root/"missing")
-            with self.assertRaisesRegex(MigrationError,"symlinked source directory"):
+            with self.assertRaisesRegex(MigrationError,"cannot open directory safely"):
                 collect_sources(root)
 
 class DeploymentParityTests(unittest.TestCase):
