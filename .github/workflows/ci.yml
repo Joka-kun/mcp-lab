@@ -69,22 +69,22 @@ jobs:
           components_json="$RUNNER_TEMP/mcp-lab-components-after-bootstrap.json"
           mcp-lab --root "$GITHUB_WORKSPACE" components list > "$components_json"
           mapfile -t component_bins < <(python - "$components_json" "$GITHUB_WORKSPACE" <<'PY'
-import json
-import os
-import sys
-from pathlib import Path
-
-items = {item["id"]: item for item in json.loads(Path(sys.argv[1]).read_text())}
-root = Path(sys.argv[2]).resolve()
-for component_id in ("beads", "openspec", "codebase-memory"):
-    item = items.get(component_id)
-    if not item or not item["installed"] or not item["binary"]:
-        raise SystemExit(f"{component_id} was not installed by MCP Lab bootstrap")
-    binary = Path(item["binary"]).resolve()
-    if not binary.is_relative_to(root) or not binary.is_file() or not os.access(binary, os.X_OK):
-        raise SystemExit(f"{component_id} binary is outside the project or not executable")
-    print(binary)
-PY
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          
+          items = {item["id"]: item for item in json.loads(Path(sys.argv[1]).read_text())}
+          root = Path(sys.argv[2]).resolve()
+          for component_id in ("beads", "openspec", "codebase-memory"):
+              item = items.get(component_id)
+              if not item or not item["installed"] or not item["binary"]:
+                  raise SystemExit(f"{component_id} was not installed by MCP Lab bootstrap")
+              binary = Path(item["binary"]).resolve()
+              if not binary.is_relative_to(root) or not binary.is_file() or not os.access(binary, os.X_OK):
+                  raise SystemExit(f"{component_id} binary is outside the project or not executable")
+              print(binary)
+          PY
           )
           test "${#component_bins[@]}" -eq 3
           BEADS_BIN="${component_bins[0]}"
@@ -95,14 +95,14 @@ PY
           "$CBM_BIN" --version
           mcp-lab --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json"
           python - "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-status = json.loads(Path(sys.argv[1]).read_text())
-assert status["installed_developer_component_count"] == 3, status
-assert status["agent_side_developer_component_count"] == 1, status
-PY
+          import json
+          import sys
+          from pathlib import Path
+          
+          status = json.loads(Path(sys.argv[1]).read_text())
+          assert status["installed_developer_component_count"] == 3, status
+          assert status["agent_side_developer_component_count"] == 1, status
+          PY
           {
             echo "OPENSPEC_BIN=$OPENSPEC_BIN"
             echo "BEADS_BIN=$BEADS_BIN"
