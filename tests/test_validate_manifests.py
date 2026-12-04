@@ -83,6 +83,16 @@ class ManifestValidationTests(unittest.TestCase):
         data["agents"]["default_policy"] = "allow"
         self.assertTrue(any("default_policy must be deny" in item for item in validate_mcp_lab_config(data)))
 
+    def test_mcp_lab_requires_explicit_principal_grants(self):
+        data = copy.deepcopy(self.mcp_example)
+        data["agents"]["principals"]["local-agent"] = ["*"]
+        self.assertTrue(any("invalid capability grant" in item for item in validate_mcp_lab_config(data)))
+
+    def test_mcp_lab_rejects_unknown_principal_shape(self):
+        data = copy.deepcopy(self.mcp_example)
+        data["agents"]["principals"] = {}
+        self.assertTrue(any("must define at least one principal" in item for item in validate_mcp_lab_config(data)))
+
 
 if __name__ == "__main__":
     unittest.main()
