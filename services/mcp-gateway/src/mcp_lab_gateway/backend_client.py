@@ -1,4 +1,4 @@
-"""Bounded, SDK-independent MCP client for stdio backend processes."""
+"""Bounded, dual-era MCP client for stdio backend processes."""
 from __future__ import annotations
 
 import json
@@ -28,15 +28,26 @@ class BackendProtocolError(BackendClientError):
     """Raised when an upstream backend violates the expected JSON-RPC shape."""
 
 
+class BackendRpcError(BackendClientError):
+    """A valid JSON-RPC error returned by an upstream backend."""
+
+    def __init__(self, code: int, message: str, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
 class StdioBackendClient:
     """One supervised stdio MCP connection.
 
-    Calls are serialized per backend process. The gateway starts one client per
-    backend per gateway process. No shell is used and the child receives only
-    PATH plus explicitly allowlisted environment variables.
+    The client probes modern MCP with server/discover and falls back to the
+    initialize handshake for legacy servers. Calls are serialized per process.
+    The child receives PATH plus explicitly allowlisted non-secret variables.
     """
 
-    PROTOCOL_VERSION = "2025-06-18"
+    MODERN_VERSION = "2026-07-28"
+    LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+    MAX_DISCOVER_SECONDS = 2
 
     def __init__(self, spec: BackendSpec) -> None:
         if not isinstance(spec, BackendSpec) or spec.transport is not BackendTransport.STDIO:
@@ -45,7 +56,11 @@ class StdioBackendClient:
         self._lock = threading.Lock()
         self._responses: queue.Queue[str | None] = queue.Queue()
         self._next_id = 0
+        self._ignored_response_ids: set[int] = set()
         self._closed = False
+        self.protocol_mode: str | None = None
+        self.backend_protocol_version: str | None = None
+        self.backend_server_info: dict[str, Any] = {}
         env = {"PATH": os.environ.get("PATH", os.defpath)}
         for name in spec.env_allowlist:
             if name in os.environ:
@@ -74,7 +89,7 @@ class StdioBackendClient:
         )
         self._reader.start()
         try:
-            self._initialize()
+            self._negotiate()
             self.tools = self._load_tools()
         except BaseException:
             self.close()
@@ -99,26 +114,52 @@ class StdioBackendClient:
         except (BrokenPipeError, OSError, ValueError, TypeError) as exc:
             raise BackendUnavailableError("stdio backend input pipe failed") from exc
 
-    def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _modern_meta(self) -> dict[str, Any]:
+        return {
+            "io.modelcontextprotocol/protocolVersion": self.MODERN_VERSION,
+            "io.modelcontextprotocol/clientInfo": {"name": "mcp-lab-gateway", "version": "0.1.0"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+
+    def _request(
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        timeout: int | None = None,
+        fail_closed: bool = True,
+    ) -> dict[str, Any]:
         with self._lock:
             self._next_id += 1
             request_id = self._next_id
+            request_params = dict(params)
+            if self.protocol_mode == "modern" and method not in {"server/discover", "initialize"}:
+                request_params["_meta"] = self._modern_meta()
             self._write_message({
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "method": method,
-                "params": params,
+                "params": request_params,
             })
-            timeout = self.spec.startup_timeout_seconds if method == "initialize" else self.spec.request_timeout_seconds
-            deadline = time.monotonic() + timeout
+            budget = timeout if timeout is not None else (
+                self.spec.startup_timeout_seconds if method in {"server/discover", "initialize"} else self.spec.request_timeout_seconds
+            )
+            deadline = time.monotonic() + budget
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    if fail_closed:
+                        self.close()
+                    else:
+                        self._ignored_response_ids.add(request_id)
                     raise BackendTimeoutError(f"stdio backend timed out during {method}")
                 try:
                     line = self._responses.get(timeout=remaining)
                 except queue.Empty as exc:
-                    self.close()
+                    if fail_closed:
+                        self.close()
+                    else:
+                        self._ignored_response_ids.add(request_id)
                     raise BackendTimeoutError(f"stdio backend timed out during {method}") from exc
                 if line is None:
                     self.close()
@@ -131,19 +172,28 @@ class StdioBackendClient:
                 if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
                     self.close()
                     raise BackendProtocolError("stdio backend returned an invalid JSON-RPC message")
+                # Ignore a late reply to a timed-out legacy-probe request.
+                response_id = response.get("id")
+                if response_id in self._ignored_response_ids:
+                    self._ignored_response_ids.discard(response_id)
+                    continue
                 # MCP servers may emit notifications while a request is in
-                # flight. They do not complete the request and are ignored by
-                # this initial adapter; server-initiated requests are rejected.
+                # flight. They do not complete the request.
                 if "id" not in response:
                     continue
-                if response.get("id") != request_id:
+                if response_id != request_id:
                     self.close()
                     raise BackendProtocolError("stdio backend returned an unexpected response ID")
                 break
             if "error" in response:
                 error = response["error"]
-                message = error.get("message", "upstream JSON-RPC error") if isinstance(error, dict) else "upstream JSON-RPC error"
-                raise BackendProtocolError(str(message)[:512])
+                if not isinstance(error, dict):
+                    raise BackendProtocolError("stdio backend returned a malformed JSON-RPC error")
+                code = error.get("code")
+                message = error.get("message", "upstream JSON-RPC error")
+                if isinstance(code, bool) or not isinstance(code, int) or not isinstance(message, str):
+                    raise BackendProtocolError("stdio backend returned a malformed JSON-RPC error")
+                raise BackendRpcError(code, message[:512], error.get("data"))
             result = response.get("result")
             if not isinstance(result, dict):
                 raise BackendProtocolError("stdio backend result must be an object")
@@ -157,17 +207,58 @@ class StdioBackendClient:
                 "params": params or {},
             })
 
-    def _initialize(self) -> None:
+    def _initialize_legacy(self, version: str) -> None:
         result = self._request("initialize", {
-            "protocolVersion": self.PROTOCOL_VERSION,
+            "protocolVersion": version,
             "capabilities": {},
             "clientInfo": {"name": "mcp-lab-gateway", "version": "0.1.0"},
         })
         if not isinstance(result.get("protocolVersion"), str) or not isinstance(result.get("serverInfo"), dict):
-            raise BackendProtocolError("stdio backend initialize response is incomplete")
+            raise BackendProtocolError("legacy backend initialize response is incomplete")
+        self.protocol_mode = "legacy"
         self.backend_protocol_version = result["protocolVersion"]
         self.backend_server_info = result["serverInfo"]
         self._notify("notifications/initialized")
+
+    def _negotiate(self) -> None:
+        try:
+            discovered = self._request(
+                "server/discover",
+                {"_meta": self._modern_meta()},
+                timeout=min(self.MAX_DISCOVER_SECONDS, self.spec.startup_timeout_seconds),
+                fail_closed=False,
+            )
+        except BackendTimeoutError:
+            self._initialize_legacy("2025-06-18")
+            return
+        except BackendRpcError as exc:
+            if exc.code in {-32601, -32602}:
+                self._initialize_legacy("2025-06-18")
+                return
+            if exc.code == -32022 and isinstance(exc.data, dict):
+                supported = exc.data.get("supported", [])
+                if isinstance(supported, list):
+                    legacy = next((v for v in self.LEGACY_VERSIONS if v in supported), None)
+                    if legacy:
+                        self._initialize_legacy(legacy)
+                        return
+            raise BackendProtocolError("upstream server/discover failed") from exc
+
+        supported = discovered.get("supportedVersions")
+        if not isinstance(supported, list) or any(not isinstance(item, str) for item in supported):
+            raise BackendProtocolError("upstream server/discover returned an invalid supportedVersions list")
+        if self.MODERN_VERSION in supported:
+            meta = discovered.get("_meta", {})
+            info = meta.get("io.modelcontextprotocol/serverInfo", {}) if isinstance(meta, dict) else {}
+            self.protocol_mode = "modern"
+            self.backend_protocol_version = self.MODERN_VERSION
+            self.backend_server_info = info if isinstance(info, dict) else {}
+            return
+        legacy = next((version for version in self.LEGACY_VERSIONS if version in supported), None)
+        if legacy:
+            self._initialize_legacy(legacy)
+            return
+        raise BackendProtocolError("upstream server supports no compatible MCP protocol version")
 
     def _load_tools(self) -> tuple[dict[str, Any], ...]:
         tools: list[dict[str, Any]] = []
@@ -203,7 +294,7 @@ class StdioBackendClient:
         try:
             if self._process.stdin is not None:
                 self._process.stdin.close()
-        except OSError:
+        except (OSError, ValueError):
             pass
         try:
             self._process.wait(timeout=1)
