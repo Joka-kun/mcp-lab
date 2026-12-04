@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Synthetic public-API compatibility probe for MCP Python SDK 2.3.0.
+
+This is test-only. It does not import the private Home Lab runtime or change the
+product dependency pin. It verifies the proposed two-server grouped-tool facade.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+from typing import Any, Literal
+
+from mcp.server.mcpserver import MCPServer
+from mcp_types import CallToolResult
+from starlette.testclient import TestClient
+
+
+DISCOVER_REQUEST = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "server/discover",
+    "params": {},
+}
+
+LEGACY_INITIALIZE_REQUEST = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "mcp-lab-sdk-v2-poc", "version": "0.0.1"},
+    },
+}
+
+
+def build_servers() -> tuple[MCPServer, MCPServer]:
+    """Build an internal registry and a public grouped facade."""
+    registry = MCPServer("mcp-lab-internal-registry")
+    public = MCPServer("mcp-lab-public-facade")
+
+    @registry.tool()
+    def echo(message: str) -> str:
+        return f"echo:{message}"
+
+    @registry.tool()
+    async def async_echo(message: str) -> str:
+        return f"async:{message}"
+
+    async def dispatch(
+        operation: Literal["echo", "async_echo"],
+        arguments: dict[str, Any],
+    ) -> CallToolResult:
+        # The internal server validates and executes the original tool. It is
+        # never exposed as a transport, so original names cannot be called by
+        # an MCP client.
+        return await registry.call_tool(operation, arguments)
+
+    public.add_tool(
+        dispatch,
+        name="dispatch",
+        description="Dispatch an operation through the private tool registry.",
+        structured_output=False,
+    )
+    return registry, public
+
+
+def _expect_error(awaitable: Any, label: str) -> None:
+    async def check() -> None:
+        try:
+            result = await awaitable
+        except Exception:
+            return
+        if not getattr(result, "is_error", False):
+            raise AssertionError(f"{label} unexpectedly succeeded")
+
+    asyncio.run(check())
+
+
+async def check_grouped_facade() -> None:
+    registry, public = build_servers()
+
+    internal_names = {tool.name for tool in await registry.list_tools()}
+    public_names = {tool.name for tool in await public.list_tools()}
+    assert internal_names == {"echo", "async_echo"}, internal_names
+    assert public_names == {"dispatch"}, public_names
+
+    sync_result = await public.call_tool(
+        "dispatch",
+        {"operation": "echo", "arguments": {"message": "hello"}},
+    )
+    assert not sync_result.is_error
+    assert sync_result.content[0].text == "echo:hello"
+
+    async_result = await public.call_tool(
+        "dispatch",
+        {"operation": "async_echo", "arguments": {"message": "world"}},
+    )
+    assert not async_result.is_error
+    assert async_result.content[0].text == "async:world"
+
+    # A raw tool name exists only on the unexposed registry server.
+    try:
+        direct_result = await public.call_tool("echo", {"message": "bypass"})
+    except Exception:
+        pass
+    else:
+        if not direct_result.is_error:
+            raise AssertionError("Original tool was callable on the public server")
+
+    # Original-tool schema validation must survive grouped dispatch.
+    try:
+        invalid_result = await public.call_tool(
+            "dispatch",
+            {"operation": "echo", "arguments": {"unexpected": "value"}},
+        )
+    except Exception:
+        pass
+    else:
+        if not invalid_result.is_error:
+            raise AssertionError("Invalid original-tool arguments were accepted")
+
+
+async def _serve_stdio() -> None:
+    _, public = build_servers()
+    await public.run_stdio_async()
+
+
+def _stdio_request(request: dict[str, Any]) -> dict[str, Any]:
+    process = subprocess.run(
+        [sys.executable, __file__, "--stdio-server"],
+        input=json.dumps(request) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if process.returncode != 0:
+        raise AssertionError(
+            f"stdio server exited {process.returncode}: {process.stderr}"
+        )
+
+    frames = []
+    for line in process.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            frames.append(json.loads(line))
+    response = next((frame for frame in frames if frame.get("id") == 1), None)
+    if response is None:
+        raise AssertionError(
+            f"stdio response missing; stdout={process.stdout!r}; stderr={process.stderr!r}"
+        )
+    if "error" in response:
+        raise AssertionError(f"stdio request failed: {response['error']}")
+    return response["result"]
+
+
+def check_stdio_protocols() -> None:
+    discovered = _stdio_request(DISCOVER_REQUEST)
+    assert "2026-07-28" in json.dumps(discovered), discovered
+
+    initialized = _stdio_request(LEGACY_INITIALIZE_REQUEST)
+    assert (
+        "protocolVersion" in initialized or "protocol_version" in initialized
+    ), initialized
+
+
+def check_streamable_http() -> None:
+    _, public = build_servers()
+    app = public.streamable_http_app(json_response=True, stateless_http=True)
+    with TestClient(app) as client:
+        response = client.post(
+            "/mcp",
+            json=DISCOVER_REQUEST,
+            headers={"Accept": "application/json, text/event-stream"},
+        )
+    if response.status_code != 200:
+        raise AssertionError(
+            f"Streamable HTTP discover failed: {response.status_code} {response.text}"
+        )
+    payload = response.json()
+    assert "2026-07-28" in json.dumps(payload.get("result", {})), payload
+
+
+def main() -> None:
+    asyncio.run(check_grouped_facade())
+    print("PASS: public two-server grouped facade, sync/async dispatch, validation and no bypass")
+    check_stdio_protocols()
+    print("PASS: server/discover and legacy initialize over stdio")
+    check_streamable_http()
+    print("PASS: server/discover over Streamable HTTP")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--stdio-server":
+        asyncio.run(_serve_stdio())
+    else:
+        main()
