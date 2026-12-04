@@ -21,11 +21,11 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest documentation head `e1d2297`; latest code/test commit `25ee3fe`. |
-| CI / secret scan | PASS | CI #281 (`47383482667`) and Secret scan #632 (`47383482680`) passed: 124 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest documentation head `10a1bf9`; latest code/test commit `25ee3fe`. |
+| CI / secret scan | PASS | CI #285 (`47383939652`) and Secret scan #636 (`47383939616`) passed: 124 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
 | Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. Ordinary install builds runtime only; `install --maintenance` builds the offline maintenance image. |
-| Performance baseline | Measured | CI #281 Linux/amd64 uncompressed images: runtime 55,034,977 B (52.49 MiB), maintenance 53,547,469 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
+| Performance baseline | Measured | CI #285 Linux/amd64 uncompressed images: runtime 55,034,976 B (52.49 MiB), maintenance 53,547,457 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
 | Portability/security audit | In progress | First focused reviews recorded for artifact/filesystem, Compose, host-maintenance and AI developer packs. Remaining registrar entries, subprocess output/environment boundaries, per-install roots, optional-pack isolation and external helper contracts remain open. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
@@ -64,6 +64,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — source-context audit found no MCP SDK `Context`-annotated functions in the 51 selected runtime files; `SupercedeContext` and `EngineContext` are project-defined types. The SDK v2 grouped facade therefore does not need context forwarding for current-source parity. Any future optional pack using MCP SDK `Context` needs a separately tested bridge.
 - 2026-12-04 — audited desktop diagnostics, remote filesystem, SSHFS recovery and VPN backup. Confirmed per-call Base64 worker transfer, fixed desktop/mini roots, lazy dependency on the AI-dev receipt helper, and distinct backup/recovery privileges. Verified the retired FCC temporary runner has zero imports and is already excluded by deployment and migration selectors. No source files were deleted.
 - 2026-12-04 — enabled pip caching for isolated CI Python test environments, keyed by the reviewed stack lock. This reuses test wheels without adding runtime dependencies or changing the product image. CI #278 / Secret scan #629 passed; no CI-time reduction is claimed until comparable cache-hit timings are recorded.
 - 2026-12-04 — enabled setup-python's pip cache for the isolated SDK test environments, keyed by `.github/workflows/ci.yml` and `versions/stack.lock.json`. This reuses test wheels without adding runtime dependencies or changing the product image. CI validation pending.
