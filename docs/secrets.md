@@ -26,7 +26,7 @@ Compose injects these values into the CLI, tunnel and agent containers. The file
 
 ## File-based server credentials
 
-Place file-based server credentials under `.secrets/server/`. The canonical server can refer to them at `/run/secrets/server/<filename>` in both the tunnel and local-agent containers. Files should be owned by the project user and have restrictive permissions; the parent directory is mode 0700 and mounts are read-only.
+Place file-based server credentials under `.secrets/server/`. The canonical server can refer to them at `/run/secrets/server/<filename>` in both the tunnel and local-agent containers. Files should be owned by the project user and have restrictive permissions; the launcher creates `.secrets/server/` at mode 0700 and mounts are read-only. The private writer opens every path component descriptor-relative with `O_DIRECTORY|O_NOFOLLOW`, rejects symlinked ancestors and unsafe group/world-writable directories (except sticky shared directories such as `/tmp`), creates missing directories at mode 0700, and never chmods existing parent directories. Secret files are staged at mode 0600 and atomically published.
 
 ## Isolation rules
 
@@ -40,4 +40,4 @@ Place file-based server credentials under `.secrets/server/`. The canonical serv
 
 For tunnel key rotation, rerun `./bin/mcp-lab setup --force --replace-key` after confirming the new key; the CLI writes the new file atomically. For server credential rotation, edit the project-local server env/file secret; new agent invocations pick up the change, while the tunnel service should be restarted with `./bin/mcp-lab tunnel restart`.
 
-Configuration and key writes share one private atomic file writer. Initial key creation cannot overwrite a concurrently created file; explicit rotation remains required for replacement. Setup validates the selected server executable before prompting for or changing a key. Config and key are individually atomic, not a two-file transaction: a later disk/config write failure after key rotation still requires operator recovery. Do not edit the project directory concurrently during setup.
+Configuration and key writes share one private atomic file writer. It pins the parent directory through file descriptors, does not follow symlinks, preserves existing directory modes, and fsyncs the published file and parent. Initial key creation cannot overwrite a concurrently created file; explicit rotation remains required for replacement. Setup validates the selected server executable before prompting for or changing a key. Config and key are individually atomic, not a two-file transaction: a later disk/config write failure after key rotation still requires operator recovery. Do not edit the project directory concurrently during setup.
