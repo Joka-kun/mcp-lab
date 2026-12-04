@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copy the exact selector-defined MCP runtime into MCP Lab; never mutate the source."""
 from __future__ import annotations
-import argparse, ast, hashlib, json, os, shutil, stat, subprocess, sys, tempfile
+import argparse, ast, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 from typing import Iterable
 
@@ -10,7 +10,11 @@ DEFAULT_DEPLOYED_ROOT=Path(os.environ.get("MCP_LAB_DEPLOYED_ROOT","/deployed"))
 EXPECTED_DEPLOYED_VERSIONS={"python":"3.12.3","mcp":"1.30.0","pydantic":"2.14.3"}
 EXPECTED_SELECTOR_SHA256="b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910"
 EXPECTED_SERVER_SHA256="bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286"
-EXPECTED_LOCK_SHA256="5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11"
+EXPECTED_SOURCE_FREEZE_SHA256="5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11"
+EXPECTED_PRODUCT_LOCK_SHA256="6d560355f7599322d8417e713e334ee261af33bef86a13191f49c2ab47610cfa"
+PRODUCT_ROOT=Path(__file__).resolve().parents[1]
+PRODUCT_REQUIREMENTS_INPUT=PRODUCT_ROOT/"runtime"/"requirements.in"
+PRODUCT_REQUIREMENTS_LOCK=PRODUCT_ROOT/"runtime"/"requirements.lock"
 EXPECTED_RUNTIME_PYTHON_FILES=51
 EXPECTED_IMPORTED_PYTHON_FILES=56
 EXPECTED_REGISTRATIONS=38
@@ -50,7 +54,7 @@ def verify_selector(source_root:Path):
     lock_bytes=read_regular_file(lock,128*1024);server_bytes=read_regular_file(server)
     if sha256_bytes(selector_bytes)!=EXPECTED_SELECTOR_SHA256:
         raise MigrationError("deployment selector changed since the reviewed checkpoint; stop and re-review it")
-    if sha256_bytes(lock_bytes)!=EXPECTED_LOCK_SHA256:
+    if sha256_bytes(lock_bytes)!=EXPECTED_SOURCE_FREEZE_SHA256:
         raise MigrationError("runtime dependency lock changed since the reviewed checkpoint; stop and re-review it")
     if sha256_bytes(server_bytes)!=EXPECTED_SERVER_SHA256:
         raise MigrationError("canonical server.py changed since the reviewed checkpoint; stop and re-review it")
@@ -59,6 +63,71 @@ def verify_selector(source_root:Path):
     missing=[marker for marker in markers if marker not in selector_text]
     if missing:raise MigrationError("selector contents do not match the reviewed module set: "+", ".join(missing))
     return lock_bytes,server_bytes
+
+
+def _normalized_distribution_name(name:str)->str:
+    return re.sub(r"[-_.]+","-",name).lower()
+
+
+def _parse_exact_pins(raw:bytes,label:str)->dict[str,str]:
+    try:text=raw.decode("utf-8")
+    except UnicodeError as exc:raise MigrationError(f"{label} is not UTF-8") from exc
+    result={}
+    for line in text.splitlines():
+        value=line.strip()
+        if not value or value.startswith("#"):continue
+        match=re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)",value)
+        if not match:raise MigrationError(f"{label} contains a non-exact dependency pin: {value!r}")
+        name,version=match.groups();key=_normalized_distribution_name(name)
+        if key in result:raise MigrationError(f"{label} contains a duplicate dependency: {name}")
+        result[key]=version
+    return result
+
+
+def validate_product_lock(source_freeze:bytes,input_bytes:bytes,lock_bytes:bytes)->None:
+    """Bind the product hash lock to the exact deployed freeze and reviewed input."""
+    if sha256_bytes(lock_bytes)!=EXPECTED_PRODUCT_LOCK_SHA256:
+        raise MigrationError("product hash lock changed since the reviewed checkpoint; regenerate and re-review it")
+    source_pins=_parse_exact_pins(source_freeze,"deployed source freeze")
+    if source_pins.pop("pip",None)!="24.0":
+        raise MigrationError("deployed source freeze must contain installer-only pip==24.0")
+    input_pins=_parse_exact_pins(input_bytes,"product requirements.in")
+    if source_pins!=input_pins:
+        raise MigrationError("product application pins do not match the deployed source freeze after excluding pip")
+
+    try:lines=lock_bytes.decode("utf-8").splitlines()
+    except UnicodeError as exc:raise MigrationError("product hash lock is not UTF-8") from exc
+    packages={};current=None
+    for raw_line in lines:
+        line=raw_line.strip()
+        if not line or line.startswith("#"):continue
+        if line.endswith("\\"):line=line[:-1].rstrip()
+        if line.startswith("--hash="):
+            if current is None or not re.fullmatch(r"--hash=sha256:[0-9a-f]{64}",line):
+                raise MigrationError("product hash lock contains an invalid hash record")
+            packages[current]["hashes"]+=1
+            continue
+        match=re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\\s*;\\s*(.+))?",line)
+        if not match:raise MigrationError(f"product hash lock contains an unsupported line: {line!r}")
+        name,version,marker=match.groups();key=_normalized_distribution_name(name)
+        if key in packages:raise MigrationError(f"product hash lock contains a duplicate package: {name}")
+        packages[key]={"version":version,"marker":marker,"hashes":0}
+        current=key
+    if not packages or any(item["hashes"]<1 for item in packages.values()):
+        raise MigrationError("every product lock package must have at least one SHA-256 hash")
+    if "pip" in packages:
+        raise MigrationError("installer-only pip must not be installed as an application dependency")
+    for name,version in input_pins.items():
+        if packages.get(name,{}).get("version")!=version:
+            raise MigrationError(f"product hash lock does not contain the reviewed application pin: {name}=={version}")
+
+
+def load_product_lock(source_freeze:bytes)->bytes:
+    input_bytes=read_regular_file(PRODUCT_REQUIREMENTS_INPUT,128*1024)
+    lock_bytes=read_regular_file(PRODUCT_REQUIREMENTS_LOCK,128*1024)
+    validate_product_lock(source_freeze,input_bytes,lock_bytes)
+    return lock_bytes
+
 
 def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTIME_PYTHON_FILES,
     candidates:Iterable[str]=CANDIDATES,excluded:frozenset[str]=EXCLUDED,
@@ -99,7 +168,7 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     if set(selected)&set(excluded):raise MigrationError("an explicitly excluded module entered the migration set")
     metadata={"schema_version":1,"source_kind":"selector-defined canonical MCP runtime",
       "selector":"deployment/deploy_runtime_20261130.sh","selector_sha256":EXPECTED_SELECTOR_SHA256,
-      "server_sha256":EXPECTED_SERVER_SHA256,"runtime_requirements_sha256":EXPECTED_LOCK_SHA256,
+      "server_sha256":EXPECTED_SERVER_SHA256,"source_runtime_freeze_sha256":EXPECTED_SOURCE_FREEZE_SHA256,
       "runtime_python_file_count":expected_runtime_count,"imported_python_file_count":len(selected),
       "excluded_files":sorted(excluded),"selected_candidate_inputs":candidate_sources,
       "collision_resolution":{name:{"runtime_sha256_prefix":v[0],"candidate_sha256_prefix":v[1],"selected":"runtime"}
@@ -271,8 +340,10 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     selected,metadata=collect_sources(source)
     if selected.get("server.py")!=server_bytes or sha256_bytes(server_bytes)!=metadata["server_sha256"]:
         raise MigrationError("selected server identity changed during preflight")
-    if sha256_bytes(lock_bytes)!=metadata["runtime_requirements_sha256"]:
-        raise MigrationError("selected dependency lock identity changed during preflight")
+    if sha256_bytes(lock_bytes)!=metadata["source_runtime_freeze_sha256"]:
+        raise MigrationError("selected source freeze identity changed during preflight")
+    product_lock_bytes=load_product_lock(lock_bytes)
+    metadata={**metadata,"runtime_requirements_sha256":sha256_bytes(product_lock_bytes)}
     deployed_manifest_sha=verify_deployed(deployed,selected)
     metadata={**metadata,"deployment_manifest_sha256":deployed_manifest_sha}
     print(f"MIGRATION PREFLIGHT PASS: {len(selected)} Python files, {len(metadata['selected_candidate_inputs'])} candidate-only modules, {len(EXCLUDED)} excluded module")
@@ -280,7 +351,7 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     print("Source deployment parity: PASS (actual deployed bytes and manifest)")
     print("Deployment manifest SHA-256: "+deployed_manifest_sha)
     check_runtime_toolchain()
-    payload={**selected,"requirements.lock":lock_bytes}
+    payload={**selected,"requirements.lock":product_lock_bytes}
     manifest=snapshot_manifest(payload,metadata)
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
