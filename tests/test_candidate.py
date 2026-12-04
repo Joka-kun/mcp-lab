@@ -9,16 +9,16 @@ from verify_runtime import catalogue_snapshot
 
 class CandidateTests(unittest.TestCase):
     def fixture(self,root):
-        files={"server.py":b"pass\n","requirements.lock":b"lock\n"}
+        files={"server.py":b"REGISTRATIONS = [(\"worker\", \"register\")]\n","worker.py":b"def register(mcp): pass\n","requirements.lock":b"lock\n"}
         metadata={"schema_version":1,"selector_sha256":EXPECTED_SELECTOR_SHA256,
           "server_sha256":sha256_bytes(files["server.py"]),"runtime_requirements_sha256":sha256_bytes(files["requirements.lock"]),
-          "imported_python_file_count":1}
+          "imported_python_file_count":2}
         path=stage_snapshot(root,files,metadata)
         return path,sha256_bytes((path/"SOURCE-MANIFEST.json").read_bytes()),metadata
     def test_exact_snapshot_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
-            with patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=1,
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=2,
               EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_LOCK_SHA256=m["runtime_requirements_sha256"]):
                 check_candidate(path,digest)
                 (path/"server.py").write_text("changed")
@@ -26,7 +26,7 @@ class CandidateTests(unittest.TestCase):
     def test_extra_file_and_bad_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
-            with patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=1,
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=2,
               EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_LOCK_SHA256=m["runtime_requirements_sha256"]):
                 with self.assertRaisesRegex(MigrationError,"manifest digest mismatch"):check_candidate(path,"0"*64)
                 (path/"extra.py").write_text("pass")

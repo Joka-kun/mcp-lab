@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector
+from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,validate_registrations
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -72,6 +72,40 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(MigrationError,"symlinked source directory"):
                 verify_selector(root)
 
+class RegistrarTests(unittest.TestCase):
+    def test_literal_table_is_checked_without_running_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"server.py").write_text("REGISTRATIONS: tuple = (('worker', 'register'),)\nraise RuntimeError('not executed')\n")
+            (root/"worker.py").write_text("raise RuntimeError('not executed')\ndef register(mcp): pass\n")
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1):
+                self.assertEqual(validate_registrations(root),1)
+    def test_missing_module_or_registrar_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\n")
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1):
+                with self.assertRaisesRegex(MigrationError,"missing registrar module"):
+                    validate_registrations(root)
+                (root/"worker.py").write_text("def other(mcp): pass\n")
+                with self.assertRaisesRegex(MigrationError,"missing top-level registrar"):
+                    validate_registrations(root)
+    def test_duplicate_and_nonliteral_table_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"worker.py").write_text("def register(mcp): pass\n")
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",2):
+                for source,error in (
+                    ("REGISTRATIONS = [('worker','register'),('worker','register')]","duplicate registrar"),
+                    ("REGISTRATIONS = make_table()","invalid literal"),
+                    ("REGISTRATIONS = [('worker','register')]","unexpected registrar count"),
+                    ("REGISTRATIONS = [('../worker','register'),('worker','register')]","invalid registrar entry"),
+                ):
+                    with self.subTest(source=source):
+                        (root/"server.py").write_text(source)
+                        with self.assertRaisesRegex(MigrationError,error):
+                            validate_registrations(root)
+
 class MigrationPreflightTests(unittest.TestCase):
     def test_read_only_check_qualifies_without_copying(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -82,11 +116,11 @@ class MigrationPreflightTests(unittest.TestCase):
             with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)):
                 with patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)):
                     with patch("migrate_runtime.check_runtime_toolchain") as toolchain:
-                        with patch("migrate_runtime.compile_sources") as compile_check:
+                        with patch("migrate_runtime.compile_sources") as compile_check, patch("migrate_runtime.validate_registrations",return_value=38) as registry_check:
                             with patch("migrate_runtime.scan_secrets") as secret_check:
                                 result=migrate(root,source)
             self.assertEqual(result,0)
-            toolchain.assert_called_once();compile_check.assert_called_once();secret_check.assert_called_once()
+            toolchain.assert_called_once();compile_check.assert_called_once();registry_check.assert_called_once();secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())
     def test_selected_server_must_match_pinned_bytes(self):

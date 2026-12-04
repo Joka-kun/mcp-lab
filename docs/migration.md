@@ -23,7 +23,7 @@ The source path must be absolute and exist. Omission of the mode defaults to rea
 2. Pinned selector and source hashes.
 3. The selected runtime/candidate module set and exclusion rules.
 4. Python 3.12 toolchain availability inside the image.
-5. Python syntax compilation in a temporary directory.
+5. Python syntax compilation and static validation of the 38 literal `REGISTRATIONS` entries against local module files and top-level definitions, without importing them, in a temporary directory.
 6. Gitleaks scanning in the temporary directory.
 
 A successful check means only that the selected source snapshot is internally consistent and passes these preflight checks. It does not mean the runtime has been imported or that the MCP protocol is accepted.
@@ -81,3 +81,5 @@ The canonical existing runtime source remains read-only throughout source admiss
 ## Export a reference catalogue
 
 For an already installed, independently reviewed MCP Lab runtime, use `./bin/mcp-lab verify --expected-count 41 --include-catalogue > baseline.json` (42 for the enrolled profile). This command uses the installed image in the agent service without rebuilding or exposing the tunnel key. For migration from an existing external runtime, run the reviewed verifier with that runtime's own pinned SDK and command; do not generate the reference from the candidate. A catalogue is discovery evidence only, not a proof of tool behavior. Review it for private content before sharing or committing.
+
+The candidate integrity check repeats the same static registrar validation. It is specific to the pinned legacy snapshot, not an extra executable registry or a constraint on future generic MCP servers. Static registration checks do not prove indirect dependency closure, callable behavior, or live compatibility. No module is removed solely because it is not directly registered.

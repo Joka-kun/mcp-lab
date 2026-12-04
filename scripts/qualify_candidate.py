@@ -5,7 +5,7 @@ from pathlib import Path
 from migrate_runtime import (
     EXPECTED_SELECTOR_SHA256, EXPECTED_SERVER_SHA256, EXPECTED_LOCK_SHA256,
     EXPECTED_IMPORTED_PYTHON_FILES, EXCLUDED, MigrationError, read_regular_file,
-    sha256_bytes, compile_sources,
+    sha256_bytes, compile_sources, validate_registrations,
 )
 from verify_runtime import VerificationError, catalogue_snapshot, verify
 
@@ -51,6 +51,7 @@ def check_candidate(root:Path,digest:str):
         if sha256_bytes(read_regular_file(root/name))!=value:
             raise MigrationError("candidate file digest mismatch: "+name)
     compile_sources(root)
+    validate_registrations(root)
     return manifest
 
 def compare_catalogues(baseline,observed):

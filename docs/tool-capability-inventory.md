@@ -103,3 +103,10 @@ These must not be collapsed into a broad privileged container. Each enabled host
 - [ ] Identify dead, superseded or duplicate modules only after confirming registrar and indirect-import consumers.
 - [ ] Decide which specialized packs are generic enough to ship and which remain optional.
 - [ ] Parameterize personal values in the MCP Lab copy only, after exact source admission.
+
+## Follow-up evidence from deployed code (2026-12-04)
+
+- Read-only listing of the deployed runtime found 56 Python modules. The deployed `server.py` is 504 lines and its SHA-256 matches the pinned server checkpoint. Its annotated literal `REGISTRATIONS` table contains 38 ordered entries, dynamically imported using `import_module`; direct import scans alone would miss these edges.
+- Fully read three 61-line versioned project-test adapters (entries 11–13). Their SSH/hash-check/JSON-result and action validation logic is nearly identical; keep version-specific pinned digests, explicit confirmations, tool names, timeouts and behavior. One adapter's documentation says STAGING while its actual run confirmation says POSTRESTART. Reconcile documentation and behavior explicitly after source admission; never relax confirmation. Consolidate only in an admitted copy, with negative authorization and schema/behavior parity tests.
+- Reviewed the full 149-line Compose adapter and 133-line developer-runtime indirection module, plus the first 300 of 388 worker lines. Compose has a fixed default project path and subprocess operations; the indirection module lazily imports the primary runtime. Neither can be deleted solely from the registrar table. Preserve worker path guards and atomic writes.
+- Canonical source root was outside the connector's approved read scope; no attempt to bypass it. Deployed runtime evidence is not a substitute for source selector parity. No source was copied or production modified.
