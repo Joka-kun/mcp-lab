@@ -153,11 +153,13 @@ case "$1" in
   migrate-home-lab)
     source_root=${MCP_LAB_SOURCE_ROOT:-}
     need_source=0
+    mode=check
     for arg in "$@"; do
       if [ "$need_source" -eq 1 ]; then source_root=$arg; need_source=0; continue; fi
       case "$arg" in
         --source-root) need_source=1 ;;
         --source-root=*) source_root=${arg#*=} ;;
+        --stage) mode=stage ;;
         --apply|--install|--publish)
           echo "mcp-lab: migration apply/install/publish are blocked until the two-phase Docker migration pipeline is implemented." >&2
           exit 2
@@ -175,7 +177,14 @@ case "$1" in
     [ -d "$source_root" ] || { echo "mcp-lab: source root does not exist: $source_root" >&2; exit 2; }
     source_root=$(CDPATH= cd -- "$source_root" && pwd -P)
     export MCP_LAB_SOURCE_ROOT="$source_root"
-    compose run --rm --build --no-deps migrator migrate-home-lab --check "$@"
+    if [ "$mode" = stage ]; then
+      [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
+      (umask 077; mkdir -p "$ROOT/.migration")
+      chmod 700 "$ROOT/.migration"
+      compose run --rm --build --no-deps stager migrate-home-lab "$@"
+    else
+      compose run --rm --build --no-deps migrator migrate-home-lab "$@"
+    fi
     ;;
   service)
     echo "mcp-lab: host systemd management was removed; use ./bin/mcp-lab tunnel {start|stop|status|logs}." >&2

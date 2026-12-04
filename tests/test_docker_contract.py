@@ -48,6 +48,7 @@ class DockerContractTests(unittest.TestCase):
             "tunnel":{"./.state","./.secrets"},
             "agent":{"./.state","./.secrets/server"},
             "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"'},
+            "stager":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"',"./.migration"},
         }
         services=compose.split("\nservices:\n",1)[1]
         import re
@@ -64,12 +65,20 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("compose run --rm -T --build --no-deps agent server run",launcher)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
-        migrator=compose.split("\n  migrator:",1)[1]
+        migrator=compose.split("\n  migrator:",1)[1].split("\n  stager:",1)[0]
         self.assertIn("MCP_LAB_SOURCE_ROOT: /source",migrator)
         self.assertIn("read_only: true",migrator)
         self.assertNotIn("source: ./.state",migrator)
         self.assertNotIn("source: ./runtime",migrator)
         self.assertNotIn("MCP_LAB_SECRET_PATH",migrator)
+    def test_stager_only_writes_inactive_migration_directory(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        stager=compose.split("\n  stager:",1)[1]
+        self.assertIn("network_mode: none",stager)
+        self.assertIn("target: /migration",stager)
+        self.assertNotIn("source: ./.state",stager)
+        self.assertNotIn("source: ./.secrets",stager)
+        self.assertNotIn("source: ./runtime",stager)
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)

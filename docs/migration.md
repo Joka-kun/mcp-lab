@@ -1,14 +1,16 @@
 # Runtime migration
 
-## Status: read-only preflight implemented; apply remains blocked
+## Status: read-only preflight and inactive staging implemented; apply remains blocked
 
-The old host-oriented apply/install/publish path has been removed. The current migration tool is deliberately limited to read-only qualification inside the pinned Docker image. It does not create a virtual environment, copy runtime files, install dependencies, write manifests or publish Git commits.
+The old host-oriented apply/install/publish path has been removed. The migration tool provides read-only qualification and a separate copy-only staging job inside the pinned Docker image. Neither installs dependencies, modifies the active runtime, creates a virtual environment or publishes Git commits. Staging implementation has not yet been qualified against the live source.
 
 Run the image build and preflight explicitly:
 
 ~~~sh
 ./bin/mcp-lab install
 ./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
+# Optional inactive candidate, after reviewing the preflight:
+./bin/mcp-lab migrate-home-lab --stage --source-root /absolute/path/to/Home_Lab/source
 ~~~
 
 The source path must be absolute and exist. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
@@ -28,25 +30,28 @@ A successful check means only that the selected source snapshot is internally co
 
 - `--apply`, `--install` and `--publish` are rejected.
 - No host or project `.venv` is created.
-- No project runtime files, source files, indexes, manifests or tool catalogues are written.
+- No active runtime files, source files, indexes or tool catalogues are written. Only explicit staging writes a candidate manifest under .migration/.
 - No Git push is performed by a container.
 - No tunnel profile, service, production process, router or firewall is changed.
 
 ## Required two-phase pipeline
 
-The next implementation is tracked separately in Beads as `hl7565c2b-eew`.
+The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 
 ### Phase A — copy-only staging
 
 - Run only after the read-only preflight passes.
 - Use a dedicated stager Compose job; do not make the preflight container writable.
 - Mount the admitted source read-only.
-- Mount only the project-local `runtime/` destination writable.
+- Mount only `.migration/` as the writable destination, not active `runtime/`; the stager has no network or secret mount.
+- Each attempt creates a unique candidate directory. The manifest is written last and records the exact Python and lock byte hashes. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
 - Copy the selector-approved runtime files and pinned dependency lock byte-for-byte.
 - Generate `SOURCE-MANIFEST.json` from the exact copied bytes.
 - Preserve pre-existing project files and record the precise set created by this staging attempt.
 
-### Phase B — image build and acceptance
+### Phase B — image build and acceptance (not implemented)
+
+First validate every candidate file and manifest digest, and build a separate candidate image from the reviewed snapshot. Never build over or switch the active image before acceptance.
 
 - Rebuild the pinned image; install dependencies only during the Docker image build from `runtime/requirements.lock`.
 - Run syntax, dependency and Gitleaks checks in the image.

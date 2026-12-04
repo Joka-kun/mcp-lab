@@ -5,6 +5,10 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Latest previously verified head `ea77b76f`: CI and Secret scan PASS (runs 47352054819 and 47352054821).
+- This increment adds actual Compose isolation checks to CI using synthetic tunnel and server secrets, fixes selected server/lock hash comparison, and implements an offline copy-only stager under ignored `.migration/candidate-*` directories. No active runtime or image is replaced. CI and live-source staging for this increment remain pending.
+- Phase B remains blocked: validate candidate bytes, build a distinct candidate image, compare exact 41/42-tool schemas, and qualify portability before promotion. Source selector parity inside the container remains a live acceptance gate.
+
 - Architecture re-review (2026-12-04): removed all checkout-root bind mounts from CLI/tunnel/agent; previously the agent could read the tunnel secret through `/workspace/.secrets/` despite the read-only mount. Image code is now authoritative. Local agent configuration uses the absolute launcher path, ensuring consistent UID/GID and Compose image identity. Stdio no longer requests an image rebuild; the installed image is required. Added regression tests for explicit mount allowlists and launcher behavior. Current commit CI and live container isolation are unverified; production unchanged.
 - Next security acceptance gate: create only synthetic secrets in an isolated checkout, run actual agent as the owner UID, assert `/workspace/.secrets/runtime-api-key` and `/run/secrets/runtime-api-key` are inaccessible, assert `/run/secrets/server/` is accessible, verify image code is not shadowed, and perform local/SSH stdio handshakes. Shared `.state` and tunnel-child trust boundaries need explicit review before third-party distribution.
 
@@ -218,3 +222,9 @@ For every subsequent user request, append a dated row describing what changed, w
 - Compared the actual Compose, Dockerfile, CLI, configuration and tests against the documented isolation model; corrected the checkout-wide mount and inconsistent local-agent entrypoint.
 - Existing Docker Compose and official MCP SDK remain preferred; no extra gateway or dependency introduced. Upstream: https://docs.docker.com/engine/storage/bind-mounts/ and https://docs.docker.com/compose/how-tos/use-secrets/.
 - Pending: current commit CI, synthetic Docker isolation test, two-phase runtime staging and exact catalogue parity, independent installation and rollback. No runtime import or production changes in this increment.
+
+## 2026-12-04 — runtime admission and isolation increment
+
+- Added real Compose mount/credential tests to CI; synthetic fixtures only, no tunnel process started.
+- Fixed selected server and lock identity verification and added inactive staging, exact byte manifest and failure cleanup tests. Stager uses no network, no secrets and no active runtime write mount.
+- Next: CI evidence, live selector/preflight compatibility, independent candidate build and catalogue acceptance. No runtime imported from Home Lab and no production operations performed.

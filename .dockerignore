@@ -20,3 +20,5 @@ tmp
 temp
 runtime/__pycache__
 .runtime-stage-*
+
+.migration

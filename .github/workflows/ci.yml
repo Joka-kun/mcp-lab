@@ -42,6 +42,19 @@ jobs:
           docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532'
           docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
           docker run --rm --entrypoint gitleaks mcp-lab:ci version
+      - name: Verify actual Compose mount and credential isolation
+        run: |
+          set -eu
+          export MCP_LAB_PROJECT_NAME=ci MCP_LAB_UID="$(id -u)" MCP_LAB_GID="$(id -g)"
+          umask 077
+          mkdir -p .state .secrets/server
+          printf '%s' 'synthetic-tunnel-fixture' > .secrets/runtime-api-key
+          printf '%s' 'synthetic-server-fixture' > .secrets/server/probe
+          printf '%s\n' 'MCP_LAB_TEST_SERVER_MARKER=synthetic-env-fixture' > .secrets/server.env
+          touch checkout-only-probe
+          trap 'rm -f checkout-only-probe .secrets/runtime-api-key .secrets/server/probe .secrets/server.env' EXIT
+          docker compose --project-name mcp-lab-ci run --rm --no-deps -T --entrypoint python agent -c 'import os; from pathlib import Path; assert os.getuid() != 0; assert not Path("/workspace/checkout-only-probe").exists(); assert not Path("/workspace/.secrets/runtime-api-key").exists(); assert not Path("/run/secrets/runtime-api-key").exists(); assert Path("/run/secrets/server/probe").read_text() == "synthetic-server-fixture"; assert os.environ["MCP_LAB_TEST_SERVER_MARKER"] == "synthetic-env-fixture"; assert not os.access("/workspace/runtime", os.W_OK); assert not os.access("/run/secrets/server", os.W_OK); assert os.access("/workspace/.state", os.W_OK)'
+          docker compose --project-name mcp-lab-ci run --rm --no-deps -T --entrypoint python tunnel -c 'from pathlib import Path; import os; assert Path("/run/secrets/runtime-api-key").read_text() == "synthetic-tunnel-fixture"; assert not os.access("/run/secrets/runtime-api-key", os.W_OK); assert not Path("/workspace/checkout-only-probe").exists()'
       - name: Validate workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'

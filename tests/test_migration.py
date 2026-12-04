@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_home_lab_runtime import MigrationError,collect_sources,migrate,sha256_bytes
+from migrate_home_lab_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -48,8 +48,9 @@ class MigrationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);source=root/"source"
             server=b"print('mcp')\n"
-            metadata={"server_sha256":sha256_bytes(b"server"),"selected_candidate_inputs":[]}
-            with patch("migrate_home_lab_runtime.verify_selector",return_value=(None,b"mcp==1.30.0\n",b"server")):
+            lock=b"mcp==1.30.0\n"
+            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            with patch("migrate_home_lab_runtime.verify_selector",return_value=(None,lock,server)):
                 with patch("migrate_home_lab_runtime.collect_sources",return_value=({"server.py":server},metadata)):
                     with patch("migrate_home_lab_runtime.check_runtime_toolchain") as toolchain:
                         with patch("migrate_home_lab_runtime.compile_sources") as compile_check:
@@ -59,6 +60,31 @@ class MigrationPreflightTests(unittest.TestCase):
             toolchain.assert_called_once();compile_check.assert_called_once();secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())
+    def test_selected_server_must_match_pinned_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);server=b"original";lock=b"lock"
+            metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            with patch("migrate_home_lab_runtime.verify_selector",return_value=(None,lock,server)), patch("migrate_home_lab_runtime.collect_sources",return_value=({"server.py":b"changed"},metadata)):
+                with self.assertRaisesRegex(MigrationError,"selected server identity"):
+                    migrate(root,root/"source")
+    def test_inactive_snapshot_contains_exact_bytes_and_preserves_existing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);existing=root/"existing";existing.write_text("keep")
+            files={"server.py":b"pass\n","requirements.lock":b"locked\n"}
+            first=stage_snapshot(root,files,{"schema_version":1})
+            second=stage_snapshot(root,files,{"schema_version":1})
+            self.assertNotEqual(first,second)
+            self.assertEqual(existing.read_text(),"keep")
+            manifest=json.loads((first/"SOURCE-MANIFEST.json").read_text())
+            self.assertEqual(manifest["files"],{name:sha256_bytes(data) for name,data in files.items()})
+            for name,data in files.items():self.assertEqual((first/name).read_bytes(),data)
+    def test_stage_failure_removes_only_new_candidate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);existing=root/"existing";existing.write_text("keep")
+            with patch("migrate_home_lab_runtime.read_regular_file",return_value=b"changed"):
+                with self.assertRaisesRegex(MigrationError,"digest mismatch"):
+                    stage_snapshot(root,{"server.py":b"pass"}, {})
+            self.assertEqual(list(root.iterdir()),[existing])
     def test_migration_script_has_no_apply_install_or_publish_entrypoints(self):
         source=(ROOT/"scripts"/"migrate_home_lab_runtime.py").read_text()
         self.assertNotIn("def install_runtime",source)

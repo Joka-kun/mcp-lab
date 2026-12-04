@@ -141,11 +141,40 @@ def check_runtime_toolchain():
         raise MigrationError("the available interpreter is not Python 3.12")
     print(f"BUILD TOOLCHAIN PASS: {version}")
 
-def migrate(root:Path,source:Path):
+def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict)->Path:
+    """Write a new, inactive candidate only; the manifest is the completion marker."""
+    if output.is_symlink() or not output.is_dir():
+        raise MigrationError("staging destination must be an existing real directory")
+    for name in files:
+        if Path(name).name!=name or name in {"",".","..","SOURCE-MANIFEST.json"}:
+            raise MigrationError("invalid staging basename")
+    manifest=dict(metadata)
+    manifest["files"]={name:sha256_bytes(data) for name,data in sorted(files.items())}
+    target=Path(tempfile.mkdtemp(prefix="candidate-",dir=output))
+    try:
+        for name,data in sorted(files.items()):
+            with (target/name).open("xb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if sha256_bytes(read_regular_file(target/name))!=manifest["files"][name]:
+                raise MigrationError("staged file digest mismatch")
+        with (target/"SOURCE-MANIFEST.json").open("x",encoding="utf-8") as handle:
+            handle.write(json.dumps(manifest,indent=2,sort_keys=True)+"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        shutil.rmtree(target)
+        raise
+    return target
+
+def migrate(root:Path,source:Path,*,output:Path|None=None):
     selector,lock_bytes,server_bytes=verify_selector(source)
     selected,metadata=collect_sources(source)
-    if sha256_bytes(server_bytes)!=metadata["server_sha256"]:
-        raise MigrationError("server identity changed during preflight")
+    if selected.get("server.py")!=server_bytes or sha256_bytes(server_bytes)!=metadata["server_sha256"]:
+        raise MigrationError("selected server identity changed during preflight")
+    if sha256_bytes(lock_bytes)!=metadata["runtime_requirements_sha256"]:
+        raise MigrationError("selected dependency lock identity changed during preflight")
     print(f"MIGRATION PREFLIGHT PASS: {len(selected)} Python files, {len(metadata['selected_candidate_inputs'])} candidate-only modules, {len(EXCLUDED)} excluded module")
     print(f"Selector SHA-256: {EXPECTED_SELECTOR_SHA256}")
     print("Source deployment parity: PASS (read-only selector --check)")
@@ -155,23 +184,31 @@ def migrate(root:Path,source:Path):
         for name,data in selected.items():
             (stage/name).write_bytes(data)
         (stage/"requirements.lock").write_bytes(lock_bytes)
+        payload={**selected,"requirements.lock":lock_bytes}
+        metadata={**metadata,"files":{name:sha256_bytes(data) for name,data in sorted(payload.items())}}
         (stage/"SOURCE-MANIFEST.json").write_text(json.dumps(metadata,indent=2,sort_keys=True)+"\n",encoding="utf-8")
         compile_sources(stage)
         scan_secrets(stage)
     print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
-    print("No runtime files, project state, image, service, tunnel profile or Git ref was changed.")
+    if output is not None:
+        candidate=stage_snapshot(output,payload,metadata)
+        print(f"STAGED INACTIVE CANDIDATE: {candidate.name}")
+        print("SOURCE-MANIFEST SHA-256: "+sha256_bytes(read_regular_file(candidate/"SOURCE-MANIFEST.json")))
+        print("Not accepted or installed; active runtime and Git are unchanged.")
+    else:
+        print("No runtime files, project state, image, service, tunnel profile or Git ref was changed.")
     return 0
 
 def main():
     parser=argparse.ArgumentParser(description="Run read-only source qualification inside the MCP Lab migration container")
     parser.add_argument("--source-root",type=Path,default=DEFAULT_SOURCE_ROOT)
-    parser.add_argument("--check",action="store_true",help="run read-only source qualification")
+    modes=parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--check",action="store_true",help="run read-only source qualification")
+    modes.add_argument("--stage",action="store_true",help="copy qualified bytes to an inactive candidate under /migration")
     args=parser.parse_args()
-    if not args.check:
-        parser.error("only --check is supported; runtime apply is reserved for the two-phase Docker migration pipeline")
     root=Path(__file__).resolve().parents[1]
     try:
-        return migrate(root,args.source_root.expanduser().resolve())
+        return migrate(root,args.source_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
     except (MigrationError,OSError,subprocess.CalledProcessError,UnicodeError) as exc:
         print(f"MIGRATION HOLD: {exc}",file=sys.stderr)
         return 1

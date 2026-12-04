@@ -46,3 +46,5 @@ Thumbs.db
 .secrets/
 runtime/__pycache__/
 .runtime-stage-*/
+
+.migration/

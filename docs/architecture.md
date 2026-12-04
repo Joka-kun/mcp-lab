@@ -120,3 +120,7 @@ CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/
 All services run non-root with a read-only root filesystem, dropped capabilities and no-new-privileges. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The tunnel health listener binds only to container loopback.
 
 The current migration command is read-only preflight. It checks selector parity, pinned hashes, toolchain availability, syntax and Gitleaks without copying files or creating manifests. The two-phase copy-only stager and exact MCP initialize/tools/list acceptance remain a hard prerequisite for any runtime import or tunnel start.
+
+### Inactive staging boundary
+
+The optional stager writes only a new `.migration/candidate-*` directory, excluded from Git and normal image builds. It runs with source read-only and network disabled; it never replaces `runtime/`. The selected server and dependency lock must match their pinned bytes. Candidate image acceptance and promotion remain separate unimplemented gates.
