@@ -209,43 +209,6 @@
         "review_status": "pending"
       },
       "verified_at": "2026-12-04"
-    },
-    {
-      "id": "uv",
-      "name": "uv",
-      "category": "python_toolchain",
-      "upstream": {
-        "repository": "https://github.com/astral-sh/uv",
-        "tag": "0.13.12",
-        "release_url": "https://github.com/astral-sh/uv/releases/tag/0.13.12"
-      },
-      "versions": {
-        "latest_stable": "0.13.12",
-        "installed": "0.13.12",
-        "candidate": null,
-        "qualified": "0.13.12",
-        "production_active": null
-      },
-      "status": "active",
-      "qualification": {
-        "status": "qualified",
-        "evidence": [
-          "Owner-run update confirmed uv 0.13.1 -> 0.13.12",
-          "Official x86_64 GNU release asset SHA-256 verified"
-        ],
-        "open_gates": [],
-        "notes": "Self-update target is passed as a positional argument."
-      },
-      "artifact": {
-        "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
-        "platform": "linux-x86_64-gnu",
-        "sha256": "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
-      },
-      "license": {
-        "spdx_id": null,
-        "review_status": "pending"
-      },
-      "verified_at": "2026-12-04"
     }
   ]
 }
