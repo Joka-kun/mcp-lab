@@ -31,3 +31,5 @@ The remote project must already be installed and accepted at the exact remote ro
 Do not register the config until the runtime import and protocol acceptance have passed. A successful config-generation test is not a substitute for a live MCP initialize/tools/list handshake.
 
 See [the secrets model](secrets.md) for the separation between server credentials and the OpenAI tunnel key.
+
+For an installed, qualified runtime, `./bin/mcp-lab verify` discovers the actual catalogue without assuming a fixed number of tools. An optional `--expected-count N` accepts any exact count from 0 to 4096. The 41/42-tool restriction belongs only to the maintainer migration qualification, not ordinary installations. Discovery does not execute tools or prove their functional readiness.

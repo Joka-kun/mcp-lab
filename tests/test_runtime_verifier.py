@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from verify_runtime import VerificationError,catalogue_snapshot,command_from_json,collect_tools
+from verify_runtime import VerificationError,catalogue_snapshot,command_from_json,collect_tools,verify
 
 class RuntimeCatalogueTests(unittest.TestCase):
     def test_catalogue_is_sorted_and_hashed_deterministically(self):
@@ -33,6 +33,12 @@ class RuntimeCatalogueTests(unittest.TestCase):
                 with self.assertRaises(VerificationError):command_from_json(raw)
 
 class PaginationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_expected_counts_fail_before_starting_server(self):
+        for count in (-1, 4097):
+            with self.subTest(count=count):
+                with self.assertRaisesRegex(VerificationError,"between 0 and 4096"):
+                    await verify(("must-not-execute",),30,count)
+
     async def test_complete_catalogue_preserves_cursor(self):
         class Session:
             def __init__(self):self.cursors=[]
