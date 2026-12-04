@@ -260,4 +260,6 @@ For every subsequent user request, append a dated row describing what changed, w
 
 | 2026-12-04 | Friend-facing documentation and release hygiene | Generalized examples and maintainer references across docs/tests, marked source admission as maintainer-only, added ADR 0007 for one canonical tool registry, and completed a 38-entry functional capability inventory. Manual scan of 34 docs/tests/tooling files found no private host paths/IPs/project names in friend-facing docs; 13-doc relative-link check found zero broken links. CI #153 passed 58 tests and Docker/Compose smoke; Secret scan #360 passed. | None |
 
-- 2026-12-04 — Full catalogue parity: retain complete SDK tool descriptors, require explicit catalogue format 2, test output schema/annotation drift, document recapture and privacy gate. Proposed isolated change; merge only after CI and review. Live import, host qualification and production cutover not performed.
+| 2026-12-04 | Final docs-only qualification | Latest PR head CI #155 passed 58 unit tests, manifest/compile checks, Compose contract, linux/amd64 image build, non-root/secret-isolation smoke, workflow YAML and whitespace. Secret scan #360 passed. No source runtime import, live service, tunnel or router change. PR #2 remains Draft until source portability and 41/42-tool acceptance gates pass. | None |
+
+| 2026-12-04 | Full catalogue parity | Preserve full SDK wire descriptors, reject stale baseline formats, add schema/metadata regression tests; CI and live qualification pending. | No production change |
