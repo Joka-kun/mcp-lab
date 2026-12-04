@@ -33,7 +33,7 @@ class ComponentManifestTests(unittest.TestCase):
         component = data["components"][0]
         component["verification"]["status"] = "partial"
         component["verification"].pop("evidence", None)
-        with self.assertRaisesRegex(ValueError, "partial qualification requires concrete evidence"):
+        with self.assertRaisesRegex(ValueError, "partial qualification requires evidence"):
             validate_manifest(data)
 
     def test_qualified_component_requires_evidence_and_no_remaining_checks(self):
