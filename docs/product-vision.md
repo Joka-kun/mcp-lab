@@ -57,7 +57,7 @@ The current production baseline also has a loopback-only Streamable HTTP gateway
 
 The current runtime baseline records 38 registrar entries and an accepted live surface of 42 tools with the artifact environment configured, or 41 without that optional artifact configuration. These counts are compatibility facts; they are not proof that the tools have been imported into MCP Lab.
 
-The full MCP Lab profile must preserve the supported tool surface and stable tool contracts. For every tool, record:
+The full MCP Lab profile must preserve the supported tool surface and stable tool contracts. See the [preliminary capability inventory](tool-capability-inventory.md) for the current pack and portability map. For every tool, record:
 
 - name, description and input schema;
 - required capability and default permission;
