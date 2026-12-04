@@ -334,7 +334,7 @@ def main() -> int:
                 f"one-shot coverage did not confirm the requested fresh source file: {coverage_text[:3000]}"
             )
 
-        asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before))
+        asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before, project_id))
 
         git_head_after = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
         git_status_after = run(
