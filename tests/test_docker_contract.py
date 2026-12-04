@@ -350,8 +350,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("COPY runtime/requirements.in /workspace/runtime/requirements.in",migration)
         self.assertIn("MCP_LAB_REQUIREMENTS_INPUT=/workspace/lock-input/requirements.in",migration)
         self.assertIn("MCP_LAB_REQUIREMENTS_LOCK=/workspace/lock-input/requirements.lock",migration)
-        self.assertIn("--only-binary=:all:",candidate)
-        self.assertIn("--only-binary=:all:",runtime)
+        self.assertEqual(dockerfile.count("--only-binary=:all:"),2)
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
         self.assertLess(candidate.index("USER root"),candidate.index("python -m pip install"))
         self.assertIn("USER 65532:65532",candidate)
