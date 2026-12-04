@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: `0d1b68dc` CI failed at image smoke only because the new assertion incorrectly assumed the upstream pinned Python base image lacks `/bin/bash`; the base already provides it. Dockerfile no longer explicitly requests Bash, which is the intended scoped change. Corrected smoke assertion to require `/bin/sh` only; no runtime behavior or package removal claim. Secret scan passed. Fresh CI pending.
+
 - 2026-12-04: confirmed `ea3056f5` CI 47363371054 and Secret scan 47363370969 PASS. Read source and deployed Compose adapters through approved read-only Home Lab access: source `homelab_compose.py` SHA-256 `28a6b9ca…42f234df` (17,028 bytes, 434 lines); deployed `62daa782…97999aa` (7,294 bytes, 149 lines). The source contains descriptor-pinned paths, no-follow reads and exact-byte snapshots; preserve these protections. Removed unused Bash package from common runtime image; add CI assertion that POSIX sh exists and Bash does not. New CI pending; no source or deployed files changed.
 
 - 2026-12-04: independently checked all 56 deployed Python hashes against unchanged deployment manifest `6cd383f0...`; 56/56 match, exact basename set, zero extra/missing files. Combined with preceding 55/56 source comparison, Compose adapter is the sole known source drift. Re-read desktop source hash and passed syntax check; source Git status timed out, mini-PC canonical source outside allowed read roots. Strict source admission remains HOLD. Record full evidence in current-runtime-baseline.md; consolidate repeated preflight documentation. No new files/dependencies, no source modification or production action. Next: recover independently reviewed exact deployed baseline and qualify hardened adapter separately, capture reference catalogue, then stage/build.
@@ -423,3 +425,7 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — trim the runtime OS package set
 
 - Removed Bash from the common image: MCP Lab invokes Python and native tunnel/Gitleaks binaries, Dockerfile RUN uses `/bin/sh`, and the host launcher is POSIX sh. Kept CA certificates. CI now asserts `/bin/sh` present and `/bin/bash` absent in the built image. No application behavior, dependencies, services or host runtime changed.
+
+## 2026-12-04 — correct base-image assumption
+
+- Keep the explicit package set minimal, but do not assert that a file is absent when the upstream pinned base image supplies it. CI verifies the POSIX shell contract and Dockerfile package request; it does not claim Bash is absent from the base image. The first run exposed this incorrect assumption; fixed without changing runtime behavior.
