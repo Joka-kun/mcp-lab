@@ -52,6 +52,7 @@ The server host already has a working Docker Engine and Docker Compose environme
 - CI #106 passed 41 tests, Compose validation and linux/amd64 image build/smoke checks; Secret scan #240 passed (historical baseline).
 - CI #327 / Secret scan #678 passed: 144 unit tests, 16 pinned MCP SDK stdio tests, SDK 2.3.0 grouped/stdio/HTTP compatibility probe, both image builds, Compose isolation, lock reproducibility and candidate-context rejection.
 - CI #332 / Secret scan #683 passed: 149 unit tests, 16 pinned MCP SDK stdio tests, both image builds and Compose credential isolation; private config/secret writes reject symlinked ancestors and unsafe writable directories.
+- CI #339 / Secret scan #690 passed: 150 unit tests, 16 pinned MCP SDK stdio tests, both images, Compose isolation, lock reproducibility, Linux amd64/arm64 wheel probes, candidate rejection and executable-mode regression tests. The build-only dependency input is excluded from the runtime image.
 - Not yet qualified: server host image install, arm64 build, runtime import, exact MCP acceptance, live tunnel doctor/start and production cutover.
 
 See [the detailed secrets model](../secrets.md).
