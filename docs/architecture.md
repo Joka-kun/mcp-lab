@@ -129,3 +129,7 @@ The optional stager writes only a new `.migration/candidate-*` directory, exclud
 ### One explicit image build
 
 The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds one shared runtime image; diagnostics, stdio and tunnel lifecycle reuse it. Candidate build remains separate. No extra build service or repeated per-service build configuration is needed.
+
+### Minimal build context
+
+The default Docker context uses an explicit allowlist for the Dockerfile, Python sources and reviewed runtime lock/manifest/catalogue. Arbitrary project files, docs, tests, local state and non-code credentials are excluded by default. Extending the runtime beyond its flat Python module layout requires a reviewed allowlist change. The named candidate context is separate and must pass exact source inventory/digest checks before and inside the build. Code files themselves still require secret scanning; this is not a substitute for review.

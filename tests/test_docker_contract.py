@@ -150,6 +150,17 @@ class DockerContractTests(unittest.TestCase):
                     result,calls=run(args)
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertIn(expected,calls)
+    def test_build_context_defaults_to_deny(self):
+        rules=(ROOT/".dockerignore").read_text().splitlines()
+        rules=[line for line in rules if line and not line.startswith("#")]
+        self.assertEqual(rules[0],"**")
+        self.assertEqual(set(rules[1:]),{
+            "!Dockerfile","!pyproject.toml","!apps/","!apps/control-plane/",
+            "!apps/control-plane/src/","!apps/control-plane/src/mcp_lab_control/",
+            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/","!scripts/*.py",
+            "!runtime/","!runtime/*.py","!runtime/requirements.lock",
+            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
+        })
     def test_single_explicit_build_and_no_implicit_pulls(self):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         compose=(ROOT/"compose.yaml").read_text()

@@ -38,7 +38,14 @@ jobs:
           docker compose --project-directory . --project-name mcp-lab-ci -f compose.yaml config --quiet
       - name: Build and smoke-test the container image
         run: |
-          docker build --pull --tag mcp-lab:ci .
+          set -eu
+          umask 077
+          printf '%s' 'synthetic-context-probe' > runtime/ci-context-probe.key
+          printf '%s' 'synthetic-context-probe' > scripts/ci-context-probe.env
+          printf '%s' 'synthetic-context-probe' > apps/control-plane/src/mcp_lab_control/ci-context-probe.txt
+          trap 'rm -f runtime/ci-context-probe.key scripts/ci-context-probe.env apps/control-plane/src/mcp_lab_control/ci-context-probe.txt' EXIT
+          docker build --pull --target runtime --tag mcp-lab:ci .
+          docker run --rm --entrypoint python mcp-lab:ci -c 'from pathlib import Path; assert Path("/workspace/runtime/README.md").is_file(); assert Path("/workspace/scripts/qualify_candidate.py").is_file(); assert not any(Path("/workspace").rglob("ci-context-probe.*"))'
           docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532'
           docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
           docker run --rm --entrypoint gitleaks mcp-lab:ci version
@@ -55,6 +62,24 @@ jobs:
           trap 'rm -f checkout-only-probe .secrets/runtime-api-key .secrets/server/probe .secrets/server.env' EXIT
           docker compose --project-name mcp-lab-ci run --rm --no-deps -T --entrypoint python agent -c 'import os; from pathlib import Path; assert os.getuid() != 0; assert not Path("/workspace/checkout-only-probe").exists(); assert not Path("/workspace/.secrets/runtime-api-key").exists(); assert not Path("/run/secrets/runtime-api-key").exists(); assert Path("/run/secrets/server/probe").read_text() == "synthetic-server-fixture"; assert os.environ["MCP_LAB_TEST_SERVER_MARKER"] == "synthetic-env-fixture"; assert not os.access("/workspace/runtime", os.W_OK); assert not os.access("/run/secrets/server", os.W_OK); assert os.access("/workspace/.state", os.W_OK)'
           docker compose --project-name mcp-lab-ci run --rm --no-deps -T --entrypoint python tunnel -c 'from pathlib import Path; import os; assert Path("/run/secrets/runtime-api-key").read_text() == "synthetic-tunnel-fixture"; assert not os.access("/run/secrets/runtime-api-key", os.W_OK); assert not Path("/workspace/checkout-only-probe").exists()'
+      - name: Reject an unadmitted named build context
+        run: |
+          set -eu
+          candidate=$(mktemp -d)
+          build_log=$(mktemp)
+          trap 'rm -rf "$candidate"; rm -f "$build_log"' EXIT
+          printf '%s\n' '{}' > "$candidate/SOURCE-MANIFEST.json"
+          # Wrong digest must fail at the in-image manifest check, not at a missing context.
+          if docker buildx build --load --target candidate --build-context "admitted_runtime=$candidate" --build-arg SOURCE_MANIFEST_SHA256=0000000000000000000000000000000000000000000000000000000000000000 --tag mcp-lab-candidate:ci-rejected . > "$build_log" 2>&1; then
+            echo "Unadmitted candidate unexpectedly built" >&2
+            exit 1
+          fi
+          cat "$build_log"
+          grep -F 'CANDIDATE HOLD: manifest digest mismatch' "$build_log"
+          if docker image inspect mcp-lab-candidate:ci-rejected >/dev/null 2>&1; then
+            echo "Rejected candidate received an image tag" >&2
+            exit 1
+          fi
       - name: Validate workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'

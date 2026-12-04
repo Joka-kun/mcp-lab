@@ -5,7 +5,9 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- Architecture cleanup proposed: native bounded Docker tunnel logging, direct process exec and explicit snapshot export; no custom log copier or new dependencies. Previous PR #10 passed CI and secret scan; overlapping PR #11 and generic verification PR #12 require coordination. No runtime imported; production unchanged.
+- Architecture cleanup proposed: native bounded Docker tunnel logging, direct process exec and explicit snapshot export; no custom log copier or new dependencies. Previous PR #10 passed CI and secret scan; overlapping PR #11 requires coordination. No runtime imported; production unchanged.
+
+- 2026-12-04: verified preceding head `5934d20d` CI 47356538152 and Secret scan 47356536692 PASS. Default-deny normal Docker context introduced; CI tests synthetic excluded files and a rejected named candidate build. Migration now rejects dangling candidate and parent directory symlinks, non-regular files without blocking, honors an explicit empty collision allowlist, and handles subprocess timeouts. New CI pending; live source/runtime and production untouched.
 
 - 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
 
@@ -269,8 +271,14 @@ For every subsequent user request, append a dated row describing what changed, w
 - Raw evidence: launcher, Compose file, candidate qualifier, Docker contract tests and current-head CI records. The existing direct MCP design remains preferred; the reviewed gateways would duplicate it. No new dependency or service introduced.
 - Next: qualify the independently captured reference catalogue and real staged candidate, then test portable configuration and clean independent deployment. Do not promote or start a tunnel before acceptance.
 
-## 2026-12-04 — native tunnel lifecycle and logging
+| 2026-12-04 | Clean-sheet product portability audit | Reviewed actual main and PR #2 trees, Compose, Dockerfile, launcher, CLI and candidate verifier. Removed the private 41/42-count restriction from generic verification; kept exact legacy catalogue acceptance in the isolated migration qualifier. Added CLI forwarding and invalid-count regression tests, updated local-agent documentation. Previous head CI and secret scan confirmed successful; integration branch CI pending. Remaining blockers: imported runtime absent, candidate promotion and portable capability implementation pending, server binding verification must be isolated from tunnel credentials. No live migration, deployment or host mutation. | None |
 
-- Reviewed the actual CLI, launcher, Compose and tests at 5934d20d. Removed the unbounded duplicate tunnel log copier; use native Docker local logging (10m x 3), direct exec with existing Compose init, and an explicit project-local snapshot export. Existing logs are retained; live logs are Docker-managed, not physically under the checkout. No host-wide Docker configuration, new service or dependency.
+## 2026-12-04 — minimize Docker build input and harden source admission
+
+- Replaced broad denylist with explicit Docker input allowlist; no new dependencies or services. Added real build-time negative tests for secret-shaped files and unadmitted named candidate contexts, plus migration regression tests. Retained all essential source files, lock/manifest and runtime placeholder. Live source qualification and independent reference capture remain open. No production changes.
+
+## 2026-12-04 — native tunnel lifecycle and logging (PR #13)
+
+- Removed the unbounded duplicate tunnel log copier; use native Docker local logging (10m x 3), direct exec with existing Compose init, and an explicit project-local snapshot export. Existing logs are retained; live logs are Docker-managed, not physically under the checkout. No host-wide Docker configuration, new service or dependency.
 - Added regression tests and updated README/deployment/architecture. CI and actual stop/restart/log retention qualification remain pending. Upstream: https://docs.docker.com/engine/logging/drivers/local/.
-- Prior PR #10 passed CI 47356518232 and Secret scan 47356518173; PR #11 overlaps, PR #12 is a separate generic verifier change. Do not merge competing implementations without reconciliation. Next: reconcile verification, capture real independent baseline, stage/qualify portable runtime. No production, source, router or tunnel operations.
+- Prior PR #10 passed CI 47356518232 and Secret scan 47356518173; PR #11 overlaps. Reconciled PR #13 with lean head 64a0c2d2, preserving concurrent generic verifier and build-context changes. Next: reconcile verification, capture real independent baseline, stage/qualify portable runtime. No production, source, router or tunnel operations.

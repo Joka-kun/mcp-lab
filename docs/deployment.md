@@ -105,4 +105,6 @@ These tunnel commands are implemented but must not be used until the canonical r
 
 The current branch has not changed the existing existing runtime source, production tunnel, router, firewall or existing Docker projects.
 
+Build context is default-deny: only explicitly admitted application/runtime inputs enter the normal Docker context. Do not keep credentials in admitted Python or lock files. CI checks synthetic excluded files and rejection of an unadmitted named candidate context.
+
 Tunnel logging uses Docker's native `local` driver, with `max-size: 10m` and `max-file: 3` (per tunnel container). `./bin/mcp-lab tunnel logs` follows the scoped logs; from the project root, `./bin/mcp-lab tunnel logs --snapshot > .state/logs/tunnel-export.log` exports retained logs. Create the directory first if needed. Live logs are Docker-managed and are not preserved automatically when a container is removed; export before replacement if needed. Existing log files are not deleted. See https://docs.docker.com/engine/logging/drivers/local/.

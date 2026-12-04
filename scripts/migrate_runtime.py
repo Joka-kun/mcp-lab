@@ -24,7 +24,7 @@ def sha256_bytes(data: bytes)->str:return hashlib.sha256(data).hexdigest()
 
 def read_regular_file(path:Path,max_bytes:int=MAX_SOURCE_FILE_BYTES)->bytes:
     if path.is_symlink():raise MigrationError(f"symlink is not allowed in migration input: {path.name}")
-    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)
+    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
     try:fd=os.open(path,flags)
     except OSError as exc:raise MigrationError(f"cannot open source file safely: {path}") from exc
     try:
@@ -39,6 +39,8 @@ def read_regular_file(path:Path,max_bytes:int=MAX_SOURCE_FILE_BYTES)->bytes:
     return data
 
 def verify_selector(source_root:Path):
+    for directory in ("deployment","runtime","candidates"):
+        if (source_root/directory).is_symlink():raise MigrationError(f"symlinked source directory: {directory}")
     selector=source_root/"deployment"/"deploy_runtime_20261130.sh"
     lock=source_root/"runtime-requirements.lock.txt";server=source_root/"runtime"/"server.py"
     selector_bytes=read_regular_file(selector,128*1024)
@@ -74,9 +76,10 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     for path in runtime_paths:
         if path.name in excluded:continue
         data=read_regular_file(path);selected[path.name]=data;source_hashes[path.name]=sha256_bytes(data)
-    collision_allow=collision_allow or COLLISION_ALLOW;candidate_sources=[]
+    collision_allow=COLLISION_ALLOW if collision_allow is None else collision_allow;candidate_sources=[]
     for name in candidates:
         runtime_path=runtime_dir/name;candidate_path=candidates_dir/name
+        if runtime_path.is_symlink() or candidate_path.is_symlink():raise MigrationError(f"symlinked candidate input: {name}")
         runtime_exists=runtime_path.exists();candidate_exists=candidate_path.exists()
         if not runtime_exists and not candidate_exists:raise MigrationError(f"selected candidate is missing from both source roots: {name}")
         if runtime_exists:
@@ -121,7 +124,7 @@ def scan_secrets(stage:Path):
 
 def compile_sources(stage:Path):
     for path in sorted(stage.glob("*.py")):
-        try:compile(path.read_bytes(),str(path),"exec")
+        try:compile(read_regular_file(path),str(path),"exec")
         except (SyntaxError,ValueError) as exc:raise MigrationError(f"Python syntax check failed for {path.name}: {exc}") from exc
 
 def check_runtime_toolchain():
@@ -209,7 +212,7 @@ def main():
     root=Path(__file__).resolve().parents[1]
     try:
         return migrate(root,args.source_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
-    except (MigrationError,OSError,subprocess.CalledProcessError,UnicodeError) as exc:
+    except (MigrationError,OSError,subprocess.SubprocessError,UnicodeError) as exc:
         print(f"MIGRATION HOLD: {exc}",file=sys.stderr)
         return 1
 
