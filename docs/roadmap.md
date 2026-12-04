@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: developer workflow source review: 3,113-line main module plus five supporting modules (4,630 lines total footprint, partial transitive review). Identified native Beads/OpenSpec/codebase-memory/Git responsibilities, historical dispatch and qualification-file dependencies, scoped subprocess and Docker boundary, and a minimal optional pack with explicit engineering acceptance invariants. Defined synthetic vertical slice and measurable comparison in capability inventory; updated ready-made component research. No imported runtime refactor or production change. Next: finish supporting source/consumer review and independent baseline capture before implementing consolidation.
+
 - 2026-12-04: confirmed `f24b114e` CI 47358669424 and Secret scan 47358669165 PASS. Consolidated duplicate config/key file writers, atomic create-only key publication, strict config validation before save, fail-closed optional config reads and nonblocking special-file rejection. Setup validates server executable before changing the key. Added regression tests; new CI pending. Config and key are not a cross-file transaction. No new files/dependencies/services; production untouched.
 
 - 2026-12-04: confirmed CI 47357694161 and Secret scan 47357694184 PASS at `0c05945a` including default-deny Docker context and rejected candidate-build probe. Simplified source admission to one manifest serializer and one snapshot writer for both scanned preflight and inactive staging. Removed the unused external uv/Python probe and duplicate per-file hash bookkeeping; bounded Gitleaks subprocesses and checked exact version. Regression tests assert identical scanned/staged bytes and refusal of changed manifests. New CI pending; no source import or production operations.
@@ -298,3 +300,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — simplify private configuration persistence
 
 - One atomic writer for both config and key files; initial key creation uses a no-clobber hard link in the same directory. Reject invalid config before writing, broken symlinks, special files and non-integer schema versions. Validate server before secret side effects. Preserve current CLI and independent local-agent path. New CI pending; no runtime source or production changes.
+
+| 2026-12-04 | Developer workflow architecture review | Source-based decomposition of 6 files, native tool ownership, historical compatibility candidates, bounded execution, clean-install and negative acceptance tests. Updated existing capability inventory and alternatives research. No code removal or performance claim. | No production change |
