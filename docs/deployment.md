@@ -101,7 +101,7 @@ These tunnel commands are implemented but must not be used until the canonical r
 - Official OpenAI tunnel-client v0.0.20 release archives are pinned by SHA-256 for amd64 and arm64.
 - Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64, but are downloaded only for the separate maintenance image.
 - CI currently builds and smoke-tests linux/amd64. An arm64 build remains a separate qualification gate.
-- Runtime dependencies are installed during image build from `runtime/requirements.lock` once the approved migration stage creates that file. No host dependency installation is part of deployment.
+- Runtime dependencies are installed and checked during image build from `runtime/requirements.lock` once the approved migration stage creates that file. The final runtime image removes `pip` and `ensurepip` after `pip check`; the maintenance/candidate image retains them for qualification. No host or runtime package-manager operation is part of deployment.
 
 ## Current hold points
 
