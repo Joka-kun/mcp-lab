@@ -216,12 +216,18 @@ def validate_secret_available(api_key_ref:str)->None:
         return
     match=_FILE_REF.fullmatch(ref);assert match is not None
     path=Path(match.group(1))
-    try:info=path.lstat()
-    except OSError as exc:raise ConfigError(f"Runtime API Key file is not accessible: {path}") from exc
+    nofollow=getattr(os,"O_NOFOLLOW",None)
+    if nofollow is None:raise ConfigError("safe Runtime API Key validation requires O_NOFOLLOW")
+    flags=os.O_RDONLY|nofollow|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NONBLOCK",0)
+    try:fd=os.open(path,flags)
+    except OSError as exc:raise ConfigError(f"Runtime API Key file is not accessible or is a symlink: {path}") from exc
+    try:info=os.fstat(fd)
+    finally:os.close(fd)
     if not stat.S_ISREG(info.st_mode):raise ConfigError("Runtime API Key reference must point to a regular file")
     if info.st_uid!=os.geteuid():raise ConfigError("Runtime API Key file must be owned by the current user")
-    if not info.st_mode&stat.S_IRUSR:raise ConfigError("Runtime API Key file must be readable by the current user")
-    if info.st_mode&0o077:raise ConfigError("Runtime API Key file permissions must be 0600 or stricter")
+    mode=stat.S_IMODE(info.st_mode)
+    if mode&~0o600:raise ConfigError("Runtime API Key file permissions must be 0600 or stricter")
+    if not mode&stat.S_IRUSR:raise ConfigError("Runtime API Key file must be readable by the current user")
     if info.st_size<16:raise ConfigError("Runtime API Key file is empty or implausibly short")
 
 def default_server_command(repository_root:str|Path)->tuple[str,...]:
