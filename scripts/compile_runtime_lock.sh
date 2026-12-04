@@ -49,7 +49,11 @@ printf '%s  %s\n' "$UV_SHA256" "$ARCHIVE" | sha256sum --check --status || {
 tar -xzf "$ARCHIVE" -C "$TMP_DIR"
 UV_BIN="$TMP_DIR/uv-$UV_ARCH-unknown-linux-gnu/uv"
 [ -x "$UV_BIN" ] || { echo "uv binary missing from verified archive" >&2; exit 1; }
-[ "$("$UV_BIN" --version)" = "uv 0.13.13" ] || { echo "unexpected uv version" >&2; exit 1; }
+UV_VERSION=$("$UV_BIN" --version)
+case "$UV_VERSION" in
+  "uv 0.13.13"*) ;;
+  *) echo "unexpected uv version: $UV_VERSION" >&2; exit 1 ;;
+esac
 
 cd "$ROOT"
 env -i PATH="$PATH" HOME="$TMP_DIR/home" TMPDIR="$TMP_DIR" UV_NO_CONFIG=1 UV_NO_PROGRESS=1 \

@@ -42,6 +42,8 @@ class RuntimeDependencyLockTests(unittest.TestCase):
             "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
             "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e",
             "--universal",
+            'case "$UV_VERSION" in',
+            '"uv 0.13.13"*)',
             "--generate-hashes",
             "--no-build",
             "--python-version 3.12.16",
