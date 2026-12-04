@@ -4,11 +4,18 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
- load_config,load_optional_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret)
+ load_config,load_optional_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret,server_environment)
 from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
  _server_set,_setup,_tunnel_argv,_tunnel_run,_server_run,main)
 
 class ConfigTests(unittest.TestCase):
+    def test_server_environment_preserves_unselected_openai_key(self):
+        env={"CONTROL_PLANE_API_KEY":"synthetic-tunnel","MCP_LAB_TUNNEL_CLIENT":"/unused",
+             "OPENAI_API_KEY":"synthetic-server-provider","SERVER_PROVIDER_ENV":"fixture"}
+        with patch.dict(os.environ,env,clear=True):
+            self.assertEqual(server_environment(),{"OPENAI_API_KEY":"synthetic-server-provider","SERVER_PROVIDER_ENV":"fixture"})
+            self.assertEqual(server_environment({"OPENAI_API_KEY"}),{"SERVER_PROVIDER_ENV":"fixture"})
+
     def test_generic_runtime_migration_command_is_exposed(self):
         args=_parser().parse_args(["migrate-runtime","--check"])
         self.assertEqual(args.command,"migrate-runtime")
@@ -107,8 +114,8 @@ class CommandTests(unittest.TestCase):
             chdir.assert_called_once()
             popen.assert_not_called()
     def test_stdio_replaces_cli_process_without_stdout_proxy(self):
-        config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","env:TEST_PRIVATE_ENV",("python","/workspace/runtime/server.py"))
-        env={"CONTROL_PLANE_API_KEY":"synthetic-private","TEST_PRIVATE_ENV":"synthetic-private","MCP_LAB_TUNNEL_CLIENT":"/unused","TEST_SERVER_ENV":"fixture"}
+        config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","env:OPENAI_API_KEY",("python","/workspace/runtime/server.py"))
+        env={"CONTROL_PLANE_API_KEY":"synthetic-private","OPENAI_API_KEY":"synthetic-openai-fallback","MCP_LAB_TUNNEL_CLIENT":"/unused","TEST_SERVER_ENV":"fixture"}
         with patch.dict(os.environ,env,clear=True), \
              patch("mcp_lab_control.cli._load_server_config",return_value=config), \
              patch("mcp_lab_control.cli.resolve_executable",return_value="/usr/local/bin/python"), \

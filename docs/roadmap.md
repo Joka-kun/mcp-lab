@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed feature head `6d64889c` CI 47369263011 and Secret scan 47369263076 PASS. Reviewed tunnel-client v0.0.20's `OPENAI_API_KEY` fallback contract. Added regression coverage for redacting it when selected as `tunnel.api_key_ref`, and preserving it when it is a server/provider credential; applied to direct server launch and SDK discovery. Updated secret-boundary documentation. Deployed runtime inventory remains 56/56; source parity remains HOLD on the independently unrecovered historical Compose blob. No new files/dependencies/services; no runtime import or production changes. Fresh CI pending.
+
 - 2026-12-04: documentation follow-up commit `0aae4542` passed CI #211 (47369032597) and Secret scan #497 (47369032662). The baseline recovery snippet uses a unique temporary file only after an exact historical SHA-256 match. No runtime, source, service or production changes.
 
 - 2026-12-04: confirmed help-fix commit `c6aa598c` CI #210 (47368801426) and Secret scan #495 (47368801233) PASS. The migration recovery snippet now writes a unique temporary file only after exact SHA-256 match, avoiding overwrite of a pre-existing `/tmp` file; the updated snippet was retested against a synthetic Git repository. The actual historical Compose blob remains unrecovered; source admission HOLD. No source/runtime/production changes.
@@ -483,3 +485,5 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Confirm help fix and unique baseline export | CI #210 and Secret scan #495 PASS; synthetic Git lookup PASS; actual baseline still HOLD. | No production change |
 
 | 2026-12-04 | Validate unique temporary baseline export documentation | CI #211 and Secret scan #497 PASS; source baseline recovery still HOLD pending the authorized checkout. | No production change |
+
+| 2026-12-04 | Qualify OpenAI fallback-key environment boundary | Verify selected `env:OPENAI_API_KEY` is removed from local server launch and SDK discovery, while an unselected value is preserved for server credentials. Document reserved tunnel variables and official fallback. No new files/dependencies/services; production untouched. | None |

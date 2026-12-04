@@ -22,7 +22,7 @@ Add one variable per line to `.secrets/server.env`:
 # SERVICE_TOKEN=replace-with-a-local-secret
 ~~~
 
-Compose injects these values into the CLI, tunnel and agent containers. The file is not copied into the image; CLI/tunnel also see it through their explicit full secret-directory mount, while the agent does not. Do not put the OpenAI Runtime API Key in this file; use `.secrets/runtime-api-key`.
+Compose injects these values into the CLI, tunnel and agent containers. The file is not copied into the image; CLI/tunnel also see it through their explicit full secret-directory mount, while the agent does not. Do not put the OpenAI Runtime API Key in this file; use `.secrets/runtime-api-key`.\n\nWhen `tunnel.api_key_ref` is an `env:NAME` reference, the local-agent launcher and read-only verifier remove exactly `NAME` from the MCP child environment. This includes `OPENAI_API_KEY` when it is selected as the tunnel key (the official tunnel-client accepts it as a fallback when `CONTROL_PLANE_API_KEY` is unset). `OPENAI_API_KEY` is not globally stripped: if it is not the selected tunnel key, it may remain available as a server/provider credential. `CONTROL_PLANE_API_KEY` and `MCP_LAB_TUNNEL_CLIENT` are reserved tunnel-only variables and are always removed from local MCP children. See the [tunnel-client v0.0.20 configuration reference](https://github.com/openai/tunnel-client/blob/v0.0.20/docs/configuration.md).
 
 ## File-based server credentials
 
