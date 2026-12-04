@@ -1,37 +1,85 @@
-# Architecture
+# MCP Lab — Target Architecture
 
-## Design direction
-MCP Lab starts as a modular monolith with clear internal contracts. It may run isolated processes, but they share one product identity, configuration model, dependency policy and release train.
+**Status:** Greenfield foundation in implementation.  
+**Decision records:** ADR 0008, ADR 0009 and ADR 0010.
 
-Do not split modules into separate services merely because they have different names. Create a process boundary only for a concrete need: independent scaling, fault containment, security isolation or lifecycle management.
+## 1. Objective
 
-## Logical modules
-- **Control plane:** configuration, lifecycle, policy evaluation, health aggregation and operator management.
-- **MCP gateway:** transports, server registration, sessions, tool discovery, routing and access policy.
-- **Agent runtime:** agent lifecycle, orchestration, task execution, handoffs, cancellation and bounded retries.
-- **Memory and context:** indexing, retrieval, freshness checks and context adapters.
-- **Tool execution:** invocation boundaries, schemas, timeouts, output limits, isolation and audit events.
-- **Integrations:** optional adapters that depend on shared contracts, not on one another's internals.
-- **Shared packages:** API contracts, configuration schemas, authentication primitives, event types and telemetry conventions.
-- **Operations:** bootstrap, read-only inventory, diagnostics, backup, recovery and release verification.
+Build the smallest self-hosted platform that provides one coherent MCP product surface, manages the mandatory Developer Ecosystem, and adds safe infrastructure capabilities without duplicating upstream systems.
 
-## Cross-cutting contracts
-- Configuration is validated at startup and has a documented schema.
-- Every tool has a stable ID, input/output schema, permission declaration, timeout and audit policy.
-- Every agent task has an owner, lifecycle state, cancellation path and bounded resource budget.
-- Every memory/index record identifies its source and revision.
-- Every external operation emits structured audit metadata without secrets.
-- Health checks distinguish process liveness from dependency readiness.
+## 2. Deployment shape
 
-## Data flow
-A request enters through the gateway, is authenticated and policy-checked, then routed to an agent or a directly invoked tool. Tool execution occurs behind an explicit permission boundary. Memory/context is queried through a documented adapter. Results return through the gateway with trace and audit metadata.
+~~~text
+                  AI clients
+           ChatGPT / Codex / MCP agents
+                    |       |
+            official tunnel  stdio / SSH stdio
+                    |       |
+                    +--- MCP Lab Core ---+
+                         |               |
+                   product tools    bounded adapters
+                         |               |
+                config / policy      native upstreams
+                lifecycle / audit   Beads / OpenSpec
+                                   Codebase Memory
+                                   Superpowers (agent-side)
+~~~
 
-Retrieved content is untrusted data and must never silently become executable policy.
+This is a logical diagram, not a service decomposition. The default Core is one process. Split a process or container only for a real dependency, state or privilege boundary.
 
-## Evolution rules
-1. Define the contract before adding a cross-module dependency.
-2. Prefer in-process interfaces until a process boundary is justified.
-3. Keep integration-specific code at the edge.
-4. Make state ownership explicit.
-5. Version breaking contracts and provide migration notes.
-6. Add failure-mode and rollback tests for stateful modules.
+## 3. MCP Core
+
+The first-party server uses the official MCP Python SDK 2.3.0 and starts over stdio. Its actual implementation is the only source of truth for the public MCP tool surface. Do not create a parallel generic tool registry or duplicate JSON Schema implementation.
+
+The initial tool surface is intentionally small and read-only:
+
+- lab_status
+- developer_components
+
+The server reports Core readiness separately from full product readiness. A component candidate is not reported as installed or qualified. The exact SDK-backed tests require fresh CI evidence before the Core can be called qualified.
+
+## 4. Native Developer Ecosystem
+
+- **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
+- **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. Do not install Node solely for OpenSpec when using the official standalone binary.
+- **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. Keep its index/cache under its own state root. Trust graph results only after a successful index for the exact Git SHA and coverage verification.
+- **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
+
+## 5. Bounded adapter contract
+
+Every future CLI adapter must use a fixed executable and operation-to-argv mapping, explicit workspace cwd, environment allowlist, bounded timeout, output cap and cancellation. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes.
+
+## 6. State ownership
+
+| State | Authority |
+|---|---|
+| Tasks/dependencies | Beads / Dolt |
+| Specs/change artifacts | OpenSpec files + Git |
+| Code graph/index | Codebase Memory |
+| Agent methodology | Superpowers |
+| Source history | Git |
+| Remote collaboration | GitHub |
+| MCP Lab configuration and lifecycle metadata | Small project-local config/state files |
+| Secrets | Supported secret files/references outside Git |
+
+No central database is required for v1.
+
+## 7. Connectivity
+
+The official OpenAI tunnel-client owns tunnel authentication, polling, queueing and response delivery. MCP Lab must not reimplement those protocols. The first target is stdio. Qualify the exact tunnel-client version and ChatGPT connector behavior before selecting multi-channel composition. The tunnel documentation specifies one active stdio-bound client per tunnel ID, a 120-second request deadline and a 10 MiB serialized payload limit; long-running work must be asynchronous or split into bounded job/status/result operations.
+
+Local agents should connect directly over stdio where possible. Remote agents use SSH stdio. Streamable HTTP is deferred until a concrete client requirement exists.
+
+## 8. Infrastructure boundary
+
+Start with read-only diagnostics and SSH to explicitly configured hosts. Docker inventory must use a restricted read-only API boundary or remote Docker context over SSH. Never mount the raw Docker socket into Core. Privileged mutations require named allowlisted operations, separate privilege boundary, explicit confirmation and audit.
+
+## 9. Performance and reliability
+
+Measure the real product: cold startup, MCP initialize/list/call latency, RSS, idle CPU, native CLI startup/call overhead, indexing duration/freshness, concurrent agents, tunnel deadlines and recovery. Do not use legacy migration scan metrics as product performance evidence.
+
+## 10. Current implementation boundary
+
+Implemented: one SDK-backed stdio Core, two read-only status tools, candidate component manifest validation, in-process and stdio integration tests.
+
+Not yet implemented: native CLI adapters, component installation/updates, Docker packaging, tunnel integration, workspace tools, infrastructure operations, backup/restore and performance baselines.

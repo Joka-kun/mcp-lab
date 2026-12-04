@@ -1,80 +1,43 @@
 # MCP Lab
 
-**A unified, self-hosted platform for MCP services, AI agents, memory, automation and infrastructure operations.**
+MCP Lab is a self-hosted AI developer and infrastructure platform. It provides one managed product surface while keeping domain logic and data ownership in mature upstream projects.
 
-MCP Lab is one coherent product with shared contracts, a common configuration model, reproducible builds and a single release process.
+## Product domains
 
-![CI](https://github.com/Joka-kun/mcp-lab/actions/workflows/ci.yml/badge.svg)
-![Secret scan](https://github.com/Joka-kun/mcp-lab/actions/workflows/secrets.yml/badge.svg)
+- **Developer Ecosystem:** Beads, OpenSpec, Codebase Memory and Superpowers.
+- **Infrastructure:** scoped Linux, SSH, Docker, network, files and compute capabilities, introduced behind explicit security boundaries.
 
-> **Current phase:** foundation and architecture are published; CI and secret scanning pass. The first SDK-independent core is implemented. Application source integration is not yet complete and remains incremental, reviewed and non-destructive.
+MCP Lab integrates and manages these tools. It does not create a second task database, specification engine, code graph or agent methodology.
 
-## Product principles
+## Current implementation truth
 
-- **One product, one repository:** platform capabilities live here as internal modules, not as a directory of unrelated projects.
-- **Modular, not fragmented:** begin with a modular monolith; introduce separate processes only when isolation, scaling or fault containment justifies them.
-- **Secure by default:** least privilege, explicit tool permissions, no secrets or mutable runtime data in Git.
-- **Reproducible:** exact dependency pins, provenance, artifact hashes, compatibility checks and documented rollback.
-- **Safe operations:** diagnostics and candidate tests precede changes to live services. Production promotion is explicit and reversible.
-- **Observable:** structured logs, health checks, audit events and actionable diagnostics.
+The greenfield branch contains a minimal first-party MCP Core using the official MCP Python SDK 2.3.0. It exposes two read-only tools:
 
-## Target architecture
+- **lab_status** — reports Core readiness and the actual Developer profile qualification state.
+- **developer_components** — reports the four upstream candidates and their qualification state.
 
-| Area | Responsibility |
-|---|---|
-| Control plane | Configuration, lifecycle, policy and operator management |
-| MCP gateway | Server registration, tool discovery, sessions, transports and access policy |
-| Agent runtime | Agent lifecycle, orchestration, task execution and handoffs |
-| Memory and context | Indexing, retrieval, context adapters and freshness checks |
-| Tool execution | Permissioned invocation, timeouts, isolation and audit events |
-| Integrations | Optional adapters built against stable platform contracts |
-| Shared packages | Configuration, API contracts, auth primitives and observability |
-| Operations | Bootstrap, inventory, diagnostics, backup and recovery |
+The Core implementation and in-process/stdio integration tests are in place. The SDK-backed tests still require a fresh CI run on this branch. The four upstream tools remain candidates until their binaries/plugins are installed, checksum-verified and exercised through native workflows. The OpenAI tunnel, Docker packaging, component installers, workspace operations and infrastructure tools are not yet implemented.
 
-See [Architecture](docs/architecture.md), [Current runtime baseline](docs/architecture/current-runtime-baseline.md), [Source admission](docs/source-admission.md) and [Development](docs/development.md).
+Do not treat this branch as a production-ready full MCP Lab installation yet.
 
-## Repository layout
+## Run the MCP Core locally
 
-~~~text
-apps/           Operator-facing applications
-services/       Deployable platform services
-packages/       Shared contracts and libraries
-integrations/   Optional capability adapters
-deploy/         Container and environment definitions
-ops/            Bootstrap, diagnostics, backup and recovery
-tests/          Unit, contract, integration and acceptance tests
-versions/       Toolchain, dependency and compatibility locks
-docs/           Architecture, decisions and runbooks
+Requires Python 3.12 or later.
+
+~~~sh
+python -m pip install -e .
+MCP_LAB_ROOT="$PWD" python -m mcp_lab.server
 ~~~
 
-The initial skeleton is intentionally small. Directories gain implementation only when their boundaries and contracts are clear.
+The server uses MCP stdio. It writes protocol messages to stdout; diagnostics use the SDK logging facilities on stderr.
 
-## Version and release policy
+## Architecture
 
-A version being the latest upstream release does **not** make it safe for production. We track these states independently: latest stable, installed, candidate, qualified and production active. All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md) and [the component lock](versions/stack.lock.json).
+- One small MCP Core; no generic gateway or second tool registry.
+- Native upstream interfaces for Beads, OpenSpec and Codebase Memory.
+- Superpowers remains an agent-side plugin/skills package, not a daemon.
+- Explicitly selected workspaces; no automatic registration of historical projects.
+- Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
+- Docker Compose is the intended self-hosted deployment mechanism, but packaging is not yet implemented on this branch.
 
-## Security
-
-Never commit credentials, API keys, tunnel keys, private certificates, personal data, databases, caches, logs, model weights, build output or mutable service state.
-
-Use environment variables or an approved secret manager. Every change is subject to secret scanning and dependency/provenance checks. See [Security](SECURITY.md).
-
-## Development status
-
-- [x] Private repository created.
-- [x] Initial product direction and module boundaries defined.
-- [x] Version and compatibility manifests added.
-- [x] CI manifest validation and unit tests passing.
-- [x] Gitleaks secret scan passing.
-- [x] Immutable tool contracts, deterministic registry and default-deny permission core implemented.
-- [ ] Read-only source/runtime inventory complete.
-- [ ] First integrated runtime slice and end-to-end acceptance suite.
-- [ ] First reproducible candidate release.
-
-## Contributing
-
-Changes should be small, reviewable and covered by tests. See [Contributing](CONTRIBUTING.md) and [Development](docs/development.md). Security issues should be reported privately; do not open public issues containing secrets or exploit details.
-
----
-
-MCP Lab is an evolving platform. This README describes the intended architecture, not a claim that every target module is already implemented.
+See docs/architecture.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.

@@ -1,17 +1,17 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, feat/greenfield-core]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: mcp-lab-ci-${{ github.ref }}
+  group: mcp-lab-ci-\${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  validate:
-    name: Validate manifests and repository contracts
+  test:
+    name: MCP Core and component contracts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -23,14 +23,15 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.16"
-      - name: Validate version and compatibility manifests
-        run: python scripts/validate_manifests.py
-      - name: Run unit tests
+      - name: Install MCP Lab and pinned MCP SDK
+        run: python -m pip install --disable-pip-version-check --no-input -e .
+      - name: Validate component pins
+        run: python scripts/validate_components.py
+      - name: Run unit and MCP integration tests
         run: python -m unittest discover -s tests -v
-      - name: Compile Python tooling and packages
-        run: python -m compileall -q scripts tests packages
-      - name: Validate workflow YAML syntax
-        run: |
-          ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'
+      - name: Compile Python source and tests
+        run: python -m compileall -q src tests scripts
+      - name: Validate JSON manifest
+        run: python -m json.tool versions/components.lock.json > /dev/null
       - name: Check whitespace errors
         run: git diff --check
