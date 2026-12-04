@@ -81,6 +81,10 @@ jobs:
             echo "BEADS_BIN=$BEADS_BIN"
             echo "CBM_BIN=$CBM_BIN"
           } >> "$GITHUB_ENV"
+      - name: Verify installed inventory through the canonical MCP endpoint
+        env:
+          MCP_LAB_ROOT: ${{ github.workspace }}
+        run: python scripts/ci/smoke_mcp_inventory.py
       - name: Validate OpenSpec change
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive

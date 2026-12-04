@@ -9,6 +9,7 @@
 - [x] 1.5 Obtain passing GitHub CI evidence for the initial implementation commit.
 - [x] 1.6 Add the installed mcp-lab CLI for status, components list and server run; verify the entry point and real STDIO startup path.
 - [x] 1.7 Package the canonical component manifest in the wheel and verify the installed CLI works without MCP_LAB_ROOT.
+- [x] 1.8 Verify post-bootstrap installed component counts and agent-side Superpowers state through the canonical MCP STDIO endpoint.
 
 ## 2. Bootstrap native Developer Ecosystem
 

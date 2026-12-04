@@ -32,6 +32,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
+- The CI bootstrap now installs all three executable upstream candidates through MCP Lab itself; a follow-up real MCP STDIO smoke test verifies three installed binaries and one agent-side Superpowers integration.
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified.
 - Codebase Memory CI matched git rev-parse HEAD to GITHUB_SHA before the synchronous fast index and confirmed the same HEAD plus a clean working tree afterward.
 - Verbose index_status confirmed the canonical project root and matching live Git head. check_index_coverage returned metadata_match for src/mcp_lab/components.py; graph search found component_summaries; inbound trace_path returned its indexed call path.
