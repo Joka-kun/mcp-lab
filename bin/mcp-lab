@@ -135,7 +135,11 @@ case "$1" in
         compose ps tunnel
         ;;
       logs)
-        compose logs -f --tail=100 tunnel
+        case "${1:-}:$#" in
+          :0) compose logs -f --tail=100 tunnel ;;
+          --snapshot:1) compose logs --no-color --no-log-prefix tunnel ;;
+          *) echo "Usage: mcp-lab tunnel logs [--snapshot]" >&2; exit 2 ;;
+        esac
         ;;
       doctor)
         require_image

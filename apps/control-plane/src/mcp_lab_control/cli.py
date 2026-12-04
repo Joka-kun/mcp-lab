@@ -89,20 +89,10 @@ def _tunnel_doctor(args):
 def _tunnel_run(args):
     config=_config(args);extra=list(args.extra or ())
     if extra and extra[0]=="--":extra=extra[1:]
-    log_dir=ROOT/".state"/"logs"
-    if (ROOT/".state").is_symlink() or log_dir.is_symlink():
-        raise ConfigError("project-local log path must not use symlinks")
-    log_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
-    log_path=log_dir/"tunnel.log"
-    if log_path.is_symlink():raise ConfigError("tunnel log path must not be a symlink")
+    # Compose init forwards termination directly to the tunnel-client.
     command=_tunnel_argv(config,"run",extra)
-    with log_path.open("ab") as log:
-        process=subprocess.Popen(command,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-        assert process.stdout is not None
-        for line in iter(process.stdout.readline,b""):
-            log.write(line);log.flush()
-            sys.stdout.buffer.write(line);sys.stdout.flush()
-        return process.wait()
+    os.chdir(ROOT)
+    os.execv(command[0],command)
 
 def _server_run(args):
     config=_load_server_config(args)

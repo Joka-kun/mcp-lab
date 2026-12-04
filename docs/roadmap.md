@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Architecture cleanup proposed: native bounded Docker tunnel logging, direct process exec and explicit snapshot export; no custom log copier or new dependencies. Previous PR #10 passed CI and secret scan; overlapping PR #11 and generic verification PR #12 require coordination. No runtime imported; production unchanged.
+
 - 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
 
 - Architecture cleanup: one explicit Docker runtime build and no implicit Compose build/pull; removed duplicated Compose build defaults and three stale subdirectory README files, consolidated useful content into development/versioning docs. Fixed regression where stager invoked --check rather than --stage; updated regression tests. No runtime promotion or host operations. CI for this change pending.
@@ -109,7 +111,7 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 - [x] Confirm Docker Engine and Compose are operational on the test server using read-only checks; existing existing host containers were not modified.
 - [x] Add a pinned Dockerfile: Python 3.12.16 candidate base digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 release checksums for amd64/arm64.
 - [x] Add project-root-aware Compose jobs for CLI, tunnel, stdio agent and read-only migrator; use a unique project identity and image tag per checkout.
-- [x] Move config, secret, HOME, XDG state and tunnel logs under the selected project folder.
+- [x] Move config, secret, HOME and XDG state under the selected project folder; historical tunnel log file replaced by bounded Docker-native logs with project-local export (proposed; CI pending).
 - [x] Separate the OpenAI Runtime API Key from server-only env/file credentials; local agents receive server secrets only and never the OpenAI key.
 - [x] Run application containers as non-root with read-only root filesystems, dropped capabilities and no-new-privileges; no Docker socket, host network, privileged mode, host-home mount or published MCP port.
 - [x] Add a read-only source mount and containerized preflight with no writable project mounts.
@@ -266,3 +268,9 @@ For every subsequent user request, append a dated row describing what changed, w
 
 - Raw evidence: launcher, Compose file, candidate qualifier, Docker contract tests and current-head CI records. The existing direct MCP design remains preferred; the reviewed gateways would duplicate it. No new dependency or service introduced.
 - Next: qualify the independently captured reference catalogue and real staged candidate, then test portable configuration and clean independent deployment. Do not promote or start a tunnel before acceptance.
+
+## 2026-12-04 — native tunnel lifecycle and logging
+
+- Reviewed the actual CLI, launcher, Compose and tests at 5934d20d. Removed the unbounded duplicate tunnel log copier; use native Docker local logging (10m x 3), direct exec with existing Compose init, and an explicit project-local snapshot export. Existing logs are retained; live logs are Docker-managed, not physically under the checkout. No host-wide Docker configuration, new service or dependency.
+- Added regression tests and updated README/deployment/architecture. CI and actual stop/restart/log retention qualification remain pending. Upstream: https://docs.docker.com/engine/logging/drivers/local/.
+- Prior PR #10 passed CI 47356518232 and Secret scan 47356518173; PR #11 overlaps, PR #12 is a separate generic verifier change. Do not merge competing implementations without reconciliation. Next: reconcile verification, capture real independent baseline, stage/qualify portable runtime. No production, source, router or tunnel operations.

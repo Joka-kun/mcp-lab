@@ -6,7 +6,7 @@ sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
  load_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret)
 from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
- _server_set,_setup,_tunnel_argv,main)
+ _server_set,_setup,_tunnel_argv,_tunnel_run,main)
 
 class ConfigTests(unittest.TestCase):
     def test_generic_runtime_migration_command_is_exposed(self):
@@ -51,6 +51,20 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ConfigError):load_config(path)
 
 class CommandTests(unittest.TestCase):
+    def test_tunnel_run_replaces_wrapper_with_native_process(self):
+        args=argparse.Namespace(extra=["--","--example"])
+        config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef",
+                         "file:/run/secrets/runtime-api-key",("python","server.py"))
+        command=["/usr/local/bin/tunnel-client","run","--example"]
+        with patch("mcp_lab_control.cli._config",return_value=config), \
+             patch("mcp_lab_control.cli._tunnel_argv",return_value=command) as argv, \
+             patch("mcp_lab_control.cli.os.chdir") as chdir, \
+             patch("mcp_lab_control.cli.os.execv") as execv:
+            _tunnel_run(args)
+        argv.assert_called_once_with(config,"run",["--example"])
+        chdir.assert_called_once()
+        execv.assert_called_once_with(command[0],command)
+
     def test_tunnel_command_uses_secret_reference_and_container_health_listener(self):
         config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:/run/secrets/runtime-api-key",
             ("/usr/local/bin/python","/workspace/runtime/server.py"))

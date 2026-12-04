@@ -39,7 +39,7 @@ The launcher derives the checkout root from its own location, creates local stat
 | `.state/config.json` | Tunnel ID reference and canonical server argv; mode 0600 |
 | `.state/home/` | Container HOME |
 | `.state/config/`, `.state/data/`, `.state/state/` | XDG configuration and application state |
-| `.state/logs/tunnel.log` | Tunnel-client stdout/stderr |
+| `.state/logs/` | Explicit operator log exports and application-specific logs; no duplicate tunnel log |
 | `.secrets/runtime-api-key` | OpenAI Runtime API Key; file mode 0600, available only to CLI and tunnel containers |
 | `.secrets/server.env` | Server-only environment variables; file mode 0600, injected into CLI/tunnel/agent containers |
 | `.secrets/server/` | Server-only file credentials; directory mode 0700, mounted read-only into tunnel and agent containers |
@@ -104,3 +104,5 @@ These tunnel commands are implemented but must not be used until the canonical r
 4. Only then perform a separately approved tunnel cutover with a rollback plan.
 
 The current branch has not changed the existing existing runtime source, production tunnel, router, firewall or existing Docker projects.
+
+Tunnel logging uses Docker's native `local` driver, with `max-size: 10m` and `max-file: 3` (per tunnel container). `./bin/mcp-lab tunnel logs` follows the scoped logs; from the project root, `./bin/mcp-lab tunnel logs --snapshot > .state/logs/tunnel-export.log` exports retained logs. Create the directory first if needed. Live logs are Docker-managed and are not preserved automatically when a container is removed; export before replacement if needed. Existing log files are not deleted. See https://docs.docker.com/engine/logging/drivers/local/.

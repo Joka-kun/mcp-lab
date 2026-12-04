@@ -45,7 +45,7 @@ All application-owned writable files stay under the selected project folder:
 
 - .state/config.json: non-secret config.
 - .state/data/: mutable application state.
-- .state/logs/: application logs.
+- .state/logs/: application logs and explicit exports. Tunnel stdout/stderr uses Docker-native bounded logs, not a second application log file.
 - .state/home/ and XDG paths: container home/config/cache paths.
 - .secrets/runtime-api-key: OpenAI Runtime API Key, mode 0600.
 - .secrets/server.env: server-only environment variables, mode 0600; injected into CLI/tunnel/agent.

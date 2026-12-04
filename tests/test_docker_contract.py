@@ -62,6 +62,17 @@ class DockerContractTests(unittest.TestCase):
             self.assertEqual(set(re.findall(r"^\s+source: (.+)$",body,re.M)),sources,service)
             self.assertNotIn("target: /workspace\n",body)
         self.assertIn("COPY runtime /workspace/runtime",(ROOT/"Dockerfile").read_text())
+    def test_tunnel_uses_native_bounded_logging_and_snapshot(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        tunnel=compose.split("\n  tunnel:",1)[1].split("\n  agent:",1)[0]
+        self.assertIn("driver: local",tunnel)
+        self.assertIn('max-size: "10m"',tunnel)
+        self.assertIn('max-file: "3"',tunnel)
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        self.assertIn("compose logs -f --tail=100 tunnel",launcher)
+        self.assertIn("compose logs --no-color --no-log-prefix tunnel",launcher)
+        cli=(ROOT/"apps/control-plane/src/mcp_lab_control/cli.py").read_text()
+        self.assertNotIn("tunnel.log",cli)
     def test_stdio_launcher_requires_built_image_and_does_not_build_in_stream(self):
         launcher=(ROOT/"bin"/"mcp-lab").read_text()
         self.assertIn('docker image inspect "mcp-lab:$PROJECT_NAME"',launcher)
