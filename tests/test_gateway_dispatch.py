@@ -1,0 +1,152 @@
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "packages/contracts/src"))
+sys.path.insert(0, str(ROOT / "packages/auth/src"))
+sys.path.insert(0, str(ROOT / "services/mcp-gateway/src"))
+
+from mcp_lab_auth import Principal
+from mcp_lab_contracts import BackendRegistry, BackendSpec, ToolContract, ToolRoute
+from mcp_lab_gateway.backend_client import StdioBackendClient
+from mcp_lab_gateway.gateway import (
+    GatewayOutputLimitError,
+    InvalidToolArgumentsError,
+    MCPGateway,
+    PermissionDeniedError,
+)
+
+
+FIXTURE = ROOT / "tests/fixtures/fake_mcp_backend.py"
+
+
+def contract(name, permission, properties=None, required=None, max_output_bytes=65536):
+    return ToolContract(
+        name=name,
+        description=f"Test contract for {name}",
+        permission=permission,
+        input_schema={
+            "type": "object",
+            "properties": properties or {},
+            "required": required or [],
+            "additionalProperties": False,
+        },
+        timeout_seconds=5,
+        max_output_bytes=max_output_bytes,
+    )
+
+
+class StdioBackendClientTests(unittest.TestCase):
+    def test_initialize_discovery_and_tool_call(self):
+        spec = BackendSpec(
+            id="primary",
+            transport="stdio",
+            command=(sys.executable, str(FIXTURE)),
+            startup_timeout_seconds=5,
+            request_timeout_seconds=5,
+        )
+        with StdioBackendClient(spec) as client:
+            self.assertEqual(client.backend_server_info["name"], "fake-backend")
+            self.assertEqual({tool["name"] for tool in client.tools}, {"health", "echo", "inspect_env"})
+            result = client.call_tool("health", {})
+            self.assertEqual(result["content"][0]["text"], "ok")
+
+    def test_runtime_key_is_not_forwarded_to_backend(self):
+        spec = BackendSpec(
+            id="primary",
+            transport="stdio",
+            command=(sys.executable, str(FIXTURE)),
+            env_allowlist=("MCP_LAB_TEST_SAFE_VALUE",),
+            startup_timeout_seconds=5,
+            request_timeout_seconds=5,
+        )
+        with patch.dict(os.environ, {
+            "CONTROL_PLANE_API_KEY": "synthetic-runtime-secret",
+            "MCP_LAB_TEST_SAFE_VALUE": "approved",
+        }):
+            with StdioBackendClient(spec) as client:
+                result = client.call_tool("inspect_env", {})
+        details = result["content"][0]["text"]
+        self.assertIn('"runtime_key_present": false', details)
+        self.assertIn('"safe_value": "approved"', details)
+        self.assertNotIn("synthetic-runtime-secret", details)
+
+
+class MCPGatewayTests(unittest.TestCase):
+    def setUp(self):
+        self.spec = BackendSpec(
+            id="primary",
+            transport="stdio",
+            command=(sys.executable, str(FIXTURE)),
+            env_allowlist=("MCP_LAB_TEST_SAFE_VALUE",),
+            startup_timeout_seconds=5,
+            request_timeout_seconds=5,
+        )
+        self.registry = BackendRegistry()
+        self.registry.register_backend(self.spec)
+        self.registry.register_route(ToolRoute(
+            contract("health", "platform:health:read"),
+            "primary",
+            "health",
+        ))
+        self.registry.register_route(ToolRoute(
+            contract("echo", "platform:echo:use", {"message": {"type": "string"}}, ["message"]),
+            "primary",
+            "echo",
+        ))
+        self.registry.freeze()
+        self.client = StdioBackendClient(self.spec)
+        self.addCleanup(self.client.close)
+        self.gateway = MCPGateway(self.registry, {"primary": self.client})
+
+    def test_list_tools_filters_by_exact_capability(self):
+        principal = Principal("local-agent", frozenset({"platform:health:read"}))
+        tools = self.gateway.list_tools(principal)
+        self.assertEqual([tool["name"] for tool in tools], ["health"])
+        self.assertIn("inputSchema", tools[0])
+
+    def test_allowed_tool_call_is_forwarded(self):
+        principal = Principal("local-agent", frozenset({"platform:health:read"}))
+        result = self.gateway.call_tool(principal, "health", {})
+        self.assertEqual(result["content"][0]["text"], "ok")
+
+    def test_missing_capability_is_denied_before_backend_call(self):
+        principal = Principal("local-agent", frozenset({"platform:health:read"}))
+        with self.assertRaises(PermissionDeniedError):
+            self.gateway.call_tool(principal, "echo", {"message": "hello"})
+
+    def test_invalid_arguments_are_rejected_before_backend_call(self):
+        principal = Principal("local-agent", frozenset({"platform:echo:use"}))
+        with self.assertRaises(InvalidToolArgumentsError):
+            self.gateway.call_tool(principal, "echo", {"message": 42})
+
+    def test_required_arguments_are_enforced(self):
+        principal = Principal("local-agent", frozenset({"platform:echo:use"}))
+        with self.assertRaises(InvalidToolArgumentsError):
+            self.gateway.call_tool(principal, "echo", {})
+
+    def test_output_budget_is_enforced(self):
+        registry = BackendRegistry()
+        registry.register_backend(self.spec)
+        registry.register_route(ToolRoute(
+            contract("echo", "platform:echo:use", {"message": {"type": "string"}}, ["message"], max_output_bytes=40),
+            "primary",
+            "echo",
+        ))
+        registry.freeze()
+        gateway = MCPGateway(registry, {"primary": self.client})
+        principal = Principal("local-agent", frozenset({"platform:echo:use"}))
+        with self.assertRaises(GatewayOutputLimitError):
+            gateway.call_tool(principal, "echo", {"message": "x" * 100})
+
+    def test_unknown_public_tool_is_rejected(self):
+        principal = Principal("local-agent", frozenset({"platform:health:read"}))
+        with self.assertRaisesRegex(Exception, "unknown public tool"):
+            self.gateway.call_tool(principal, "missing", {})
+
+
+if __name__ == "__main__":
+    unittest.main()
