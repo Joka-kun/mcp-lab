@@ -212,7 +212,7 @@ class MigrationPreflightTests(unittest.TestCase):
                     self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
             candidate,=output.iterdir()
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
-            self.assertEqual((candidate/"requirements.lock").read_bytes(),b"product-lock\\n")
+            self.assertEqual((candidate/"requirements.lock").read_bytes(),b"product-lock\n")
     def test_stage_refuses_changed_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
