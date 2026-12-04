@@ -1,3 +1,7 @@
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -85,6 +89,56 @@ class DockerContractTests(unittest.TestCase):
             self.assertIn(f"compose run --rm --no-deps {job} migrate-runtime {mode}",launcher)
             self.assertNotIn(f"compose run --rm --no-deps {job} migrate-runtime \"$@\"",launcher)
             self.assertNotIn(f"compose run --rm --build --no-deps {job}",launcher)
+    def test_migration_arguments_fail_closed_and_dispatch_only_selected_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"project"
+            (root/"bin").mkdir(parents=True)
+            shutil.copy2(ROOT/"bin/mcp-lab",root/"bin/mcp-lab")
+            for name in ("Dockerfile","compose.yaml"):
+                (root/name).touch()
+            source=Path(tmp)/"source with spaces"
+            source.mkdir()
+            fake=Path(tmp)/"fake-bin"
+            fake.mkdir()
+            log=Path(tmp)/"docker.log"
+            for name,body in (
+                ("id", '#!/bin/sh\nprintf "1000\\n"\n'),
+                ("docker", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\n'),
+            ):
+                p=fake/name
+                p.write_text(body)
+                p.chmod(0o755)
+            env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],
+                 "MCP_LAB_TEST_DOCKER_LOG":str(log)}
+            env.pop("MCP_LAB_SOURCE_ROOT",None)
+            def run(args):
+                log.write_text("")
+                result=subprocess.run(["sh",str(root/"bin/mcp-lab"),"migrate-runtime",*args],
+                                      env=env,capture_output=True,text=True,timeout=10)
+                return result,log.read_text()
+            for args in (
+                ["--check","--stage"], ["--stage","--check"], ["--stage","--stage"],
+                ["--stgae"], ["--apply"], ["--install"], ["--publish"],
+                ["--source-root",str(source),"--source-root="+str(source)],
+                ["--source-root"], ["--source-root="], ["--source-root","--stage"],
+            ):
+                with self.subTest(args=args):
+                    # Only append a valid path when the invalid case does not specify one.
+                    if "--source-root" not in args and not any(a.startswith("--source-root=") for a in args):
+                        args=[*args,"--source-root",str(source)]
+                    result,calls=run(args)
+                    self.assertEqual(result.returncode,2,result.stderr)
+                    self.assertNotIn(" run ",calls)
+                    self.assertFalse((root/".migration").exists())
+            for args,expected in (
+                (["--source-root",str(source)],"migrator migrate-runtime --check"),
+                (["--check","--source-root="+str(source)],"migrator migrate-runtime --check"),
+                (["--stage","--source-root",str(source)],"stager migrate-runtime --stage"),
+            ):
+                with self.subTest(args=args):
+                    result,calls=run(args)
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertIn(expected,calls)
     def test_single_explicit_build_and_no_implicit_pulls(self):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         compose=(ROOT/"compose.yaml").read_text()

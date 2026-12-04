@@ -71,6 +71,8 @@ async def collect_tools(session,params_factory):
     raise VerificationError("tools/list exceeds 128 pages")
 
 async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,redacted_env:set[str]|None=None)->dict[str,Any]:
+    if expected_count is not None and not 0<=expected_count<=4096:
+        raise VerificationError("expected tool count must be between 0 and 4096")
     try:
         from mcp import ClientSession,StdioServerParameters
         from mcp.client.stdio import stdio_client
@@ -110,7 +112,7 @@ def main()->int:
     parser.add_argument("--command-json",help="verify a candidate server argv without changing local configuration")
     parser.add_argument("--redact-env",action="append",default=[],help="remove this environment variable from the child server process")
     parser.add_argument("--include-catalogue",action="store_true",help="include full tool descriptions and input schemas in the JSON report")
-    parser.add_argument("--expected-count",type=int,choices=(41,42))
+    parser.add_argument("--expected-count",type=int,help="optional exact tool count (0–4096)")
     parser.add_argument("--timeout",type=float,default=30.0)
     args=parser.parse_args()
     try:

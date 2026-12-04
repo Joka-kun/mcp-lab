@@ -5,7 +5,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- Full catalogue parity review (2026-12-04): the existing verifier ignored output schemas, annotations and other SDK tool metadata. Proposed format 2 uses official SDK wire serialization and rejects stale baseline formats; tests cover same-count metadata/schema drift and serialization round-trip. No new dependency or registry. CI and real baseline/candidate qualification remain pending for this change; no production operations.
+- 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
 
 - Architecture cleanup: one explicit Docker runtime build and no implicit Compose build/pull; removed duplicated Compose build defaults and three stale subdirectory README files, consolidated useful content into development/versioning docs. Fixed regression where stager invoked --check rather than --stage; updated regression tests. No runtime promotion or host operations. CI for this change pending.
 
@@ -262,4 +262,11 @@ For every subsequent user request, append a dated row describing what changed, w
 
 | 2026-12-04 | Final docs-only qualification | Latest PR head CI #155 passed 58 unit tests, manifest/compile checks, Compose contract, linux/amd64 image build, non-root/secret-isolation smoke, workflow YAML and whitespace. Secret scan #360 passed. No source runtime import, live service, tunnel or router change. PR #2 remains Draft until source portability and 41/42-tool acceptance gates pass. | None |
 
-| 2026-12-04 | Full catalogue parity | Preserve full SDK wire descriptors, reject stale baseline formats, add schema/metadata regression tests; CI and live qualification pending. | No production change |
+## 2026-12-04 — migration command safety and architecture reconciliation
+
+- Raw evidence: launcher, Compose file, candidate qualifier, Docker contract tests and current-head CI records. The existing direct MCP design remains preferred; the reviewed gateways would duplicate it. No new dependency or service introduced.
+- Next: qualify the independently captured reference catalogue and real staged candidate, then test portable configuration and clean independent deployment. Do not promote or start a tunnel before acceptance.
+
+| 2026-12-04 | Clean-sheet product portability audit | Reviewed actual main and PR #2 trees, Compose, Dockerfile, launcher, CLI and candidate verifier. Removed the private 41/42-count restriction from generic verification; kept exact legacy catalogue acceptance in the isolated migration qualifier. Added CLI forwarding and invalid-count regression tests, updated local-agent documentation. Previous head CI and secret scan confirmed successful; integration branch CI pending. Remaining blockers: imported runtime absent, candidate promotion and portable capability implementation pending, server binding verification must be isolated from tunnel credentials. No live migration, deployment or host mutation. | None |
+
+| 2026-12-04 | Consolidate verification PRs | PR #12 merged into PR #2 after CI 47356720368 and secret scan 47356720203 succeeded. Reconciled PR #11 with the current lean branch: one SDK wire catalogue format, full metadata parity and generic tool counts, preserving the legacy migration acceptance gate. PR #10 overlaps and is a supersession candidate after integrated CI succeeds. Current integrated tests and secret scan pending. Runtime import, independent clean install, tool behavior and promotion remain blocked. No host or production changes. | None |
