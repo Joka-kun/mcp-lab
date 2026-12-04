@@ -40,11 +40,11 @@ Host OS
        |       project-local state + secrets
        |
        +---- Developer profile
-       |       same MCP Core
+       |       isolated Developer OCI image
        |       bd (Beads)
        |       openspec
        |       codebase-memory-mcp
-       |       Superpowers plugin availability/instructions
+       |       Superpowers native agent-plugin instructions
        |
        +---- Infrastructure profile
                same MCP Core
@@ -169,7 +169,11 @@ One installation lives in one project directory.
 - openspec/: OpenSpec specifications, active changes and archived changes.
 - Git: authoritative source history and tracked project artifacts.
 
-The Developer profile installs pinned binaries in a dedicated developer image or project-local tool directory. It does not add their dependencies to the Core image. Superpowers is installed through each supported agent's native plugin/skills mechanism, not copied into a background service.
+The Developer profile installs Beads, OpenSpec and Codebase Memory into a **dedicated Developer OCI image**. The Developer image extends the exact Core runtime and contains only the pinned native artifacts plus their inspectable lock manifest and third-party notices. It does not add those binaries or their dependencies to the Core image.
+
+The Developer Compose service is opt-in. It runs non-root with a read-only container filesystem, no Docker socket, no tunnel API key and no server secrets. Its write access is limited to the selected project workspace and its project-local state. The project secrets directory is masked inside the container.
+
+Superpowers is installed through each supported agent's native plugin/skills mechanism, not copied into a background service or the Developer image. MCP Lab records its exact upstream pin and provides native install/update/discovery instructions.
 
 No database or broker is added to MCP Lab Core. Beads owns its embedded Dolt store; OpenSpec owns its plain project files; Codebase Memory owns its index/cache; Git owns source history.
 
