@@ -55,6 +55,8 @@ class StdioBackendClientTests(unittest.TestCase):
             self.assertEqual({tool["name"] for tool in client.tools}, {"health", "echo", "inspect_env", "slow"})
             result = client.call_tool("health", {})
             self.assertEqual(result["content"][0]["text"], "ok")
+        self.assertTrue(client._process.stdin.closed)
+        self.assertTrue(client._process.stdout.closed)
 
     def test_timed_out_backend_is_terminated_to_prevent_stale_response_reuse(self):
         spec = BackendSpec(

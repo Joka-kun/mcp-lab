@@ -358,6 +358,13 @@ class StdioBackendClient:
                 self._process.wait(timeout=1)
         if hasattr(self, "_reader") and self._reader is not threading.current_thread():
             self._reader.join(timeout=1)
+        try:
+            if self._process.stdout is not None:
+                self._process.stdout.close()
+        except (OSError, ValueError):
+            pass
+        if hasattr(self, "_reader") and self._reader is not threading.current_thread() and self._reader.is_alive():
+            self._reader.join(timeout=1)
 
     def __enter__(self) -> "StdioBackendClient":
         return self
