@@ -11,6 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+try:
+    import mcp.server.mcpserver  # noqa: F401
+except ModuleNotFoundError as exc:
+    if exc.name == "mcp":
+        raise unittest.SkipTest("MCP Core contract tests require the pinned SDK 2.3.0 environment") from exc
+    raise
+
 from runtime.server import create_server
 
 
