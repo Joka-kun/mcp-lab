@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed `746c1c68` CI 47362017970 and Secret scan 47362017625 PASS. Consolidated strict JSON reader across migration and candidate admission; require deployed parity receipt and selector-required candidate module names. Validate independent catalogue report before launching candidate; verify both reports' status/count/format/digest. Added regression tests. New CI pending. Home Lab capability response confirms source outside ordinary read roots, no arbitrary execution; live preflight requires separately authorized operator action. No source/runtime/production changes.
+
 - 2026-12-04: unified tunnel start/restart guard and rejected surplus arguments for all tunnel subcommands. Docker inventory and own-container process inspection failures now abort startup. Added fake-Docker tests (no live service actions), retained no-build, duplicate tunnel and explicit restart semantics. CI pending. No new files/dependencies or production changes.
 
 - 2026-12-04: confirmed integrated `746c1c68` CI 47362017970 and Secret scan 47362017625 PASS, and PR #19 `a45c517f` CI 47361963696 and Secret scan 47361963885 PASS. Integrated exact PR #19 non-roadmap blobs while preserving independent registrar validation and manifest cleanup. Removed redundant `.python-version`, shared strict config binding, SSH onboarding independent from local runtime. Combined CI pending; no source import or production changes.
@@ -371,3 +373,7 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Integrate verified PR #19 | Preserve parallel manifest and registrar improvements; integrate qualified binding/SSH changes and remove redundant Python hint. Combined CI pending. | No production change |
 
 | 2026-12-04 | Unify tunnel lifecycle | One shared start/restart path, fail closed on Docker inventory errors and invalid args, add synthetic regression tests. Host process scan remains best-effort, not a distributed lock. | No production change |
+
+## 2026-12-04 — unify and strengthen admission receipts
+
+- One JSON parser for deployment, snapshot and catalogue; no new dependencies/files/services. Validate baseline before any candidate execution and preserve explicit offline receipt chain. Real source/deployed parity and reference capture remain the next release gates; do not bypass host access restrictions or fabricate evidence.

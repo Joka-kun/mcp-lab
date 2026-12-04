@@ -106,21 +106,27 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
       "state_policy":"project indexes, registries, databases, secrets, logs and service state are intentionally not copied"}
     return selected,metadata
 
-def _unique_manifest_object(pairs):
-    result={}
-    for key,value in pairs:
-        if key in result:raise MigrationError("duplicate deployment manifest key")
-        result[key]=value
-    return result
+def read_json_object(raw:bytes)->dict:
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise MigrationError("duplicate JSON key: "+key)
+            result[key]=value
+        return result
+    def reject_constant(value):
+        raise MigrationError("invalid JSON constant: "+value)
+    try:obj=json.loads(raw,object_pairs_hook=unique,parse_constant=reject_constant)
+    except (ValueError,UnicodeError) as exc:raise MigrationError("invalid JSON object") from exc
+    if not isinstance(obj,dict):raise MigrationError("expected a JSON object")
+    return obj
 
 def verify_deployed(deployed:Path,selected:dict[str,bytes]):
     """Compare actual deployed bytes and manifest against the selected source."""
     if deployed.is_symlink() or not deployed.is_dir():
         raise MigrationError("deployed runtime must be a real directory")
     raw=read_regular_file(deployed/"deployment_sha256.json",256*1024)
-    try:manifest=json.loads(raw,object_pairs_hook=_unique_manifest_object)
-    except (ValueError,UnicodeError) as exc:raise MigrationError("invalid deployment manifest") from exc
-    if not isinstance(manifest,dict) or any(manifest.get(k)!=v for k,v in EXPECTED_DEPLOYED_VERSIONS.items()):
+    manifest=read_json_object(raw)
+    if any(manifest.get(k)!=v for k,v in EXPECTED_DEPLOYED_VERSIONS.items()):
         raise MigrationError("deployment version stamp changed; review the baseline")
     expected={name:sha256_bytes(value) for name,value in selected.items()}
     if manifest.get("files")!=expected:
