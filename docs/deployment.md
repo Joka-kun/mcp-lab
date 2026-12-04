@@ -4,7 +4,7 @@
 
 The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2 (Draft). CI #106 passed 41 unit tests, Compose validation, a Linux/amd64 image build and smoke checks for the non-root image user, tunnel-client and Gitleaks. Secret scan #240 passed.
 
-The image has not yet been installed on the mini-PC. A read-only Docker inventory showed existing existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
+The image has not yet been installed on the test server. A read-only Docker inventory showed existing existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
 ## Friend-ready first-run target
 
@@ -96,7 +96,7 @@ These tunnel commands are implemented but must not be used until the canonical r
 
 ## Current hold points
 
-1. Build the image on the mini-PC without starting a service; compare the runtime UID and project-local paths.
+1. Build the image on the test server without starting a service; compare the runtime UID and project-local paths.
 2. Complete the separate two-phase copy-only migration and exact 41/42-tool MCP acceptance.
 3. Verify local and SSH stdio agent handshakes.
 4. Only then perform a separately approved tunnel cutover with a rollback plan.
