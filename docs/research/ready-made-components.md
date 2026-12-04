@@ -92,24 +92,34 @@ These are existing source dependencies, not newly approved product dependencies.
 
 ## Dependency lock generation (2026-12-04)
 
-The canonical Home Lab dependency input is currently exact-version pinned but has no `--hash` entries. The MCP Lab migration selector copies it unchanged as `requirements.lock`, while both candidate and final runtime image targets use pip hash-checking. This is a deterministic build blocker, not a reason to weaken `--require-hashes`.
+The selected Home Lab input source/runtime-requirements.lock.txt has 30 exact-version entries and no package hashes (SHA-256 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11). The migration selector currently copies it unchanged as requirements.lock, while candidate and final runtime image targets use pip hash-checking. This is a deterministic build blocker, not a reason to weaken --require-hashes.
 
-Use **pip-tools as a build-only lock generator**:
+**Selected build-only compiler: uv v0.13.13.**
 
-- Keep a small human-maintained `requirements.in` containing application dependencies and exact approved constraints.
-- Separate installer/tooling pins from application runtime dependencies. The current input includes `pip==24.0`; retain it only if the image build-toolchain contract explicitly requires that installer version, not merely as an application dependency.
-- Run a separately pinned and hash-verified `pip-tools` toolchain with `pip-compile --generate-hashes` to produce a standard pip requirements lock.
-- Keep the lock generator out of the product runtime image. Record its exact version and artifact digest with the generated lock.
-- Qualify the generated lock under the target Python version and on every supported architecture; verify that platform markers and wheel availability do not produce an untested environment.
-- Keep `pip install --require-hashes` in both candidate and final runtime image targets. Candidate qualification also runs `pip check`.
+- The official GitHub release metadata identifies v0.13.13 as the latest stable release on 2026-12-04 and publishes Linux x86_64 and aarch64 standalone binaries with SHA-256 digests. The release assets are MIT OR Apache-2.0 licensed.
+- Pin the compiler binary itself, not just its version:
+  - linux/amd64: uv-x86_64-unknown-linux-gnu.tar.gz, SHA-256 f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9.
+  - linux/arm64: uv-aarch64-unknown-linux-gnu.tar.gz, SHA-256 0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e.
+- uv pip compile emits pip-compatible requirements and supports --generate-hashes, --no-build (wheel-only resolution), --python-version and --python-platform. Use a fixed Python 3.12.16 target and a Linux platform triple; keep the compiler out of both product images and operator runtime.
+- The previous pip-tools 7.7.0 option has an additional pip>=26.2.2 compatibility requirement and a Python-package toolchain. Prefer the single checksum-pinned uv binary rather than upgrading or coupling the product image's bundled pip to the lock generator.
+- The source freeze includes pip==24.0, but a source-wide search found no runtime import pip, from pip, pip._internal or python -m pip calls. Treat pip as installer tooling supplied by the digest-pinned Python base image, not as an application dependency. Build the application input from the remaining 29 exact package pins; retain the original source-lock digest as provenance metadata.
+- Generate the initial lock for x86_64-unknown-linux-gnu, then verify wheel/hash coverage for both linux/amd64 and linux/arm64 using pip --require-hashes --only-binary=:all:. If one lock does not cover both architectures, keep two explicit architecture locks and select by BuildKit TARGETARCH; do not assume cross-architecture wheel hashes.
+- The migration stager must remain offline: compare the source freeze (minus installer-only pip) to the committed input pins, verify the generated lock digest and copy the reviewed lock byte-for-byte. The lock-generation script may use the pinned uv binary in CI/developer tooling; it must not run inside the runtime image.
+- Keep pip install --require-hashes and pip check in candidate and final runtime targets. Add --only-binary=:all: after proving wheel availability on both supported architectures so no unpinned source-build dependency is fetched.
 
-This reuses the established pip requirements format rather than introducing a second runtime package manager or a custom lock parser.
-
-Version compatibility: the current PyPA stable docs are for pip-tools 7.7.0. Its changelog states that 7.7.0 drops support for pip versions older than 26.2.2. Before pinning the generator, inspect the pip version bundled in the pinned Python base image. If it is older, use a compatible pinned 7.6.x toolchain in the isolated lock-generation environment or upgrade only that tooling environment; do not silently upgrade the product runtime. References: [pip-tools 7.7.0 changelog](https://pip-tools.pypa.io/en/stable/changelog/) and [pip-compile hash generation](https://pip-tools.pypa.io/en/stable/#using-hashes).
+This is a selected design, not a completed migration: runtime/requirements.in, the generated hash lock, the checksum-verifying generator script and the migration-stager integration remain to be implemented and qualified.
 
 Upstream references:
-- pip-tools hash generation: https://pip-tools.pypa.io/en/stable/#using-hashes
-- pip hash-checking mode and all-requirements/all-dependencies rules: https://pip.pypa.io/en/stable/topics/secure-installs/
+- uv pip compilation and hash generation: https://docs.astral.sh/uv/pip/compile/
+- uv CLI flags: https://docs.astral.sh/uv/reference/cli/#uv-pip-compile
+- uv v0.13.13 release assets and checksums: https://github.com/astral-sh/uv/releases/tag/0.13.13
+- pip hash-checking mode: https://pip.pypa.io/en/stable/topics/secure-installs/
+
+## Artifact reservation metadata: SQLite alternative (2026-12-04)
+
+The current reservation provider is a custom file-backed state machine with JSON records, directory locks, durable markers and explicit crash-recovery transitions. The Python standard-library sqlite3 module is a credible alternative for reservation metadata, uniqueness and quota accounting: keep large chunks and immutable quarantine objects as files, while using SQLite transactions/WAL for session state. This could reduce custom marker/locking code without adding a service or runtime dependency.
+
+Do not switch on code-size grounds alone. A SQLite candidate must pass crash-injection between file publication and DB commit, multi-process reservation/chunk races, quota and expiry invariants, owner/mode checks, backup/restore and corruption recovery. Preserve descriptor-relative O_NOFOLLOW file operations for payloads. Treat this as an experiment, not an adopted dependency.
 
 ## Upstream release and capability-level re-check (2026-12-04)
 

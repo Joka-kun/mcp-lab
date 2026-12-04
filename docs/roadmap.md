@@ -15,6 +15,10 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Current state
 
+- 2026-12-04: Focused first-pass audit of host file, Docker, maintenance and artifact paths is recorded in docs/tool-capability-inventory.md. Nine reviewed runtime modules, eight candidate modules and three artifact test files passed Python syntax checks; behavioral candidate tests were not run. Corrected the worker model: file_read streams up to 1 GiB and returns at most 32,000 characters, while the separate read_data helper has a 2-MiB cap. Found post-capture output truncation and inherited environment in several subprocess wrappers, a broad Docker restart action without a server-side allowlist, no cleanup path for expired/incomplete artifact reservations, and a synchronous one-hour file import. The old homelab_artifact_group_binding.py patcher is not selected. No Home Lab source or production configuration changed. CI 47382262853 and Secret scan 47382262893 passed on 81d140e.
+
+- 2026-12-04: Dependency-lock generator reassessed. Select checksum-pinned uv 0.13.13 as a build-only compiler candidate (Linux amd64/arm64 digests recorded in versions/stack.lock.json); supersedes pip-tools 7.7.0 because its pip 26.2.2 minimum couples generation to the base-image pip. The source freeze has 30 exact pins; pip==24.0 is installer tooling, not used by the runtime source, leaving 29 application pins. Hash-lock generation and both-architecture wheel qualification are still pending. uv is not a product runtime dependency.
+
 | Area | State | Evidence / constraint |
 |---|---|---|
 | Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest documentation head `41686c2`; latest code/test commit `25ee3fe`. |
@@ -23,13 +27,13 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. Ordinary install builds runtime only; `install --maintenance` builds the offline maintenance image. |
 | Performance baseline | Measured | CI #276 Linux/amd64 uncompressed images: runtime 55,034,961 B (52.49 MiB), maintenance 53,547,443 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
-| Portability/security audit | In progress | 38 registrar entries; host-specific paths, IPs, SSH/privileged operations, Docker access and eager developer-pack imports require explicit capability boundaries and per-operator configuration. |
+| Portability/security audit | In progress | First focused reviews recorded for artifact/filesystem, Compose, host-maintenance and AI developer packs. Remaining registrar entries, subprocess output/environment boundaries, per-install roots, optional-pack isolation and external helper contracts remain open. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
 
 ## Hard release gates
 
 1. **Exact source provenance:** recover and independently hash the exact deployed historical `homelab_compose.py` baseline. Current deployed manifest integrity is 56/56, but the selected source snapshot is 55/56. The selected source copy is 17,028 bytes / 434 lines; the deployed copy is 7,294 bytes / 149 lines. Do not overwrite either copy or repin a manifest to make the check pass.
-2. **Dependency reproducibility:** the selected runtime input has 30 exact-version entries but no package hashes. Generate a complete Python 3.12 hash-locked application requirements file with a separately pinned, hash-verified build-only toolchain. Keep `pip --require-hashes` and `pip check`; do not weaken them.
+2. **Dependency reproducibility:** derive 29 application pins from the 30-entry source freeze (exclude installer-only pip==24.0), generate a pip-compatible hash lock with checksum-pinned uv 0.13.13, and verify wheel/hash coverage on Linux amd64 and arm64. Keep pip --require-hashes and pip check; do not weaken them or put uv in runtime images.
 3. **Capability portability:** finish the 38-entry audit. Replace developer-specific paths, IPs, usernames and credentials with validated per-install configuration. Separate generic tools from optional network, router, VPS, hardware, project and privileged capability packs.
 4. **Security boundary:** no unrestricted root or Docker socket in the core container. Host operations require a separately scoped bridge, least privilege, explicit enrollment, audit and negative authorization tests.
 5. **Runtime parity:** import the canonical server without duplicating its tool registry. Prove the exact 41/42-tool `initialize` + `tools/list` contract, schemas and descriptions, then test selected read-only calls and stdio local-agent interoperability.
@@ -48,9 +52,9 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Next actions (priority order)
 
-1. Complete the remaining module-by-module audit, especially the developer workflow registrar's eager imports and cross-pack project-identity dependencies. Record tool side effects, privileges, external dependencies and portability requirements in `docs/tool-capability-inventory.md`.
+1. Continue the 38-entry registrar audit. The focused first pass for host filesystem, Docker/Compose, maintenance and artifact paths is recorded; cover remaining project, MIDI, hardware, VPN, backup and candidate-only modules. Record side effects, privileges, external dependencies and portability requirements before consolidation.
 2. Recover the exact deployed Compose adapter blob from an authoritative Git history or verified backup; compare bytes and behavior before admitting the source snapshot.
-3. Build the hash-complete dependency lock with a pinned build-only generator and verify hashes for all supported architectures.
+3. Implement runtime/requirements.in (29 reviewed application pins), the SHA-verifying uv 0.13.13 generator and a committed pip-compatible hash lock. Update the migration stager to compare source pins minus pip and copy the lock offline; qualify wheel availability on both supported architectures.
 4. Select one low-risk, portable read-only capability pack as the first import slice; add source-bound tests and compare its MCP wire contract before importing broader modules.
 5. After the slice is accepted, repeat clean-install and isolation tests on an independent server before expanding the runtime.
 
@@ -68,3 +72,5 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 - 2026-12-04 — removed `--source-root` from the in-container `migrate-runtime` CLI. The host launcher alone chooses and bind-mounts `/source`; container callers cannot redirect read-only qualification to an arbitrary host path. Added a negative parser test; CI #276 passed.
 - 2026-12-04 — separated runtime and maintenance images; default runtime excludes Gitleaks and migration scripts, while maintenance/migration images exclude tunnel-client. Added a guarded `migrate-runtime` prerequisite for slim runtime installs.
 - 2026-12-04 — condensed the active roadmap and removed the duplicate 95-KB history copy from the current tree. The original snapshot remains available in Git history via `docs/history/README.md`.
+
+- 2026-12-04 — corrected the artifact/filesystem audit and selected checksum-pinned uv 0.13.13 as the build-only lock compiler. Recorded post-capture subprocess output buffering, inherited environment, Docker restart allowlisting, artifact-session cleanup and one-hour import timeout gaps. No source/runtime/production changes; generated lock remains pending.

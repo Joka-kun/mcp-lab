@@ -210,6 +210,57 @@
         "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
+    },
+    {
+      "id": "uv-lock-generator",
+      "name": "uv",
+      "category": "build_tool",
+      "upstream": {
+        "repository": "https://github.com/astral-sh/uv",
+        "tag": "0.13.13",
+        "release_url": "https://github.com/astral-sh/uv/releases/tag/0.13.13"
+      },
+      "versions": {
+        "latest_stable": "0.13.13",
+        "installed": null,
+        "candidate": "0.13.13",
+        "qualified": null,
+        "production_active": null
+      },
+      "status": "candidate",
+      "qualification": {
+        "status": "pending",
+        "evidence": [
+          "Official GitHub release metadata identifies v0.13.13 as the latest stable release on 2026-12-04 and provides SHA-256 digests for Linux x86_64 and aarch64 archives.",
+          "Official uv documentation supports pip-compatible compilation with --generate-hashes, --no-build, --python-version and --python-platform.",
+          "Official repository license files confirm MIT OR Apache-2.0."
+        ],
+        "open_gates": [
+          "Commit the exact Python 3.12.16 application pin input and checksum-verifying generator script.",
+          "Generate and review the pip-compatible hash lock; verify wheel/hash coverage for both Linux amd64 and arm64.",
+          "Update migration staging to verify source freeze parity and copy the generated lock offline.",
+          "Prove uv is absent from runtime and maintenance images."
+        ],
+        "notes": "Build-only lock compiler candidate. Never install or copy uv into product runtime images or require it on operator hosts."
+      },
+      "artifact": {
+        "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
+        "asset_by_arch": {
+          "linux/amd64": "uv-x86_64-unknown-linux-gnu.tar.gz",
+          "linux/arm64": "uv-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "platform": "linux/amd64",
+        "sha256": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+        "sha256_by_arch": {
+          "linux/amd64": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+          "linux/arm64": "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
+        }
+      },
+      "license": {
+        "spdx_id": "MIT OR Apache-2.0",
+        "review_status": "reviewed"
+      },
+      "verified_at": "2026-12-04"
     }
   ]
 }
