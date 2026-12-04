@@ -17,6 +17,27 @@ Non-destructive rules: never use broad staging (`git add .` or `git add -A`), re
 
 Candidate runtime qualification runs network-disabled after build-time dependency installation and without host-home, Docker-socket or secret-store mounts. Use pinned test images, bounded test inputs and negative controls for path traversal, symlinks, permission escalation and stale-source behavior. Repository admission never authorizes production cutover; that requires a separately approved target, backup, health criteria and rollback plan.
 
+### Admission limits and state preservation
+
+- General source admission defaults to at most 10,000 files and 2 MiB per file. This migration selector is intentionally stricter: it admits one fixed 56-file Python inventory, with the same 2 MiB per-file ceiling.
+- Reject unreviewed nested or ancestor Git repositories and unapproved submodules. Use an isolated clone or native Git worktree for candidate edits; never mutate the original source checkout as part of admission.
+- Preserve the original source tree and its working state until the imported module has passed its intended acceptance tests.
+- If a candidate refresh fails, do not replace an accepted index or receipt. Retain the last accepted version and mark the new candidate stale.
+- A production cutover requires a separate plan naming the exact target, backup, runtime identity, health checks, owner approval, rollback trigger and post-cutover verification.
+
+### Source-to-module integration sequence
+
+1. Complete read-only inventory and source identity verification.
+2. Create an immutable snapshot of only the reviewed paths.
+3. Review secrets, licensing, ownership, dependencies and existing tests.
+4. Map the source's public behavior to a documented MCP Lab module contract.
+5. Extract the smallest useful vertical slice into an isolated branch/worktree.
+6. Add tests and compatibility adapters; do not copy unrelated files.
+7. Run module, contract, integration and security tests in the pinned isolated environment.
+8. Review the exact diff, provenance and test receipts.
+9. Merge only after acceptance, retaining rollback references.
+10. Leave the original source unchanged until the new module is proven in its intended environment.
+
 The old host-oriented apply/install/publish path has been removed. The migration tool provides read-only qualification and a separate copy-only staging job inside the pinned Docker image. Neither installs dependencies, modifies the active runtime, creates a virtual environment or publishes Git commits. Staging implementation has not yet been qualified against the live source.
 
 Run the image build and preflight explicitly:
