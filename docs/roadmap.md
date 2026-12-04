@@ -48,7 +48,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [ ] Run the one-command migration on the mini-PC.
 - [ ] Review the generated 56-file SHA-256 source manifest and Gitleaks result.
 - [ ] Confirm the imported runtime's dependency versions and import behavior.
-- [ ] Run an independent MCP initialize/tools/list smoke test.
+- [x] Implement independent MCP initialize/tools/list verifier (mcp-lab verify); no tools are called.
+- [ ] Run it against the imported runtime and record the 41/42-tool catalogue digest.
 - [ ] Capture the exact tool names and schemas for 41-tool default and 42-tool configured profiles.
 
 ## Phase 2 — Operator workflow

@@ -15,6 +15,7 @@ After runtime import:
 
 ~~~bash
 ./bin/mcp-lab install
+./bin/mcp-lab verify --expected-count 41
 ./bin/mcp-lab config validate
 ./bin/mcp-lab tunnel doctor
 ~~~

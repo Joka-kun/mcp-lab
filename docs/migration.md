@@ -41,6 +41,12 @@ Review runtime/SOURCE-MANIFEST.json, then run:
 ./bin/mcp-lab tunnel doctor
 ~~~
 
-The config/tunnel commands require a completed mcp-lab setup. Do not start a new tunnel-client process until the old process using the same Tunnel ID is stopped.
+Run the read-only protocol check before configuring the tunnel:
+
+~~~bash
+./bin/mcp-lab verify --expected-count 41
+~~~
+
+Use expected-count 42 when the optional artifact tool is enrolled. The verifier performs MCP initialize and tools/list only; it calls no tools and needs no Tunnel ID or Runtime API Key. Then run config/tunnel commands after mcp-lab setup. Do not start a new tunnel-client process until the old process using the same Tunnel ID is stopped.
 
 Project identities and indexes are rebuilt after the move. This is intentional and was approved by the owner.

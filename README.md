@@ -36,6 +36,7 @@ After the runtime has been imported:
 
 ~~~bash
 ./bin/mcp-lab install
+./bin/mcp-lab verify --expected-count 41  # use 42 when the optional artifact tool is enrolled
 ./bin/mcp-lab setup --tunnel-id tunnel_0123456789abcdef0123456789abcdef
 ./bin/mcp-lab tunnel doctor
 ./bin/mcp-lab service install
@@ -63,6 +64,7 @@ Change only the local server argv:
 
 ~~~bash
 ./bin/mcp-lab server set --command "/opt/another-mcp/.venv/bin/python /opt/another-mcp/server.py"
+./bin/mcp-lab verify  # read-only initialize + tools/list; calls no tools
 ./bin/mcp-lab tunnel doctor
 systemctl --user restart mcp-lab-tunnel.service
 ~~~

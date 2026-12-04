@@ -6,9 +6,10 @@ A local agent is an MCP client. It launches the same canonical MCP server used b
 
 ## Local stdio
 
-Generate a standard MCP client snippet:
+Generate a standard MCP client snippet. This works after the runtime import and does not require mcp-lab setup, a Tunnel ID or an OpenAI Runtime API Key:
 
 ~~~bash
+./bin/mcp-lab verify
 ./bin/mcp-lab agent config
 ~~~
 

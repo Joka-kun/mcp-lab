@@ -1,6 +1,6 @@
 # Current runtime baseline
 
-Snapshot date: 2026-12-04  
+Snapshot date: 2026-12-04
 Status: source inputs identified; repository import pending.
 
 ## Runtime identity
@@ -40,6 +40,10 @@ The current runtime is a working tool server, not yet a host-neutral package.
 The imported server runs from runtime/server.py. Its directory is the Python import root, so the existing top-level module imports remain valid.
 
 The tunnel-client binds directly to the server command. Local agents launch the same server command over stdio. No custom gateway is required.
+
+## Read-only verifier
+
+The repository now provides mcp-lab verify. It uses the repository-local pinned MCP SDK 1.30.0 client to launch the selected server over stdio, initialize a session, call tools/list, check unique tool names and object input schemas, and print a deterministic catalogue SHA-256. It does not call any tools and does not require OpenAI tunnel credentials. Use --expected-count 41 for the default profile or 42 when the optional artifact tool is enrolled. A different replacement server can be checked without a fixed count.
 
 ## Acceptance still required
 

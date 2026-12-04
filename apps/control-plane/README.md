@@ -4,6 +4,7 @@ The CLI is intentionally thin. It stores a Tunnel ID, a local Runtime API Key re
 
 Main commands:
 - mcp-lab setup --tunnel-id ... — hidden API-key prompt and local config creation.
+- mcp-lab verify — read-only MCP initialize/tools/list check using the pinned runtime SDK.
 - mcp-lab tunnel doctor / mcp-lab tunnel run — official tunnel-client wrapper.
 - mcp-lab server set --command "python /path/to/server.py" — replace only the local server binding.
 - mcp-lab agent config — standard MCP stdio client configuration.
