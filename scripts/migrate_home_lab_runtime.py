@@ -283,7 +283,7 @@ def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
             raise
     if install:
         try:verify_imported_runtime(root,created)
-        except MigrationError:
+        except (MigrationError,OSError):
             for path in reversed(created):
                 try:path.unlink()
                 except OSError:pass
