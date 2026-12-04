@@ -7,7 +7,8 @@
 !scripts/verify_runtime.py
 !scripts/fetch_pinned_artifact.py
 !runtime/*.py
-!runtime/requirements.in
+!lock-input/
+!lock-input/requirements.in
 !runtime/requirements.lock
 !runtime/SOURCE-MANIFEST.json
 !runtime/TOOL-CATALOGUE.json

@@ -342,7 +342,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("tunnel-client",migration)
         self.assertIn("migrate_runtime.py",migration)
         self.assertIn("qualify_candidate.py",migration)
-        self.assertIn("COPY runtime/requirements.in /workspace/lock-input/requirements.in",migration)
+        self.assertIn("COPY lock-input/requirements.in /workspace/lock-input/requirements.in",migration)
         self.assertIn("COPY runtime/requirements.lock /workspace/lock-input/requirements.lock",migration)
         self.assertNotIn("COPY runtime/requirements.in /workspace/runtime/requirements.in",migration)
         self.assertIn("MCP_LAB_REQUIREMENTS_INPUT=/workspace/lock-input/requirements.in",migration)
@@ -354,6 +354,7 @@ class DockerContractTests(unittest.TestCase):
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("COPY --from=downloads /out/tunnel-client",runtime)
         self.assertIn("[ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]",runtime)
+        self.assertNotIn("requirements.in",runtime)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
@@ -384,7 +385,8 @@ class DockerContractTests(unittest.TestCase):
             "!Dockerfile",
             "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/migrate_runtime.py",
             "!scripts/qualify_candidate.py","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py",
-            "!runtime/*.py","!runtime/requirements.in","!runtime/requirements.lock",
+            "!runtime/*.py","!runtime/requirements.lock",
+            "!lock-input/","!lock-input/requirements.in",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):

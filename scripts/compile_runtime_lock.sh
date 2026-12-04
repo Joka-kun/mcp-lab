@@ -3,7 +3,7 @@ set -eu
 umask 022
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-INPUT="$ROOT/runtime/requirements.in"
+INPUT="$ROOT/lock-input/requirements.in"
 OUTPUT=${1:-"$ROOT/runtime/requirements.lock"}
 
 case "$OUTPUT" in
@@ -57,7 +57,7 @@ esac
 
 cd "$ROOT"
 env -i PATH="$PATH" HOME="$TMP_DIR/home" TMPDIR="$TMP_DIR" UV_NO_CONFIG=1 UV_NO_PROGRESS=1 \
-  "$UV_BIN" --no-config pip compile runtime/requirements.in \
+  "$UV_BIN" --no-config pip compile lock-input/requirements.in \
     --universal \
     --generate-hashes \
     --no-build \

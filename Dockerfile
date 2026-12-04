@@ -59,7 +59,7 @@ FROM common AS migration
 COPY --from=security-downloads /out/gitleaks /usr/local/bin/gitleaks
 COPY scripts/migrate_runtime.py /workspace/scripts/migrate_runtime.py
 COPY scripts/qualify_candidate.py /workspace/scripts/qualify_candidate.py
-COPY runtime/requirements.in /workspace/lock-input/requirements.in
+COPY lock-input/requirements.in /workspace/lock-input/requirements.in
 COPY runtime/requirements.lock /workspace/lock-input/requirements.lock
 ENV MCP_LAB_REQUIREMENTS_INPUT=/workspace/lock-input/requirements.in
 ENV MCP_LAB_REQUIREMENTS_LOCK=/workspace/lock-input/requirements.lock

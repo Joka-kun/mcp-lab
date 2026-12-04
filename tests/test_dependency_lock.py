@@ -12,7 +12,7 @@ PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)$")
 
 class RuntimeDependencyLockTests(unittest.TestCase):
     def test_application_input_is_exactly_29_reviewed_pins(self) -> None:
-        path = ROOT / "runtime" / "requirements.in"
+        path = ROOT / "lock-input" / "requirements.in"
         entries = [
             line.strip()
             for line in path.read_text(encoding="utf-8").splitlines()
@@ -61,7 +61,7 @@ class RuntimeDependencyLockTests(unittest.TestCase):
         self.assertEqual(len(packages), 30)
         self.assertNotIn("pip", packages)
         self.assertEqual(packages["pywin32"], ("312", "sys_platform == 'win32'"))
-        input_path = ROOT / "runtime" / "requirements.in"
+        input_path = ROOT / "lock-input" / "requirements.in"
         for entry in input_path.read_text(encoding="utf-8").splitlines():
             value = entry.strip()
             if not value or value.startswith("#"):
