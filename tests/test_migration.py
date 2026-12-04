@@ -150,7 +150,7 @@ class RegistrarTests(unittest.TestCase):
             root=Path(tmp)
             (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\n")
             (root/"worker.py").write_text("def register(mcp): pass\n")
-            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \\
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \
                  patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read:
                 parsed=compile_sources(root)
                 self.assertEqual(validate_registrations(root,parsed),1)
