@@ -22,7 +22,12 @@ DISCOVER_REQUEST = {
     "jsonrpc": "2.0",
     "id": 1,
     "method": "server/discover",
-    "params": {},
+    "params": {
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+    },
 }
 
 LEGACY_INITIALIZE_REQUEST = {
@@ -66,18 +71,6 @@ def build_servers() -> tuple[MCPServer, MCPServer]:
         structured_output=False,
     )
     return registry, public
-
-
-def _expect_error(awaitable: Any, label: str) -> None:
-    async def check() -> None:
-        try:
-            result = await awaitable
-        except Exception:
-            return
-        if not getattr(result, "is_error", False):
-            raise AssertionError(f"{label} unexpectedly succeeded")
-
-    asyncio.run(check())
 
 
 async def check_grouped_facade() -> None:
@@ -175,7 +168,11 @@ def check_streamable_http() -> None:
         response = client.post(
             "/mcp",
             json=DISCOVER_REQUEST,
-            headers={"Accept": "application/json, text/event-stream"},
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "server/discover",
+            },
         )
     if response.status_code != 200:
         raise AssertionError(
