@@ -211,11 +211,13 @@ def validate_mcp_lab_config(data: dict[str, Any]) -> list[str]:
             errors.append(f"{p}.transport must be stdio or streamable-http")
 
         env_allowlist = backend.get("env_allowlist", [])
-        if not isinstance(env_allowlist, list) or len(set(env_allowlist)) != len(env_allowlist):
-            errors.append(f"{p}.env_allowlist must be a unique array")
+        if not isinstance(env_allowlist, list) or any(not isinstance(name, str) for name in env_allowlist):
+            errors.append(f"{p}.env_allowlist must be an array of variable names")
         else:
+            if len(set(env_allowlist)) != len(env_allowlist):
+                errors.append(f"{p}.env_allowlist contains duplicates")
             for name in env_allowlist:
-                if not isinstance(name, str) or not ENV_NAME.fullmatch(name):
+                if not ENV_NAME.fullmatch(name):
                     errors.append(f"{p}.env_allowlist contains an invalid variable name")
                 elif name.startswith(("OPENAI_", "CONTROL_PLANE_", "TUNNEL_CLIENT_", "AWS_", "GITHUB_", "SSH_")) or SECRET_ENV.search(name):
                     errors.append(f"{p}.env_allowlist contains a secret-bearing variable")
@@ -248,7 +250,8 @@ def validate_mcp_lab_config(data: dict[str, Any]) -> list[str]:
         schema = contract.get("input_schema")
         if not isinstance(schema, dict) or schema.get("type") != "object" or schema.get("additionalProperties") is not False:
             errors.append(f"{p}.contract.input_schema must be a closed object schema")
-        if route.get("backend_id") not in backend_ids:
+        backend_ref = route.get("backend_id")
+        if not isinstance(backend_ref, str) or backend_ref not in backend_ids:
             errors.append(f"{p}.backend_id references an unknown backend")
         if not isinstance(route.get("upstream_name"), str) or not UPSTREAM_TOOL_NAME.fullmatch(route["upstream_name"]):
             errors.append(f"{p}.upstream_name is invalid")
@@ -260,7 +263,9 @@ def validate_mcp_lab_config(data: dict[str, Any]) -> list[str]:
         if agents.get("default_policy") != "deny":
             errors.append("mcp-lab config: agents.default_policy must be deny")
         transports = agents.get("transports")
-        if not isinstance(transports, list) or not transports or any(item not in {"stdio", "streamable-http"} for item in transports):
+        if not isinstance(transports, list) or not transports or any(
+            not isinstance(item, str) or item not in {"stdio", "streamable-http"} for item in transports
+        ):
             errors.append("mcp-lab config: agents.transports must contain supported transports")
         http = agents.get("http")
         if not isinstance(http, dict):
