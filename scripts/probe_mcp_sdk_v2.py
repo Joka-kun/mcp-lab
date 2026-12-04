@@ -144,7 +144,7 @@ async def _serve_stdio() -> None:
 
 
 def _stdio_exchange(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    payload = "".join(json.dumps(request) + "\\n" for request in requests)
+    payload = "".join(json.dumps(request) + "\n" for request in requests)
     process = subprocess.run(
         [sys.executable, __file__, "--stdio-server"],
         input=payload,

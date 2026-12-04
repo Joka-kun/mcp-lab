@@ -15,6 +15,8 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Current state
 
+- 2026-12-04: CI `47377488204` failed in the new control-plane discovery-before-initialize probe. Root cause: the batched stdio helper emitted the two-character literal `\\n` rather than a newline frame delimiter, so the server received no complete JSON-RPC messages. Corrected the test harness to send actual newline-delimited frames; product runtime and SDK security settings are unchanged. Re-run CI before treating the probe as qualified.
+
 | Area | State | Evidence / constraint |
 |---|---|---|
 | Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Baseline `b2e5ce5` passed CI #249 and Secret scan #580; a follow-up now tests the SDK default Host allowlist and negative Host rejection. |
@@ -66,3 +68,5 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 - 2026-12-04 — retained direct tunnel-client + Compose; no extra gateway adopted.
 - 2026-12-04 — archived the oversized append-only roadmap without deleting its history; this file is now the concise operational status.
 - 2026-12-04 — added a reproducible SDK v2.3.0 grouped-facade probe. CI #247 exposed a missing modern per-request envelope on `server/discover`; the probe now supplies it. CI #248 confirmed grouped dispatch, schema validation, no direct-call bypass, `server/discover` over stdio and legacy initialize, then exposed a test-only 421 because Starlette's `testserver` Host was not allowed by the SDK's localhost DNS-rebinding defaults. The fix adds an exact `testserver` allowlist only to the isolated test app; production security defaults remain unchanged. CI rerun pending.
+
+| 2026-12-04 | Fix batched stdio probe framing | CI `47377488204` isolated the failure to the test harness: escaped literal `\\n` prevented JSON-RPC frame delivery. Corrected to actual newline delimiters; CI rerun pending. | None |
