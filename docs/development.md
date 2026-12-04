@@ -34,4 +34,4 @@ Do not use broad staging, reset, clean, force-push or history rewriting. The run
 
 ## Test ownership
 
-`test_control_cli.py` covers config, CLI and agent bindings; `test_docker_contract.py` covers image/mount/launcher contracts; `test_migration.py` covers exact selection and inactive staging; `test_candidate.py` covers snapshot integrity and catalogue parity; `test_runtime_verifier.py` covers MCP discovery; `test_validate_manifests.py` covers version pins. CI also runs real Compose mount isolation. Tests never constitute live runtime acceptance by themselves.
+`test_control_cli.py` covers config, CLI and agent bindings; `test_docker_contract.py` covers image/mount/launcher contracts; `test_migration.py` covers exact selection and inactive staging; `test_candidate.py` covers snapshot integrity and catalogue parity; `test_runtime_verifier.py` covers MCP discovery; `test_validate_manifests.py` covers product version and compatibility manifests. CI checks action pins from parsed workflow YAML, with positive and negative fixtures. CI also runs real Compose mount isolation. Tests never constitute live runtime acceptance by themselves.

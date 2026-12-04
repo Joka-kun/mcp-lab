@@ -19,6 +19,49 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate workflow YAML and immutable action pins
+        run: |
+          ruby <<'RUBY'
+          require 'yaml'
+          def validate_pins(workflow, pins)
+            workflow.fetch('jobs').each_value do |job|
+              ([job] + job.fetch('steps', [])).each do |node|
+                next unless node.key?('uses')
+                ref = node['uses']
+                match = ref.is_a?(String) && /\A([\w.-]+\/[\w.-]+(?:\/[\w.-]+)*)@([0-9a-f]{40})\z/.match(ref)
+                raise "Unpinned or unsupported uses: #{ref.inspect}" unless match
+                name, sha = match.captures
+                raise "Conflicting pins for #{name}" if pins.key?(name) && pins[name] != sha
+                pins[name] = sha
+              end
+            end
+          end
+          sha = 'a' * 40
+          fixture = ->(ref) { YAML.safe_load("jobs:\n  test:\n    steps:\n      - uses: '#{ref}'\n") }
+          validate_pins(fixture.call("owner/action@#{sha}"), {})
+          validate_pins({'jobs' => {'reuse' => {'uses' => "owner/repo/.github/workflows/test.yml@#{sha}"}}}, {})
+          ['owner/action@main', 'owner/action@v1', 'owner/action@1234', './local'].each do |ref|
+            begin
+              validate_pins(fixture.call(ref), {})
+            rescue RuntimeError
+              next
+            end
+            abort "Accepted invalid fixture: #{ref}"
+          end
+          begin
+            validate_pins(fixture.call("owner/action@#{sha}"), {'owner/action' => 'b' * 40})
+            abort 'Accepted conflicting fixture'
+          rescue RuntimeError
+            puts 'Workflow pin fixtures: PASS'
+          end
+          pins = {}
+          paths = Dir.glob('.github/workflows/*.{yml,yaml}').sort
+          abort 'No workflows found' if paths.empty?
+          paths.each do |path|
+            validate_pins(YAML.safe_load_file(path), pins)
+            puts "PASS #{path}"
+          end
+          RUBY
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -80,8 +123,5 @@ jobs:
             echo "Rejected candidate received an image tag" >&2
             exit 1
           fi
-      - name: Validate workflow YAML syntax
-        run: |
-          ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'
       - name: Check whitespace errors
         run: git diff --check
