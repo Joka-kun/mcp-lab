@@ -106,5 +106,5 @@ Use **pip-tools as a build-only lock generator**:
 This reuses the established pip requirements format rather than introducing a second runtime package manager or a custom lock parser.
 
 Upstream references:
-- pip-tools hash generation: https://pip-tools.readthedocs.io/en/stable/#using-hashes
+- pip-tools hash generation: https://pip-tools.pypa.io/en/stable/#using-hashes
 - pip hash-checking mode and all-requirements/all-dependencies rules: https://pip.pypa.io/en/stable/topics/secure-installs/

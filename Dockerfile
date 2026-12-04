@@ -70,5 +70,6 @@ FROM common AS runtime
 COPY runtime /workspace/runtime
 RUN if [ -f /workspace/runtime/requirements.lock ]; then \
       python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock; \
-    fi
+    fi \
+    && python -m pip check
 USER 65532:65532

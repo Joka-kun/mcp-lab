@@ -267,6 +267,13 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("curl unzip tar",downloads)
         self.assertNotIn("ca-certificates",downloads)
         self.assertNotIn("apt-get install",common)
+    def test_candidate_and_runtime_check_dependency_consistency(self):
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        candidate=dockerfile.split("FROM common AS candidate",1)[1].split("FROM common AS runtime",1)[0]
+        runtime=dockerfile.split("FROM common AS runtime",1)[1]
+        self.assertIn("python -m pip check",candidate)
+        self.assertIn("python -m pip check",runtime)
+
     def test_candidate_uses_separate_image_and_no_secret_mounts(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         launcher=(ROOT/"bin/mcp-lab").read_text()
