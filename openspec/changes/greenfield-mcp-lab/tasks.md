@@ -17,7 +17,7 @@
 - [x] Replace the synthetic SDK grouped-facade probe with tests of the actual MCP Lab Core.
 - [x] Replace stale migration-era instructions in the active development, local-agent, tunnel, secrets and recovery guides.
 - [x] Add documentation contract tests to prevent retired workflows from returning.
-- [ ] Pass fresh CI and Secret Scan on the documentation-cleanup commits.
+- [x] Pass CI #605 / Secret Scan #960 on commit f2813c8, including all five documentation contract tests.
 - [ ] Prove clean-room installation on a host without any previous MCP/Home Lab system.
 
 ## 2. Developer Ecosystem
