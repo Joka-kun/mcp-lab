@@ -26,7 +26,9 @@ The following shows the common shape used by MCP clients. Exact configuration-fi
 }
 ~~~
 
-This is the target CLI contract. The local-agent server command is not yet part of the qualified release; see the [Roadmap](roadmap.md).
+The `agent serve` entrypoint and generic configuration generator now exist and are covered by unit tests. The generated command is intended for a source checkout or an installed CLI package; this repository does not yet publish a release package.
+
+**Identity limitation:** `agent serve` is pinned to the shared `local-agent` principal and does not accept a principal override. All local agents therefore share the same configured grants. This is safer than allowing a client to select a more privileged principal, but it is not per-agent authentication or isolation. Keep this principal read-only until trusted identity binding is implemented.
 
 ## Generic Streamable HTTP configuration
 
@@ -36,7 +38,7 @@ The target local endpoint is:
 http://127.0.0.1:8765/mcp
 ~~~
 
-It is disabled by default until the HTTP adapter, session handling, authentication and parity suite are implemented. Do not bind it to 0.0.0.0 as a convenience workaround.
+It is disabled by default until the HTTP adapter, session handling, authentication and parity suite are implemented. Do not bind it to 0.0.0.0 as a convenience workaround. The current implementation does not start an HTTP listener.
 
 ## Agent identity and capabilities
 

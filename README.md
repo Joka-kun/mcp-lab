@@ -7,7 +7,7 @@ MCP Lab is one coherent product with shared contracts, a common configuration mo
 ![CI](https://github.com/Joka-kun/mcp-lab/actions/workflows/ci.yml/badge.svg)
 ![Secret scan](https://github.com/Joka-kun/mcp-lab/actions/workflows/secrets.yml/badge.svg)
 
-> **Current phase:** the SDK-independent contract core and first stdio backend dispatch slice are implemented and tested. The stable backend-ID / public-tool-route model is defined. The MCP gateway protocol server, Streamable HTTP adapter, tunnel setup wizard and local-agent server remain under implementation; no production tunnel or MCP server has been changed.
+> **Current phase:** a test-covered stdio vertical slice now includes the strict structural config loader, replaceable backend registry, stdio backend client, route dispatcher, MCP stdio server and local-agent CLI entrypoint. Route-level timeouts and bounded upstream protocol I/O are enforced. The release is not yet qualified: Streamable HTTP, trusted per-agent identity, tunnel onboarding, controlled reload and live tunnel acceptance remain open. Production has not been changed.
 
 ## Product principles
 
@@ -97,11 +97,18 @@ Use environment variables or an approved secret manager. Backend processes recei
 - [x] Bounded stdio MCP backend client with initialize, paginated tool discovery and tool calls.
 - [x] First gateway dispatch core: route reconciliation, exact permissions, argument validation and output budgets.
 - [x] Backend process environment isolation and fail-closed timeout handling.
+- [x] Strict structural runtime config loader and immutable backend registry.
+- [x] MCP stdio protocol server for initialize, ping, tools/list and tools/call.
+- [x] CLI entrypoints for config validation, tunnel-facing stdio gateway and local-agent stdio.
+- [x] Generic local-agent MCP configuration generator; local-agent CLI is pinned to the least-privileged principal.
+- [x] Per-tool timeout enforcement and bounded upstream stdio message/queue/tool-catalogue sizes.
+- [ ] Complete JSON Schema invocation validation; current validator intentionally covers only a subset.
+- [ ] Trusted per-agent identity binding; all local agents currently share the local-agent principal.
+- [ ] Streamable HTTP backend adapter and authenticated loopback gateway endpoint.
+- [ ] Secure tunnel setup wizard, secret-reference resolution, profile generation and doctor/handshake checks.
+- [ ] Controlled configuration reload, health/readiness and versioned audit events.
 - [ ] Read-only source/runtime inventory and exact admission manifest.
-- [ ] Runtime configuration loader and secure tunnel setup wizard.
-- [ ] MCP gateway protocol server and Streamable HTTP backend adapter.
-- [ ] Local-agent MCP server and operator CLI.
-- [ ] Reproducible candidate release and tested rollback.
+- [ ] Reproducible candidate release, end-to-end qualification and tested rollback.
 
 ## Documentation
 

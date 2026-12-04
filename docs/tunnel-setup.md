@@ -30,7 +30,16 @@ It will then:
 - run tunnel-client doctor and a read-only MCP handshake;
 - print the ChatGPT connector settings location and the tunnel ID.
 
-The wizard is planned, not yet shipped. The current repository does not authorize changing an active tunnel profile.
+The wizard is planned, not yet shipped. A strict structural config loader exists and validates the Tunnel ID and the shape of the `env:` / `file:` secret reference, but it does not resolve the key, create a secret file, render a native profile or run tunnel-client doctor. The stdio gateway command exists, but it is not yet qualified against the real tunnel client. The current repository does not authorize changing an active tunnel profile.
+
+## What is implemented today
+
+- `mcp-lab config validate` loads the versioned config, validates its structure and freezes the backend registry.
+- `mcp-lab gateway stdio` starts the tunnel-facing stdio server with the configured `openai-tunnel` principal.
+- `mcp-lab agent serve` starts the same stdio gateway for local agents, pinned to the shared least-privileged `local-agent` principal.
+- `mcp-lab agent config` emits a generic stdio MCP client configuration.
+
+These commands are test-covered against a deterministic fake backend. They do not prove a working connection to the live OpenAI tunnel or the current production MCP runtime.
 
 ## Native profile shape
 

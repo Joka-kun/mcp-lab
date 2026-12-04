@@ -1,7 +1,15 @@
 # Roadmap
 
-**Last updated:** 2026-12-04  
+**Last updated:** 2026-12-04 (UTC+03:00)  
 **Update rule:** this file is the canonical project status. Every meaningful engineering request updates current status, the next concrete actions and the append-only request log before work is handed back.
+
+## Current implementation snapshot
+
+- Active branch: `feat/replaceable-runtime-local-agents`; PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft.
+- The stdio runtime vertical slice, route timeout enforcement, upstream message bounds and least-privilege local-agent CLI are implemented.
+- CI run #43 and secret scan run #110 passed on code commit `670abf0`.
+- Local agents currently share the `local-agent` principal. This is a safe default, not per-agent identity authentication.
+- Production tunnel, tunnel-client profile, MCP server, systemd units and router configuration remain untouched.
 
 ## Product completion criteria
 
@@ -39,34 +47,40 @@ MCP Lab is considered ready for its first stable release only when all of the fo
 
 ## Phase 2 — Control plane and onboarding
 
-- [ ] Runtime configuration loader with strict schema validation and immutable snapshots.
+- [x] Strict structural runtime configuration loader: duplicate JSON keys, symlink config files, unsupported fields and oversized files are rejected; the backend registry is frozen after load.
+- [x] Minimal CLI entrypoints: `config validate`, `gateway stdio`, `agent serve` and `agent config`.
+- [ ] Resolve `env:` and `file:` runtime-key references with owner/mode checks; the loader currently validates and retains the reference but does not read the secret.
 - [ ] Secure setup wizard: Tunnel ID + hidden Runtime API Key prompt or existing env/file reference.
 - [ ] Secret file creation with owner-only permissions and atomic replacement.
 - [ ] Generate a native tunnel-client profile with a secret reference, never a literal key.
 - [ ] Run tunnel-client doctor and a read-only MCP handshake before reporting setup success.
-- [ ] CLI commands for status, doctor, profile rendering, backend list/validate/switch and safe reload.
-- [ ] Separate operator actions from generic local-agent capabilities.
+- [ ] Operator CLI commands for status, doctor, profile rendering, backend list/validate/switch and safe reload.
+- [ ] Trusted principal binding for distinct local agents; do not treat a caller-supplied identity as authentication.
 
 ## Phase 3 — Replaceable MCP gateway
 
 - [x] Implement stdio backend client with initialize, paginated tools/list discovery, bounded request timeouts and clean child lifecycle.
 - [x] Reconcile configured public routes with discovered upstream tool names and exact input-schema compatibility.
 - [x] Implement SDK-independent route dispatch with exact permission checks, basic argument validation and output limits.
+- [x] Enforce each public tool's `timeout_seconds` at the backend call boundary.
+- [x] Bound upstream stdio messages to 4 MiB, the response queue to 32 messages and discovered catalogues to 10,000 tools; reject invalid JSON constants and unterminated/oversized messages.
 - [x] Pass only PATH and explicitly allowlisted non-secret variables to backend processes; terminate a backend after timeout or protocol violation.
-- [ ] Add full JSON Schema argument validation at the dispatch boundary.
+- [x] Implement and test the MCP stdio protocol-facing gateway server.
+- [ ] Complete JSON Schema validation; the current validator handles only a deliberately limited subset and must not silently accept unsupported constraints.
 - [ ] Implement Streamable HTTP backend client with session and disconnect handling.
-- [ ] Implement the MCP protocol-facing gateway server and expose the same public catalogue over stdio and Streamable HTTP.
+- [ ] Implement the authenticated MCP gateway endpoint over Streamable HTTP.
 - [ ] Implement build-validate-swap configuration reload; preserve last known-good snapshot on failure.
 - [ ] Test backend crash, restart, cancellation, duplicate request and partial-response behavior.
 
 ## Phase 4 — Local agent interoperability
 
-- [ ] Ship the local-agent MCP server and generic stdio configuration.
+- [x] Add a local-agent stdio entrypoint and generic MCP client configuration generator.
+- [x] Pin `agent serve` to the `local-agent` principal; local-agent CLI arguments cannot select another configured principal.
+- [ ] Implement trusted per-agent identity binding and distinct capability profiles. Current local agents share one principal; this is not multi-agent isolation.
 - [ ] Ship the authenticated loopback HTTP endpoint.
-- [ ] Add per-agent principals and explicit capability profiles.
-- [ ] Add generic CLI/JSON automation for non-MCP clients without duplicating business logic.
-- [ ] Verify the same public tool catalogue and authorization decisions across ChatGPT and local agents.
+- [ ] Verify the same public tool catalogue and authorization decisions across ChatGPT and local agents after trusted identity binding exists.
 - [ ] Add onboarding examples for different client configuration styles without vendor-specific server code.
+- [ ] Add generic CLI/JSON automation for non-MCP clients without duplicating business logic.
 
 ## Phase 5 — Source consolidation and feature integration
 
@@ -104,6 +118,7 @@ A feature is not marked complete because its documentation or interface exists. 
 |---|---|---|---|
 | 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and SDK-independent tool/policy core | None |
 | 2026-12-04 | Replaceable server and local-agent architecture | Added backend identity, public route contracts, registry, transport/security validation, config schema, ADRs and setup/agent documentation | None |
-| 2026-12-04 | First gateway dispatch slice | Added stdio MCP client, paginated tool discovery, strict route/schema reconciliation, default-deny dispatch, output budgets and backend environment isolation. CI and Gitleaks passed; the suite ran 59 tests at commit 9dd8c172445d6f74e6b85ea84cb03e6b15a3d596bed26e94b74feffdfe90b956. Further pagination coverage is running on the current PR head. | None |
+| 2026-12-04 | First gateway dispatch slice | Added stdio MCP client, paginated tool discovery, strict route/schema reconciliation, default-deny dispatch, output budgets and backend environment isolation. The suite ran 59 tests at commit 9dd8c172445d6f74e6b85ea84cb03e6b15a3d596bed26e94b74feffdfe90b956. | None |
+| 2026-12-04 | Runtime audit and hardening | Enforced per-tool timeouts; bounded upstream stdio messages (4 MiB), response queue (32) and tool catalogue (10,000); rejected non-standard JSON constants; pinned local-agent CLI to the least-privileged principal. Added timeout and oversized-message tests. CI #43 and secret scan #110 passed on code commit 670abf0. Documentation reconciled with the actual implementation; PR #1 remains Draft. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched. Keep this roadmap synchronized with actual repository state; do not mark a gate complete without evidence.

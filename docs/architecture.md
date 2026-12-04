@@ -103,7 +103,7 @@ All transports use the same registry, public schemas, authorization policy and a
 ## Request flow
 
 1. A client initializes an MCP session with the gateway.
-2. The gateway authenticates the client and binds it to a principal.
+2. The transport adapter binds the connection to a configured principal. In the current stdio implementation, the tunnel-facing `gateway stdio` command selects the operator-configured tunnel principal, while `agent serve` is fixed to `local-agent`. This is a local process configuration boundary, not cryptographic per-agent authentication.
 3. The gateway advertises only public tool contracts granted to that principal.
 4. A tools/call request is validated against the public JSON Schema.
 5. The permission policy authorizes the exact capability.
@@ -136,7 +136,7 @@ The committed example contains only a dummy tunnel ID and a file reference. Real
 
 ## Observability
 
-Every request carries a correlation ID. Structured audit events record principal, public tool ID, backend ID, decision, duration, result class and trace context. They never record API keys, bearer tokens, raw secret references resolved to values, or unrestricted tool payloads.
+Target observability contract (not yet implemented): every request should carry a correlation ID. Structured audit events should record principal, public tool ID, backend ID, decision, duration, result class and trace context without recording API keys, bearer tokens, resolved secret values or unrestricted tool payloads.
 
 Required measurements include p50/p95/p99 latency, timeout/error rate, backend start duration, in-flight count, process restarts, CPU/RAM use and event-loop lag where an async transport is used.
 
@@ -153,6 +153,6 @@ Required measurements include p50/p95/p99 latency, timeout/error rate, backend s
 
 ## Implementation status
 
-Implemented: immutable ToolContract, deterministic ToolRegistry, exact-match PermissionPolicy, BackendSpec, ToolRoute, BackendRegistry, stdio backend client, paginated tools/list discovery, stable route dispatch, exact permission checks, basic schema validation, output budgets, strict upstream schema reconciliation and backend environment isolation. The stdio client fails closed on timeout or protocol violations.
+Implemented and test-covered: immutable tool/backend contracts, default-deny exact permission policy, strict structural config loader, stdio backend client, paginated discovery, route dispatch, basic argument validation, exact upstream schema reconciliation, output budgets, per-tool timeout enforcement, bounded backend message/queue/catalogue sizes, backend environment allowlisting, MCP stdio protocol server and local-agent stdio CLI entrypoint.
 
-Not yet implemented: full JSON Schema validation, runtime config loader, MCP protocol-facing gateway server, Streamable HTTP backend client, local-agent server, tunnel setup wizard, controlled registry reload and live acceptance tests. See the [Roadmap](roadmap.md).
+Not yet qualified or implemented: complete JSON Schema validation; trusted per-agent identity binding; Streamable HTTP backend and gateway transports; secret-reference resolution and tunnel setup wizard; controlled registry reload; health/readiness and audit events; live tunnel-client handshake and end-to-end acceptance. The current local-agent CLI always uses the shared `local-agent` principal; it is not a secure per-agent identity system. See the [Roadmap](roadmap.md).
