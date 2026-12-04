@@ -17,7 +17,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest reviewed head `81d140e`; latest code/test commit `25ee3fe`. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest documentation head `41686c2`; latest code/test commit `25ee3fe`. |
 | CI / secret scan | PASS | CI #276 (`47382262853`) and Secret scan #627 (`47382262893`) passed: 124 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
 | Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. Ordinary install builds runtime only; `install --maintenance` builds the offline maintenance image. |
@@ -60,6 +60,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — enabled setup-python's pip cache for the isolated SDK test environments, keyed by `.github/workflows/ci.yml` and `versions/stack.lock.json`. This reuses test wheels without adding runtime dependencies or changing the product image. CI validation pending.
 - 2026-12-04 — simplified Docker build stages and Compose defaults: one curl-only downloader, Python stdlib ZIP/TAR extraction, no separate `unzip`/`tar` packages, shared Compose anchors and image-defined static environment. CI #273 / Secret scan #624 passed.
 - 2026-12-04 — measured uncompressed Linux/amd64 images at 52.49 MiB runtime and 51.07 MiB maintenance. Repeated CI builds vary by only a few bytes; no image-size reduction is claimed from the build-graph refactor.
 - 2026-12-04 — SDK 2.3.0 synthetic public-API grouped-facade/stdio/HTTP POC passed. Production remains on SDK 1.30.0 until the actual 41/42-tool runtime, context behavior and structured outputs pass equivalent tests.
