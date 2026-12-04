@@ -309,6 +309,7 @@ class MigrationPreflightTests(unittest.TestCase):
             registry_check.assert_called_once()
             self.assertIs(registry_check.call_args.args[0],parsed)
             secret_check.assert_called_once()
+            self.assertFalse(secret_check.call_args.args[0].exists(),"--check must remove its temporary snapshot")
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())
     def test_stage_reuses_exact_scanned_manifest_and_payload(self):
@@ -317,7 +318,9 @@ class MigrationPreflightTests(unittest.TestCase):
             server=b"pass\n";lock=b"locked\n"
             metadata={"server_sha256":sha256_bytes(server),"source_runtime_freeze_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
             scanned={}
+            scan_paths=[]
             def scan(path):
+                scan_paths.append(path)
                 scanned.update({p.name:p.read_bytes() for p in path.iterdir()})
             with patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata,lock)), \
                  patch("migrate_runtime.load_product_lock",return_value=b"product-lock\n"), \
@@ -326,8 +329,27 @@ class MigrationPreflightTests(unittest.TestCase):
                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
                     self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
             candidate,=output.iterdir()
+            self.assertEqual(scan_paths,[candidate],"--stage must scan the final inactive candidate, not a duplicate temp snapshot")
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
             self.assertEqual((candidate/"requirements.lock").read_bytes(),b"product-lock\n")
+    def test_stage_gitleaks_failure_removes_only_new_candidate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);output=root/"migration";output.mkdir()
+            existing=output/"existing";existing.write_text("keep")
+            server=b"pass\n";lock=b"locked\n"
+            metadata={"server_sha256":sha256_bytes(server),"source_runtime_freeze_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
+            with patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata,lock)), \
+                 patch("migrate_runtime.load_product_lock",return_value=b"product-lock\n"), \
+                 patch("migrate_runtime.check_runtime_toolchain"), \
+                 patch("migrate_runtime.compile_source_bytes",return_value=object()), \
+                 patch("migrate_runtime.validate_registrations",return_value=38), \
+                 patch("migrate_runtime.scan_secrets",side_effect=MigrationError("secret detected")), \
+                 patch("migrate_runtime.verify_deployed",return_value="a"*64):
+                with self.assertRaisesRegex(MigrationError,"secret detected"):
+                    migrate(root/"source",deployed=root/"deployed",output=output)
+            self.assertEqual(list(output.iterdir()),[existing])
+            self.assertEqual(existing.read_text(),"keep")
+
     def test_snapshot_writer_pins_directory_and_verifies_each_file_once(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)

@@ -484,15 +484,25 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     payload={**selected,"requirements.lock":product_lock_bytes}
     manifest=snapshot_manifest(payload,metadata)
     parsed_sources=compile_source_bytes(selected)
-    with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
-        stage=Path(temporary)
-        write_snapshot(stage,payload,manifest)
-        count=validate_registrations(parsed_sources)
-        print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
-        scan_secrets(stage)
-    print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
-    if output is not None:
+    count=validate_registrations(parsed_sources)
+    print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
+    candidate=None
+    if output is None:
+        with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
+            stage=Path(temporary)
+            write_snapshot(stage,payload,manifest)
+            scan_secrets(stage)
+    else:
         candidate=stage_snapshot(output,payload,metadata,manifest=manifest)
+        try:
+            scan_secrets(candidate)
+        except BaseException:
+            try:shutil.rmtree(candidate)
+            except OSError as cleanup_error:
+                print(f"WARNING: failed to remove rejected candidate {candidate}: {cleanup_error}",file=sys.stderr)
+            raise
+    print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
+    if candidate is not None:
         print(f"STAGED INACTIVE CANDIDATE: {candidate.name}")
         print("SOURCE-MANIFEST SHA-256: "+sha256_bytes(manifest))
         print("Not accepted or installed; active runtime and Git are unchanged.")
