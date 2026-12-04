@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sysconfig
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
@@ -18,8 +19,24 @@ def default_manifest_path() -> Path:
     configured = os.environ.get("MCP_LAB_COMPONENTS_MANIFEST")
     if configured:
         return Path(configured).expanduser().resolve()
-    root = Path(os.environ.get("MCP_LAB_ROOT", Path(__file__).resolve().parents[2])).expanduser()
-    return root.resolve() / "versions" / "components.lock.json"
+
+    root_override = os.environ.get("MCP_LAB_ROOT")
+    if root_override:
+        return Path(root_override).expanduser().resolve() / "versions" / "components.lock.json"
+
+    source_root = Path(__file__).resolve().parents[2]
+    source_manifest = source_root / "versions" / "components.lock.json"
+    if source_manifest.is_file():
+        return source_manifest
+
+    installed_data = Path(sysconfig.get_path("data"))
+    installed_manifest = installed_data / "share" / "mcp-lab" / "versions" / "components.lock.json"
+    if installed_manifest.is_file():
+        return installed_manifest
+
+    # Return the expected source path so load_manifest can raise one concise,
+    # actionable error if neither source nor installed package data is present.
+    return source_manifest
 
 
 def load_manifest(path: Path | None = None) -> dict[str, Any]:

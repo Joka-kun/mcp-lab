@@ -14,3 +14,6 @@ mcp-lab = "mcp_lab.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.data-files]
+"share/mcp-lab/versions" = ["versions/components.lock.json"]

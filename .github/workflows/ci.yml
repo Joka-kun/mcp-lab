@@ -34,6 +34,22 @@ jobs:
           mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
           python -m json.tool "$RUNNER_TEMP/mcp-lab-status.json" > /dev/null
           python -m json.tool "$RUNNER_TEMP/mcp-lab-components.json" > /dev/null
+      - name: Verify self-contained wheel and packaged manifest
+        run: |
+          set -euo pipefail
+          wheel_dir="$RUNNER_TEMP/mcp-lab-wheel"
+          venv="$RUNNER_TEMP/mcp-lab-wheel-venv"
+          mkdir -p "$wheel_dir"
+          python -m pip wheel --disable-pip-version-check --no-deps --no-input --wheel-dir "$wheel_dir" .
+          python -m venv --system-site-packages "$venv"
+          wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name 'mcp_lab-*.whl' -print -quit)"
+          test -n "$wheel"
+          "$venv/bin/python" -m pip install --disable-pip-version-check --no-deps "$wheel"
+          test -f "$venv/share/mcp-lab/versions/components.lock.json"
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" status > "$RUNNER_TEMP/wheel-status.json"
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" components list > "$RUNNER_TEMP/wheel-components.json"
+          python -m json.tool "$RUNNER_TEMP/wheel-status.json" > /dev/null
+          python -m json.tool "$RUNNER_TEMP/wheel-components.json" > /dev/null
       - name: Validate component pins
         run: python scripts/validate_components.py
       - name: Run unit and MCP integration tests
