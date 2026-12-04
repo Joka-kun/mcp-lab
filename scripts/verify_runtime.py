@@ -9,6 +9,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import default_config_path,default_server_command,load_config,validate_server_command,resolve_executable
 
+CATALOGUE_FORMAT=2
+
 class VerificationError(RuntimeError):pass
 
 def command_from_json(raw:str)->tuple[str,...]:
@@ -26,7 +28,8 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
     rows=[];names=set()
     for tool in tools:
         name=_field(tool,"name")
-        description=_field(tool,"description") or ""
+        description=_field(tool,"description")
+        if description is None:description=""
         schema=_field(tool,"inputSchema")
         if schema is None:schema=_field(tool,"input_schema")
         if not isinstance(name,str) or not name.strip():raise VerificationError("tools/list contains an empty tool name")
@@ -39,9 +42,16 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
             raise VerificationError(f"tool inputSchema.properties is not an object: {name}")
         if "required" in schema and not isinstance(schema["required"],list):
             raise VerificationError(f"tool inputSchema.required is not an array: {name}")
-        rows.append({"name":name,"description":description,"inputSchema":schema})
+        # Use the SDK wire representation instead of rebuilding a partial Tool model.
+        if isinstance(tool,dict):raw=tool
+        elif hasattr(tool,"model_dump"):raw=tool.model_dump(mode="json",by_alias=True,exclude_none=True)
+        else:raw=vars(tool)
+        row={key:value for key,value in raw.items() if value is not None}
+        row.pop("input_schema",None)
+        row.update(name=name,description=description,inputSchema=schema)
+        rows.append(row)
     rows.sort(key=lambda row:row["name"])
-    canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
+    canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
     return rows,hashlib.sha256(canonical).hexdigest()
 
 async def collect_tools(session,params_factory):
@@ -83,6 +93,7 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
     server_info=getattr(initialized,"serverInfo",None)
     return {
         "status":"PASS",
+        "catalogue_format":CATALOGUE_FORMAT,
         "protocol_version":getattr(initialized,"protocolVersion",None),
         "server_name":getattr(server_info,"name",None),
         "server_version":getattr(server_info,"version",None),

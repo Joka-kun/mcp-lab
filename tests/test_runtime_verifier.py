@@ -16,6 +16,25 @@ class RuntimeCatalogueTests(unittest.TestCase):
         self.assertEqual(len(digest),64)
         _,same=catalogue_snapshot(list(reversed(tools)))
         self.assertEqual(digest,same)
+    def test_sdk_wire_fields_survive_roundtrip_and_affect_digest(self):
+        class Tool:
+            name="sample"
+            description="Sample"
+            inputSchema={"type":"object"}
+            def model_dump(self, **kwargs):
+                assert kwargs == {"mode":"json","by_alias":True,"exclude_none":True}
+                return {"name":self.name,"description":self.description,"inputSchema":self.inputSchema,
+                        "outputSchema":{"type":"object"},"annotations":{"readOnlyHint":True},
+                        "_meta":{"example":"synthetic"}}
+        rows,digest=catalogue_snapshot([Tool()])
+        self.assertEqual(catalogue_snapshot(rows),(rows,digest))
+        for field in ("outputSchema","annotations","_meta"):
+            with self.subTest(field=field):
+                changed=dict(rows[0]);changed.pop(field)
+                self.assertNotEqual(catalogue_snapshot([changed])[1],digest)
+    def test_false_nontext_description_is_rejected(self):
+        with self.assertRaises(VerificationError):
+            catalogue_snapshot([{"name":"bad","description":False,"inputSchema":{"type":"object"}}])
     def test_duplicate_tool_names_are_rejected(self):
         tool=SimpleNamespace(name="same",description="",inputSchema={"type":"object"})
         with self.assertRaises(VerificationError):catalogue_snapshot([tool,tool])

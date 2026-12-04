@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Full catalogue parity review (2026-12-04): the existing verifier ignored output schemas, annotations and other SDK tool metadata. Proposed format 2 uses official SDK wire serialization and rejects stale baseline formats; tests cover same-count metadata/schema drift and serialization round-trip. No new dependency or registry. CI and real baseline/candidate qualification remain pending for this change; no production operations.
+
 - Architecture cleanup: one explicit Docker runtime build and no implicit Compose build/pull; removed duplicated Compose build defaults and three stale subdirectory README files, consolidated useful content into development/versioning docs. Fixed regression where stager invoked --check rather than --stage; updated regression tests. No runtime promotion or host operations. CI for this change pending.
 
 - Merged PR #9 into the lean branch (`ae2c5c3d`), preserving parallel documentation. PR #9 CI passed 53 tests and actual Compose isolation. Added bounded complete tools/list pagination, catalogue export via CLI and installed-image agent-only verification. New tests and CI pending; independent baseline and real candidate still not captured.
@@ -257,3 +259,5 @@ For every subsequent user request, append a dated row describing what changed, w
 - Consolidated build ownership in Dockerfile and explicit install; normal services reuse one local image. Removed stale CLI/tests/version READMEs and folded nonredundant guidance into current docs. Corrected misleading source-admission instructions and stager mode. Tests added/updated; qualification pending. No source/runtime/tunnel/router or host service mutation.
 
 | 2026-12-04 | Friend-facing documentation and release hygiene | Generalized examples and maintainer references across docs/tests, marked source admission as maintainer-only, added ADR 0007 for one canonical tool registry, and completed a 38-entry functional capability inventory. Manual scan of 34 docs/tests/tooling files found no private host paths/IPs/project names in friend-facing docs; 13-doc relative-link check found zero broken links. CI #153 passed 58 tests and Docker/Compose smoke; Secret scan #360 passed. | None |
+
+- 2026-12-04 — Full catalogue parity: retain complete SDK tool descriptors, require explicit catalogue format 2, test output schema/annotation drift, document recapture and privacy gate. Proposed isolated change; merge only after CI and review. Live import, host qualification and production cutover not performed.
