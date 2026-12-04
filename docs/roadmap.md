@@ -274,3 +274,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — minimize Docker build input and harden source admission
 
 - Replaced broad denylist with explicit Docker input allowlist; no new dependencies or services. Added real build-time negative tests for secret-shaped files and unadmitted named candidate contexts, plus migration regression tests. Retained all essential source files, lock/manifest and runtime placeholder. Live source qualification and independent reference capture remain open. No production changes.
+
+- Follow-up: keep Docker context exceptions file-specific, not directory-wide, because matching parent directories can re-include their contents. CI synthetic file checks must pass before qualification. See https://docs.docker.com/build/concepts/context/.

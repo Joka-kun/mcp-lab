@@ -2,14 +2,8 @@
 **
 !Dockerfile
 !pyproject.toml
-!apps/
-!apps/control-plane/
-!apps/control-plane/src/
-!apps/control-plane/src/mcp_lab_control/
 !apps/control-plane/src/mcp_lab_control/*.py
-!scripts/
 !scripts/*.py
-!runtime/
 !runtime/*.py
 !runtime/requirements.lock
 !runtime/SOURCE-MANIFEST.json

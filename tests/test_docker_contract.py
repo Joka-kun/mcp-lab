@@ -144,10 +144,9 @@ class DockerContractTests(unittest.TestCase):
         rules=[line for line in rules if line and not line.startswith("#")]
         self.assertEqual(rules[0],"**")
         self.assertEqual(set(rules[1:]),{
-            "!Dockerfile","!pyproject.toml","!apps/","!apps/control-plane/",
-            "!apps/control-plane/src/","!apps/control-plane/src/mcp_lab_control/",
-            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/","!scripts/*.py",
-            "!runtime/","!runtime/*.py","!runtime/requirements.lock",
+            "!Dockerfile","!pyproject.toml",
+            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/*.py",
+            "!runtime/*.py","!runtime/requirements.lock",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
     def test_single_explicit_build_and_no_implicit_pulls(self):
