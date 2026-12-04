@@ -104,3 +104,5 @@ These tunnel commands are implemented but must not be used until the canonical r
 4. Only then perform a separately approved tunnel cutover with a rollback plan.
 
 The current branch has not changed the existing existing runtime source, production tunnel, router, firewall or existing Docker projects.
+
+Build context is default-deny: only explicitly admitted application/runtime inputs enter the normal Docker context. Do not keep credentials in admitted Python or lock files. CI checks synthetic excluded files and rejection of an unadmitted named candidate context.

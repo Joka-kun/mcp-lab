@@ -1,9 +1,9 @@
-import hashlib,json,sys,tempfile,unittest
+import hashlib,json,os,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot
+from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -42,6 +42,35 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaises(MigrationError):
                 collect_sources(root,expected_runtime_count=5,candidates=("candidate_only.py",),
                     excluded=frozenset({"excluded.py"}),collision_allow={})
+
+    def test_explicit_empty_collision_allowlist_rejects_default_collision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);self._fixture(root)
+            a=(root/"runtime/collision.py").read_bytes()
+            b=(root/"candidates/collision.py").read_bytes()
+            allow={"collision.py":(sha256_bytes(a)[:12],sha256_bytes(b)[:12])}
+            with patch("migrate_runtime.COLLISION_ALLOW",allow):
+                with self.assertRaisesRegex(MigrationError,"unreviewed basename collision"):
+                    collect_sources(root,expected_runtime_count=4,candidates=("collision.py","candidate_only.py"),
+                        excluded=frozenset({"excluded.py"}),collision_allow={},expected_imported_count=4)
+    def test_dangling_candidate_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);self._fixture(root)
+            (root/"candidates/active.py").symlink_to(root/"missing")
+            with self.assertRaisesRegex(MigrationError,"symlinked candidate"):
+                collect_sources(root,expected_runtime_count=4,candidates=("active.py",),
+                    excluded=frozenset({"excluded.py"}),expected_imported_count=3)
+    @unittest.skipUnless(hasattr(os,"mkfifo"),"POSIX FIFO")
+    def test_fifo_rejected_without_waiting_for_writer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"pipe.py";os.mkfifo(path)
+            with self.assertRaisesRegex(MigrationError,"not a regular file"):
+                read_regular_file(path)
+    def test_selector_parent_symlink_is_rejected_before_execution(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"deployment").symlink_to(root/"missing")
+            with self.assertRaisesRegex(MigrationError,"symlinked source directory"):
+                verify_selector(root)
 
 class MigrationPreflightTests(unittest.TestCase):
     def test_read_only_check_qualifies_without_copying(self):
