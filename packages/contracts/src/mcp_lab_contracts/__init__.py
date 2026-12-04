@@ -1,4 +1,16 @@
-"""MCP Lab shared tool contracts."""
+"""MCP Lab shared tool and backend contracts."""
+from .backend import (
+    BackendConfigurationError,
+    BackendNotFoundError,
+    BackendRegistry,
+    BackendSpec,
+    BackendTransport,
+    DuplicateBackendError,
+    DuplicateRouteError,
+    ResolvedToolRoute,
+    ToolRoute,
+    ToolRouteNotFoundError,
+)
 from .tool import (
     DuplicateToolError,
     RegistryFrozenError,
@@ -8,9 +20,19 @@ from .tool import (
 )
 
 __all__ = [
+    "BackendConfigurationError",
+    "BackendNotFoundError",
+    "BackendRegistry",
+    "BackendSpec",
+    "BackendTransport",
+    "DuplicateBackendError",
+    "DuplicateRouteError",
     "DuplicateToolError",
     "RegistryFrozenError",
+    "ResolvedToolRoute",
     "ToolContract",
     "ToolNotFoundError",
     "ToolRegistry",
+    "ToolRoute",
+    "ToolRouteNotFoundError",
 ]
