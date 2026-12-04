@@ -170,11 +170,24 @@ class StdioBackendClient:
         self._notify("notifications/initialized")
 
     def _load_tools(self) -> tuple[dict[str, Any], ...]:
-        result = self._request("tools/list", {})
-        tools = result.get("tools")
-        if not isinstance(tools, list) or any(not isinstance(tool, dict) for tool in tools):
-            raise BackendProtocolError("stdio backend tools/list response is invalid")
-        return tuple(tools)
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        for _ in range(1000):
+            params = {} if cursor is None else {"cursor": cursor}
+            result = self._request("tools/list", params)
+            page = result.get("tools")
+            if not isinstance(page, list) or any(not isinstance(tool, dict) for tool in page):
+                raise BackendProtocolError("stdio backend tools/list response is invalid")
+            tools.extend(page)
+            next_cursor = result.get("nextCursor")
+            if next_cursor is None:
+                return tuple(tools)
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
+                raise BackendProtocolError("stdio backend returned an invalid or repeated tools/list cursor")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        raise BackendProtocolError("stdio backend tools/list exceeded the 1000-page safety limit")
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(name, str) or not name:
