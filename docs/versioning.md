@@ -36,3 +36,5 @@ The image pins official tunnel-client v0.0.20 and Gitleaks 8.30.1 release archiv
 ## Manifest ownership
 
 `versions/stack.lock.json` records required product components, `versions/compatibility.json` records tested constraints and open gates, and `versions/actions.lock.json` records immutable CI action pins. Run `python scripts/validate_manifests.py` after edits. Do not record an unverified checksum or unrelated host tool.
+
+The product image installs admitted runtime dependencies with pip and the hash-pinned `runtime/requirements.lock`. The old host uv pin and unused root Python packaging manifest are not part of the product. Local development may use any compatible environment; no host uv installation is required. Historical host qualification evidence remains in Git history.

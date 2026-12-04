@@ -149,11 +149,14 @@ class DockerContractTests(unittest.TestCase):
         rules=[line for line in rules if line and not line.startswith("#")]
         self.assertEqual(rules[0],"**")
         self.assertEqual(set(rules[1:]),{
-            "!Dockerfile","!pyproject.toml",
+            "!Dockerfile",
             "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/*.py",
             "!runtime/*.py","!runtime/requirements.lock",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
+    def test_no_unused_host_package_metadata_in_product(self):
+        self.assertFalse((ROOT/"pyproject.toml").exists())
+        self.assertNotIn("pyproject.toml",(ROOT/"Dockerfile").read_text())
     def test_single_explicit_build_and_no_implicit_pulls(self):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         compose=(ROOT/"compose.yaml").read_text()

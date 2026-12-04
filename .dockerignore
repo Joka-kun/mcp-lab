@@ -1,7 +1,6 @@
 # Default deny: only the files consumed by Dockerfile are admitted.
 **
 !Dockerfile
-!pyproject.toml
 !apps/control-plane/src/mcp_lab_control/*.py
 !scripts/*.py
 !runtime/*.py

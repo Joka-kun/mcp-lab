@@ -1,6 +1,6 @@
 # Review of ready-made self-hosted MCP components
 
-**Reviewed:** 2026-12-04  
+**Reviewed:** 2026-12-04
 **Scope:** select the smallest reliable runtime and deployment stack for MCP Lab.
 
 This is an initial comparison. A candidate is not adopted until its exact release, license, security posture, supported deployment mode and compatibility with the current tool contract have been tested.
@@ -76,3 +76,15 @@ Do not build a generic MCP gateway, container orchestrator, admin dashboard, ser
 - MCPHub: https://github.com/samanhappy/mcphub
 - Official MCP Python SDK: https://github.com/modelcontextprotocol/python-sdk
 - OpenAI tunnel-client: https://github.com/openai/tunnel-client
+
+## Optional developer workflow pack (source review, 2026-12-04)
+
+The existing runtime already delegates task management, specification validation and code indexing to native tools. Keep their native interfaces; do not adopt a second project/task platform merely to replace historical orchestration code. For clean installation, prefer direct native commands behind narrowly scoped adapters and retain only MCP Lab-specific authorization and engineering acceptance evidence.
+
+- Beads: https://github.com/steveyegge/beads — native task/dependency operations; compare the exact pinned CLI and storage contract.
+- OpenSpec: https://github.com/Fission-AI/OpenSpec/blob/main/docs/cli.md — native validation/change/archive commands.
+- codebase-memory-mcp: https://github.com/DeusData/codebase-memory-mcp — native index and graph operations; qualify exact coverage/freshness contract before replacement or upgrade.
+- Git and Docker/Compose: reuse native source and job lifecycle primitives. No broad Docker socket mount in the MCP core.
+- Superpowers: optional agent guidance, not a server daemon.
+
+These are existing source dependencies, not newly approved product dependencies. Their source defaults are not evidence of latest releases or qualified distributable artifacts. See [the capability inventory](../tool-capability-inventory.md) for decomposition and test gates. No new framework is recommended.
