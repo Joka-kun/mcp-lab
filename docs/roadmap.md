@@ -1,120 +1,142 @@
+# MCP Lab — ROADMAP
+
+**Direction:** Greenfield self-hosted AI Developer and Infrastructure Platform.  
+**Updated:** 2026-12-04.  
+**Architecture:** Proposed in [docs/architecture.md](architecture.md) and [ADR 0008](adr/0008-greenfield-platform-architecture.md).
+
 ## Current state
 
-- 2026-12-04: CI #429 (`47423485411`) and Secret scan #780 (`47423485547`) passed on current implementation/docs head `969603b`: 168 unit tests (1.442 s), 16 pinned MCP SDK 1.30.0 stdio tests (0.515 s), SDK 2.3.0 grouped/stdio/HTTP compatibility probe (1 test, 0.226 s), both image builds, Compose isolation, lock regeneration, Linux wheel probes, descriptor-pinned source/deployed/candidate reads, single-snapshot staging, Gitleaks-failure cleanup and absolute-source-root validation. Runtime image 55,054,634 B; maintenance image 53,571,826 B. The deliberately invalid candidate manifest is rejected before image tagging.
-- 2026-12-04: CI #416 (`47420650385`) and Secret scan #767 (`47420650363`) passed on current documentation head `714d406`; implementation head `34e13ee` passed CI #415 (`47420352952`) / Secret scan #766 (`47420352940`): 163 unit tests (1.087 s), 16 pinned MCP SDK 1.30.0 real stdio tests (0.513 s), SDK 2.3.0 compatibility probe (1 test, 0.210 s), both image builds, Compose isolation, lock regeneration, Linux wheel probes, descriptor-pinned reads, host symlink-path rejection, AST-only registrar validation, pinned snapshot writes and manifest-digest reuse. Runtime image 55,054,645 B; maintenance image 53,571,634 B. Candidate negative-build control rejects the invalid manifest as expected; no candidate image is tagged.
-- 2026-12-04: CI #390 (`47415295685`) and Secret scan #741 (`47415295651`) passed on docs head `307d2f8`: 155 unit tests (1.425 s), 16 pinned MCP SDK 1.30.0 real stdio tests (0.596 s), SDK 2.3.0 grouped/stdio/HTTP compatibility probe, both final images, Compose isolation, lock regeneration, Linux wheel probes, candidate-context rejection, final-image package-manager boundaries, maintenance-script imports and source-admission/integration documentation checks. No runtime or production code changed.
-- 2026-12-04: CI #357 (`47408891288`) / Secret scan #708 (`47408891436`) passed on implementation head `915c262` after Docker dependency-layer reordering. CI #363 (`47410069364`) / Secret scan #714 (`47410069360`) passed on implementation head `5300c70`, including the runtime README allowlist correction. Documentation head `f778ac7` passed CI #364 (`47410374202`) / Secret scan #715 (`47410374327`). Current architecture-doc head `bc55136` passed CI #365 (`47410683135`) / Secret scan #716 (`47410683219`): 150 unit tests (1.116 s), 16 pinned MCP SDK 1.30.0 real stdio tests (0.389 s), SDK 2.3.0 grouped/stdio/HTTP compatibility probe (1 test, 0.381 s), both image builds, Compose mount/credential isolation, universal-lock regeneration/byte comparison, both Linux wheel probes, candidate-context rejection, artifact checksum verification and host-entrypoint checks.
-- 2026-12-04: Hardened operator config/secret publication. Parent components are opened descriptor-relative with `O_DIRECTORY|O_NOFOLLOW`; missing directories are created at 0700; writes are staged as 0600 and atomically linked/replaced inside the pinned directory, followed by fsync. Symlinked ancestors and unsafe group/world-writable directories are rejected; existing parent modes are preserved. Five path/permission regressions and the dirfd concurrent-create race fixture pass in CI #332/#333/#334/#339/#341/#342/#343 and Secret scans #683/#684/#685/#690/#692/#693/#694.
+The repository is not yet the new MCP Lab product.
 
-- 2026-12-04: The universal dependency lock is qualified: 42,908 bytes, 30 entries (29 application pins plus Windows-only pywin32), 498 unique SHA-256 hashes, and 29 applicable binary-wheel downloads for each of Linux amd64 and arm64. CI regenerates and byte-compares the committed lock with checksum-pinned uv 0.13.13. The stager verifies the 30-entry source freeze, excludes installer-only pip==24.0, checks the 29-pin application input and product-lock digest, then stages only requirements.lock.
-- 2026-12-04: Build-only lock inputs live under /workspace/lock-input, outside the candidate runtime inventory. Candidate and eventual runtime installation use --require-hashes --only-binary=:all: plus pip check. The runtime image defers dependency installation until canonical server.py exists. Real candidate qualification remains blocked by the source/deployed Compose adapter mismatch; no production or Home Lab source was changed.
+- PR #2 remains Draft/open and implements a Docker-first legacy-runtime migration scaffold.
+- runtime/server.py is absent. There is no working Greenfield MCP server in the repository.
+- Beads, OpenSpec, Codebase Memory and Superpowers are not yet integrated as product components.
+- The current docs and scripts still contain legacy source-admission, candidate and 41/42-tool acceptance work.
+- CI #431 and Secret scan #782 passed on the current PR head. CI #429 recorded 168 unit tests, 16 pinned SDK v1 stdio tests, a synthetic SDK v2 compatibility probe, Docker builds and migration/security checks. These are scaffold checks, not Greenfield product acceptance.
+- No production tunnel, host service or Home Lab deployment was changed by this reassessment.
 
-| Area | State | Evidence / constraint |
-|---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Current implementation/docs head `969603b` passed CI #429 / Secret #780. 25 obsolete scaffold/prototype files removed relative to `main`; source-admission policy is consolidated in `docs/migration.md`. |
-| CI / secret scan | PASS | CI #429 (`47423485411`) / Secret scan #780 (`47423485547`) passed on `969603b`: 168 unit tests (1.442 s), 16 pinned MCP SDK stdio tests (0.515 s), SDK 2.3.0 compatibility probe (1 test, 0.226 s), both images, Compose isolation, lock reproducibility, both Linux wheel probes, descriptor-pinned source/deployed/candidate reads, single-snapshot staging and Gitleaks-failure cleanup, and absolute source-root rejection. |
-| Dependency pipeline | PASS | 29 application pins; 30 universal lock entries; 498 unique SHA-256 hashes; 29 binary wheels per Linux architecture; migration stager validates source parity and stages only the product lock. uv remains build-only; its lock compiler now shares the checksum-pinned artifact downloader used by Docker. |
-| Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. Product operation requires no host Python, uv, Gitleaks or tunnel-client; maintainer lock regeneration uses host Python 3 plus the checksum-pinned uv binary. |
-| Image separation | Implemented | Runtime downloads only tunnel-client; maintenance downloads only Gitleaks. A `migration-build` intermediate retains pip/Gitleaks for qualification. Final runtime removes pip/ensurepip after dependency verification; final maintenance removes pip/ensurepip but retains Gitleaks for operator scans; final candidate removes pip/ensurepip and Gitleaks after qualification. Independent download stages use the stdlib HTTPS/SHA-256 fetcher; the lock compiler reuses it, and no curl/archive package or fetcher is included in final images. The pinned Python base supplies the CA bundle, so the Dockerfile needs no APT package-index/install layer. Runtime dependency installation precedes CLI/verifier copies to preserve the dependency layer across CLI-only edits. Build-only `lock-input/requirements.in` is excluded from runtime and candidate payloads. |
-| Performance baseline | Measured | CI #429 Linux/amd64 images: runtime 55,054,634 B (52.50 MiB), maintenance 53,571,826 B (51.09 MiB). Versus CI #428, -15 B / -7 B; immaterial image metadata. Build contexts: runtime 85.15 kB, maintenance 39.83 kB, candidate 734 B. Candidate qualification uses 58 reads instead of about 153 (95 fewer, 62.1%, static call-graph count); preflight avoids another 56 staged-file rereads by compiling captured bytes. `--stage` avoids writing/scanning a duplicate temporary snapshot. These are static I/O reductions, not wall-clock, cold-start or request-latency claims. |
-| Host migration paths | Hardened | Before Docker bind mounts, the host launcher rejects `.`/`..`, repeated separators and symlinked components in both source and deployed roots; it preserves original absolute paths instead of resolving with `pwd -P`. The container requires an absolute source root and independently opens every component with `O_DIRECTORY|O_NOFOLLOW`. |
-| Source snapshot | Optimized | Selector, source lock, canonical `server.py`, runtime modules and candidate modules are collected from one parent/root descriptor tree. `server.py` bytes are reused in the selected payload; pinned directory fingerprints reject concurrent inventory changes. Relative source roots are rejected rather than resolved against the process working directory. |
-| Snapshot staging | Optimized | One pinned staging-directory FD is used for exclusive `O_NOFOLLOW` writes, bounded readback verification and directory fsync. `--stage` scans the final inactive candidate directly; failed Gitleaks scans remove only that attempt's candidate. Candidate digest reporting reuses the already verified manifest bytes. |
-| Candidate qualification | Hardened | Candidate root and files are read through pinned directory descriptors with `O_NOFOLLOW`; inventory fingerprints reject concurrent additions/replacements. Each file is read once, digest-checked and captured Python bytes are compiled once; the AST map is passed to a pure 38-entry registrar validator with no file I/O or imports. Tests cover AST reuse, symlinked candidate roots and directory mutation. |
-| Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Dependency-lock admission is implemented; exact source/deployed parity remains blocked by the historical Compose adapter mismatch (selected source 55/56 vs deployed manifest 56/56). |
-| Portability/security audit | In progress | Reviews cover artifact/filesystem, Compose, host-maintenance, AI developer, desktop/VPN, Tyan AIRI, MIDI, My Justice and LLMD packs. The optional file-reference importer still has a missing `stage_batch` dispatcher bridge; keep it disabled. External helper provenance, per-install roots, optional-pack isolation and bounded subprocess behavior remain open. |
-| Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
+## Product decisions
 
-## Hard release gates
+1. Build MCP Lab as a new product; do not import the old runtime as a prerequisite.
+2. Beads, OpenSpec, Codebase Memory and Superpowers are mandatory first-class product components.
+3. Preserve their native responsibilities and data stores.
+4. Use the official OpenAI tunnel-client; do not implement a custom tunnel.
+5. Keep the Core small. Use native upstream MCP servers, CLIs and agent skills according to their actual integration type.
+6. Do not create a generic MCP gateway unless a tested ChatGPT/client limitation makes a narrow composition adapter necessary.
+7. Use Docker Compose for self-hosted deployment; no mandatory Kubernetes, Redis, Postgres or web dashboard.
+8. SSH is the first remote-host boundary. Host/root/Docker mutations remain disabled until a separately reviewed operation boundary exists.
+9. Do not automatically import or register old projects.
+10. Keep documentation and this roadmap aligned with verified implementation, not plans.
 
-1. **Exact source provenance:** recover and independently hash the exact deployed historical `homelab_compose.py` baseline. Current deployed manifest integrity is 56/56, but the selected source snapshot is 55/56. The selected source copy is 17,028 bytes / 434 lines; the deployed copy is 7,294 bytes / 149 lines. Do not overwrite either copy or repin a manifest to make the check pass.
-2. **Dependency reproducibility:** qualified at the lock and wheel layer. The committed universal lock is bound to the 29 application pins, excludes installer-only pip==24.0, and has binary-wheel coverage on both Linux architectures. The real candidate and eventual runtime must still pass pip --require-hashes --only-binary=:all: and pip check; keep uv outside product images.
-3. **Capability portability:** finish the 38-entry audit. Resolve the optional artifact importer’s private `stage_batch` → `ReservationStore.put_batch` contract, explicitly admit its candidate-only dependencies, and test quotas/recovery before enabling it. Replace developer-specific paths, IPs, usernames and credentials with validated per-install configuration; separate generic tools from optional network, router, VPS, hardware, project and privileged packs.
-4. **Security boundary:** no unrestricted root or Docker socket in the core container. Host operations require a separately scoped bridge, least privilege, explicit enrollment, audit and negative authorization tests.
-5. **Runtime parity:** import the canonical server without duplicating its tool registry. Prove the exact 41/42-tool `initialize` + `tools/list` contract, schemas and descriptions, then test selected read-only calls and stdio local-agent interoperability.
-6. **Operator lifecycle:** prove clean install on a second independent Linux server, restart/reboot, update, backup, restore and rollback. Only then plan side-by-side production cutover with an explicit rollback.
+## Priority roadmap
 
-## Architecture rules
+### P0 — Architecture and product definition
 
-- Keep a modular monolith: one canonical MCP server and one source of truth for tool registration and schemas.
-- Keep direct binding to the official tunnel-client; do not add another gateway, database, Redis or Kubernetes layer without a measured requirement.
-- Make stdio the default local-agent interface. Keep legacy loopback HTTP deferred until actual consumers are inventoried.
-- Keep Compose project-local: scoped image names, config, secrets, state, logs and migration staging.
-- Keep Gitleaks and migration-only tools out of the default runtime image.
-- Load optional registrars lazily; core startup must not read owner-only project state or qualification files.
-- Split processes or containers only when a real privilege, resource or lifecycle boundary justifies the extra operational cost.
-- Preserve source history and provenance. Delete a file only after checking imports, build inputs, tests, docs, operator workflows and rollback references.
+**Status: completed for review; proposed for implementation.**
 
-## Next actions (priority order)
+- [x] Inspect the current repository, PR, source tree, Dockerfile, Compose topology, CLI, architecture and roadmap.
+- [x] Identify the mismatch between the migration scaffold and the intended Greenfield product.
+- [x] Define the mandatory Developer Ecosystem and its native integration types.
+- [x] Define the target architecture, security boundary and first product profiles.
+- [ ] Obtain operator approval of ADR 0008 before implementation decisions become accepted.
 
-1. Recover the exact deployed Compose adapter blob from authoritative Git history or a verified backup. The selected source snapshot is 55/56 against a 56/56 deployed manifest; do not repin either side to hide the mismatch.
-2. After source provenance is resolved, build the real candidate image from the exact 56-file snapshot; verify exact inventory, Gitleaks, binary-only hash-checked installation and pip check.
-3. Complete the remaining 38-entry capability audit. Before enabling the optional artifact file importer, bridge `stage_batch` internally to `put_batch`, admit candidate-only modules and test quota/expiry/recovery invariants.
-4. Select one low-risk, portable read-only capability pack as the first import slice; add source-bound tests and compare its MCP wire contract before importing broader modules.
-5. After the slice is accepted, repeat clean-install and isolation tests on an independent server before expanding the runtime.
+### P1 — Minimal working MCP Core
 
-## Workspace safety
+**Status: not started.**
 
-The Home Lab source checkout is a separate development/qualification workspace, not a dependency of the distributable MCP Lab product. Its working tree and engineering receipts were previously observed dirty/stale; preserve them and do not run broad cleanup, reset, clean, deployment or source publication there. Use read-only inspection until its native workflow reconciles the existing receipts.
+- [ ] Create a real first-party MCP server using the official stable MCP SDK and public APIs.
+- [ ] Implement a minimal, honest tool surface: health, capability status, explicit workspace selection and safe first-party diagnostics.
+- [ ] Implement one configuration format and one project-local state contract.
+- [ ] Keep registration in the actual server; do not add a disconnected generic registry.
+- [ ] Implement end-to-end initialize, tools/list, schema validation and tool-call tests.
+- [ ] Run the server through stdio and verify it independently of the OpenAI tunnel.
 
-## Recent changes
-- 2026-12-04 — migration result messages now distinguish read-only check from candidate staging. The source collector rejects relative roots and pins the root directory entry throughout the single-snapshot read, preventing a concurrent root replacement. CI #429 passed 168 unit tests (1.442 s), 16 real stdio tests (0.515 s), SDK 2.3.0 probe (0.226 s), both images and Compose isolation; Secret scan #780 passed. No source import or production change.
+**Exit criteria:** a clean Linux install starts a real MCP server and an MCP client can invoke at least one real, safe first-party tool.
 
-- 2026-12-04 — migration source collection now pins the source root plus deployment/runtime/candidate directories, reads the selector, dependency freeze and server once, and reuses the captured server bytes in the selected inventory. `--stage` writes and verifies one inactive snapshot, then scans that exact candidate with Gitleaks; `--check` remains temporary/read-only. A failed stage scan removes only its new candidate. CI #422 passed 165 unit tests (1.365 s), 16 real stdio tests (0.480 s), SDK 2.3.0 probe (0.303 s), both images and Compose isolation; Secret scan #773 passed. Each successful stage avoids one duplicate 58-file write/readback pass. No wall-clock gain or production change is claimed.
+### P2 — Mandatory Developer Ecosystem
 
-- 2026-12-04 — migration staging reuses the already verified manifest bytes to report the candidate digest instead of reopening the staged manifest. CI #415 passed 163 unit tests (1.087 s), 16 real stdio tests (0.513 s), SDK 2.3.0 compatibility (0.210 s), both images and Compose isolation; Secret scan #766 passed. The -5 B / -19 B image-size movement is immaterial layer metadata, not a measured performance gain.
-- 2026-12-04 — candidate qualification opens one pinned directory, reads each file once with no-follow descriptors, verifies digest and compiles captured Python bytes; the same AST map feeds the static 38-entry registrar check. Migration preflight compiles captured selected bytes instead of rereading the staged tree. `validate_registrations` now accepts only the captured AST map; the separate `compile_sources` read path was removed. The host launcher rejects symlinked and dot-component source/deployed paths before bind mounts, and the container independently reopens each path component with `O_NOFOLLOW`. Snapshot writing pins the output directory once, creates files with `O_EXCL|O_NOFOLLOW`, verifies each file once and fsyncs files plus directory. CI #411 passed 163 unit tests (1.287 s), 16 stdio tests (0.415 s), SDK 2.3.0 probe (0.247 s), both images and Compose isolation; Secret scan #762 passed. Static candidate I/O count falls from 153 to 58; migration preflight avoids another 56 reads. No wall-clock claim or production change.
+**Status: not started.**
 
-- 2026-12-04 — completed the source-admission runbook consolidation: added default admission limits, preservation of original source state, stale-candidate handling, and a ten-step source-to-module integration sequence. CI #390 and Secret scan #741 passed; no runtime source or production system was changed.
+- [ ] Beads: pin and install the native CLI; initialize MCP Lab's own task store; test create, dependency, ready, claim and close. Use beads-mcp only where MCP-only access requires it.
+- [ ] OpenSpec: pin the CLI and Node runtime; initialize MCP Lab specifications; test proposal, validation, apply evidence and archive.
+- [ ] Codebase Memory: install a verified upstream binary; index MCP Lab; test structural queries, impact analysis and revision freshness.
+- [ ] Superpowers: install through the supported agent plugin/skill mechanism; verify skill discovery and at least one engineering workflow in Codex.
+- [ ] Add independent health, version, update and rollback checks for each component.
+- [ ] Ensure each upstream remains the authority for its own data.
 
+**Exit criteria:** all four components pass real workflow tests and MCP Lab itself uses them.
 
-- 2026-12-04 — refreshed the per-request roadmap and architecture verification after the maintenance-image import-path correction; CI #388 and Secret scan #739 passed on docs head `2418635`. No runtime or production code changed.
+### P3 — Unified client access
 
+**Status: research and qualification required.**
 
-- 2026-12-04 — fixed the maintenance-image smoke probe after CI #386 showed that direct imports need `/workspace/scripts` on `sys.path`. The product CLI already adds this path when dispatching migration commands; only the test probe was incomplete. CI #387 passed the corrected import and package-manager boundary checks.
+- [ ] Qualify the exact OpenAI tunnel-client release intended for the product.
+- [ ] Test multi-channel stdio bindings with the required main channel.
+- [ ] Verify which channel-routing behavior is actually available to ChatGPT connectors.
+- [ ] Configure local agents to connect directly to native MCP servers where practical.
+- [ ] Decide whether a narrow single-endpoint composition adapter is required.
+- [ ] Test restart, child failure, timeout and session behavior.
 
-- 2026-12-04 — consolidated the deleted standalone `docs/source-admission.md` policy into `docs/migration.md`: owner-approved source root/HEAD, dirty-state and nested-repository inventory, exact path/mode/hash evidence, symlink and ownership/licensing review, non-destructive Git rules, exclusions, pinned isolated tests and separate production-cutover approval.
-- 2026-12-04 — repository cleanup leaves 59 tracked files; 25 PR deletions relative to `main` are obsolete package/service scaffolds, disconnected registry/policy prototypes and tests, unused packaging/schema/action-lock files and placeholder docs. `runtime/README.md` remains intentionally included in the runtime image.
+**Exit criteria:** ChatGPT and local agents can reliably reach the intended capabilities without duplicate tunnel processes or an unnecessary gateway.
 
-- 2026-12-04 — validated file-based Runtime API Key paths through pinned directory descriptors: traverse each parent with `O_DIRECTORY|O_NOFOLLOW` and `create=False`, open the final file relative to the parent FD with `O_NOFOLLOW|O_NONBLOCK`, and check the opened FD with `fstat`. Reject symlinked ancestors, unsafe group/world-writable parents, non-regular files, foreign owners, permissive modes and unreadable/short files; missing parent paths are rejected without creating directories. CI #381 and Secret scan #732 passed. No production secret or tunnel was changed.
+### P4 — Infrastructure profile
 
-- 2026-12-04 — runtime secret-file validation now rejects files not owned by the current effective user, lacking user-read permission or readable by group/other, in addition to regular-file, strict-mode and minimum-size checks. Added negative authorization regressions; CI #372/#375 and Secret scans #723/#726 passed.
-- 2026-12-04 — final runtime, maintenance and candidate images remove `pip` and `ensurepip`. The maintenance image retains Gitleaks; the candidate final image removes Gitleaks after source scanning and dependency installation. A read-only scan of all 51 selected runtime modules found no `pip`/`ensurepip` use. CI #371/#381 and Secret scans #722/#732 passed. Docker lower layers retain the base package-manager bytes, so this is final-filesystem hardening rather than image-size reduction.
-- 2026-12-04 — refreshed the architecture verification baseline after the runtime README allowlist fix; CI #365 and Secret scan #716 passed with 150 unit tests, 16 stdio tests and the SDK v2 probe. Updated Linux/amd64 image measurements are 55,053,923 B runtime and 53,569,195 B maintenance.
-- 2026-12-04 — documentation verification after the runtime README allowlist correction passed CI #364 and Secret scan #715 on `f778ac7`; 150 unit tests, 16 stdio tests and the SDK v2 probe passed, with both images and Compose isolation checks.
-- 2026-12-04 — retained `runtime/README.md` in the Docker allowlist after CI #361 exposed a mismatch between the intended canonical runtime documentation and the context/smoke-test contract. Restored the allowlist and aligned the test; CI #363 and Secret scan #714 passed. No runtime source or production configuration changed.
-- 2026-12-04 — CI #359 and Secret scan #710 passed on the updated roadmap head `9360d2c`; the docs-only validation covered the complete unit, MCP SDK, Docker, Compose and dependency-lock checks.
-- 2026-12-04 — reordered Dockerfile copy/install steps so the runtime hash-lock install precedes CLI/verifier copies; CLI-only edits now preserve the dependency layer cache. The migration image receives its own CLI/verifier copy and does not install product runtime dependencies. CI #357 passed; this is a build-cache optimization, not a runtime-latency claim.
-- 2026-12-04 — validated the architecture, ready-made-components research and roadmap refresh: CI #354 and Secret scan #705 passed on `e0f3f13`; 150 unit tests and 16 pinned stdio tests passed, followed by SDK v2 probe, both image builds and Compose isolation checks.
-- 2026-12-04 — reused the pinned Python slim base's existing CA bundle instead of installing `ca-certificates` through apt; removed apt package-index/update/install work from the Dockerfile. Verified against the [official Python image Dockerfile](https://github.com/docker-library/python/blob/master/3.12/slim-bookworm/Dockerfile) and [pinned 3.12.16 image layers](https://hub.docker.com/layers/library/python/3.12.16-slim-bookworm/images/sha256-1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d). CI #352 and Secret scan #703 passed after the contract test was aligned to the immutable base.
-- 2026-12-04 — a transient CI #349 failure exposed a stale Docker test expectation (`apt-get update`) after the base-image cleanup; updated the contract to assert no apt invocation. CI #352 passed all steps.
-- 2026-12-04 — consolidated the uv lock compiler download through `scripts/fetch_pinned_artifact.py`, removing its separate curl/tar/sha256sum path; updated regression assertions. CI #347 and Secret scan #698 passed on head `4cec386`. No runtime or production changes.
-- 2026-12-04 — completed a first-principles repository inventory at `4cec386`: 59 tracked files; no tracked file proven dead across build, CI, migration, documentation, candidate and rollback references. The 12,739-byte host launcher is intentionally responsible for checkout-scoped Compose and duplicate-Tunnel-ID checks; maintainer migration/candidate commands remain temporary and should leave the friend-facing CLI only after runtime admission. Five Compose services and two image targets remain justified by separate security and lifecycle boundaries.
+**Status: not started.**
 
-- 2026-12-04 — inspected the mini-PC bare Home Lab origin read-only. `HEAD` refers to missing `master`, while `main` and `deploy` point to `d6606dc`; Git objects are packed and the text-only reader cannot retrieve blob bytes. This identifies a candidate history source but does not prove the deployed Compose blob; source admission remains HOLD.
-- 2026-12-04 — CI #343 / Secret scan #694 passed after moving `requirements.in` to the build-only top-level `lock-input/` directory, preserving executable bits and adding entrypoint permission checks: 150 unit tests, 16 SDK stdio tests, protocol probes, both images, Compose isolation, hash-lock reproducibility and both Linux wheel probes. Runtime image 55,054,467 B; maintenance image 53,569,766 B.
-- 2026-12-04 — restored executable mode for the direct host launcher `bin/mcp-lab` and added a regression check for both host entrypoints (`bin/mcp-lab`, `scripts/compile_runtime_lock.sh`). CI #343 passed with both executable bits preserved.
-- 2026-12-04 — moved the 29-pin build-only dependency input to top-level `lock-input/requirements.in`; runtime image now carries only admitted runtime files and `requirements.lock`, while the migration image alone receives the input. Added CI and Docker contract assertions for the absence of build inputs from the runtime image.
-- 2026-12-04 — CI #332 / Secret scan #683 passed after the no-follow private-write hardening: 149 unit tests in 0.707 s, 16 SDK stdio tests, protocol probes, both images, Compose isolation and dependency-lock checks. Runtime image 55,054,773 B; maintenance image 53,569,740 B.
-- 2026-12-04 — cleanup audit after the artifact-fetcher consolidation found 59 tracked files, including two intentional build/test-only files (`scripts/fetch_pinned_artifact.py` and `tests/test_fetch_pinned_artifact.py`). No tracked cache, bytecode or generated binary artifacts were found; `.dockerignore` remains default-deny. No file was deleted because no tracked item was proven dead across build inputs, tests, migration, docs or rollback references.
-- 2026-12-04 — re-read the installed Compose adapter and its pre-2026-12-03 runtime backup. Both are 7,294 bytes / 149 lines and SHA-256 `62daa7828187e905fecae0c01a052f3522fb3cd671e61a1a7b938f2ad97999aa`. The Home Lab Git-history connector returns commit IDs but not historical blob bytes; exact Git provenance remains HOLD. No Home Lab source or deployed service was changed.
-- 2026-12-04 — replaced the build-only curl/apt downloader layer with `scripts/fetch_pinned_artifact.py`. It streams HTTPS with bounded retries, verifies per-architecture SHA-256 before archive inspection, and copies only one regular executable member without extracting archive paths. CI #327/#328/#332/#333/#334/#337/#339/#341/#342/#343 and Secret scans #678/#679/#683/#684/#685/#688/#690/#692/#693/#694 passed; both official downloads succeeded and the helper is absent from final images.
-- 2026-12-04 — migration preflight now parses and compiles each staged Python module once, then reuses the cached AST for the 38-entry static registrar check, avoiding a second read/parse of `server.py` and its registrar modules. Added read-count and compile-time syntax regression tests. Fixed the Gitleaks asset URL's shell variable expansion and added a Dockerfile regression test. CI #327/#328/#332/#333/#334/#337/#339/#341/#342/#343 and Secret scans #678/#679/#683/#684/#685/#688/#690/#692/#693/#694 passed; no runtime source or production configuration changed.
-- 2026-12-04 — reviewed Tyan AIRI, LLMD, MIDI, My Justice v66/v67/v68 and VPN cleanup. Confirmed optional hardware/admin/remote-helper boundaries, a v6.8 confirmation-description mismatch and a potential shared My Justice SSH helper. No source files were deleted; the retired FCC module remains the only confirmed unshipped runtime file and is already excluded.
-- 2026-12-04 — isolated dependency input files under `/workspace/lock-input`, outside `/workspace/runtime`; the candidate directory contains only manifest-listed snapshot files. Added explicit environment paths, binary-only installation and Docker/CI regression checks. CI #311 passed.
-- 2026-12-04 — CI #287 / Secret scan #638 passed with 124 unit tests, 16 pinned SDK stdio tests, SDK v2.3.0 grouped/stdio/HTTP, both images and Compose isolation. The warm pip cache restored 14.16 MB; observed runs were 60 s cold (#278), 52 s warm (#285) and 50 s warm (#287). Directional CI improvement only; product runtime performance is not yet measured.
-- 2026-12-04 — artifact audit found the file-reference importer calls internal `stage_batch`, but the quarantine dispatcher does not bridge it to the reservation store's existing `put_batch`. The candidate support modules are not in the selected runtime tree. Keep the optional importer disabled until the adapter, explicit source admission, and recovery/quota tests pass. Also recorded the legacy artifact finalizer's 24 MiB whole-file assembly and status-root creation side effect.
-- 2026-12-04 — source-context audit found no MCP SDK `Context`-annotated functions in the 51 selected runtime files; `SupercedeContext` and `EngineContext` are project-defined types. The SDK v2 grouped facade therefore does not need context forwarding for current-source parity. Any future optional pack using MCP SDK `Context` needs a separately tested bridge.
-- 2026-12-04 — audited desktop diagnostics, remote filesystem, SSHFS recovery and VPN backup. Confirmed per-call Base64 worker transfer, fixed desktop/mini roots, lazy dependency on the AI-dev receipt helper, and distinct backup/recovery privileges. Verified the retired FCC temporary runner has zero imports and is already excluded by deployment and migration selectors. No source files were deleted.
-- 2026-12-04 — enabled setup-python's pip cache for isolated SDK test environments, keyed by `.github/workflows/ci.yml` and `versions/stack.lock.json`. The 14.16 MB warm cache reduces repeat CI duration by roughly 8–10 s in the observed runs; it adds no runtime dependency and does not change product images.
-- 2026-12-04 — simplified Docker build stages and Compose defaults: one curl-only downloader, Python stdlib ZIP/TAR extraction, no separate `unzip`/`tar` packages, shared Compose anchors and image-defined static environment. CI #273 / Secret scan #624 passed.
-- 2026-12-04 — measured uncompressed Linux/amd64 images at 52.49 MiB runtime and 51.07 MiB maintenance. Repeated CI builds vary by only a few bytes; no image-size reduction is claimed from the build-graph refactor.
-- 2026-12-04 — SDK 2.3.0 synthetic public-API grouped-facade/stdio/HTTP POC passed. Production remains on SDK 1.30.0 until the actual 41/42-tool runtime, context behavior and structured outputs pass equivalent tests.
-- 2026-12-04 — audited router, VPS, admin, maintenance, filesystem, artifact, SSHFS, Compose and AI developer capabilities. Found fixed host roots, per-call worker source transfer, oversized generic I/O limits, owner-only eager imports and Docker-socket dependencies. No Home Lab source was changed or deleted.
-- 2026-12-04 — removed `--source-root` from the in-container `migrate-runtime` CLI. The host launcher alone chooses and bind-mounts `/source`; container callers cannot redirect read-only qualification to an arbitrary host path. Added a negative parser test; CI #276 passed.
-- 2026-12-04 — separated runtime and maintenance images; default runtime excludes Gitleaks and migration scripts, while maintenance/migration images exclude tunnel-client. Added a guarded `migrate-runtime` prerequisite for slim runtime installs.
-- 2026-12-04 — condensed the active roadmap and removed the duplicate 95-KB history copy from the current tree. The original snapshot remains available in Git history via `docs/history/README.md`.
+- [ ] Add read-only host diagnostics.
+- [ ] Add SSH-based remote diagnostics with explicit host identity and workspace boundaries.
+- [ ] Add Docker inventory through a reviewed read-only boundary or remote Docker context.
+- [ ] Add scoped file/project operations.
+- [ ] Define prepare/confirm/apply for any mutating operation.
+- [ ] Keep raw Docker socket, unrestricted shell, sudo and arbitrary scripts out of Core.
 
-- 2026-12-04 — committed and qualified the universal hash lock with uv 0.13.13; verified binary wheels on amd64/arm64 and staged only the product lock outside the candidate compiler-input directory. No source/runtime/production changes.
+**Exit criteria:** each infrastructure capability has a tested execution boundary, permissions and failure behavior.
 
-- 2026-12-04 — replaced path-based private config/secret publication with no-follow directory-descriptor traversal and atomic dirfd writes. Prevented arbitrary parent chmod, rejected symlinked ancestors and unsafe writable directories, and added five security/permission regressions. CI #332/#333/#334/#339/#341/#342/#343 and Secret scans #683/#684/#685/#690/#692/#693/#694 passed.
+### P5 — Product installation and lifecycle
+
+**Status: partial legacy scaffolding exists; target design not implemented.**
+
+- [ ] Replace migration-oriented setup with a guided project-local install.
+- [ ] Implement profile selection and capability diagnostics.
+- [ ] Simplify the host launcher to checkout resolution and scoped Compose operations.
+- [ ] Remove migration-only image targets and commands after the Greenfield runtime replaces them.
+- [ ] Implement component update, backup, restore and rollback.
+- [ ] Verify clean installation on a second independent Linux environment.
+
+**Exit criteria:** a new operator can install and operate MCP Lab without access to the developer's machine or credentials.
+
+### P6 — Reliability, security and performance
+
+**Status: not started for the Greenfield product.**
+
+- [ ] Threat model and least-privilege review.
+- [ ] Workspace escape, symlink, secret and process-boundary tests.
+- [ ] Upstream version and provenance checks.
+- [ ] MCP contract and real tool integration tests.
+- [ ] Multi-agent concurrency tests where the selected workflows support concurrency.
+- [ ] Startup, memory, CPU and tool-latency benchmarks.
+- [ ] Tunnel deadline and large-payload behavior.
+- [ ] Update/rollback and backup/restore drills.
+
+**Exit criteria:** reproducible acceptance evidence exists for the product, not just for its Docker scaffold.
+
+## Legacy work disposition
+
+The following are no longer Greenfield release gates:
+
+- 38 legacy registrars.
+- The 41/42 legacy tool catalogue.
+- 55/56 source/deployment parity.
+- Recovery of the old Compose adapter Git blob.
+- Importing the old Home Lab runtime and its owner-specific project registrations.
+
+Keep the old migration scripts, inventory and evidence available as historical reference until the new product has replaced them. Do not spend more engineering effort completing the old import pipeline unless a specific required capability cannot be recovered in any simpler way.
+
+## Immediate next actions
+
+1. Review and approve or amend ADR 0008.
+2. Create the first OpenSpec change for the minimal MCP Core.
+3. Create Beads tasks for the Core and four upstream integrations.
+4. Add Codebase Memory indexing for the current MCP Lab source.
+5. Install Superpowers in the selected coding-agent harness.
+6. Implement and test the first real MCP server before expanding infrastructure capabilities.

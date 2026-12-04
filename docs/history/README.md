@@ -1,5 +1,12 @@
-# Roadmap history
+# Historical project records
 
-The detailed append-only request log is preserved in Git history rather than duplicated in the current checkout. The former `docs/roadmap.md` snapshot is available at [commit `8052de3`](https://github.com/Joka-kun/mcp-lab/blob/8052de3c1a41c955dc95fd51f3155cb70d2a963b824416cd50a35dc165302d62/docs/roadmap.md).
+The active product direction is documented in [the target architecture](../architecture.md) and [ROADMAP](../roadmap.md).
 
-The active roadmap is [`../roadmap.md`](../roadmap.md). Archived statements are historical; use the active roadmap for current status.
+The following materials are retained for audit and historical context only:
+
+- [Legacy runtime migration plan](../migration.md) — superseded; not a Greenfield release gate.
+- [Legacy tool capability inventory](../tool-capability-inventory.md) — historical 38-registrar / 41/42-tool inventory, not a required import list.
+- [Legacy runtime baseline](../architecture/current-runtime-baseline.md) — historical source/deployment evidence.
+- [ADR 0005](../adr/0005-import-deployed-runtime-before-refactor.md) — superseded by ADR 0008.
+
+The detailed append-only request history remains available in Git history. Use the active roadmap for current implementation state.

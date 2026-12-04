@@ -1,25 +1,29 @@
 # ADR 0005: Import the deployed runtime before refactoring
 
-- Status: Accepted
-- Date: 2026-12-04
+- **Status:** Superseded by [ADR 0008 — Greenfield platform architecture](0008-greenfield-platform-architecture.md).
+- **Historical decision date:** 2026-12-04.
 
 ## Context
 
-The existing MCP server already exposes the current tool catalogue and contains years of domain-specific behavior. Rewriting it into a new abstraction layer before migration would risk losing tools, schemas, permissions and operational edge cases.
+The earlier migration plan assumed that the existing Home Lab MCP runtime had to be imported before any architectural redesign. It treated the 38 registrar modules and 41/42-tool catalogue as compatibility requirements.
 
-## Decision
+## Historical decision
 
-1. Import the exact source set selected by the active deployment script.
-2. Run the selector's read-only deployment parity check before copying.
-3. Preserve module names, flat import layout, registration order and dependency pins.
-4. Exclude only the explicitly excluded FCC temporary module.
-5. Resolve the scoped-router basename collision exactly as the deployment selector does: runtime version wins.
-6. Copy source files; never move or delete the original.
-7. Keep project indexes, registries and mutable state outside the repository. Re-register projects after migration.
-8. Refactor paths, configuration and module boundaries only after the imported runtime passes MCP and tool-catalogue acceptance.
+The project originally chose to recover the exact deployed runtime, preserve its tool contracts and qualify a candidate before refactoring.
+
+That decision governed the legacy migration branch only.
+
+## Why it is superseded
+
+The product direction has changed. MCP Lab is now being reassessed as a new self-hosted AI Developer and Infrastructure Platform. The owner has explicitly chosen not to make old project registration, legacy runtime import or preservation of the historical tool catalogue a prerequisite.
+
+The old source-admission evidence remains useful historical material. It is not a release gate for the Greenfield product.
 
 ## Consequences
 
-- The first imported runtime is a faithful baseline, not yet a host-neutral package.
-- Portability cleanup is incremental and must preserve the tool surface.
-- The original source remains available for rollback until the new deployment is accepted.
+- Do not continue the 55/56 source-parity recovery as a prerequisite for MCP Lab.
+- Do not import the 38 legacy registrars automatically.
+- Do not require the 41/42 legacy tool catalogue.
+- Do not automatically register old projects or copy owner-specific state.
+- Reuse an old capability only after it passes the new product requirement, security review and upstream-adoption comparison.
+- Preserve the original migration branch and evidence until the new implementation is independently verified.

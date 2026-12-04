@@ -1,171 +1,239 @@
-# Architecture
+# MCP Lab — Target Architecture
 
-## Decision
+**Status:** Proposed Greenfield architecture, 2026-12-04.  
+**Supersedes:** The legacy-runtime migration direction in ADR 0005.  
+**Decision record:** [ADR 0008](adr/0008-greenfield-platform-architecture.md).
 
-MCP Lab is a modular monolith with one canonical MCP server, the official OpenAI tunnel-client and a thin operator CLI. Docker Compose is the application deployment and lifecycle boundary.
+## 1. Current-state assessment
 
-The MCP server owns tools, schemas and application logic. The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT transport. Local agents connect directly to the same MCP server over standard MCP stdio.
+The current PR #2 branch is an infrastructure and source-admission scaffold, not the target product.
 
-## Runtime topology
+Verified repository facts:
+
+- The repository contains 59 tracked files.
+- runtime/server.py does not exist. runtime/ contains a placeholder README and a requirements lock prepared for the legacy import.
+- The current Compose topology has CLI, tunnel, agent, migrator and stager jobs. The migrator and stager exist for legacy source admission.
+- The host launcher is 366 lines and includes project scoping, state setup, tunnel collision checks and migration/candidate dispatch.
+- The current Dockerfile contains runtime, maintenance, migration and candidate build paths.
+- The current CI proves configuration, filesystem safety, image construction, lock generation, migration tooling and protocol probes. It does not prove a working Greenfield MCP server or the four Developer Ecosystem integrations.
+- The current product vision still describes Developer Workflow as optional and preserves 38 registrars plus the 41/42-tool catalogue. Those are inconsistent with the newly agreed product direction.
+
+The existing security work is useful. The migration workflow is not a product requirement.
+
+## 2. Architectural objective
+
+Build the smallest self-hosted platform that:
+
+1. Provides a stable MCP entry point for MCP Lab-owned capabilities.
+2. Manages upstream Developer Ecosystem components without rewriting them.
+3. Provides safe, scoped infrastructure capabilities.
+4. Connects ChatGPT and local agents using standard MCP transports.
+5. Installs, diagnoses, updates and recovers components reproducibly.
+
+Do not create a general-purpose gateway, agent framework, database service or plugin framework unless an acceptance-tested requirement proves it necessary.
+
+## 3. Target topology
 
 ~~~text
-Host
-  Docker Engine + Compose
-  bin/mcp-lab (host lifecycle adapter)
-       |
-       v
-Project-local Compose project
-  CLI job -------- setup / doctor / migration / verify
-  tunnel service - official tunnel-client
-                       | stdio
-                       v
-                   canonical MCP server
-                       ^
-                       |
-  agent job --------- stdio MCP clients
+                  AI CLIENTS
+       ChatGPT / Codex / local MCP agents
+                  |          |
+        OpenAI tunnel     stdio / SSH stdio
+        tunnel-client          |
+                  |             |
+                  +------ MCP endpoints ------+
+                         |                     |
+                 MCP Lab Core           Native upstream MCP
+                 first-party tools      Codebase Memory
+                         |              beads-mcp (when needed)
+                         |
+              MCP Lab Control Plane
+           CLI / config / health / lifecycle
+                         |
+                Capability runtimes
+              /          |           \
+          Developer   Infrastructure   Connectors
+          Beads       SSH / hosts       GitHub
+          OpenSpec    Docker            other MCP
+          Codebase    files / network   servers
+          Memory
+          Superpowers skills are installed
+          into supported agent environments,
+          not run as a server.
 ~~~
 
-No custom gateway, agent-runtime process, database, Redis, message broker, UI or HTTP listener is required for the initial architecture.
+The diagram describes logical boundaries. Do not turn each box into a separate network service by default.
 
-## Host/container boundary
+## 4. Core and control plane
 
-| Component | Owns | Must not own |
-|---|---|---|
-| Host launcher | Resolve this checkout's root; initialize project-local paths; enforce the command allowlist; invoke scoped Compose operations; inspect host Docker metadata for duplicate Tunnel IDs | Python application logic, MCP protocol, tunnel-client process, global Docker cleanup |
-| Docker Compose | Build, start, stop and inspect only this project | Other Compose projects or global Docker cleanup |
-| CLI container | Setup, config, diagnostics and MCP verification | Host Python, host HOME, Docker socket, migration-only tooling |
-| Tunnel container | Official tunnel-client and its stdio MCP child | A second MCP implementation or another tunnel process for the same Tunnel ID |
-| Agent job | Ephemeral stdio MCP process with server-only env/file secrets | OpenAI Runtime API Key or a separate gateway |
-| Maintenance image | Offline source qualification/staging and candidate checks; Gitleaks | Runtime credentials, network access, active-runtime writes |
+### MCP Lab Core
 
-The launcher must not depend on the caller's current working directory. It resolves the repository root from its own location and passes that root explicitly to Docker Compose. The Compose project identity must be deterministic and scoped to this checkout.
+Use the official MCP SDK with public APIs. The current repository's SDK v2.3.0 probe is synthetic; it is not runtime qualification. A Greenfield server can target the current stable SDK v2 line, but the exact release must be pinned and tested before adoption.
 
-## Project-local filesystem contract
+The Core should contain only MCP Lab-owned tools and product-specific adapters:
 
-All application-owned writable files stay under the selected project folder:
+- Capability and installation status.
+- Explicit workspace selection.
+- Scoped project/file operations where justified.
+- Safe first-party infrastructure diagnostics.
+- Capability health and readiness.
+- Narrow adapters for upstream operations when a client genuinely requires one endpoint.
 
-- .state/config.json: non-secret config.
-- .state/data/: mutable application state.
-- .state/logs/: application logs.
-- .state/home/ and XDG paths: container home/config/cache paths.
-- .secrets/runtime-api-key: OpenAI Runtime API Key, mode 0600.
-- .secrets/server.env: server-only environment variables, mode 0600; injected into CLI/tunnel/agent.
-- .secrets/server/: server-only file credentials, mode 0700; mounted read-only into tunnel and agent.
+Tool registration should have one executable source of truth: the actual MCP server implementation. A capability manifest may describe version, prerequisites, permissions and lifecycle, but must not become a second executable tool registry.
 
-The default runtime image contains the operator CLI, tunnel-client and MCP verifier only. Offline migration/candidate qualification and Gitleaks live in explicitly built maintenance/candidate-build stages. The intermediate `migration-build` stage retains pip and Gitleaks while it validates a candidate; the final migration image removes pip/ensurepip but retains Gitleaks for source scans, and the final candidate removes pip/ensurepip and Gitleaks after dependency installation. The tunnel container receives the OpenAI key as a read-only file at `/run/secrets/runtime-api-key`; the config stores only the file reference `file:/run/secrets/runtime-api-key`. Server-only variables from `server.env` are injected into CLI/tunnel/agent, while file credentials are exposed at `/run/secrets/server`. The local agent receives only server credentials, never the OpenAI key. Only the CLI service has read/write access to the full `.secrets` directory.
+### Control plane
 
-The container must not write to /root, the host user's home, global ~/.config, or an unrelated project directory. Runtime modules with fixed absolute state paths must be adapted to a project-local configurable state root before production use.
+The control plane is a small CLI and configuration layer. It manages:
 
-Private config/secret publication is descriptor-relative: every parent component is opened with `O_DIRECTORY|O_NOFOLLOW`; `..` and symlink components are rejected. Missing directories are created at mode 0700. Existing group/world-writable directories are rejected unless sticky and owned by root or the current user. The final target must be a regular file owned by the current user. New content is written to a 0600 temporary file in the pinned directory, then atomically linked (create-only) or replaced, and the file and parent directory are fsynced. Existing parent permissions are preserved; the control plane never chmods an arbitrary caller-selected directory.
+- Install and setup.
+- Profile and capability selection.
+- Doctor and status.
+- Tunnel and agent configuration.
+- Component versions and health.
+- Update, backup, restore and rollback.
 
-## Container security
+Do not build a web dashboard for v1. Do not make the host launcher a second application. The host wrapper should do only what must run outside Docker: resolve this checkout, scope Compose and pass validated arguments. Product logic belongs in the container.
 
-Application code is copied into the image and is not shadowed by a checkout-wide bind mount. Only explicitly required state and secret subdirectories are mounted. This prevents the agent from reading the tunnel credential via `/workspace/.secrets/` and ensures that rebuilding the image is required to change its application code. The shared state and tunnel subprocess are not separate hostile-runtime trust boundaries.
+## 5. Developer Ecosystem integration model
 
-- Run as the invoking host UID/GID, never as container root.
-- Use a read-only container root filesystem where practical; mount only explicit project-local writable directories and a bounded temporary filesystem.
-- Drop Linux capabilities and enable no-new-privileges.
-- Do not use privileged mode, host networking, a Docker socket mount or public MCP ports.
-- Do not mount the whole host home directory.
-- Mount source and deployed runtime read-only only into offline migration jobs. Never execute the host deployment script in the container.
-- Keep secrets out of images, Git, logs, command-line literals and root-level Compose interpolation .env files; use the scoped project-local .secrets layout.
+The four mandatory components are different kinds of software. Treating all of them as MCP daemons would be an architectural mistake.
 
-The host wrapper may inspect Docker metadata and visible host processes to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces. The POSIX launcher is a substantial host lifecycle adapter, not merely a dispatcher: it also owns path/state checks and one-off migration/candidate dispatch. Keep Docker/Compose and host-process inspection on the host; after source admission, remove migration-only dispatch from the friend-facing command surface and reassess the remaining launcher.
+### Beads
 
-## Replaceable server binding
+Use the native bd CLI and its project-local data as the default for shell-enabled coding agents. The upstream project recommends CLI plus hooks in shell-capable environments because it has lower context overhead than exposing the full MCP schema.
 
-Local configuration contains only:
-- Tunnel ID;
-- Runtime API Key file reference;
-- MCP server command as an argv array.
+Use the upstream beads-mcp server for MCP-only environments where direct CLI execution is unavailable or unsuitable. Do not reimplement the task graph.
 
-The official tunnel-client receives the configured server command. Replacing server.command must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
+Beads uses embedded Dolt by default for single-writer use. Add Dolt server mode only when measured concurrent writers require it.
 
-A replacement server must pass initialize, tools/list and input-schema checks before the binding is saved. This protocol check calls no tools. Business-specific read-only smoke calls remain a separate, explicitly selected acceptance step.
+### OpenSpec
 
-## Local-agent interoperability
+Use the native OpenSpec CLI and its agent skills. OpenSpec is a specification workflow and file-based project artifact, not a background server.
 
-Stdio is the default transport because it requires no listening port. Generated local-agent entries launch an ephemeral Compose job that starts the same canonical server and forwards stdin/stdout. Changing server.command must not invalidate saved agent configuration.
+Pin its CLI version and Node runtime in the Developer profile. Use the upstream init, update, validate and archive commands. Do not build a second spec engine.
 
-For an agent on another LAN host, use SSH stdio to launch the same Compose job on the server. The remote project root is explicit; no HTTP port is opened.
+### Codebase Memory
 
-The OpenAI tunnel is not required for local agents. They receive only server-specific env/file secrets and never receive the Runtime API Key.
+Use the upstream native binary, CLI and MCP server. Keep its graph/index store under its own configured data root. Do not copy its graph into a new MCP Lab database or implement a second code indexer.
 
-## Runtime and dependency boundary
+Prefer verified upstream release artifacts over building the native project from source as part of every MCP Lab install.
 
-- Existing production MCP SDK remains pinned to v1.30.0 until the exact imported 41/42-tool runtime is qualified.
-- MCP SDK v2.3.0 remains an isolated candidate. CI #285 passed the synthetic public-API grouped-facade/stdio/HTTP probe and the control-plane discovery-before-initialize sequence; a read-only scan found no MCP SDK `Context`-annotated tools in the selected source. The real 38 registrars and full 41/42-tool contract remain unqualified.
-- The installed OpenAI tunnel-client v0.0.20 remains the initial container baseline; v0.0.22 remains a candidate pending isolated qualification.
-- Pin container base images and downloaded binaries by immutable digest/SHA-256 for each supported architecture.
-- Gitleaks remains pinned at 8.30.1 for source admission. It is present in the final maintenance image and the build-only candidate stage, but absent from the default runtime and final candidate image.
-- The selected 51-module runtime source has no `pip`, `pip install` or `ensurepip` use (read-only scan, 2026-12-04). The final runtime target installs the admitted hash lock and runs `pip check` during image build, then removes `pip` and `ensurepip`. The final migration image also removes them while retaining Gitleaks; the final candidate removes them and Gitleaks after source scanning, installation and `pip check`. Only intermediate build stages retain pip. Runtime package installation is not an allowed product capability. This is an attack-surface reduction, not an image-size optimization: pip originates in the pinned Python base layer, so deleting it adds a whiteout rather than removing the bytes from the underlying image layer.
+### Superpowers
 
-## Migration boundary
+Install the upstream agent plugin/skills for supported agent harnesses. It is not a daemon and does not need an MCP server.
 
-The current migration job is a read-only preflight. It receives source and deployed runtime roots as read-only mounts, has no network, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager is implemented and writes only inactive .migration/candidate-* snapshots. Candidate build and offline discovery comparison are implemented as separate commands; real-source qualification and promotion remain pending. Do not mount the Docker socket into an application container to orchestrate its own build.
+Use the official Codex plugin installation path where Codex is the selected agent. MCP Lab may provide setup checks and version guidance, but must not claim native Superpowers execution in a client that does not support its plugin/skill mechanism.
 
-## Implementation status
+## 6. MCP exposure and tunnel topology
 
-The Docker-first baseline is implemented on PR #2. The host launcher is shell-only; the Python operator CLI runs inside the pinned image. Compose defines one-shot CLI, long-running official tunnel-client, ephemeral stdio agent and read-only source migrator jobs. Each checkout gets a deterministic Compose project name and unique image tag derived from its resolved path.
+The official OpenAI tunnel-client remains the only component responsible for OpenAI tunnel authentication, polling and response delivery. Do not reimplement its queue or transport protocol.
 
-The default runtime image contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and MCP verifier. The final maintenance image contains Gitleaks 8.30.1 and offline migration/candidate scripts but no pip/ensurepip. The candidate build reuses the `migration-build` intermediate, installs the admitted hash lock, runs `pip check`, then removes pip/ensurepip and Gitleaks from the final candidate image. Independent download stages use the checksum-verifying Python-standard-library HTTPS fetcher; no curl or archive package is installed. The canonical MCP runtime is not yet imported. Its universal Python 3.12.16 hash lock is qualified and bound to the exact source freeze; the Dockerfile installs it only when the admitted runtime contains `server.py` and the lock. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
+The current tunnel-client documentation describes a required main channel and additional channel-qualified MCP bindings. It also documents a single active tunnel-client instance per tunnel ID for stdio, a 120-second hosted request deadline and a 10 MiB serialized request/response limit.
 
-CI #430 (`47423756588`) / Secret scan #781 (`47423756556`) passed on documentation head `a75d746`; implementation head `969603b` passed CI #429 (`47423485411`) / Secret scan #780 (`47423485547`). CI #429 covered 168 unit tests (1.442 s), 16 pinned MCP SDK 1.30.0 real stdio tests (0.515 s), the SDK 2.3.0 grouped-facade/stdio/HTTP probe (1 test, 0.226 s), both image builds, Compose mount/credential isolation, deterministic lock regeneration, 29 binary wheels per Linux architecture, candidate-context rejection, descriptor-relative path validation and absolute-source-root checks. The invalid-manifest candidate build is an intentional negative control: it fails at the source-manifest admission gate and does not produce/tag an image. Runtime and maintenance image sizes are 55,054,634 B and 53,571,826 B on Linux/amd64; the -15 B / -7 B movement from CI #428 is immaterial layer metadata. The host launcher rejects relative paths, `.`/`..`, repeated separators and symlinked source/deployed path components before Compose bind mounts and preserves original absolute paths instead of resolving them; the Python collector independently rejects relative source roots and opens every path component with `O_DIRECTORY|O_NOFOLLOW`. The source collector pins the source root and deployment/runtime/candidate directories, reads selector, dependency freeze and canonical server once, reuses the captured server bytes and rechecks the root/child directory fingerprints before returning the selected snapshot. Source-root symlink and replacement races fail closed. Candidate and deployed directories are similarly pinned, and file reads verify descriptor and path fingerprints. Snapshot writes pin the staging directory once, create files with exclusive no-follow opens, verify each file relative to that descriptor and fsync the files and directory. Migration preflight compiles captured selected source bytes instead of rereading the staged tree. Candidate qualification reads each payload once, hashes and compiles the same captured bytes, and passes the AST map to a pure registrar validator; the unused `compile_sources` wrapper and path-based fallback were removed. The validator performs no filesystem reads or reparsing. Static call-graph accounting reduces candidate qualification from about 153 file reads to 58 (95 fewer, 62.1%) and preflight avoids another 56 staged-file rereads. Staging writes and verifies one inactive candidate, then runs Gitleaks against that exact directory; a failed scan removes only that attempt's candidate. Read-only `--check` retains its disposable temporary snapshot. This avoids one duplicate 58-file write/readback pass per successful `--stage` attempt. The manifest digest is reported from the already verified in-memory bytes. CLI status distinguishes read-only qualification from candidate staging. These are I/O-count reductions, not measured wall-clock or product request-latency gains. Runtime source admission remains HOLD on the historical Compose adapter mismatch; no image was deployed and existing production services remain untouched.
+Architecture decision:
 
-## Compose service boundaries
+1. Keep one tunnel-client process per configured tunnel ID.
+2. Test the exact pinned tunnel-client release and ChatGPT connector behavior for multiple channels before relying on channel routing.
+3. Local coding agents may connect directly to native MCP servers over stdio; remote agents may use SSH stdio.
+4. Prefer direct upstream MCP endpoints where the client can address them.
+5. If ChatGPT cannot select the required channels and one connector is a hard product requirement, add only a narrow, explicit MCP Lab composition adapter for selected upstream tools. Do not create a generic arbitrary MCP proxy.
 
-| Service | Mounts and permissions |
+Long-running indexing, builds and deployments must not be synchronous tunnel calls if they can exceed the hosted deadline. Use native asynchronous operation support or a bounded job/status/result pattern. Do not introduce Redis or a general queue solely for this.
+
+## 7. Infrastructure execution boundary
+
+The current container security posture deliberately has no host network, privileged mode, Docker socket or host-home mount. That is a good default, but it means the current container cannot truthfully claim full host or Docker administration.
+
+Use a staged model:
+
+- First: read-only diagnostics and remote operations through explicitly configured SSH targets.
+- Next: Docker inventory through a narrowly filtered, read-only API boundary or a remote Docker context over SSH.
+- Later: mutating Docker/host operations only through named, allowlisted operations with explicit confirmation and a separate privilege boundary.
+- Optional host helper only if a real local-host use case cannot be served safely through SSH or an existing native component.
+
+Never mount the raw Docker socket into the MCP Core. Never expose unrestricted shell, sudo or arbitrary script execution.
+
+## 8. State ownership
+
+Do not create a central MCP Lab database for data already owned by upstream tools.
+
+| State | Authoritative owner |
 |---|---|
-| CLI | Image code; .state and full .secrets writable; server.env injected |
-| Tunnel | Image code; .state writable; full .secrets read-only; server.env injected |
-| Agent | Image code; .state writable; server.env injected; only .secrets/server read-only; no OpenAI key |
-| Migrator | Source and deployment read-only; no network; no writable project mount or secret mount; temporary checks use tmpfs /tmp |
-| Stager | Source and deployment read-only; only .migration writable; no network or secrets |
+| Tasks and dependencies | Beads / Dolt |
+| Specifications and change artifacts | OpenSpec files in the project |
+| Code graph and index | Codebase Memory / its SQLite store |
+| Agent methodology | Superpowers plugin/skills |
+| Source history | Git |
+| Remote collaboration | GitHub |
+| MCP Lab configuration and lifecycle metadata | Small project-local config/state files |
+| Secrets | Project-local secret files or supported secret references |
 
-All services run non-root with a read-only root filesystem, dropped capabilities and no-new-privileges. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The tunnel health listener binds only to container loopback.
+Each workspace must be explicitly selected and scoped. Do not automatically register or import every historical project.
 
-The current migration command is read-only preflight. It checks selector parity, pinned hashes, toolchain availability, syntax and Gitleaks without copying files or creating manifests. The container CLI no longer accepts `--source-root`; only the host launcher selects the source directory and bind-mounts it at `/source`, preventing an in-container caller from redirecting the read-only qualification path. The two-phase copy-only stager and exact MCP initialize/tools/list acceptance remain a hard prerequisite for any runtime import or tunnel start.
+## 9. Deployment
 
-### Inactive staging boundary
+Keep Docker Compose as the initial self-hosted deployment mechanism.
 
-The optional stager writes only a new `.migration/candidate-*` directory, excluded from Git and normal image builds. It runs with source read-only and network disabled; it never replaces `runtime/`. The selected server and dependency lock must match their pinned bytes. Candidate image build and offline discovery comparison are implemented; actual candidate qualification and promotion remain separate pending gates.
+Use profiles for Core, Developer and Infrastructure capabilities. Split processes or containers only when an upstream component, dependency runtime, state store or privilege boundary justifies the separation.
 
-### Two explicit image targets
+Remove the migration-only maintenance image and source-admission pipeline from the distributable product once the new Greenfield runtime is implemented and independently tested.
 
-The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds only the project-tagged runtime image. `install --maintenance` additionally builds a separate project-tagged maintenance image for offline migrator/stager and candidate qualification. Diagnostics, stdio and tunnel lifecycle reuse the runtime image; ordinary installs do not download or build maintenance tooling. Candidate build remains separate.
+Do not add Kubernetes, Redis, Postgres, a service mesh, a generic orchestrator or a web UI to v1.
 
-The runtime target copies the canonical runtime and its hash lock, then installs admitted dependencies before copying the operator CLI and verifier. CLI-only changes therefore preserve the expensive dependency layer in Docker's build cache. The migration target copies its own CLI/verifier inputs and does not install product runtime dependencies. CI enforces this ordering; it is a build-cache optimization, not a measured runtime-latency claim.
+## 10. Security model
 
-### Minimal build context
+- Single-operator self-hosted deployment by default; no multi-tenant claims.
+- Read-only operations by default.
+- Explicit project/workspace allowlists.
+- Separate tunnel credentials from server/provider credentials.
+- No secrets in tool output, logs, images or command-line literals.
+- No raw Docker socket in Core.
+- No unrestricted shell or root helper.
+- Mutations use prepare/confirm/apply semantics with a bounded operation scope.
+- Enforce authorization in the actual tool invocation path, not in disconnected policy code.
+- Record operation outcome and evidence without storing unnecessary sensitive payloads.
 
-The default Docker context uses an explicit allowlist for the Dockerfile, Python sources and reviewed runtime lock/manifest/catalogue. Arbitrary project files, docs, tests, local state and non-code credentials are excluded by default. Extending the runtime beyond its flat Python module layout requires a reviewed allowlist change. The named candidate context is separate and must pass exact source inventory/digest checks before and inside the build. Code files themselves still require secret scanning; this is not a substitute for review.
+## 11. Performance and reliability
 
-### Native process and log lifecycle
+Measure the actual product, not the migration scripts or image size alone.
 
-The operator CLI execs the selected runtime or official tunnel-client instead of proxying its output or supervising a child. Compose init forwards signals and reaps children. Docker's service-local rotating `local` logger owns tunnel stdout/stderr; application-owned state and optional exported logs stay in the checkout. Do not copy Docker's internal log files or add a custom logger. Upstream: https://docs.docker.com/engine/logging/drivers/local/.
+Required baselines:
 
-## First-principles findings and post-admission simplification (2026-12-04)
+- Clean startup and MCP initialization.
+- Resident memory and idle CPU.
+- MCP tool latency.
+- Native upstream startup and call overhead.
+- Codebase indexing time and index freshness.
+- Concurrent agent behavior.
+- Tunnel timeout behavior.
+- Update, restart and rollback behavior.
 
-The repository is still a migration scaffold, not a friend-ready runtime: `runtime/` contains only its intentional placeholder and the canonical server has not been imported. Do not describe the current image build as a completed MCP installation.
+The previous 153-to-58 file-read reduction is a static migration-analysis optimization. It is not evidence of faster MCP requests or a faster product.
 
-A fresh inventory at documentation head `a75d746` finds 59 tracked files; no remaining tracked file is proven dead across source selection, build context, CI, docs, migration, candidate qualification and rollback. Relative to `main`, PR #2 removes 25 files: empty package/service/deploy/integration/ops scaffolds; the disconnected `mcp_lab_auth` and `mcp_lab_contracts` prototypes and their tests (superseded by the canonical runtime/SDK boundary in ADR 0007); the unused root `pyproject.toml` and `.python-version`; and the unused standalone stack-lock schema and Actions lock, whose checks now validate the actual manifests/workflows. The former standalone source-admission policy is consolidated into `docs/migration.md`; `runtime/README.md` is deliberately retained in Git and the runtime image as canonical runtime documentation, with CI asserting its presence. No further deletion is justified without a demonstrated lack of consumers or a source-admission review. `bin/mcp-lab` is 13,607 bytes and is more than a thin dispatcher: it scopes Compose to this checkout, protects against duplicate Tunnel IDs/processes, and exposes maintainer migration/candidate operations. The first two duties belong on the host; migration/candidate commands should leave the friend-facing command surface only after runtime admission and a CI replacement exist. The five Compose services and two image targets remain justified by distinct secret, network, privilege and lifecycle boundaries; do not merge them merely to reduce counts.
+## 12. Legacy material
 
-The reviewed Home Lab source has 38 ordered dynamic registrations and a 41/42-tool environment-dependent contract. Its `server.py` uses FastMCP private attributes (`_tool_manager` and `_mcp_server`) for grouped tools and guarded stdio, pinning the current source to MCP SDK 1.30.0 internals. A synthetic SDK 2.3.0 public-API grouped-facade probe now passes sync/async dispatch, original-schema validation, direct-call rejection, discovery and legacy stdio initialization, plus Streamable HTTP with the SDK's default localhost Host policy. Keep production on SDK 1.30.0 until the actual imported runtime, context behavior, structured outputs and complete 41/42-tool wire catalogue pass equivalent tests.
+The following are historical migration evidence, not Greenfield acceptance criteria:
 
-The source also contains host-specific addresses, absolute state paths and privileged helpers. These must become validated per-install configuration and explicitly enabled capability packs before friends can deploy the same repository safely. The complete module-by-module privilege and dependency audit remains open; see [tool capability inventory](tool-capability-inventory.md).
+- 38 legacy registrar modules.
+- 41/42 legacy tool catalogue.
+- 55/56 source/deployment parity.
+- The old Home Lab Compose adapter and source selector.
+- The legacy runtime dependency freeze.
+- Migration candidate manifests and promotion workflow.
 
-The runtime and maintenance images are already separated: the friend-facing runtime excludes Gitleaks and migration-only scripts, while the explicitly built maintenance image carries offline admission tooling. Keep that admission pipeline while source provenance and runtime parity remain blocked. After the imported runtime is accepted, reassess whether any maintenance command can move into CI rather than the maintenance image. Do not add another application runtime or service without a measured requirement.
+Retain this evidence in Git history or clearly labelled legacy documentation. Do not import old tools or register old projects automatically. Reuse an old capability only after it passes the new product requirement, security and upstream-adoption review.
 
-Target remains a modular monolith: one canonical server, explicit capability packs and typed external configuration. Split a capability into another process/container only where the permission boundary or resource profile justifies it. Do not add a gateway, database, Redis or Kubernetes layer to the single-owner v1.
-### Imported runtime host-capability compatibility gate
+## 13. Architecture acceptance
 
-Do not import all 38 registrations into the default container profile unchanged. The source currently contains incompatible host-bound capabilities:
+The architecture is not complete until tests demonstrate:
 
-- The admin wrapper requires `sudo -n` and an external root-owned `/usr/local/libexec/homelab-admin` helper. That helper and its policy are not part of the runtime-only source selection, and the MCP Lab image has no `sudo` or host-helper mount.
-- Host maintenance calls the Docker CLI and performs privileged container operations. The developer workflow module explicitly connects to `/var/run/docker.sock`. The MCP Lab image intentionally contains no Docker CLI and Compose intentionally does not mount the Docker socket.
-- The developer workflow registrar eagerly imports stage 2, stage 3 and a scoped-router candidate, then reads owner-only qualification JSON from a fixed Home Lab root at module import. That evidence tree is absent from the selected runtime, so startup can fail before a tool is called. Load this pack only when explicitly enabled and move its project registry/evidence roots into validated per-install configuration.
-- These modules cannot be made functional by simply copying their Python files. Do not weaken the core isolation by adding a general Docker socket mount or running the MCP server as root.
-
-Introduce a capability manifest before import: each pack must declare its execution target (container or host), privilege level, required binaries, secrets, filesystem roots, network access, optional dependencies, import-time evidence/configuration, enablement default and invocation tests. Load optional registrars lazily; importing the core server must not read owner-only project state or qualification files. Keep the portable unprivileged packs in the canonical container. Keep router/admin/Docker/developer operations disabled by default until a narrow host-side helper or a separately reviewed host integration exists. The installer should explain which packs are unavailable and why, rather than advertising tools that cannot execute.
-
-The current admin wrapper also allows a 1-GiB JSON payload before invoking a helper whose input limit is 280 KiB; align these limits and bound output before exposing the pack. The FD-pinned helper candidate improves path safety but has a 1-GiB read limit and is not qualified. Review its actual resource need and run its regression suite before adopting it.
+1. Clean installation on a supported Linux host.
+2. A real MCP server starts and passes initialize/tools/list.
+3. ChatGPT tunnel and local stdio clients can invoke real tools.
+4. Beads, OpenSpec, Codebase Memory and Superpowers each perform a real supported workflow.
+5. MCP Lab itself is developed using the integrated Developer Ecosystem.
+6. Workspace boundaries and read/write permissions are enforced.
+7. Infrastructure operations work only through their declared boundary.
+8. Components update and roll back independently.
+9. Backup and restore preserve each upstream's native state.
+10. Performance and security baselines are reproducible.

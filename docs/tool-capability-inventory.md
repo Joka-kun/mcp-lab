@@ -1,3 +1,5 @@
+> **Legacy-only reference.** This inventory describes the old Home Lab runtime's 38 registrar entries and historical 41/42-tool surface. It is not the MCP Lab Greenfield product specification, import list or acceptance target. Use it only to discover candidate user needs; every capability must be re-justified against the new product vision and security model. Do not automatically import or register these tools or projects.
+
 # Current tool capability inventory
 
 **Status:** preliminary, read-only review

@@ -1,3 +1,5 @@
+> **Legacy-only reference.** This document describes the superseded Home Lab runtime import and source-admission pipeline. It is retained for historical evidence and must not be treated as a Greenfield MCP Lab requirement or release gate. See [the target architecture](architecture.md), [ADR 0008](adr/0008-greenfield-platform-architecture.md) and the [active roadmap](roadmap.md). Do not resume the 55/56 source-parity recovery or 41/42-tool candidate pipeline unless a specific required capability is shown to depend on it.
+
 **Maintainer-only:** this procedure is for importing an existing runtime snapshot into the repository. End users and friends do not run it; they use the guided install flow.
 
 # Runtime migration
