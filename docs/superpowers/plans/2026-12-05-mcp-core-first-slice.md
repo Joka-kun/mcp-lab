@@ -106,9 +106,9 @@
 - Modify: `ROADMAP.md`
 - Modify: `openspec/changes/greenfield-mcp-lab/tasks.md`
 
-- [ ] Record only fresh CI and image evidence.
-- [ ] Keep the migration scaffold explicitly labelled as temporary maintenance tooling until the new product path replaces it.
-- [ ] Perform a separate reference audit before deleting migration scripts, tests, Docker targets or historical evidence.
+- [x] Record only fresh CI and image evidence.
+- [x] Keep the migration scaffold explicitly labelled as temporary maintenance tooling until the new product path replaces it.
+- [x] Perform a separate reference audit before deleting migration scripts, tests, Docker targets or historical evidence.
 
 ## Execution Order
 

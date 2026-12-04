@@ -4,7 +4,7 @@
   "product": {
     "name": "MCP Lab",
     "repository": "Joka-kun/mcp-lab",
-    "stage": "docker-runtime-baseline"
+    "stage": "greenfield-core-first-slice"
   },
   "version_states": [
     "latest_stable",
@@ -30,15 +30,16 @@
         "qualified": "8.30.1",
         "production_active": null
       },
-      "status": "active",
+      "status": "candidate",
       "qualification": {
-        "status": "qualified",
+        "status": "partial",
         "evidence": [
-          "Host inventory reports v8.30.1 installed",
-          "Official release checksum manifest verified"
+          "Gitleaks is present only in the temporary legacy migration/maintenance build target, not in the greenfield Core runtime image."
         ],
-        "open_gates": [],
-        "notes": "The container image pins official v8.30.1 Linux release assets by SHA-256 for amd64/arm64; no floating latest tag."
+        "open_gates": [
+          "Remove the legacy migration build target and this temporary dependency together after reference audit."
+        ],
+        "notes": "Temporary maintenance-only dependency; not part of the greenfield Core product image."
       },
       "artifact": {
         "asset": "gitleaks_8.30.1_linux_x64.tar.gz",
@@ -69,7 +70,7 @@
         "installed": "2.3.0",
         "candidate": null,
         "qualified": "2.3.0",
-        "production_active": "1.30.0"
+        "production_active": null
       },
       "status": "active",
       "qualification": {
@@ -81,9 +82,10 @@
           "Runtime image size is 68,579,566 bytes; the preceding SDK 2 lock with inherited direct pins was 69,176,941 bytes, a measured reduction of 597,375 bytes."
         ],
         "open_gates": [
-          "Production cutover has not been performed; production_active remains SDK 1.30.0 until separately approved."
+          "Complete ChatGPT tunnel end-to-end acceptance against the new Core.",
+          "Complete an arm64 runtime image smoke test."
         ],
-        "notes": "MCP Lab Core is qualified in CI on SDK 2.3.0. The existing production runtime remains on SDK 1.30.0; no host, tunnel or production service was changed. The previous Home Lab 41/42-tool catalogue is not part of this greenfield Core contract."
+        "notes": "MCP Lab Core is qualified in CI on SDK 2.3.0. No MCP Lab production deployment has occurred; production_active remains null. The separate Home Lab runtime is outside this manifest."
       },
       "artifact": null,
       "license": {
@@ -103,10 +105,10 @@
       },
       "versions": {
         "latest_stable": "0.0.22",
-        "installed": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
+        "installed": "0.0.20",
         "candidate": "0.0.22",
         "qualified": null,
-        "production_active": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b"
+        "production_active": null
       },
       "status": "candidate",
       "qualification": {
@@ -120,7 +122,7 @@
           "Pass doctor and MCP stdio smoke tests",
           "Prepare rollback to the current installed version"
         ],
-        "notes": "The container baseline pins the currently production-active v0.0.20 release assets by SHA-256 for amd64/arm64. v0.0.22 remains a candidate and is not promoted."
+        "notes": "The isolated MCP Lab container pins the official v0.0.20 release assets by SHA-256; v0.0.22 remains a candidate. This is not a record of any external or Home Lab tunnel installation."
       },
       "artifact": {
         "asset": "tunnel-client-v0.0.20-linux-amd64.zip",
@@ -148,20 +150,19 @@
       },
       "versions": {
         "latest_stable": null,
-        "installed": "2.14.3",
+        "installed": "2.14.4",
         "candidate": null,
-        "qualified": "2.14.3",
-        "production_active": "2.14.3"
+        "qualified": "2.14.4",
+        "production_active": null
       },
       "status": "active",
       "qualification": {
         "status": "qualified",
         "evidence": [
-          "Existing runtime baseline records Pydantic 2.14.3",
-          "The source runtime dependency lock is pinned by SHA-256"
+          "Pydantic 2.14.4 is part of the hash-verified MCP SDK 2.3.0 transitive runtime lock; CI #463 passed the runtime build and STDIO smoke test."
         ],
         "open_gates": [],
-        "notes": "Keep the existing pin with MCP Python SDK 1.30.0 until the separate SDK upgrade gate is completed."
+        "notes": "Transitive dependency of the greenfield Core runtime; no production deployment is claimed."
       },
       "artifact": null,
       "license": {
@@ -181,22 +182,21 @@
       },
       "versions": {
         "latest_stable": null,
-        "installed": "3.12.3",
-        "candidate": "3.12.16",
-        "qualified": "3.12.3",
-        "production_active": "3.12.3"
+        "installed": "3.12.16",
+        "candidate": null,
+        "qualified": "3.12.16",
+        "production_active": null
       },
       "status": "active",
       "qualification": {
         "status": "qualified",
         "evidence": [
-          "Existing runtime baseline records Python 3.12.3",
-          "The imported runtime dependency lock is pinned and checked by SHA-256"
+          "CI #463 built and smoke-tested the MCP Lab runtime image on Python 3.12.16."
         ],
         "open_gates": [
-          "Qualify Python 3.12.16 separately before any interpreter change"
+          "Complete an arm64 runtime image smoke test."
         ],
-        "notes": "The Docker image pins Python 3.12.16 by multi-architecture manifest digest as a candidate. Production remains on Python 3.12.3 until the imported runtime passes its exact 41/42-tool MCP acceptance contract."
+        "notes": "Qualified as the greenfield container base; no production deployment is claimed."
       },
       "artifact": {
         "asset": "python:3.12.16-slim-bookworm",
@@ -228,22 +228,14 @@
       },
       "status": "candidate",
       "qualification": {
-        "status": "partial",
+        "status": "qualified",
         "evidence": [
-          "Official GitHub release metadata identifies v0.13.13 as the latest stable release on 2026-12-04 and provides SHA-256 digests for Linux x86_64 and aarch64 archives.",
-          "Official uv documentation supports pip-compatible compilation with --generate-hashes, --no-build, --python-version and --universal.",
-          "Official repository license files confirm MIT OR Apache-2.0.",
-          "CI #292 (run 47386537055) generated the committed 42,908-byte universal Python 3.12.16 hash lock with uv 0.13.13; SHA-256 6d560355f7599322d8417e713e334ee261af33bef86a13191f49c2ab47610cfa; 30 resolved packages including Windows-only pywin32.",
-          "CI #292 verified 29 applicable wheel packages for each Linux target (amd64 and arm64) with pip --require-hashes --only-binary=:all:; no source builds were allowed.",
-          "CI #305 (run 47389304280) regenerated the lock and byte-compared it with runtime/requirements.lock; 132 unit tests and 16 pinned MCP SDK stdio tests passed.",
-          "Migration stager compares the 29 application pins with the deployed 30-entry source freeze after excluding pip==24.0, verifies the product lock SHA-256, and stages the product hash lock. Candidate verifier binds the manifest and requirements.lock to the product-lock digest.",
-          "CI #307 passed 132 unit tests and 16 pinned MCP SDK stdio tests; the committed universal lock remained reproducible and both Linux wheel probes passed."
+          "Official uv v0.13.13 Linux x86_64 and aarch64 archives are SHA-256 pinned.",
+          "CI #463 regenerated the 43,469-byte universal Python 3.12.16 SDK 2.3.0 lock with 30 resolved packages and compared it byte-for-byte with runtime/requirements.lock.",
+          "CI #463 verified hash-checked binary wheel availability for Linux amd64 and arm64."
         ],
-        "open_gates": [
-          "Complete real candidate image build and hash-checked installation from the exact admitted 56-file snapshot; source/deployed Compose adapter mismatch currently blocks admission.",
-          "Verify runtime image installation after canonical server.py is admitted; retain binary-only installation and pip check."
-        ],
-        "notes": "Build-only lock compiler. uv is downloaded only by the CI lock-generation script and is not installed or copied into runtime or maintenance images or required on operator hosts. The lock pipeline is qualified; real candidate admission remains blocked by source provenance."
+        "open_gates": [],
+        "notes": "Build-only lock compiler. uv is downloaded by CI and is not installed or copied into the runtime image or required on operator hosts."
       },
       "artifact": {
         "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",

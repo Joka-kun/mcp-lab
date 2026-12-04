@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 
 from mcp.server.mcpserver import MCPServer
 
@@ -70,6 +71,9 @@ def main() -> int:
         asyncio.run(_serve())
     except KeyboardInterrupt:
         return 130
+    except (OSError, ValueError) as exc:
+        print(f"MCP Lab Core: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

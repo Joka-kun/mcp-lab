@@ -1,53 +1,68 @@
 {
   "schema_version": 1,
-  "verified_at": "2026-12-04",
+  "verified_at": "2026-12-05",
   "environments": [
     {
       "id": "greenfield-mcp-core",
-      "name": "MCP Lab greenfield Core candidate",
+      "name": "MCP Lab greenfield Core runtime",
       "components": {
         "python": "3.12.16",
-        "mcp-python-sdk": "2.3.0"
+        "mcp-python-sdk": "2.3.0",
+        "pydantic": "2.14.4",
+        "runtime-lock-packages": "30",
+        "stdio": "enabled"
       },
-      "status": "partial",
+      "status": "verified",
       "observations": [
         {
-          "check": "Canonical Core source exposes health and capabilities only",
-          "result": "implemented"
-        },
-        {
-          "check": "Universal SHA-256 lock generated from one direct application dependency",
+          "check": "Canonical Core exposes health and capabilities only",
           "result": "pass"
         },
         {
-          "check": "Hash-verified Linux amd64 wheel download",
-          "result": "pass"
+          "check": "Universal SHA-256 lock generated from one direct dependency",
+          "result": "pass",
+          "evidence": "CI #463"
         },
         {
-          "check": "Hash-verified Linux arm64 wheel download",
-          "result": "pass"
+          "check": "Hash-verified Linux amd64 and arm64 wheel downloads",
+          "result": "pass",
+          "evidence": "CI #463"
         },
         {
-          "check": "Committed lock comparison and runtime-image STDIO",
+          "check": "Core health/capability contract",
+          "result": "pass",
+          "evidence": "CI #463"
+        },
+        {
+          "check": "Real STDIO initialize/tools/list in the built runtime image with exactly two tools",
+          "result": "pass",
+          "evidence": "CI #463"
+        },
+        {
+          "check": "ChatGPT tunnel end-to-end against the new Core",
+          "result": "pending"
+        },
+        {
+          "check": "arm64 runtime image smoke test",
           "result": "pending"
         }
       ]
     },
     {
-      "id": "mcp-sdk-poc",
-      "name": "Isolated MCP SDK qualification target",
+      "id": "mcp-sdk-v2-poc",
+      "name": "Isolated MCP SDK 2.3.0 protocol compatibility probe",
       "components": {
         "python": "3.12.16",
         "mcp-python-sdk": "2.3.0"
       },
-      "status": "partial",
+      "status": "verified",
       "observations": [
         {
-          "check": "synthetic public two-server grouped facade with sync and async tools",
+          "check": "Synthetic public two-server grouped facade with sync and async tools",
           "result": "pass"
         },
         {
-          "check": "original-tool schema validation and direct-call bypass rejection",
+          "check": "Original-tool schema validation and direct-call bypass rejection",
           "result": "pass"
         },
         {
@@ -59,124 +74,59 @@
           "result": "pass"
         },
         {
-          "check": "external Host rejection",
+          "check": "External Host rejection",
           "result": "pass"
-        },
-        {
-          "check": "actual 38-registrar / 41-42-tool runtime parity",
-          "result": "pending"
         }
       ]
-    },
-    {
-      "id": "current-mcp-runtime",
-      "name": "Existing production MCP runtime",
-      "components": {
-        "python": "3.12.3",
-        "mcp-python-sdk": "1.30.0",
-        "pydantic": "2.14.3",
-        "openai-tunnel-client": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
-        "stdio": "enabled",
-        "legacy-streamable-http": "present-in-source-not-default"
-      },
-      "status": "verified"
     }
   ],
   "rules": [
     {
-      "id": "mcp-sdk-v2-isolation",
+      "id": "mcp-sdk-v2-core-stdio",
       "component": "mcp-python-sdk",
-      "requirement": "The greenfield MCP Lab Core uses SDK 2.3.0 and must pass the two-tool read-only contract over real STDIO and inside the runtime image. Legacy 41/42-tool parity is not a greenfield product requirement.",
+      "requirement": "The greenfield MCP Lab Core exposes exactly two implemented read-only tools over STDIO using MCP Python SDK 2.3.0. Legacy 41/42-tool runtime parity is not a product requirement.",
       "observations": [
         {
-          "check": "Synthetic SDK 2.3.0 public API grouped facade, validation and transport probe",
+          "check": "Synthetic SDK 2.3.0 public API and transport probe",
           "result": "pass"
         },
         {
-          "check": "Greenfield Core source with health and capabilities",
-          "result": "implemented"
+          "check": "Health and capabilities tool contracts",
+          "result": "pass",
+          "evidence": "CI #463"
         },
         {
-          "check": "Universal hash lock generated from minimal direct dependency input",
-          "result": "pass"
+          "check": "Real STDIO discovery inside the built runtime image",
+          "result": "pass",
+          "evidence": "CI #463"
         },
         {
-          "check": "Linux amd64 and arm64 wheel download",
-          "result": "pass"
-        },
-        {
-          "check": "Runtime image STDIO discovery",
+          "check": "ChatGPT tunnel end-to-end",
           "result": "pending"
         }
       ],
       "status": "partial"
     },
     {
-      "id": "tunnel-client-0.0.22-qualification",
+      "id": "tunnel-client-isolation",
       "component": "openai-tunnel-client",
-      "requirement": "Qualify v0.0.22 in an isolated profile before any system-scope cutover",
+      "requirement": "Keep the tunnel-client pinned inside the MCP Lab product boundary; qualify newer versions in isolation and never mutate an external production tunnel without approval.",
       "observations": [
         {
-          "version": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
-          "result": "production_active"
+          "version": "0.0.20",
+          "result": "isolated MCP Lab image baseline"
         },
         {
           "version": "0.0.22",
           "result": "candidate"
         },
         {
-          "check": "new MCP Lab command binding",
+          "check": "ChatGPT tunnel end-to-end",
           "result": "pending"
         },
         {
-          "check": "production tunnel restart",
+          "check": "external production tunnel restart or replacement",
           "result": "not_authorized"
-        }
-      ],
-      "status": "pending"
-    },
-    {
-      "id": "tool-count-environment-profile",
-      "component": "mcp-python-sdk",
-      "requirement": "Use live tools/list count under the exact runtime environment; artifact env yields 42, without it yields 41",
-      "observations": [
-        {
-          "environment": "artifact environment configured",
-          "tool_count": 42,
-          "result": "pass"
-        },
-        {
-          "environment": "artifact environment absent",
-          "tool_count": 41,
-          "result": "expected reduced surface"
-        }
-      ],
-      "status": "partial"
-    },
-    {
-      "id": "stdio-canonical-binding",
-      "component": "mcp-python-sdk",
-      "requirement": "MCP Lab must initialize and expose the accepted 41/42-tool catalogue over stdio before the runtime is published",
-      "observations": [
-        {
-          "check": "Read-only MCP verifier implementation",
-          "result": "pass"
-        },
-        {
-          "check": "Greenfield Core exposes health and capabilities in source",
-          "result": "implemented"
-        },
-        {
-          "check": "Real SDK 2.3.0 STDIO test in isolated environment",
-          "result": "pending"
-        },
-        {
-          "check": "Runtime image tools/list discovery",
-          "result": "pending"
-        },
-        {
-          "check": "Local-agent interoperability",
-          "result": "pending"
         }
       ],
       "status": "pending"

@@ -180,7 +180,8 @@ def _verify(args):
 
 def _status(args):
     print(f"Repository: {ROOT}")
-    print(f"Runtime server: {'present' if (ROOT/'runtime/server.py').is_file() else 'not migrated'}")
+    print(f"MCP Core: {'present' if (ROOT/'runtime/server.py').is_file() else 'not installed'}")
+    print(f"Profile: {os.environ.get('MCP_LAB_PROFILE', 'core')}")
     print(f"Config: {Path(args.config or default_config_path()).expanduser()}")
     try:binary=_resolve_tunnel_client()
     except ConfigError:binary=None
