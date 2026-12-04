@@ -83,7 +83,9 @@ def result_text(result: dict[str, Any]) -> str:
     return "\n".join(chunks)
 
 
-async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> None:
+async def verify_scout_mcp(
+    binary: Path, repo: Path, env: dict[str, str], expected_head_sha: str
+) -> None:
     params = StdioServerParameters(
         command=str(binary),
         args=["--tool-profile=scout"],
@@ -122,7 +124,7 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
         status = await asyncio.wait_for(
             client.call_tool(
                 "index_status",
-                {"project": "mcp-lab-ci", "format": "json"},
+                {"project": "mcp-lab-ci", "verbose": True, "format": "json"},
             ),
             timeout=90,
         )
@@ -133,6 +135,11 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
         )
         if "mcp-lab-ci" not in status_text:
             raise RuntimeError(f"MCP index_status did not resolve the indexed project: {status_text[:2000]}")
+        if str(repo) not in status_text or expected_head_sha not in status_text or "head_sha" not in status_text:
+            raise RuntimeError(
+                "MCP index_status Git context did not match the exact indexed checkout: "
+                f"{status_text[:3000]}"
+            )
 
         coverage = await asyncio.wait_for(
             client.call_tool(
@@ -153,6 +160,11 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
         if "src/mcp_lab/components.py" not in coverage_text:
             raise RuntimeError(
                 f"MCP coverage response did not include the requested source file: {coverage_text[:2000]}"
+            )
+        if "metadata_match" not in coverage_text:
+            raise RuntimeError(
+                "MCP coverage did not confirm that the indexed source metadata matches the checkout: "
+                f"{coverage_text[:3000]}"
             )
 
         search = await asyncio.wait_for(
@@ -175,6 +187,29 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
         if "component_summaries" not in search_text:
             raise RuntimeError(
                 f"MCP search_graph did not return the indexed symbol: {search_text[:3000]}"
+            )
+
+        trace = await asyncio.wait_for(
+            client.call_tool(
+                "trace_path",
+                {
+                    "project": "mcp-lab-ci",
+                    "function_name": "component_summaries",
+                    "direction": "inbound",
+                    "depth": 3,
+                    "limit": 20,
+                },
+            ),
+            timeout=90,
+        )
+        if trace.is_error:
+            raise RuntimeError("Codebase Memory MCP trace_path failed")
+        trace_text = "\\n".join(
+            block.text for block in trace.content if hasattr(block, "text")
+        )
+        if "component_summaries" not in trace_text:
+            raise RuntimeError(
+                f"MCP trace_path did not return the indexed symbol: {trace_text[:3000]}"
             )
 
 
@@ -214,8 +249,26 @@ def main() -> int:
     )
 
     try:
-        git_status_before = run(["git", "status", "--porcelain"], cwd=repo, env=env)
+        git_head_before = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
+        expected_head_sha = env.get("GITHUB_SHA")
+        if expected_head_sha and git_head_before != expected_head_sha:
+            raise RuntimeError(
+                f"Codebase Memory checkout does not match the workflow revision: "
+                f"HEAD={git_head_before}, GITHUB_SHA={expected_head_sha}"
+            )
+        git_status_before = run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            cwd=repo,
+            env=env,
+        )
+        if git_status_before:
+            raise RuntimeError(
+                f"Codebase Memory must index a clean checkout, found: {git_status_before}"
+            )
 
+        # v0.12.1 reports the live Git context, not a persisted indexed-head receipt.
+        # A synchronous index bracketed by this exact HEAD and clean-tree check is
+        # therefore the evidence for which revision was actually indexed.
         # Keep the disposable daemon inert; indexing below is an explicit one-shot operation.
         for key in ("watcher_enabled", "auto_watch", "auto_index"):
             run([str(binary), "config", "set", key, "false"], cwd=repo, env=env)
@@ -237,7 +290,7 @@ def main() -> int:
             cwd=repo,
             env=env,
             name="index_status",
-            arguments={"project": "mcp-lab-ci", "format": "json"},
+            arguments={"project": "mcp-lab-ci", "verbose": True, "format": "json"},
         )
         search = cli_tool(
             binary,
@@ -263,29 +316,46 @@ def main() -> int:
             },
         )
 
-        if "mcp-lab-ci" not in json.dumps(status, ensure_ascii=False):
+        status_text = result_text(status)
+        if "mcp-lab-ci" not in status_text:
             raise RuntimeError("one-shot index_status did not find mcp-lab-ci")
-        if "component_summaries" not in json.dumps(search, ensure_ascii=False):
-            raise RuntimeError("one-shot search_graph did not find component_summaries")
-        if "src/mcp_lab/components.py" not in json.dumps(coverage, ensure_ascii=False):
-            raise RuntimeError("one-shot coverage did not report the requested source file")
-
-        asyncio.run(verify_scout_mcp(binary, repo, env))
-
-        # Compare with the pre-index baseline: pip editable installs may already have
-        # created src/mcp_lab.egg-info, which is unrelated to Codebase Memory.
-        git_status_after = run(["git", "status", "--porcelain"], cwd=repo, env=env)
-        if git_status_after != git_status_before:
+        if str(repo) not in status_text or git_head_before not in status_text or "head_sha" not in status_text:
             raise RuntimeError(
-                "Codebase Memory changed the repository working tree: "
-                f"before={git_status_before!r}, after={git_status_after!r}"
+                f"one-shot index_status did not confirm the exact Git checkout: {status_text[:3000]}"
+            )
+        search_text = result_text(search)
+        if "component_summaries" not in search_text:
+            raise RuntimeError("one-shot search_graph did not find component_summaries")
+        coverage_text = result_text(coverage)
+        if "src/mcp_lab/components.py" not in coverage_text or "metadata_match" not in coverage_text:
+            raise RuntimeError(
+                f"one-shot coverage did not confirm the requested fresh source file: {coverage_text[:3000]}"
+            )
+
+        asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before))
+
+        git_head_after = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
+        git_status_after = run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            cwd=repo,
+            env=env,
+        )
+        if git_head_after != git_head_before:
+            raise RuntimeError(
+                f"Codebase Memory checkout HEAD changed during indexing: "
+                f"before={git_head_before}, after={git_head_after}"
+            )
+        if git_status_after:
+            raise RuntimeError(
+                f"Codebase Memory changed the clean repository working tree: {git_status_after}"
             )
 
         print(
-            "Codebase Memory 0.12.1: checksum-pinned binary, fast index, status, "
-            "graph search, coverage and read-only scout MCP profile: PASS"
+            "Codebase Memory 0.12.1: checksum-pinned binary, exact clean Git revision, "
+            "fast index, status, graph search, trace, fresh coverage and read-only scout MCP profile: PASS"
         )
-        print(f"Indexed project: mcp-lab-ci; one-shot index response bytes: {len(json.dumps(indexed))}")
+        print(f"Indexed project: mcp-lab-ci; Git SHA: {git_head_before}")
+        print(f"One-shot index response bytes: {len(json.dumps(indexed))}")
         return 0
     finally:
         subprocess.run(
