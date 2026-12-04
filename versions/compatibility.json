@@ -3,8 +3,8 @@
   "verified_at": "2026-12-04",
   "environments": [
     {
-      "id": "mcp-sdk-poc",
-      "name": "Isolated MCP SDK qualification target",
+      "id": "mcp-sdk-v2-poc",
+      "name": "Isolated greenfield MCP SDK qualification target",
       "components": {
         "python": "3.12.16",
         "mcp-python-sdk": "2.3.0"
@@ -12,136 +12,189 @@
       "status": "partial",
       "observations": [
         {
-          "check": "synthetic public two-server grouped facade with sync and async tools",
+          "check": "public SDK grouped facade, sync/async dispatch, schema validation and no direct-call bypass",
           "result": "pass"
         },
         {
-          "check": "original-tool schema validation and direct-call bypass rejection",
+          "check": "server/discover and legacy initialize/tools/list over stdio",
           "result": "pass"
         },
         {
-          "check": "server/discover then legacy initialize/initialized/tools/list on one stdio connection",
+          "check": "Streamable HTTP discovery and default Host rejection",
           "result": "pass"
         },
         {
-          "check": "Streamable HTTP discover with SDK-default localhost Host allowlist",
-          "result": "pass"
+          "check": "canonical MCP Core implementation and product capability contract",
+          "result": "pending"
         },
         {
-          "check": "external Host rejection",
-          "result": "pass"
-        },
-        {
-          "check": "actual 38-registrar / 41-42-tool runtime parity",
+          "check": "authorization, deadlines, audit and mutating-operation confirmation",
           "result": "pending"
         }
       ]
     },
     {
-      "id": "current-mcp-runtime",
-      "name": "Existing production MCP runtime",
+      "id": "developer-ecosystem-linux-amd64",
+      "name": "Pinned upstream Developer Ecosystem qualification target",
       "components": {
-        "python": "3.12.3",
-        "mcp-python-sdk": "1.30.0",
-        "pydantic": "2.14.3",
-        "openai-tunnel-client": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
-        "stdio": "enabled",
-        "legacy-streamable-http": "present-in-source-not-default"
+        "beads": "1.3.4",
+        "openspec": "2.3.0",
+        "codebase-memory-mcp": "0.12.1",
+        "superpowers": "7.0.2"
       },
-      "status": "verified"
+      "status": "pending",
+      "observations": [
+        {
+          "check": "checksum-pinned Linux amd64 binaries downloaded from official releases",
+          "result": "pending"
+        },
+        {
+          "check": "Beads native task/dependency/claim/close/doctor workflow",
+          "result": "pending"
+        },
+        {
+          "check": "OpenSpec init and strict validation of repository changes",
+          "result": "pending"
+        },
+        {
+          "check": "Codebase Memory indexes this repository and returns a known symbol at the exact commit",
+          "result": "pending"
+        },
+        {
+          "check": "Superpowers pinned skill discovery and marketplace manifest checks",
+          "result": "pending"
+        }
+      ]
     }
   ],
   "rules": [
     {
-      "id": "mcp-sdk-v2-isolation",
+      "id": "mcp-sdk-v2-greenfield",
       "component": "mcp-python-sdk",
-      "requirement": "SDK 2.3.0 must pass isolated Python 3.12.16 dependency/import checks and public-API grouped dispatch; the actual 41/42-tool runtime and representative behavior must pass before adoption.",
+      "requirement": "The greenfield MCP Core uses official MCP Python SDK v2.3.0 public APIs; STDIO is primary and Streamable HTTP remains disabled until authentication is qualified.",
       "observations": [
         {
-          "check": "synthetic public two-server grouped facade",
+          "check": "synthetic public grouped facade and sync/async dispatch",
           "result": "pass"
         },
         {
-          "check": "sync/async dispatch, schema validation and no direct-call bypass",
+          "check": "stdio server/discover and legacy initialize/tools/list",
           "result": "pass"
         },
         {
-          "check": "server/discover and legacy stdio initialize/tools/list",
+          "check": "Streamable HTTP Host policy",
           "result": "pass"
         },
         {
-          "check": "Streamable HTTP and SDK-default Host rejection",
-          "result": "pass"
-        },
-        {
-          "check": "actual 41/42-tool runtime parity",
+          "check": "real canonical MCP Core and security contract",
           "result": "pending"
-        },
-        {
-          "check": "production SDK",
-          "result": "unchanged",
-          "version": "1.30.0"
         }
       ],
       "status": "partial"
     },
     {
-      "id": "tunnel-client-0.0.22-qualification",
+      "id": "developer-ecosystem-native-smoke",
+      "component": "developer-ecosystem",
+      "requirement": "The Developer profile pins and verifies all four mandatory upstream components without reimplementing native task, specification, code-index or agent-skill functionality.",
+      "observations": [
+        {
+          "component": "beads",
+          "version": "1.3.4",
+          "result": "pending"
+        },
+        {
+          "component": "openspec",
+          "version": "2.3.0",
+          "result": "pending"
+        },
+        {
+          "component": "codebase-memory-mcp",
+          "version": "0.12.1",
+          "result": "pending"
+        },
+        {
+          "component": "superpowers",
+          "version": "7.0.2",
+          "result": "pending"
+        }
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "codebase-memory-revision-freshness",
+      "component": "codebase-memory-mcp",
+      "requirement": "No code-graph query may be represented as current unless the graph was produced by a successful index of the exact clean Git revision and a representative query verifies expected symbols.",
+      "observations": [
+        {
+          "check": "upstream index_status alone is not accepted as indexed-revision proof",
+          "result": "pass"
+        },
+        {
+          "check": "MCP Lab revision receipt and stale-query gate",
+          "result": "pending"
+        },
+        {
+          "check": "CI index of actual MCP Lab repository at exact commit",
+          "result": "pending"
+        }
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "beads-concurrency-mode",
+      "component": "beads",
+      "requirement": "Embedded Dolt remains the default single-writer mode; server mode is enabled only after a reproducible multi-writer test demonstrates the need and backup/restore is qualified.",
+      "observations": [
+        {
+          "check": "upstream documents embedded single-writer and server multi-writer modes",
+          "result": "pass"
+        },
+        {
+          "check": "MCP Lab serialized-write behavior and concurrent-writer tests",
+          "result": "pending"
+        },
+        {
+          "check": "server-mode upgrade, backup and rollback",
+          "result": "pending"
+        }
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "tunnel-client-isolated-qualification",
       "component": "openai-tunnel-client",
-      "requirement": "Qualify v0.0.22 in an isolated profile before any system-scope cutover",
+      "requirement": "The existing v0.0.20 container pin remains unchanged until v0.0.22 passes isolated doctor and MCP interoperability tests; no production tunnel is modified during qualification.",
       "observations": [
         {
           "version": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
-          "result": "production_active"
+          "result": "pinned container baseline"
         },
         {
           "version": "0.0.22",
           "result": "candidate"
         },
         {
-          "check": "new MCP Lab command binding",
+          "check": "isolated v0.0.22 doctor and end-to-end MCP smoke",
           "result": "pending"
-        },
-        {
-          "check": "production tunnel restart",
-          "result": "not_authorized"
         }
       ],
       "status": "pending"
     },
     {
-      "id": "tool-count-environment-profile",
-      "component": "mcp-python-sdk",
-      "requirement": "Use live tools/list count under the exact runtime environment; artifact env yields 42, without it yields 41",
+      "id": "infrastructure-privilege-boundaries",
+      "component": "mcp-core",
+      "requirement": "The default MCP Core is non-root, has no unrestricted shell and no raw Docker socket, and separates read-only capabilities from explicitly authorized mutations.",
       "observations": [
         {
-          "environment": "artifact environment configured",
-          "tool_count": 42,
+          "check": "existing Compose non-root/read-only/capability-drop baseline",
           "result": "pass"
         },
         {
-          "environment": "artifact environment absent",
-          "tool_count": 41,
-          "result": "expected reduced surface"
-        }
-      ],
-      "status": "partial"
-    },
-    {
-      "id": "stdio-canonical-binding",
-      "component": "mcp-python-sdk",
-      "requirement": "MCP Lab must initialize and expose the accepted 41/42-tool catalogue over stdio before the runtime is published",
-      "observations": [
-        {
-          "check": "read-only MCP verifier implementation",
-          "result": "pass"
-        },
-        {
-          "check": "imported runtime initialize/tools/list",
+          "check": "greenfield per-capability authorization and path sandbox",
           "result": "pending"
         },
         {
-          "check": "local-agent stdio interoperability",
+          "check": "restricted Docker and SSH integration tests",
           "result": "pending"
         }
       ],

@@ -4,7 +4,7 @@
   "product": {
     "name": "MCP Lab",
     "repository": "Joka-kun/mcp-lab",
-    "stage": "docker-runtime-baseline"
+    "stage": "greenfield-architecture"
   },
   "version_states": [
     "latest_stable",
@@ -38,7 +38,7 @@
           "Official release checksum manifest verified"
         ],
         "open_gates": [],
-        "notes": "The container image pins official v8.30.1 Linux release assets by SHA-256 for amd64/arm64; no floating latest tag."
+        "notes": "Pinned CI/maintenance security tool; not part of the default MCP Core runtime."
       },
       "artifact": {
         "asset": "gitleaks_8.30.1_linux_x64.tar.gz",
@@ -66,25 +66,25 @@
       },
       "versions": {
         "latest_stable": "2.3.0",
-        "installed": "1.30.0",
+        "installed": null,
         "candidate": "2.3.0",
         "qualified": null,
-        "production_active": "1.30.0"
+        "production_active": null
       },
       "status": "candidate",
       "qualification": {
         "status": "partial",
         "evidence": [
-          "Production runtime baseline remains MCP Python SDK 1.30.0 and Pydantic 2.14.3",
-          "CI #254/#258/#259 pass a checked-in SDK 2.3.0 public-API probe: two-server grouped facade, sync/async dispatch, original-tool argument validation, no direct-call bypass, server/discover and legacy initialize over stdio, Streamable HTTP and default Host rejection",
-          "A separate control-plane test verifies server/discover before legacy initialize, initialized notification and tools/list on the same stdio connection"
+          "Official MCP Python SDK v2.3.0 is selected for the greenfield Core.",
+          "The inherited CI probe on parent commit 3b08ca3 passed public grouped dispatch, sync/async tools, schema validation, stdio discovery/initialize and Streamable HTTP Host-policy checks."
         ],
         "open_gates": [
-          "Import and test the exact 56-file runtime snapshot and all 38 registrar modules",
-          "Pass the complete 41/42-tool MCP catalogue, schemas, context propagation and structured/unstructured result contract",
-          "Review SDK v2 migration changes and prove representative per-tool behavior before promotion"
+          "Implement the canonical MCP Core on public SDK v2.3.0 APIs.",
+          "Pass real tunnel-client and local-agent stdio interoperability.",
+          "Verify authorization, deadlines, structured errors and audit.",
+          "Qualify authenticated Streamable HTTP before enabling it."
         ],
-        "notes": "Production remains on SDK v1.30.0. SDK v2.3.0 is a synthetic public-API compatibility candidate only; the two-server pattern is not yet qualified against the real Home Lab runtime."
+        "notes": "Candidate only; no production runtime yet. Historical 41/42-tool parity is not a product requirement."
       },
       "artifact": null,
       "license": {
@@ -107,7 +107,7 @@
         "installed": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
         "candidate": "0.0.22",
         "qualified": null,
-        "production_active": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b"
+        "production_active": null
       },
       "status": "candidate",
       "qualification": {
@@ -121,7 +121,7 @@
           "Pass doctor and MCP stdio smoke tests",
           "Prepare rollback to the current installed version"
         ],
-        "notes": "The container baseline pins the currently production-active v0.0.20 release assets by SHA-256 for amd64/arm64. v0.0.22 remains a candidate and is not promoted."
+        "notes": "Docker baseline remains pinned to official v0.0.20; v0.0.22 is a candidate pending isolated doctor and MCP interoperability tests. No production tunnel is changed."
       },
       "artifact": {
         "asset": "tunnel-client-v0.0.20-linux-amd64.zip",
@@ -149,20 +149,22 @@
       },
       "versions": {
         "latest_stable": null,
-        "installed": "2.14.3",
-        "candidate": null,
-        "qualified": "2.14.3",
-        "production_active": "2.14.3"
+        "installed": null,
+        "candidate": "2.14.3",
+        "qualified": null,
+        "production_active": null
       },
-      "status": "active",
+      "status": "candidate",
       "qualification": {
-        "status": "qualified",
+        "status": "pending",
         "evidence": [
-          "Existing runtime baseline records Pydantic 2.14.3",
-          "The source runtime dependency lock is pinned by SHA-256"
+          "2.14.3 is present in the inherited universal lock; the greenfield Core dependency set has not yet been minimized."
         ],
-        "open_gates": [],
-        "notes": "Keep the existing pin with MCP Python SDK 1.30.0 until the separate SDK upgrade gate is completed."
+        "open_gates": [
+          "Generate the smallest hash-pinned lock for the actual Core.",
+          "Keep Pydantic only if required by the SDK or validated input models."
+        ],
+        "notes": "Do not carry inherited dependencies forward by default."
       },
       "artifact": null,
       "license": {
@@ -182,22 +184,23 @@
       },
       "versions": {
         "latest_stable": null,
-        "installed": "3.12.3",
-        "candidate": "3.12.16",
-        "qualified": "3.12.3",
-        "production_active": "3.12.3"
+        "installed": "3.12.16",
+        "candidate": null,
+        "qualified": "3.12.16",
+        "production_active": null
       },
       "status": "active",
       "qualification": {
         "status": "qualified",
         "evidence": [
-          "Existing runtime baseline records Python 3.12.3",
-          "The imported runtime dependency lock is pinned and checked by SHA-256"
+          "Docker runtime target pins python:3.12.16-slim-bookworm by multi-architecture digest.",
+          "Inherited CI #427 built and smoke-tested the non-root runtime image on Linux/amd64."
         ],
         "open_gates": [
-          "Qualify Python 3.12.16 separately before any interpreter change"
+          "Requalify after the canonical Core and minimal dependency lock exist.",
+          "Pass clean-room install on a second Linux host."
         ],
-        "notes": "The Docker image pins Python 3.12.16 by multi-architecture manifest digest as a candidate. Production remains on Python 3.12.3 until the imported runtime passes its exact 41/42-tool MCP acceptance contract."
+        "notes": "Selected greenfield base; not production-active."
       },
       "artifact": {
         "asset": "python:3.12.16-slim-bookworm",
@@ -244,7 +247,7 @@
           "Complete real candidate image build and hash-checked installation from the exact admitted 56-file snapshot; source/deployed Compose adapter mismatch currently blocks admission.",
           "Verify runtime image installation after canonical server.py is admitted; retain binary-only installation and pip check."
         ],
-        "notes": "Build-only lock compiler. uv is downloaded only by the CI lock-generation script and is not installed or copied into runtime or maintenance images or required on operator hosts. The lock pipeline is qualified; real candidate admission remains blocked by source provenance."
+        "notes": "Build-only lock compiler. Keep outside runtime images and operator-host requirements."
       },
       "artifact": {
         "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
@@ -261,6 +264,195 @@
       },
       "license": {
         "spdx_id": "MIT OR Apache-2.0",
+        "review_status": "reviewed"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "beads",
+      "name": "Beads",
+      "category": "developer_component",
+      "upstream": {
+        "repository": "https://github.com/gastownhall/beads",
+        "tag": "v1.3.4",
+        "release_url": "https://github.com/gastownhall/beads/releases/tag/v1.3.4"
+      },
+      "versions": {
+        "latest_stable": "1.3.4",
+        "installed": null,
+        "candidate": "1.3.4",
+        "qualified": null,
+        "production_active": null
+      },
+      "status": "candidate",
+      "qualification": {
+        "status": "pending",
+        "evidence": [
+          "Official stable v1.3.4 release provides SHA-256 pinned Linux amd64/arm64 assets.",
+          "Upstream v1.3.4 LICENSE is MIT.",
+          "Upstream documents embedded Dolt single-writer mode and server mode for concurrent writers."
+        ],
+        "open_gates": [
+          "Run native task/dependency/ready/claim/close/doctor workflows in CI.",
+          "Initialize MCP Lab's persistent Beads store and create dependency-linked roadmap tasks.",
+          "Measure concurrency; qualify server mode, backup and rollback only if required."
+        ],
+        "notes": "Beads owns tasks. Use native bd CLI and Dolt; no second task database. Embedded mode is default. Hold the 1.4 release candidate and its schema migration until a stable release and rollback are qualified."
+      },
+      "artifact": {
+        "asset": "beads_1.3.4_linux_amd64.tar.gz",
+        "asset_by_arch": {
+          "linux/amd64": "beads_1.3.4_linux_amd64.tar.gz",
+          "linux/arm64": "beads_1.3.4_linux_arm64.tar.gz"
+        },
+        "platform": "linux/amd64",
+        "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+        "sha256_by_arch": {
+          "linux/amd64": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+          "linux/arm64": "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5"
+        }
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "openspec",
+      "name": "OpenSpec",
+      "category": "developer_component",
+      "upstream": {
+        "repository": "https://github.com/Fission-AI/OpenSpec",
+        "tag": "v2.3.0",
+        "release_url": "https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0"
+      },
+      "versions": {
+        "latest_stable": "2.3.0",
+        "installed": null,
+        "candidate": "2.3.0",
+        "qualified": null,
+        "production_active": null
+      },
+      "status": "candidate",
+      "qualification": {
+        "status": "pending",
+        "evidence": [
+          "Official v2.3.0 standalone Linux x64/arm64 assets have SHA-256 digests.",
+          "Upstream v2.3.0 LICENSE is MIT."
+        ],
+        "open_gates": [
+          "Initialize the repository with native OpenSpec CLI.",
+          "Pass openspec validate --all --strict in CI.",
+          "Verify proposal/spec/task/validation/archive on a real change."
+        ],
+        "notes": "OpenSpec owns requirements and change lifecycle. Agent lifecycle actions are not CI checks; CI validates independently. Prefer standalone binary to avoid a Node runtime."
+      },
+      "artifact": {
+        "asset": "openspec-linux-x64.tar.gz",
+        "asset_by_arch": {
+          "linux/amd64": "openspec-linux-x64.tar.gz",
+          "linux/arm64": "openspec-linux-arm64.tar.gz"
+        },
+        "platform": "linux/amd64",
+        "sha256": "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59",
+        "sha256_by_arch": {
+          "linux/amd64": "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59",
+          "linux/arm64": "350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551"
+        }
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "codebase-memory-mcp",
+      "name": "Codebase Memory",
+      "category": "developer_component",
+      "upstream": {
+        "repository": "https://github.com/DeusData/codebase-memory-mcp",
+        "tag": "v0.12.1",
+        "release_url": "https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1"
+      },
+      "versions": {
+        "latest_stable": "0.12.1",
+        "installed": null,
+        "candidate": "0.12.1",
+        "qualified": null,
+        "production_active": null
+      },
+      "status": "candidate",
+      "qualification": {
+        "status": "pending",
+        "evidence": [
+          "Official v0.12.1 portable Linux amd64/arm64 assets have SHA-256 digests.",
+          "Upstream v0.12.1 LICENSE is MIT.",
+          "Native CLI exposes index_repository, index_status, check_index_coverage and search_graph."
+        ],
+        "open_gates": [
+          "Index MCP Lab at an exact Git revision in CI.",
+          "Verify coverage and known-symbol queries after a successful index.",
+          "Implement the external revision receipt and stale-query gate.",
+          "Test backup, rebuild and resource limits."
+        ],
+        "notes": "Use the native indexer and graph. index_status alone does not prove which revision produced the graph; index a clean detached worktree and retain a freshness receipt."
+      },
+      "artifact": {
+        "asset": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+        "asset_by_arch": {
+          "linux/amd64": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+          "linux/arm64": "codebase-memory-mcp-linux-arm64-portable.tar.gz"
+        },
+        "platform": "linux/amd64",
+        "sha256": "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1",
+        "sha256_by_arch": {
+          "linux/amd64": "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1",
+          "linux/arm64": "ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533"
+        }
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "verified_at": "2026-12-04"
+    },
+    {
+      "id": "superpowers",
+      "name": "Superpowers",
+      "category": "agent_skill_pack",
+      "upstream": {
+        "repository": "https://github.com/obra/superpowers",
+        "tag": "v7.0.2",
+        "release_url": "https://github.com/obra/superpowers/releases/tag/v7.0.2"
+      },
+      "versions": {
+        "latest_stable": "7.0.2",
+        "installed": null,
+        "candidate": "7.0.2",
+        "qualified": null,
+        "production_active": null
+      },
+      "status": "candidate",
+      "qualification": {
+        "status": "pending",
+        "evidence": [
+          "Official latest stable release is v7.0.2 (2026-11-03).",
+          "Tag v7.0.2 resolves to commit 22f0b463e7a5e579904dd6211a520321035526f7.",
+          "Upstream v7.0.2 LICENSE is MIT.",
+          "Upstream README documents native marketplace/plugin paths for Codex App/CLI, Claude Code, Cursor and other supported harnesses."
+        ],
+        "open_gates": [
+          "Verify pinned skills and marketplace manifests in CI.",
+          "Test native installation/discovery for supported agents.",
+          "Verify update/rollback preserves user settings and skills."
+        ],
+        "notes": "Agent-side skills, not a daemon. Install the original upstream pack through each agent's native marketplace; do not fork or rewrite."
+      },
+      "artifact": null,
+      "license": {
+        "spdx_id": "MIT",
         "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
