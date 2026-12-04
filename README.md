@@ -16,9 +16,9 @@ The greenfield branch contains a minimal first-party MCP Core using the official
 - **lab_status** — reports Core readiness and the actual Developer profile qualification state.
 - **developer_components** — reports the four upstream candidates and their qualification state.
 
-The latest implementation commit ff1c65fe01fb passed push and pull-request CI. All nine manifest and MCP protocol tests passed; the test suite completed in approximately one second. Pinned Gitleaks 8.30.1 passed blocking full-history and working-tree scans on both push and pull request. Two exact historical fingerprints are allowlisted because they are Git commit identifiers, not credentials.
+The current greenfield implementation passes push and pull-request CI. All nine manifest and MCP protocol tests pass. CI also downloads the pinned OpenSpec 2.3.0 standalone binary, verifies its SHA-256 against the official release digest and runs strict validation of the greenfield-platform change. Pinned Gitleaks 8.30.1 passes blocking full-history and working-tree scans on push and pull request. Two exact historical fingerprints are allowlisted because they are Git commit identifiers, not credentials.
 
-The four upstream tools remain candidates until their binaries/plugins are installed, checksum-verified and exercised through native workflows. The OpenAI tunnel, Docker packaging, component installers, workspace operations and infrastructure tools are not yet implemented.
+The four upstream tools remain candidates until their binaries/plugins are installed, checksum-verified and exercised through native workflows. OpenSpec change validation is working in CI, but its full archive lifecycle is not yet qualified. Beads, Codebase Memory and Superpowers remain unqualified. The OpenAI tunnel, Docker packaging, component installers, workspace operations and infrastructure tools are not yet implemented.
 
 Do not treat this branch as a production-ready full MCP Lab installation yet.
 

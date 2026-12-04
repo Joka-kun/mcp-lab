@@ -38,4 +38,4 @@ Update root ROADMAP.md after every project work session. It is a milestone/statu
 
 ## Bootstrap caveat
 
-Until the Developer profile is installed and qualified in this checkout, Beads, OpenSpec CLI validation, Codebase Memory indexing and Superpowers skill discovery remain pending. Do not fabricate their outputs or completion receipts.
+OpenSpec 2.3.0 strict validation of the greenfield-platform change is verified in CI. Its interactive agent-harness setup and archive lifecycle remain pending. Beads initialization, Codebase Memory indexing and Superpowers skill discovery are also pending. Do not fabricate their outputs or completion receipts.

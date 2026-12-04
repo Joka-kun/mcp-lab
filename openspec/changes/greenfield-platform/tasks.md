@@ -1,27 +1,28 @@
 # Implementation Tasks
 
-## Minimal MCP Core
+## 1. Minimal MCP Core
 
-- [x] Define one canonical MCP Core and its initial tool surface.
-- [x] Implement lab_status and developer_components using the official MCP SDK.
-- [x] Validate the candidate component manifest and prevent unverified promotion.
-- [x] Add in-process and stdio initialize/tools/list/tool-call tests.
-- [x] Obtain passing GitHub CI evidence for the initial implementation commit.
+- [x] 1.1 Define one canonical MCP Core and its initial tool surface.
+- [x] 1.2 Implement lab_status and developer_components using the official MCP SDK.
+- [x] 1.3 Validate the candidate component manifest and prevent unverified promotion.
+- [x] 1.4 Add in-process and stdio initialize/tools/list/tool-call tests.
+- [x] 1.5 Obtain passing GitHub CI evidence for the initial implementation commit.
 
-## Bootstrap native Developer Ecosystem
+## 2. Bootstrap native Developer Ecosystem
 
-- [ ] Initialize the project-owned Beads workspace and create real task/dependency records.
-- [ ] Install Beads 1.3.4 and test create/list/claim/dependency/close plus backup/restore.
-- [ ] Install OpenSpec 2.3.0 standalone binary and validate this change.
-- [ ] Install Codebase Memory 0.12.1 portable binary, index this exact revision and verify SHA/coverage.
-- [ ] Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
-- [ ] Exercise one end-to-end engineering change using all four components.
+- [ ] 2.1 Initialize the project-owned Beads workspace and create real task/dependency records.
+- [ ] 2.2 Install Beads 1.3.4 and test create/list/claim/dependency/close plus backup/restore.
+- [x] 2.3 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
+- [ ] 2.4 Exercise the OpenSpec proposal/validate/archive lifecycle in an isolated project copy.
+- [ ] 2.5 Install Codebase Memory 0.12.1 portable binary, index this exact revision and verify SHA/coverage.
+- [ ] 2.6 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
+- [ ] 2.7 Exercise one end-to-end engineering change using all four components.
 
-## Product lifecycle and access
+## 3. Product lifecycle and access
 
-- [ ] Implement bounded native CLI adapters and workspace scoping.
-- [ ] Implement artifact download/checksum/signature verification and side-by-side component activation.
-- [ ] Implement doctor/update/backup/restore/rollback.
-- [ ] Qualify tunnel-client 0.0.22 and ChatGPT connector routing in an isolated profile.
-- [ ] Add safe read-only infrastructure capabilities and separately authorized mutations.
-- [ ] Add clean-room amd64/arm64, security, performance and recovery acceptance.
+- [ ] 3.1 Implement bounded native CLI adapters and workspace scoping.
+- [ ] 3.2 Implement artifact download/checksum/signature verification and side-by-side component activation.
+- [ ] 3.3 Implement doctor/update/backup/restore/rollback.
+- [ ] 3.4 Qualify tunnel-client 0.0.22 and ChatGPT connector routing in an isolated profile.
+- [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
+- [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
