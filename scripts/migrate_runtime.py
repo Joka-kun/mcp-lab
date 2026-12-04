@@ -501,13 +501,14 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
             except OSError as cleanup_error:
                 print(f"WARNING: failed to remove rejected candidate {candidate}: {cleanup_error}",file=sys.stderr)
             raise
-    print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
-    if candidate is not None:
+    if candidate is None:
+        print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
+        print("No runtime files, project state, image, service, tunnel profile or Git ref was changed.")
+    else:
+        print("CANDIDATE STAGE PASS: source parity, pinned toolchain, syntax and Gitleaks")
         print(f"STAGED INACTIVE CANDIDATE: {candidate.name}")
         print("SOURCE-MANIFEST SHA-256: "+sha256_bytes(manifest))
         print("Not accepted or installed; active runtime and Git are unchanged.")
-    else:
-        print("No runtime files, project state, image, service, tunnel profile or Git ref was changed.")
     return 0
 
 def main():

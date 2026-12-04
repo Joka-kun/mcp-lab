@@ -1,4 +1,6 @@
 import hashlib,json,os,sys,tempfile,unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
@@ -121,6 +123,21 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(MigrationError,"source parent"):
                 read_regular_file(linked/"module.py")
 
+    def test_source_root_replacement_during_collection_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary);root=parent/"source";root.mkdir();self._fixture(root)
+            original=_read_regular_file_at
+            def replace_root(dir_fd,name,max_bytes,label):
+                data=original(dir_fd,name,max_bytes,label)
+                if label.endswith("/runtime/server.py"):
+                    root.rename(parent/"source-original")
+                    root.mkdir()
+                return data
+            with patch("migrate_runtime._read_regular_file_at",side_effect=replace_root):
+                with self.assertRaisesRegex(MigrationError,"source root changed during verification"):
+                    self._collect(root,expected_runtime_count=4,candidates=("candidate_only.py",),
+                        excluded=frozenset({"excluded.py"}),expected_imported_count=4)
+
     def test_runtime_directory_change_during_collection_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);runtime,candidates=self._fixture(root)
@@ -150,6 +167,13 @@ class MigrationSelectionTests(unittest.TestCase):
             with patch("migrate_runtime._read_regular_file_at",side_effect=mutate):
                 with self.assertRaisesRegex(MigrationError,"deployed runtime changed"):
                     verify_deployed(root,selected)
+
+    def test_source_root_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary);real=parent/"real";real.mkdir()
+            linked=parent/"linked";linked.symlink_to(real,target_is_directory=True)
+            with self.assertRaisesRegex(MigrationError,"cannot open directory safely"):
+                collect_sources(linked)
 
     def test_selector_parent_symlink_is_rejected_before_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -302,8 +326,12 @@ class MigrationPreflightTests(unittest.TestCase):
                              patch("migrate_runtime.validate_registrations",return_value=38) as registry_check:
                             with patch("migrate_runtime.scan_secrets") as secret_check:
                                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
-                                    result=migrate(source,deployed=root/"deployed")
+                                    stdout=StringIO()
+                                    with redirect_stdout(stdout):
+                                        result=migrate(source,deployed=root/"deployed")
             self.assertEqual(result,0)
+            self.assertIn("READ-ONLY CHECK PASS",stdout.getvalue())
+            self.assertNotIn("CANDIDATE STAGE PASS",stdout.getvalue())
             toolchain.assert_called_once()
             compile_check.assert_called_once_with({"server.py":server})
             registry_check.assert_called_once()
@@ -327,7 +355,11 @@ class MigrationPreflightTests(unittest.TestCase):
                  patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.validate_registrations",return_value=38), patch("migrate_runtime.scan_secrets",side_effect=scan), \
                  patch("migrate_runtime.read_regular_file",side_effect=AssertionError("staged manifest digest is already verified")):
                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
-                    self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
+                    stdout=StringIO()
+                    with redirect_stdout(stdout):
+                        self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
+            self.assertIn("CANDIDATE STAGE PASS",stdout.getvalue())
+            self.assertNotIn("READ-ONLY CHECK PASS",stdout.getvalue())
             candidate,=output.iterdir()
             self.assertEqual(scan_paths,[candidate],"--stage must scan the final inactive candidate, not a duplicate temp snapshot")
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
