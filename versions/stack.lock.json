@@ -50,8 +50,8 @@
         }
       },
       "license": {
-        "spdx_id": null,
-        "review_status": "pending"
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
     },
@@ -87,8 +87,8 @@
       },
       "artifact": null,
       "license": {
-        "spdx_id": null,
-        "review_status": "pending"
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
     },
@@ -132,8 +132,8 @@
         }
       },
       "license": {
-        "spdx_id": null,
-        "review_status": "pending"
+        "spdx_id": "Apache-2.0",
+        "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
     },
@@ -165,8 +165,8 @@
       },
       "artifact": null,
       "license": {
-        "spdx_id": null,
-        "review_status": "pending"
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
     },
@@ -205,8 +205,8 @@
         "candidate_version": "3.12.16"
       },
       "license": {
-        "spdx_id": null,
-        "review_status": "pending"
+        "spdx_id": "PSF-2.0",
+        "review_status": "reviewed"
       },
       "verified_at": "2026-12-04"
     }
