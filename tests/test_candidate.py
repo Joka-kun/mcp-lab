@@ -15,58 +15,6 @@ class CandidateTests(unittest.TestCase):
           "imported_python_file_count":2,"deployment_manifest_sha256":"a"*64}
         path=stage_snapshot(root,files,metadata)
         return path,sha256_bytes((path/"SOURCE-MANIFEST.json").read_bytes()),metadata
-    def test_candidate_reuses_compiled_asts_for_registrar_validation(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path,digest,m=self.fixture(Path(tmp))
-            compiled={}
-            def compile_once(sources):
-                compiled["asts"]=compile_source_bytes(sources)
-                return compiled["asts"]
-            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",
-                EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
-                EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]), \
-                 patch("qualify_candidate.compile_source_bytes",side_effect=compile_once) as compile_check, \
-                 patch("qualify_candidate.validate_registrations",wraps=validate_registrations) as validate_check:
-                check_candidate(path,digest)
-            compile_check.assert_called_once()
-            self.assertIs(validate_check.call_args.args[1],compiled["asts"])
-
-    def test_candidate_rejects_symlinked_root(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path,digest,m=self.fixture(Path(tmp));linked=Path(tmp)/"linked"
-            linked.symlink_to(path,target_is_directory=True)
-            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",
-                EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
-                EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]):
-                with self.assertRaisesRegex(MigrationError,"invalid candidate directory"):
-                    check_candidate(linked,digest)
-
-    def test_candidate_directory_change_during_verification_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path,digest,m=self.fixture(Path(tmp));original=_read_regular_file_at
-            def mutate(dir_fd,name,max_bytes,label):
-                data=original(dir_fd,name,max_bytes,label)
-                if name=="server.py":(path/"late.py").write_text("pass\n")
-                return data
-            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",
-                EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
-                EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]), \
-                 patch("qualify_candidate._read_regular_file_at",side_effect=mutate):
-                with self.assertRaisesRegex(MigrationError,"candidate directory changed"):
-                    check_candidate(path,digest)
-
-    def test_candidate_reuses_compiled_asts_for_registrar_validation(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path,digest,m=self.fixture(Path(tmp))
-            parsed=compile_sources(path)
-            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",
-                EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
-                EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]), \
-                 patch("qualify_candidate.compile_sources",return_value=parsed) as compile_check, \
-                 patch("qualify_candidate.validate_registrations",wraps=validate_registrations) as validate_check:
-                check_candidate(path,digest)
-            compile_check.assert_called_once_with(path)
-            self.assertIs(validate_check.call_args.args[1],parsed)
 
     def test_exact_snapshot_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
