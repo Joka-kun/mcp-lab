@@ -126,7 +126,7 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
             ),
             timeout=90,
         )
-        if status.isError:
+        if status.is_error:
             raise RuntimeError("Codebase Memory MCP index_status failed after indexing")
         status_text = "\n".join(
             block.text for block in status.content if hasattr(block, "text")
@@ -145,7 +145,7 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
             ),
             timeout=90,
         )
-        if coverage.isError:
+        if coverage.is_error:
             raise RuntimeError("Codebase Memory MCP check_index_coverage failed")
         coverage_text = "\n".join(
             block.text for block in coverage.content if hasattr(block, "text")
@@ -167,7 +167,7 @@ async def verify_scout_mcp(binary: Path, repo: Path, env: dict[str, str]) -> Non
             ),
             timeout=90,
         )
-        if search.isError:
+        if search.is_error:
             raise RuntimeError("Codebase Memory MCP search_graph failed")
         search_text = "\n".join(
             block.text for block in search.content if hasattr(block, "text")
