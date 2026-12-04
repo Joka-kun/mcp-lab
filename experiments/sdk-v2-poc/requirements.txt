@@ -1,0 +1,2 @@
+# Isolated qualification dependency only; not a production runtime dependency.
+mcp==2.3.0
