@@ -67,9 +67,10 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"runtime-api-key"
             real_link=os.link
-            def race(src,dst):
-                Path(dst).write_text("competing-key-fixture")
-                return real_link(src,dst)
+            def race(src,dst,**kwargs):
+                fd=os.open(dst,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600,dir_fd=kwargs["dst_dir_fd"])
+                with os.fdopen(fd,"w") as handle:handle.write("competing-key-fixture")
+                return real_link(src,dst,**kwargs)
             with patch("mcp_lab_control.config.os.link",side_effect=race):
                 with self.assertRaisesRegex(ConfigError,"already exists"):
                     write_secret("synthetic-key-fixture",path)
@@ -105,6 +106,45 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError,"regular"):
                 save_config(MCPConfig(None,None,("python",)),path)
             self.assertTrue(path.is_dir())
+
+    def test_private_write_rejects_symlinked_ancestor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);outside=root/"outside";outside.mkdir()
+            link=root/"redirect";link.symlink_to(outside,target_is_directory=True)
+            with self.assertRaisesRegex(ConfigError,"symlink components"):
+                write_secret("runtime-key-material-that-is-long-enough",link/"nested"/"secret")
+            self.assertFalse((outside/"nested").exists())
+
+    def test_private_write_does_not_change_existing_parent_permissions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary)/"shared";parent.mkdir();parent.chmod(0o755)
+            path=parent/"runtime-api-key"
+            write_secret("runtime-key-material-that-is-long-enough",path)
+            self.assertEqual(parent.stat().st_mode&0o777,0o755)
+            self.assertEqual(path.stat().st_mode&0o777,0o600)
+
+    def test_private_write_rejects_nonsticky_group_writable_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary)/"unsafe";parent.mkdir();parent.chmod(0o777)
+            with self.assertRaisesRegex(ConfigError,"group/world-writable"):
+                write_secret("runtime-key-material-that-is-long-enough",parent/"runtime-api-key")
+
+    def test_private_write_supports_sticky_shared_parent_without_chmod(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary)/"shared";parent.mkdir();parent.chmod(0o1777)
+            path=parent/"runtime-api-key"
+            write_secret("runtime-key-material-that-is-long-enough",path)
+            self.assertEqual(parent.stat().st_mode&0o7777,0o1777)
+            self.assertEqual(path.stat().st_mode&0o777,0o600)
+
+    def test_private_write_rejects_final_symlink_without_touching_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);outside=root/"outside";outside.write_text("unchanged")
+            link=root/"runtime-api-key";link.symlink_to(outside)
+            with self.assertRaisesRegex(ConfigError,"regular file owned"):
+                write_secret("runtime-key-material-that-is-long-enough",link,replace=True)
+            self.assertEqual(outside.read_text(),"unchanged")
+            self.assertTrue(link.is_symlink())
 
 class CommandTests(unittest.TestCase):
     def test_tunnel_replaces_cli_process_without_log_proxy(self):

@@ -1,5 +1,7 @@
 ## Current state
 
+- 2026-12-04: Hardened operator config/secret publication. Parent components are opened descriptor-relative with `O_DIRECTORY|O_NOFOLLOW`; missing directories are created at 0700; writes are staged as 0600 and atomically linked/replaced inside the pinned directory, followed by fsync. Reject symlinked ancestors and unsafe group/world-writable directories; no longer chmod arbitrary existing parents (the previous behavior could unexpectedly change `/tmp` or a custom config directory to 0700). Added five path/permission regressions and updated the concurrent-create race fixture for dirfd publication. CI pending.
+
 - 2026-12-04: CI #327 (run 47394832630) and Secret scan #678 (run 47394832701) passed on head `344f030`. CI passed 144 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, the SDK 2.3.0 grouped/stdio/HTTP compatibility probe, both image builds, Compose credential isolation, lock regeneration/byte comparison, both Linux wheel probes and candidate-context rejection.
 - 2026-12-04: The universal dependency lock is qualified: 42,908 bytes, 30 entries (29 application pins plus Windows-only pywin32), 498 unique SHA-256 hashes, and 29 applicable binary-wheel downloads for each of Linux amd64 and arm64. CI regenerates and byte-compares the committed lock with checksum-pinned uv 0.13.13. The stager verifies the 30-entry source freeze, excludes installer-only pip==24.0, checks the 29-pin application input and product-lock digest, then stages only requirements.lock.
 - 2026-12-04: Build-only lock inputs live under /workspace/lock-input, outside the candidate runtime inventory. Candidate and eventual runtime installation use --require-hashes --only-binary=:all: plus pip check. The runtime image defers dependency installation until canonical server.py exists. Real candidate qualification remains blocked by the source/deployed Compose adapter mismatch; no production or Home Lab source was changed.
@@ -70,3 +72,5 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 - 2026-12-04 — condensed the active roadmap and removed the duplicate 95-KB history copy from the current tree. The original snapshot remains available in Git history via `docs/history/README.md`.
 
 - 2026-12-04 — committed and qualified the universal hash lock with uv 0.13.13; verified binary wheels on amd64/arm64 and staged only the product lock outside the candidate compiler-input directory. No source/runtime/production changes.
+
+- 2026-12-04 — replaced path-based private config/secret publication with no-follow directory-descriptor traversal and atomic dirfd writes. Prevented arbitrary parent chmod, rejected symlinked ancestors and unsafe writable directories, and added five security/permission regressions. CI pending.

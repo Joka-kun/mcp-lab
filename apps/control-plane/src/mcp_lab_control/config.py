@@ -1,6 +1,6 @@
 """Small, secret-safe MCP Lab operator configuration."""
 from __future__ import annotations
-import json, os, re, shutil, stat, sys, tempfile
+import json, os, re, secrets, shutil, stat, sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -122,32 +122,78 @@ def load_server_config(path:str|Path|None,repository_root:str|Path)->MCPConfig:
     config=load_optional_config(path)
     return config if config is not None else MCPConfig(None,None,default_server_command(repository_root))
 
-def _write_private_file(target:Path,payload:bytes,*,replace:bool)->Path:
-    """Atomic owner-only write; create-only never replaces a competing file."""
-    parent=target.parent
-    if parent.is_symlink():raise ConfigError("private file parent must not use symlinks")
-    parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    try:info=target.lstat()
-    except FileNotFoundError:pass
-    else:
-        if not stat.S_ISREG(info.st_mode):
-            raise ConfigError("private file target must be a regular, non-symlink file")
-        if not replace:raise ConfigError("secret file already exists; use --replace-key to rotate it")
-    os.chmod(parent,0o700)
-    fd,temp=tempfile.mkstemp(prefix=".mcp-lab-private-",dir=parent)
+def _check_private_directory(fd:int)->None:
+    info=os.fstat(fd);mode=info.st_mode
+    if mode&(stat.S_IWGRP|stat.S_IWOTH):
+        if not mode&stat.S_ISVTX or info.st_uid not in (0,os.geteuid()):
+            raise ConfigError("private file path must not traverse group/world-writable directories")
+
+def _open_private_parent(parent:Path)->int:
+    """Open/create each directory component without following symlinks."""
+    if not parent.is_absolute():parent=Path.cwd()/parent
+    if ".." in parent.parts:raise ConfigError("private file parent must not contain '..'")
+    directory_flag=getattr(os,"O_DIRECTORY",0);nofollow_flag=getattr(os,"O_NOFOLLOW",0)
+    if not directory_flag or not nofollow_flag:
+        raise ConfigError("safe private writes require O_DIRECTORY and O_NOFOLLOW")
+    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|directory_flag|nofollow_flag
+    try:fd=os.open("/",flags)
+    except OSError as exc:raise ConfigError("private file root is not accessible") from exc
     try:
-        with os.fdopen(fd,"wb") as handle:
-            os.fchmod(handle.fileno(),0o600)
-            handle.write(payload);handle.flush();os.fsync(handle.fileno())
-        if replace:os.replace(temp,target)
+        _check_private_directory(fd)
+        for component in parent.parts[1:]:
+            try:child=os.open(component,flags,dir_fd=fd)
+            except FileNotFoundError:
+                try:os.mkdir(component,0o700,dir_fd=fd)
+                except FileExistsError:pass
+                child=os.open(component,flags,dir_fd=fd)
+            _check_private_directory(child)
+            previous=fd;fd=child;os.close(previous)
+        return fd
+    except ConfigError:
+        os.close(fd);raise
+    except OSError as exc:
+        os.close(fd)
+        raise ConfigError("private file parent must be an accessible directory without symlink components") from exc
+
+def _write_private_file(target:Path,payload:bytes,*,replace:bool)->Path:
+    """Publish a private file through a pinned directory descriptor."""
+    requested=Path(target).expanduser()
+    if ".." in requested.parts:raise ConfigError("private file target must not contain '..'")
+    target=requested if requested.is_absolute() else Path.cwd()/requested
+    if not target.name or target.name in {".",".."}:
+        raise ConfigError("private file target must be a clean file path")
+    parent_fd=_open_private_parent(target.parent)
+    temporary=f".mcp-lab-private-{secrets.token_hex(16)}"
+    file_fd=None
+    try:
+        try:info=os.stat(target.name,dir_fd=parent_fd,follow_symlinks=False)
+        except FileNotFoundError:pass
         else:
-            try:os.link(temp,target)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid():
+                raise ConfigError("private file target must be a regular file owned by the current user")
+            if not replace:raise ConfigError("secret file already exists; use --replace-key to rotate it")
+        flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)
+        file_fd=os.open(temporary,flags,0o600,dir_fd=parent_fd)
+        os.fchmod(file_fd,0o600)
+        with os.fdopen(file_fd,"wb") as handle:
+            file_fd=None
+            handle.write(payload);handle.flush();os.fsync(handle.fileno())
+        if replace:
+            os.replace(temporary,target.name,src_dir_fd=parent_fd,dst_dir_fd=parent_fd)
+        else:
+            try:os.link(temporary,target.name,src_dir_fd=parent_fd,dst_dir_fd=parent_fd,follow_symlinks=False)
             except FileExistsError as exc:
                 raise ConfigError("secret file already exists; use --replace-key to rotate it") from exc
+            os.unlink(temporary,dir_fd=parent_fd)
+        os.fsync(parent_fd)
+    except ConfigError:raise
+    except OSError as exc:raise ConfigError(f"private file write failed: {target}") from exc
     finally:
-        try:os.unlink(temp)
+        if file_fd is not None:os.close(file_fd)
+        try:os.unlink(temporary,dir_fd=parent_fd)
         except FileNotFoundError:pass
-    return target
+        os.close(parent_fd)
+    return requested
 
 def save_config(config:MCPConfig,path:str|Path|None=None)->Path:
     data=config.as_dict()
