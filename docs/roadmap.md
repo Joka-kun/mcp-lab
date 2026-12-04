@@ -21,11 +21,11 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest documentation head `fff74f7`; latest code/test commit `25ee3fe`. |
-| CI / secret scan | PASS | CI #278 (`47383065909`) and Secret scan #629 (`47383065888`) passed: 124 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest documentation head `e1d2297`; latest code/test commit `25ee3fe`. |
+| CI / secret scan | PASS | CI #281 (`47383482667`) and Secret scan #632 (`47383482680`) passed: 124 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
 | Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. Ordinary install builds runtime only; `install --maintenance` builds the offline maintenance image. |
-| Performance baseline | Measured | CI #278 Linux/amd64 uncompressed images: runtime 55,034,979 B (52.49 MiB), maintenance 53,547,471 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
+| Performance baseline | Measured | CI #281 Linux/amd64 uncompressed images: runtime 55,034,977 B (52.49 MiB), maintenance 53,547,469 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
 | Portability/security audit | In progress | First focused reviews recorded for artifact/filesystem, Compose, host-maintenance and AI developer packs. Remaining registrar entries, subprocess output/environment boundaries, per-install roots, optional-pack isolation and external helper contracts remain open. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
