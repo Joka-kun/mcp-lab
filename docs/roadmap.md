@@ -6,8 +6,8 @@
 ## Current implementation snapshot
 
 - Active branch: `feat/replaceable-runtime-local-agents`; PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft.
-- The stdio runtime vertical slice, route timeout enforcement, upstream message bounds and least-privilege local-agent CLI are implemented.
-- CI run #43 and secret scan run #110 passed on code commit `670abf0`.
+- The stdio runtime vertical slice, route timeout enforcement, upstream message bounds, backend stream cleanup and least-privilege local-agent CLI are implemented.
+- CI run #46 passed all 75 tests and repository checks; secret scan run #116 passed on code commit `c369d60`.
 - Local agents currently share the `local-agent` principal. This is a safe default, not per-agent identity authentication.
 - Production tunnel, tunnel-client profile, MCP server, systemd units and router configuration remain untouched.
 
@@ -120,5 +120,6 @@ A feature is not marked complete because its documentation or interface exists. 
 | 2026-12-04 | Replaceable server and local-agent architecture | Added backend identity, public route contracts, registry, transport/security validation, config schema, ADRs and setup/agent documentation | None |
 | 2026-12-04 | First gateway dispatch slice | Added stdio MCP client, paginated tool discovery, strict route/schema reconciliation, default-deny dispatch, output budgets and backend environment isolation. The suite ran 59 tests at commit 9dd8c172445d6f74e6b85ea84cb03e6b15a3d596bed26e94b74feffdfe90b956. | None |
 | 2026-12-04 | Runtime audit and hardening | Enforced per-tool timeouts; bounded upstream stdio messages (4 MiB), response queue (32) and tool catalogue (10,000); rejected non-standard JSON constants; pinned local-agent CLI to the least-privileged principal. Added timeout and oversized-message tests. CI #43 and secret scan #110 passed on code commit 670abf0. Documentation reconciled with the actual implementation; PR #1 remains Draft. | None |
+| 2026-12-04 | Backend stream lifecycle cleanup | Close child stdout after process shutdown and assert stdin/stdout handles are closed. CI #46 passed 75 tests, compileall, YAML and diff checks with no ResourceWarning; secret scan #116 passed on commit c369d60. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched. Keep this roadmap synchronized with actual repository state; do not mark a gate complete without evidence.
