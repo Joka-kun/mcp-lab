@@ -102,9 +102,12 @@ class ArtifactInstallerTests(unittest.TestCase):
                 patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
             ):
                 install_component(root, "beads", system="Linux", machine="x86_64")
-            with patch(
-                "mcp_lab.artifacts._sha256_file",
-                side_effect=AssertionError("fast inventory must not hash installed binaries"),
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch(
+                    "mcp_lab.artifacts._sha256_file",
+                    side_effect=AssertionError("fast inventory must not hash installed binaries"),
+                ),
             ):
                 inventory = component_inventory(
                     root,
