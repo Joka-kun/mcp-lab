@@ -171,7 +171,7 @@ def _stdio_exchange(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     pending: list[dict[str, Any]] = []
     try:
         for request in requests:
-            process.stdin.write(json.dumps(request) + "\\n")
+            process.stdin.write(json.dumps(request) + "\n")
             process.stdin.flush()
             if "id" not in request:
                 continue
