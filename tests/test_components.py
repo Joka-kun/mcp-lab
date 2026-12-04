@@ -36,6 +36,47 @@ class ComponentManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "partial qualification requires concrete evidence"):
             validate_manifest(data)
 
+    def test_qualified_component_requires_evidence_and_no_remaining_checks(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        component = data["components"][0]
+        component["verification"] = {
+            "status": "qualified",
+            "evidence": ["native workflow passed on the supported target"],
+            "required": [],
+        }
+        validate_manifest(data)
+
+    def test_qualified_component_with_open_checks_is_rejected(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        component = data["components"][0]
+        component["verification"]["status"] = "qualified"
+        with self.assertRaisesRegex(ValueError, "no remaining native checks"):
+            validate_manifest(data)
+
+    def test_qualified_component_without_evidence_is_rejected(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        component = data["components"][0]
+        component["verification"] = {
+            "status": "qualified",
+            "evidence": [],
+            "required": [],
+        }
+        with self.assertRaisesRegex(ValueError, "require evidence"):
+            validate_manifest(data)
+
+    def test_component_id_must_be_a_non_empty_string(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        data["components"][0]["id"] = []
+        with self.assertRaisesRegex(ValueError, "non-empty string id"):
+            validate_manifest(data)
+
+    def test_boolean_artifact_size_is_rejected(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        artifact = data["components"][0]["artifacts"]["linux/amd64"]
+        artifact["size_bytes"] = True
+        with self.assertRaisesRegex(ValueError, "positive artifact size"):
+            validate_manifest(data)
+
     def test_binary_artifacts_pin_sha256_and_both_architectures(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
         for component in data["components"]:
