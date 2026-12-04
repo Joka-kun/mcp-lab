@@ -50,7 +50,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Next actions (priority order)
 
-1. Continue the module-by-module audit of the remaining registrar set, starting with host maintenance, file operations, Docker/Compose and artifact workers. Record tool side effects, privileges, external dependencies and portability requirements in `docs/tool-capability-inventory.md`.
+1. Artifact and file-operation review is now recorded in `docs/tool-capability-inventory.md`. Continue the remaining registrar audit with Docker/Compose and host filesystem/SSH adapters; record side effects, privileges, external dependencies and portability requirements before any consolidation.
 2. Recover the exact deployed Compose adapter blob from an authoritative Git history or verified backup; compare bytes and behavior before admitting the source snapshot.
 3. Build the hash-complete dependency lock with a pinned build-only generator and verify hashes for all supported architectures.
 4. Select one low-risk, portable read-only capability pack as the first import slice; add source-bound tests and compare its MCP wire contract before importing broader modules.
@@ -62,6 +62,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — completed a read-only artifact/filesystem audit. Confirmed the base artifact group, conditional quarantine/file-reference imports, and three candidate support modules' live optional import edges. Recorded the per-call worker source transfer, fixed desktop endpoint/root, path-race distinction and pack boundaries. No source was changed or deleted.
 - 2026-12-04 — CI #249 passed after the SDK v2.3.0 HTTP probe's test-only Host allowlist fix (121 unit tests, 16 stdio tests, grouped facade, HTTP, image builds and Compose checks; Secret scan #580 passed). Tightened the probe again to use the SDK's real default `localhost:<port>` DNS-rebinding allowlist and verify an external Host is rejected, rather than configuring a special test-only allowlist; fresh CI pending.
 - 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; CI #246 passed.
 - 2026-12-04 — separated Docker download stages: normal runtime fetches only tunnel-client; maintenance fetches only Gitleaks. Removed common-image state-directory creation/chown; host launcher owns project state lifecycle. Candidate build installs dependencies as root and returns to UID 65532 for runtime.
