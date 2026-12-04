@@ -398,7 +398,7 @@ class DockerContractTests(unittest.TestCase):
             "!scripts/qualify_candidate.py","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py",
             "!runtime/*.py","!runtime/requirements.lock",
             "!lock-input/","!lock-input/requirements.in",
-            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json",
+            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
