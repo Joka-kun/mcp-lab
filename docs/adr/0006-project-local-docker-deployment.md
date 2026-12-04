@@ -34,7 +34,7 @@ The product should have the smallest practical host prerequisite surface and own
 
 ## Verification
 
-- CI #564 / Secret Scan #916 passed on code commit `2109e66d`: unit, MCP STDIO, image build/smoke and Compose credential/mount-isolation gates.
-- Runtime image measured 68,579,421 bytes; exact-file Docker build context measured 87.65 kB.
+- CI #581 / Secret Scan #934 passed on commit `0a79cd3`: unit, MCP STDIO, standalone-replacement OpenSpec, image build/smoke and Compose credential/mount-isolation gates.
+- Runtime image measured 68,579,388 bytes; exact-file Docker build context measured 87.65 kB.
 - The final image contains no pip/ensurepip or Gitleaks binary and admits no synthetic CI probe files.
 - Still required: clean-room install on supported Linux hosts, full arm64 image smoke test, ChatGPT tunnel E2E, Developer profile E2E, Infrastructure authorization, backup/restore/update/rollback and performance baselines.
