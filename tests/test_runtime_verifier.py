@@ -1,6 +1,7 @@
-import asyncio,sys,unittest
+import asyncio,importlib.metadata,os,sys,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 from verify_runtime import VerificationError,catalogue_snapshot,command_from_json,collect_tools,verify
@@ -52,6 +53,10 @@ class RuntimeCatalogueTests(unittest.TestCase):
                 with self.assertRaises(VerificationError):command_from_json(raw)
 
 class PaginationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_timeout_fails_before_starting_server(self):
+        for timeout in (0,-1,121,float("nan"),float("inf")):
+            with self.subTest(timeout=timeout),self.assertRaisesRegex(VerificationError,"timeout must be finite"):
+                await verify(("must-not-execute",),timeout,None)
     async def test_invalid_expected_counts_fail_before_starting_server(self):
         for count in (-1, 4097):
             with self.subTest(count=count):
@@ -87,5 +92,23 @@ class PaginationTests(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(tools=[row],nextCursor="more" if params is None else None)
         with self.assertRaisesRegex(VerificationError,"duplicate"):
             catalogue_snapshot(await collect_tools(Session(),SimpleNamespace))
+
+@unittest.skipUnless(os.environ.get("MCP_LAB_SDK_INTEGRATION")=="1","isolated SDK integration job")
+class SDKIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_sdk_stdio_pagination_and_environment_redaction(self):
+        self.assertEqual(importlib.metadata.version("mcp"),"1.30.0")
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture=Path(temporary)/"fixture.py"
+            fixture.write_text("import json, os, sys\nassert \"CONTROL_PLANE_API_KEY\" not in os.environ\nassert \"MCP_TEST_PRIVATE_ENV\" not in os.environ\nassert os.environ[\"MCP_TEST_PUBLIC_ENV\"] == \"fixture\"\nfor line in sys.stdin:\n    message = json.loads(line)\n    method = message.get(\"method\")\n    if method == \"notifications/initialized\":\n        continue\n    if method == \"initialize\":\n        result = {\"protocolVersion\": message[\"params\"][\"protocolVersion\"],\n                  \"capabilities\": {\"tools\": {}},\n                  \"serverInfo\": {\"name\": \"synthetic-pagination\", \"version\": \"1\"}}\n    elif method == \"tools/list\":\n        cursor = (message.get(\"params\") or {}).get(\"cursor\")\n        if cursor is None:\n            result = {\"tools\": [{\"name\": \"zeta\", \"inputSchema\": {\"type\": \"object\"},\n                                  \"annotations\": {\"readOnlyHint\": True}}], \"nextCursor\": \"opaque+page/2\"}\n        elif cursor == \"opaque+page/2\":\n            result = {\"tools\": [{\"name\": \"alpha\", \"inputSchema\": {\"type\": \"object\"},\n                                  \"outputSchema\": {\"type\": \"object\"}}]}\n        else:\n            raise AssertionError(\"unexpected cursor\")\n    else:\n        raise AssertionError(\"unexpected method: \" + str(method))\n    print(json.dumps({\"jsonrpc\": \"2.0\", \"id\": message[\"id\"], \"result\": result}), flush=True)\n")
+            env={"CONTROL_PLANE_API_KEY":"synthetic-private-fixture","MCP_TEST_PRIVATE_ENV":"synthetic-private-fixture",
+                 "MCP_TEST_PUBLIC_ENV":"fixture"}
+            with patch.dict(os.environ,env):
+                report=await verify((sys.executable,str(fixture)),15,2,{"MCP_TEST_PRIVATE_ENV"})
+            self.assertEqual(report["status"],"PASS")
+            self.assertEqual(report["tools_called"],0)
+            self.assertEqual(report["tool_names"],["alpha","zeta"])
+            self.assertEqual(report["catalogue"][0]["outputSchema"],{"type":"object"})
+            self.assertTrue(report["catalogue"][1]["annotations"]["readOnlyHint"])
+            self.assertEqual(report["catalogue_sha256"],catalogue_snapshot(report["catalogue"])[1])
 
 if __name__=="__main__":unittest.main()

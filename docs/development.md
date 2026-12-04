@@ -35,3 +35,7 @@ Do not use broad staging, reset, clean, force-push or history rewriting. The run
 ## Test ownership
 
 `test_control_cli.py` covers config, CLI and agent bindings; `test_docker_contract.py` covers image/mount/launcher contracts; `test_migration.py` covers exact selection and inactive staging; `test_candidate.py` covers snapshot integrity and catalogue parity; `test_runtime_verifier.py` covers MCP discovery; `test_validate_manifests.py` covers product version and compatibility manifests. CI checks action pins from parsed workflow YAML, with positive and negative fixtures. CI also runs real Compose mount isolation. Tests never constitute live runtime acceptance by themselves.
+
+## SDK integration test
+
+CI runs a real stdio MCP session with SDK 1.30.0 in a disposable virtual environment on the CI runner only. The synthetic server exercises two pages, opaque cursors, annotations/output schema and environment redaction; it rejects all tool calls. The SDK's `list_tools(params=PaginatedRequestParams(...))` API was checked against tag v1.30.0. No new product dependency or host virtual environment is introduced. Test-only transitive dependencies are resolved by pip, not the admitted production lock; this is protocol compatibility evidence, not release qualification. The verifier uses one total timeout for process/session/discovery and always redacts CONTROL_PLANE_API_KEY. See https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/src/mcp/client/session.py.

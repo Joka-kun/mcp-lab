@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed `9b28dbdc` CI 47360522629 and Secret scan 47360522472 PASS, including removal of duplicate CI lock. Verified SDK v1.30.0 list_tools signature at upstream tag. Added real two-page stdio integration in disposable CI-only SDK environment, single finite total timeout, always-redacted tunnel key and strict optional config loading. No new production files/dependencies/services; transitive test dependencies are not production locked. New CI pending; no live runtime or tunnel changes.
+
 - 2026-12-04: removed redundant `versions/actions.lock.json` (three duplicated action references) and Python regex/lock comparison. Workflow YAML is canonical for action pins; existing Ruby YAML validation now checks actual parsed step and reusable-workflow references, full SHA and repeated-reference consistency, with positive/negative fixtures. Local synthetic check passed; full CI pending. Product manifest/compatibility validation retained; Dependabot updates no longer require a second lock edit. No runtime or production change.
 
 - 2026-12-04: confirmed `378dc06b` CI 47359655171 and Secret scan 47359655123 PASS. Removed duplicate tunnel log tee and Python process relay; use direct exec for tunnel and local MCP stdio, Compose init and Docker native rotating local logger. Fixed stale recovery instructions. No new files/dependencies/services; historical log files remain untouched. Engine-managed logs are outside project state; export optional snapshots under .state/logs. New CI pending; no deployment or runtime import.
@@ -312,3 +314,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Replaced custom subprocess relay and duplicate persistent tunnel log with native process exec and Docker local logging (10m × 3). Removed unreachable tunnel run extra-flag parser; retain configured loopback health listener. Tests cover exec argv and bounded logging; actual live tunnel lifecycle remains unqualified. Source: https://docs.docker.com/engine/logging/drivers/local/. No production changes.
 
 | 2026-12-04 | Remove duplicate CI action lock | Delete one redundant tracked file; replace regex and duplicated pin data with parsed-workflow validation using existing Ruby; retain full SHA and consistency checks. Synthetic fixture validation passed; full CI pending. | No production change |
+
+## 2026-12-04 — verify official MCP SDK boundary
+
+- Exercise real pinned SDK and raw synthetic stdio fixture without another server implementation in production; retain complete catalogue, zero tool calls and credential-redaction tests. Simplify timeout handling and reuse optional config loader. Next: verify CI, then independently capture real source catalogue and qualify candidate. No runtime promotion.
