@@ -18,4 +18,4 @@ The server uses the official MCP Python SDK 2.3.0 over STDIO. It validates the s
 
 The Core has unit/contract tests and a real STDIO verifier. CI #463 runs the exact server from the built runtime image; the verifier passes with exactly two tools. This first slice is qualified in CI, not a production deployment.
 
-This first slice is not a production deployment. The old `apps/control-plane` CLI and Compose scaffolding remain transitional integration code; production tunnel cutover and host capability enablement require separate approval and acceptance evidence.
+This first slice is not a production deployment. The operator CLI and Compose scaffolding provide the current project-local install and tunnel integration boundary; they do not yet constitute a guided installer or complete Developer/Infrastructure profile. Production tunnel cutover and host capability enablement require separate approval and acceptance evidence.

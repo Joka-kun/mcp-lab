@@ -161,7 +161,6 @@ def validate_build_pins(stack: dict[str, Any], dockerfile: str) -> list[str]:
             errors.append("Dockerfile: Python base pin differs from stack manifest")
         for component, variable, prefix, asset_version in (
             ("openai-tunnel-client", "TUNNEL_CLIENT_VERSION", "tc", r"tunnel-client-v([^/]+)-linux-amd64\.zip"),
-            ("gitleaks", "GITLEAKS_VERSION", "gl", r"gitleaks_([^/]+)_linux_x64\.tar\.gz"),
         ):
             artifact = components[component]["artifact"]
             match = re.fullmatch(asset_version, artifact["asset"])

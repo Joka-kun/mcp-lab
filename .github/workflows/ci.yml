@@ -132,13 +132,8 @@ jobs:
           docker run --rm --entrypoint python mcp-lab:ci -c 'import importlib.util; from pathlib import Path; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None; assert not Path("/usr/local/bin/pip").exists(); assert Path("/workspace/runtime/README.md").is_file(); assert not Path("/workspace/runtime/requirements.in").exists(); assert not Path("/workspace/lock-input").exists(); assert Path("/workspace/scripts/verify_runtime.py").is_file(); assert Path("/usr/local/bin/tunnel-client").is_file(); assert Path("/etc/ssl/certs/ca-certificates.crt").is_file(); assert not Path("/workspace/scripts/migrate_runtime.py").exists(); assert not Path("/workspace/scripts/qualify_candidate.py").exists(); assert not Path("/usr/local/bin/gitleaks").exists(); assert not Path("/workspace/scripts/validate_manifests.py").exists(); assert not any(Path("/workspace").rglob("ci-context-probe.*"))'
           docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; from pathlib import Path; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532; assert Path("/bin/sh").exists()'
           docker run --rm --entrypoint python mcp-lab:ci /workspace/scripts/verify_runtime.py --command-json '["python","/workspace/runtime/server.py"]' --expected-count 2 --timeout 20
-          docker run --rm --entrypoint python mcp-lab:ci /workspace/scripts/verify_runtime.py --command-json '["python","/workspace/runtime/server.py"]' --expected-count 2 --timeout 20
           docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
-          docker build --pull --target migration --tag mcp-lab-migration:ci .
-          docker run --rm --entrypoint python mcp-lab-migration:ci -c 'import importlib.util,sys; sys.path.insert(0,"/workspace/scripts"); import migrate_runtime,qualify_candidate,verify_runtime; from pathlib import Path; assert Path(migrate_runtime.__file__).parent == Path("/workspace/scripts"); assert Path(qualify_candidate.__file__).parent == Path("/workspace/scripts"); assert Path(verify_runtime.__file__).parent == Path("/workspace/scripts"); assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None; assert not Path("/usr/local/bin/pip").exists(); assert Path("/workspace/scripts/migrate_runtime.py").is_file(); assert Path("/workspace/scripts/qualify_candidate.py").is_file(); assert Path("/workspace/scripts/verify_runtime.py").is_file(); assert Path("/workspace/lock-input/requirements.in").is_file(); assert Path("/workspace/lock-input/requirements.lock").is_file(); assert not Path("/workspace/runtime/requirements.in").exists(); assert Path("/usr/local/bin/gitleaks").is_file(); assert not Path("/usr/local/bin/tunnel-client").exists(); assert not Path("/workspace/scripts/validate_manifests.py").exists()'
-          docker run --rm --entrypoint gitleaks mcp-lab-migration:ci version
           docker image inspect --format='runtime_image_bytes={{.Size}}' mcp-lab:ci
-          docker image inspect --format='maintenance_image_bytes={{.Size}}' mcp-lab-migration:ci
       - name: Verify actual Compose mount and credential isolation
         run: |
           set -eu
@@ -152,23 +147,5 @@ jobs:
           trap 'rm -f checkout-only-probe .secrets/runtime-api-key .secrets/server/probe .secrets/server.env' EXIT
           docker compose --project-name mcp-lab-ci run --rm --no-deps -T --entrypoint python agent -c 'import os; from pathlib import Path; assert os.getuid() != 0; assert not Path("/workspace/checkout-only-probe").exists(); assert not Path("/workspace/.secrets/runtime-api-key").exists(); assert not Path("/run/secrets/runtime-api-key").exists(); assert Path("/run/secrets/server/probe").read_text() == "synthetic-server-fixture"; assert os.environ["MCP_LAB_TEST_SERVER_MARKER"] == "synthetic-env-fixture"; assert not os.access("/workspace/runtime", os.W_OK); assert not os.access("/run/secrets/server", os.W_OK); assert os.access("/workspace/.state", os.W_OK)'
           docker compose --project-name mcp-lab-ci run --rm --no-deps -T --entrypoint python tunnel -c 'from pathlib import Path; import os; assert Path("/run/secrets/runtime-api-key").read_text() == "synthetic-tunnel-fixture"; assert not os.access("/run/secrets/runtime-api-key", os.W_OK); assert not Path("/workspace/checkout-only-probe").exists()'
-      - name: Reject an unadmitted named build context
-        run: |
-          set -eu
-          candidate=$(mktemp -d)
-          build_log=$(mktemp)
-          trap 'rm -rf "$candidate"; rm -f "$build_log"' EXIT
-          printf '%s\n' '{}' > "$candidate/SOURCE-MANIFEST.json"
-          # Wrong digest must fail at the in-image manifest check, not at a missing context.
-          if docker buildx build --load --target candidate --build-context "admitted_runtime=$candidate" --build-arg SOURCE_MANIFEST_SHA256=0000000000000000000000000000000000000000000000000000000000000000 --tag mcp-lab-candidate:ci-rejected . > "$build_log" 2>&1; then
-            echo "Unadmitted candidate unexpectedly built" >&2
-            exit 1
-          fi
-          cat "$build_log"
-          grep -F 'CANDIDATE HOLD: manifest digest mismatch' "$build_log"
-          if docker image inspect mcp-lab-candidate:ci-rejected >/dev/null 2>&1; then
-            echo "Rejected candidate received an image tag" >&2
-            exit 1
-          fi
       - name: Check whitespace errors
         run: git diff --check

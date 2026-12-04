@@ -15,48 +15,6 @@
   ],
   "components": [
     {
-      "id": "gitleaks",
-      "name": "Gitleaks",
-      "category": "security_tool",
-      "upstream": {
-        "repository": "https://github.com/gitleaks/gitleaks",
-        "tag": "v8.30.1",
-        "release_url": "https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1"
-      },
-      "versions": {
-        "latest_stable": "8.30.1",
-        "installed": "8.30.1",
-        "candidate": null,
-        "qualified": "8.30.1",
-        "production_active": null
-      },
-      "status": "candidate",
-      "qualification": {
-        "status": "partial",
-        "evidence": [
-          "Gitleaks is present only in the temporary legacy migration/maintenance build target, not in the greenfield Core runtime image."
-        ],
-        "open_gates": [
-          "Remove the legacy migration build target and this temporary dependency together after reference audit."
-        ],
-        "notes": "Temporary maintenance-only dependency; not part of the greenfield Core product image."
-      },
-      "artifact": {
-        "asset": "gitleaks_8.30.1_linux_x64.tar.gz",
-        "platform": "linux/amd64",
-        "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
-        "sha256_by_arch": {
-          "linux/amd64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
-          "linux/arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
-        }
-      },
-      "license": {
-        "spdx_id": "MIT",
-        "review_status": "reviewed"
-      },
-      "verified_at": "2026-12-04"
-    },
-    {
       "id": "mcp-python-sdk",
       "name": "MCP Python SDK",
       "category": "runtime_dependency",

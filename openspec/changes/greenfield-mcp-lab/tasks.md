@@ -9,7 +9,7 @@
   - [x] Implement the minimal MCPServer factory and STDIO entrypoint.
   - [x] Promote the SDK 2.3.0 runtime hash lock after real protocol verification.
   - [x] Build and smoke-test the runtime image with the new Core.
-- [ ] Remove migration-only code after usage and dependency verification.
+- [x] Remove migration-only code after usage and dependency verification.
 
 ## 2. Developer Ecosystem
 

@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
  load_config,load_optional_config,save_config,validate_api_key_ref,validate_secret_available,validate_tunnel_id,write_secret,server_environment)
-from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
+from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_resolve_tunnel_client,
  _server_set,_setup,_tunnel_argv,_tunnel_run,_server_run,main)
 
 class ConfigTests(unittest.TestCase):
@@ -15,16 +15,6 @@ class ConfigTests(unittest.TestCase):
         with patch.dict(os.environ,env,clear=True):
             self.assertEqual(server_environment(),{"OPENAI_API_KEY":"synthetic-server-provider","SERVER_PROVIDER_ENV":"fixture"})
             self.assertEqual(server_environment({"OPENAI_API_KEY"}),{"SERVER_PROVIDER_ENV":"fixture"})
-
-    def test_generic_runtime_migration_command_is_exposed(self):
-        args=_parser().parse_args(["migrate-runtime","--check"])
-        self.assertEqual(args.command,"migrate-runtime")
-
-    def test_migration_cli_rejects_host_source_path_override(self):
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit) as error:
-                _parser().parse_args(["migrate-runtime","--source-root","/host/source"])
-        self.assertEqual(error.exception.code,2)
 
     def test_project_local_default_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -379,15 +369,6 @@ class CommandTests(unittest.TestCase):
             binary=Path(temporary)/"tunnel-client";binary.write_text("#!/bin/sh\n");binary.chmod(0o755)
             with patch.dict(os.environ,{"MCP_LAB_TUNNEL_CLIENT":str(binary)}):
                 self.assertEqual(_resolve_tunnel_client(),str(binary.resolve()))
-    def test_migration_apply_is_blocked_until_container_orchestrator_exists(self):
-        args=argparse.Namespace(apply=True,install=True,publish=True)
-        with self.assertRaisesRegex(ConfigError,"two-phase Docker migration pipeline"):_migrate(args)
-    def test_runtime_image_explains_maintenance_only_migration_command(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            with patch("mcp_lab_control.cli.ROOT",Path(temporary)):
-                args=argparse.Namespace(apply=False,install=False,publish=False,stage=False)
-                with self.assertRaisesRegex(ConfigError,"install --maintenance"):
-                    _migrate(args)
     def test_config_tunnel_id_outputs_only_the_id(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);secret=root/"runtime-api-key"

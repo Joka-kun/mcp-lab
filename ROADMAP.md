@@ -7,6 +7,7 @@
 ## Current verified state
 
 - 2026-12-05: CI #463 (`47431214550`) and Secret scan #810 (`47431214579`) passed on commit `573d89c`. Evidence: 177 unit tests, 16 SDK 1.30.0 compatibility stdio tests, 6 SDK 2.3.0 Core contract tests, SDK v2 protocol probe, universal hash-lock regeneration, Linux amd64/arm64 wheel checks, and real STDIO verification inside the built runtime image (exactly two tools). Runtime image: 68,579,566 bytes. Dependency input: one direct pin and 30 hash-locked transitive packages. The image is 597,375 bytes smaller than the preceding SDK 2 build with inherited direct pins. No production cutover.
+- 2026-12-05: PR #2 head `5311a01` CI #484 (`47433425129`) failed before unit tests in `validate_manifests.py`: the validator still required a Gitleaks binary version/checksum in Dockerfile after the migration/maintenance build stage had been removed. Secret scan #829 (`47433425091`) passed. The failure did not reach unit, SDK, Docker or Compose verification. This cycle removes the stale binary manifest/build contract and the remaining migration/candidate CI and test artifacts; fresh CI is pending.
 - 2026-12-04: CI #434 (`47426885077`) and Secret scan #785 (`47426885167`) passed on commit `5f8aba5`: 176 unit tests, Developer Ecosystem manifest validation, OpenSpec v2.3.0 standalone validation, 16 real MCP SDK 1.30.0 stdio tests, isolated SDK 2.3.0 compatibility probe, dependency-lock regeneration, Docker builds and Compose credential/mount isolation. The SDK 2.3.0 result is a synthetic compatibility probe, not yet the new product Core.
 
 - [x] Reassessed the repository and product mission from first principles.
@@ -32,8 +33,9 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 - [x] Consolidate roadmap ownership: root ROADMAP.md is canonical; remove the duplicate 32 KB docs/roadmap.md from the active tree. The historical snapshot remains in Git history.
 
 - [x] Run CI for the new manifest validator and OpenSpec change; CI #433 and Secret scan #784 passed.
-- [x] Audit current migration-specific files and references. The migration/candidate pipeline is still coupled across the host launcher, control-plane CLI, Dockerfile stages, Compose services, CI and contract tests; remove it as one coherent change rather than deleting individual scripts. Keep the generic MCP discovery verifier and checksum-pinned artifact fetcher unless their remaining callers are replaced.
-- [ ] Replace migration-first install/CLI commands with profile-based product lifecycle.
+- [x] Audit and retire the migration/candidate pipeline as one coherent change. The active launcher, CLI, Dockerfile and Compose already no longer expose it; this cycle removes the residual migration/candidate scripts, dedicated tests, obsolete CI image/candidate targets and Gitleaks binary build metadata. Keep the generic MCP discovery verifier, checksum-pinned artifact fetcher, runtime lock generation and separate pinned Gitleaks GitHub Action.
+- [x] Remove the obsolete migration/candidate CLI and container paths.
+- [ ] Implement profile-based product lifecycle commands and guided installation.
 - [x] Regenerate the universal hash lock for MCP SDK 2.3.0 from one direct dependency; verify amd64/arm64 wheel downloads.
 - [x] Commit the generated lock and pass CI's byte-for-byte comparison.
 - [x] Pass the Core's real STDIO discovery test inside the built runtime image.
@@ -76,15 +78,15 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 
 ## Current repository hygiene findings
 
-- The migration-only implementation is not dead code yet: it remains referenced by the host launcher, Python CLI, Docker build targets, Compose migrator/stager services, CI and dedicated tests. Remove or archive it as a complete dependency slice; partial deletion would break the build and test contract.
-- scripts/verify_runtime.py also backs the generic MCP server-set and verify path, so retain or rename and update it rather than deleting it with migration code.
+- The active launcher, CLI, Dockerfile and Compose no longer expose migration commands, migrator/stager services or candidate/migration image targets. This cycle retires the remaining standalone migration/candidate scripts, their dedicated tests and stale CI build contracts. Historical migration documentation remains non-normative.
+- `scripts/verify_runtime.py` backs generic MCP server selection and read-only verification; keep it. `scripts/fetch_pinned_artifact.py` remains required for the official tunnel-client download.
 - scripts/fetch_pinned_artifact.py is still required by the tunnel-client image build and must remain.
 - runtime/requirements.lock is now a universal SHA-256 lock for MCP SDK 2.3.0, generated from one direct dependency. Its 30-package transitive closure is verified in CI for Linux amd64/arm64; `production_active` remains SDK 1.30.0 until a separately approved cutover.
 - Draft PR #21 (feat/greenfield-product) is stacked on PR #2 and repeats architecture, manifest and OpenSpec work already present in PR #2. Continue from PR #2's current head; do not merge the duplicate stack without reconciliation.
 
 ## Next concrete action
 
-Enroll `Joka-kun/mcp-lab` as a stable project in the native Home Lab AI-dev registry and bind its exact Git checkout. Then run the required Beads task initialization and Codebase Memory revision/impact queries on the current commit. Once those native receipts exist, retire the migration/candidate pipeline as one reviewed dependency slice, preserving the generic MCP verifier, checksum-pinned artifact fetcher and active security controls. Measure CI duration and image/build graph before and after cleanup.
+Run fresh CI on the cleaned PR head and verify the complete unit, SDK, Docker and Compose gates. Then enroll the exact `Joka-kun/mcp-lab` Git checkout as a stable project in the native Home Lab AI-dev registry. Current project resolution returns `HOLD_PROJECT_RESOLUTION`; Beads task operations and Codebase Memory indexing must remain blocked until that exact checkout is enrolled. Do not substitute a custom task database or source index. After native receipts are available, implement and qualify the Developer profile and its four upstream workflows.
 
 ## Release gates
 

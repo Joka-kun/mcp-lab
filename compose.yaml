@@ -31,9 +31,13 @@ services:
       - type: bind
         source: ./.state
         target: /workspace/.state
+        bind:
+          create_host_path: false
       - type: bind
         source: ./.secrets
         target: /run/secrets
+        bind:
+          create_host_path: false
 
   tunnel:
     <<: *common
@@ -56,9 +60,13 @@ services:
       - type: bind
         source: ./.state
         target: /workspace/.state
+        bind:
+          create_host_path: false
       - type: bind
         source: ./.secrets
         target: /run/secrets
+        bind:
+          create_host_path: false
         read_only: true
     healthcheck:
       test: ["CMD","tunnel-client","health","--url","http://127.0.0.1:8080","--json"]
@@ -78,7 +86,11 @@ services:
       - type: bind
         source: ./.state
         target: /workspace/.state
+        bind:
+          create_host_path: false
       - type: bind
         source: ./.secrets/server
         target: /run/secrets/server
         read_only: true
+        bind:
+          create_host_path: false

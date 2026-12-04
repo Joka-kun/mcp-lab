@@ -72,15 +72,18 @@ class ManifestValidationTests(unittest.TestCase):
         for component, old, new in (
             ("Python", "ARG PYTHON_BASE_IMAGE=", "ARG WRONG_BASE="),
             ("openai-tunnel-client", "ARG TUNNEL_CLIENT_VERSION=0.0.20", "ARG TUNNEL_CLIENT_VERSION=0.0.21"),
-            ("gitleaks", "gl_sha=", "wrong_sha="),
         ):
             with self.subTest(component=component):
                 self.assertTrue(any(component in e for e in validate_build_pins(self.stack, dockerfile.replace(old,new))))
     def test_manifest_build_checksum_drift_is_rejected(self):
         data = copy.deepcopy(self.stack)
-        item = next(c for c in data["components"] if c["id"]=="gitleaks")
+        item = next(c for c in data["components"] if c["id"]=="openai-tunnel-client")
         item["artifact"]["sha256_by_arch"]["linux/arm64"] = "0"*64
         self.assertTrue(any("arm64 checksum" in e for e in validate_build_pins(data,(ROOT/"Dockerfile").read_text())))
+    def test_gitleaks_is_not_a_core_image_component(self):
+        self.assertNotIn("gitleaks", {item["id"] for item in self.stack["components"]})
+        self.assertNotIn("gitleaks", (ROOT/"Dockerfile").read_text().lower())
+
     def test_compatibility_rules_are_valid(self):
         self.assertEqual(validate_compatibility(self.compatibility), [])
 
