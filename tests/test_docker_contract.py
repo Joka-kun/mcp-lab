@@ -350,7 +350,7 @@ class ResolvedComposeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
             for name in ("source","deployed"):(root/name).mkdir()
-            env={**os.environ,"MCP_LAB_SOURCE_ROOT":str(root/"source"),"MCP_LAB_DEPLOYED_ROOT":str(root/"deployed")}
+            env={**os.environ,"MCP_LAB_PROJECT_NAME":"mcp-lab-ci","MCP_LAB_SOURCE_ROOT":str(root/"source"),"MCP_LAB_DEPLOYED_ROOT":str(root/"deployed")}
             result=subprocess.run(["docker","compose","--project-directory",str(ROOT),
                 "--project-name","mcp-lab-ci","-f",str(ROOT/"compose.yaml"),"config","--format","json"],
                 env=env,capture_output=True,text=True,check=True,timeout=30)
