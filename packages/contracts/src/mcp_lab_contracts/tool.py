@@ -6,6 +6,7 @@ must still validate invocation payloads with a complete JSON Schema validator.
 from __future__ import annotations
 
 import copy
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -58,6 +59,10 @@ def _validate_object_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(f"invalid input property name: {name!r}")
         if not isinstance(rule, dict) or not isinstance(rule.get("type"), str):
             raise ValueError(f"property {name!r} must declare a JSON Schema type")
+    try:
+        json.dumps(normalized, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("tool input_schema must be JSON serializable") from exc
     return normalized
 
 

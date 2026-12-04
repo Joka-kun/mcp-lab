@@ -1,12 +1,12 @@
 # Development
 
-The verified baseline is recorded in versions/stack.lock.json. Use exact versions from the lock manifest rather than floating latest tags. Repository validation currently uses Python standard-library tooling only; no application framework has been selected prematurely.
+The verified baseline is recorded in versions/stack.lock.json. Use exact versions from the lock manifest rather than floating latest tags. Repository validation and the initial contract core use Python standard-library tooling only; no application framework has been selected prematurely.
 
 ## Local checks
 ~~~bash
 python scripts/validate_manifests.py
 python -m unittest discover -s tests -v
-python -m compileall -q scripts tests
+python -m compileall -q scripts tests packages
 git diff --check
 ~~~
 

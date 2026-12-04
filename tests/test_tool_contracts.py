@@ -41,6 +41,23 @@ class ToolContractTests(unittest.TestCase):
         self.assertIsInstance(contract.input_schema, MappingProxyType)
         with self.assertRaises(TypeError):
             contract.input_schema["additionalProperties"] = True
+        with self.assertRaises(TypeError):
+            contract.input_schema["properties"]["verbose"]["type"] = "string"
+
+    def test_to_dict_returns_a_detached_copy(self):
+        contract = make_contract()
+        exported = contract.to_dict()
+        exported["input_schema"]["properties"]["verbose"]["type"] = "string"
+        self.assertEqual(contract.input_schema["properties"]["verbose"]["type"], "boolean")
+
+    def test_non_json_schema_values_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "JSON serializable"):
+            ToolContract(
+                name="health",
+                description="Read-only health",
+                permission="host:health:read",
+                input_schema={"type": "object", "properties": {"bad": {"type": "string", "default": object()}}, "additionalProperties": False},
+            )
 
     def test_additional_properties_must_be_disabled(self):
         with self.assertRaisesRegex(ValueError, "additionalProperties=false"):

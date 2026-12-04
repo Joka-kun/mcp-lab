@@ -21,6 +21,7 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 ~~~bash
 python scripts/validate_manifests.py
 python -m unittest discover -s tests -v
+python -m compileall -q scripts tests packages
 git diff --check
 ~~~
 

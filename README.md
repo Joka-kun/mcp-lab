@@ -7,7 +7,7 @@ MCP Lab is one coherent product with shared contracts, a common configuration mo
 ![CI](https://github.com/Joka-kun/mcp-lab/actions/workflows/ci.yml/badge.svg)
 ![Secret scan](https://github.com/Joka-kun/mcp-lab/actions/workflows/secrets.yml/badge.svg)
 
-> **Current phase:** foundation and architecture are published; CI and secret scanning pass. Application source is not yet imported. Integration is incremental and requires source, security, compatibility and recovery review.
+> **Current phase:** foundation and architecture are published; CI and secret scanning pass. The first SDK-independent core is implemented. Application source integration is not yet complete and remains incremental, reviewed and non-destructive.
 
 ## Product principles
 
@@ -51,15 +51,7 @@ The initial skeleton is intentionally small. Directories gain implementation onl
 
 ## Version and release policy
 
-A version being the latest upstream release does **not** make it safe for production. We track these states independently:
-
-1. **Latest stable** — newest stable upstream release discovered.
-2. **Installed** — version currently present in a specific environment.
-3. **Candidate** — version being tested in isolation.
-4. **Qualified** — version that passed the defined compatibility contract.
-5. **Production active** — version explicitly promoted and verified in production.
-
-All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md) and [the component lock](versions/stack.lock.json).
+A version being the latest upstream release does **not** make it safe for production. We track these states independently: latest stable, installed, candidate, qualified and production active. All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md) and [the component lock](versions/stack.lock.json).
 
 ## Security
 
@@ -74,6 +66,7 @@ Use environment variables or an approved secret manager. Every change is subject
 - [x] Version and compatibility manifests added.
 - [x] CI manifest validation and unit tests passing.
 - [x] Gitleaks secret scan passing.
+- [x] Immutable tool contracts, deterministic registry and default-deny permission core implemented.
 - [ ] Read-only source/runtime inventory complete.
 - [ ] First integrated runtime slice and end-to-end acceptance suite.
 - [ ] First reproducible candidate release.
