@@ -107,11 +107,11 @@ def _project_root(value: Path) -> Path:
 
 
 def _component(manifest: dict[str, Any], component_id: str) -> dict[str, Any]:
+    if component_id == "superpowers":
+        raise ArtifactError("Superpowers is agent-side; install it through the selected agent harness")
     for item in manifest["components"]:
         if item["id"] == component_id:
             return item
-    if component_id == "superpowers":
-        raise ArtifactError("Superpowers is agent-side; install it through the selected agent harness")
     raise ArtifactError(f"unsupported Developer Ecosystem component: {component_id}")
 
 
@@ -252,10 +252,13 @@ def _installed_binary(
     if not target.exists():
         return None
     binary_name = _CANONICAL_EXECUTABLE[component_id]
-    binary = target / "bin" / binary_name
+    binary_dir = target / "bin"
+    binary = binary_dir / binary_name
     receipt = target / "install.json"
-    if binary.is_symlink() or receipt.is_symlink():
+    if binary_dir.is_symlink() or binary.is_symlink() or receipt.is_symlink():
         raise ArtifactError(f"refusing symlink inside component installation: {target}")
+    if not binary_dir.is_dir():
+        return None
     try:
         data = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):

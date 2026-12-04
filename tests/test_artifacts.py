@@ -105,6 +105,20 @@ class ArtifactInstallerTests(unittest.TestCase):
             target = root / ".state" / "components" / "beads" / "1.3.4" / "linux_amd64"
             self.assertFalse(target.exists())
 
+    def test_untrusted_redirect_host_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch(
+                    "mcp_lab.artifacts.urlopen",
+                    return_value=FakeResponse(archive, "https://evil.example/payload"),
+                ),
+            ):
+                with self.assertRaisesRegex(ArtifactError, "untrusted host"):
+                    install_component(Path(temporary), "beads", system="Linux", machine="x86_64")
+
     def test_archive_path_traversal_is_rejected(self):
         archive = make_archive("../../bd")
         manifest = beads_manifest(archive)
