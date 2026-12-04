@@ -83,6 +83,22 @@ Tools requiring external accounts must use credentials supplied by the operator.
 
 Initial CI qualification currently covers linux/amd64. Arm64 checksums are recorded, but an arm64 image build remains a separate qualification gate.
 
+## Capability packs
+
+The full supported tool set should be preserved, but not every pack is universally configured. The current source contains personal infrastructure and domain-specific integrations; those must not inherit the developer's endpoints or credentials.
+
+Provisional pack boundaries from the first source review:
+
+- **Core operations:** safe health, project-local files, Git and Compose workflows after their path/permission contracts are generalized.
+- **Infrastructure:** host, Docker, SSH, VPS, router and VPN operations; requires operator-defined targets and, where needed, a narrowly scoped host helper.
+- **Artifacts and projects:** artifact intake, project identities, file references and reservations; requires the operator's own project registry and storage root.
+- **Domain integrations:** MyJustice, MIDI/NPU, Tyan/Olympus and LLM-specific workflows; optional packs with explicit software, path and credential prerequisites.
+- **Developer workflow:** Beads, OpenSpec, Codebase Memory, GitHub and related tooling; enabled only when the operator chooses to install/configure those dependencies.
+
+These are provisional categories, not a final tool-to-pack mapping. The complete mapping must be produced from the exact admitted source and tested against the 41/42-tool catalogue.
+
+A full profile may include all supported packs, but each tool must show READY, NEEDS_CONFIG, NEEDS_CREDENTIALS, NEEDS_HOST_HELPER or UNSUPPORTED with a concrete reason. No tool may silently target the developer's mini-PC, desktop, router, project path or account.
+ 
 ## Operator experience
 
 The finished CLI should provide one guided install and simple day-to-day operations:
