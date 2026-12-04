@@ -29,13 +29,14 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["developer_component_count"], 4)
         self.assertEqual(payload["qualified_developer_component_count"], 0)
 
-    def test_components_list_outputs_manifest_summary(self):
+    def test_components_list_reports_installation_and_qualification(self):
         code, output = self.run_cli(["components", "list"])
         payload = json.loads(output)
         self.assertEqual(code, 0)
         self.assertEqual(len(payload), 4)
         self.assertEqual(len({item["id"] for item in payload}), 4)
-        self.assertTrue(all(item["status"] == "candidate" for item in payload))
+        self.assertTrue(all(item["qualification"] in {"pending", "partial"} for item in payload))
+        self.assertTrue(all(item["installed"] is False for item in payload))
 
     def test_server_run_starts_canonical_stdio_server(self):
         server = Mock()
