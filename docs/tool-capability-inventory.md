@@ -1,86 +1,86 @@
 # Current tool capability inventory
 
 **Status:** preliminary, read-only review  
-**Source:** canonical Home Lab MCP server snapshot, 2026-12-04  
-**Purpose:** plan a portable MCP Lab product without shipping the developer's host configuration.
+**Source:** current canonical MCP runtime snapshot, 2026-12-04  
+**Purpose:** plan a portable product without shipping the developer's host configuration.
 
-The canonical server declares 38 ordered registrar entries. This is not the same as the live MCP tool count: the accepted smoke surface is 41 tools by default and 42 when the optional artifact project is enrolled.
+The current server has 38 ordered registrar entries. This is not the same as the live MCP tool count: the accepted smoke surface is 41 tools by default and 42 when the optional artifact capability is enrolled.
 
-This document is an initial portability map, not a complete security audit. It was produced from the complete server.py, the registration/group map, and bounded first-pass reads of all 38 registrar modules. Large modules still need full-file review. No source was copied or modified during this inventory.
+This is an initial portability map, not a complete security audit. It was produced from the complete server entrypoint, the registration/group map, and bounded first-pass reads of all 38 registrar modules. Large modules still need full-file review. No source was copied or modified during this inventory.
 
-## Public grouped interfaces
+## Public capability groups
 
-The current server groups underlying tools into stable public operations. The exact tool schemas must be captured by the read-only MCP verifier after the source snapshot is admitted.
+The existing public grouped interfaces cover these functional areas. Exact tool names and schemas are preserved in the machine-readable compatibility baseline and must be captured again after source admission.
 
-| Public group | Operations |
+| Group | Functional scope |
 |---|---|
-| lab_host_health | mini, desktop_ssh, desktop |
-| lab_files_query | list, search, python_syntax |
-| lab_admin_query | capabilities, list, metadata |
-| lab_git | status, log, diff |
-| lab_docker_read | ps, stats, logs |
-| lab_compose_read | validate, ps, port |
-| lab_artifact | capabilities, upload_chunk, status, finalize |
-| lab_vps_probe | desktop_route, router_wan |
-| lab_myjustice_environment | v66, v67, v68, preview |
-| lab_midi_ops | npu, dev, workflow_v3, trace_v4, prefix_v5, vqe |
-| lab_vpn_diagnostics | router_read, google, release |
-| lab_olympus_inspect | runtime, harness, native_probe, diagnostics, tpm |
-| lab_host_maintenance | fix_hermes_permissions, remove_torrserver, retire_verified_index_generations |
+| Host health | Local server and configured remote host health |
+| File operations | Project-scoped listing, search and syntax checks |
+| Admin metadata | Capabilities, safe listing and metadata |
+| Git operations | Status, log and diff |
+| Container read | Container list, stats and logs |
+| Compose read | Compose validation, service status and port inspection |
+| Artifact transfer | Capabilities, chunk upload, status and finalization |
+| Network probes | Configured desktop/server route and WAN checks |
+| Project environments | Multiple versions and preview environments |
+| Accelerator operations | Device, development, workflow, trace, prefix and evaluation operations |
+| Network diagnostics | Router read-only diagnostics, connectivity and release checks |
+| Hardware inspection | Runtime, harness, native probes, diagnostics and hardware inventory |
+| Host maintenance | A small set of explicitly named maintenance operations |
 
 ## Registrar inventory
 
-The pack names below are provisional categories based on module purpose. They must be confirmed by full-file review and exact tool-catalogue capture.
+The 38 entries below are functional descriptions, not a final tool-to-pack mapping. Personal project names, hostnames, usernames, IP addresses and file paths are intentionally omitted from this product-facing document.
 
-| Registrar module | Provisional pack | First-pass portability/security signals | Required treatment |
-|---|---|---|---|
-| homelab_extended | host/network | Hardcoded endpoint and SSH use | Move targets to per-install config; test SSH trust. |
-| homelab_maintenance | host maintenance | Fixed /opt configuration path; subprocess operations | Optional host pack; explicit allowlist and path policy. |
-| homelab_admin | privileged host | Calls sudo against a root-owned allowlisted helper | Separate minimal host helper; never sudo inside core container. |
-| homelab_compose | container operations | Compose subprocess logic; no personal endpoint found in sampled range | Candidate for generic core after full path/permission review. |
-| homelab_vps_route | network/VPS | Fixed address and SSH | Per-operator target and SSH identity config. |
-| homelab_vps_router_wan | network/router | Multiple fixed addresses and SSH | Per-operator router/VPS config and credentials. |
-| homelab_myjustice_commands | MyJustice domain | Fixed staging/consolidation/lock paths; subprocess | Optional domain pack; project-local state/config. |
-| homelab_artifact_tools | artifacts/projects | Project identity, file-origin and state requirements | Optional pack; per-install project registry and storage roots. |
-| homelab_tyan_airi | Tyan/AIRI domain | Fixed test-input and working directories; subprocess | Optional pack; validate software and paths. |
-| homelab_sshfs_recovery | remote desktop | Fixed desktop endpoint, helper path and helper hash | Optional pack; operator-provided SSH target and pinned helper. |
-| homelab_myjustice_v66 | MyJustice domain | Fixed endpoint/path and SSH | Optional pack; parameterize target and project root. |
-| homelab_myjustice_v67 | MyJustice domain | Fixed endpoint/path and SSH | Optional pack; parameterize target and project root. |
-| homelab_myjustice_v68 | MyJustice domain | Fixed endpoint/path and SSH | Optional pack; parameterize target and project root. |
-| homelab_myjustice_preview | MyJustice domain | Multiple endpoint/path references and subprocess | Optional pack; review preview safety and write scope. |
-| homelab_olympus_release | Olympus domain | Fixed deployment input path | Optional pack; operator-defined project root and release policy. |
-| homelab_midi_password_broker | MIDI/secrets | Fixed state path | Optional pack; use project-local secret storage. |
-| homelab_midi_dev_v2 | MIDI/NPU | Fixed paths and SSH | Optional pack; parameterize host and workspace. |
-| homelab_midi_workflow_v3 | MIDI/NPU | Multiple addresses/paths, SSH and privileged operations | Optional pack; isolate host actions and credentials. |
-| homelab_midi_trace_v4 | MIDI/NPU | Fixed state path | Optional pack; project-local state. |
-| homelab_midi_prefix_v5 | MIDI/NPU | Fixed state path | Optional pack; project-local state. |
-| homelab_midi_offline_workbench | MIDI/NPU | Fixed paths and SSH | Optional pack; local/remote workspace configuration. |
-| homelab_midi_release_v1 | MIDI/NPU | Fixed state path | Optional pack; project-local state and release policy. |
-| homelab_midi_vqe_v468 | MIDI/NPU | Fixed state path | Optional pack; project-local state. |
-| homelab_midi_project_root_v480 | MIDI/NPU | Fixed project-root assumptions and privileged operation | Optional pack; explicit project root and host helper. |
-| homelab_vpn_router_read | VPN/router | Fixed router addresses and SSH | Optional pack; operator-supplied router endpoint and auth. |
-| homelab_vpn_router_ops_v2 | VPN/router | Fixed router API address and direct network calls | Optional pack; per-install endpoint/token and strict operation allowlist. |
-| homelab_myjustice_sources_v1 | MyJustice domain | Project path assumptions and subprocess | Optional pack; project-local configuration. |
-| homelab_olympus_test_v1 | Olympus domain | Fixed paths, SSH and privileged operations | Optional pack; separate host capability boundary. |
-| homelab_olympus_transport_v2 | Olympus domain | Fixed paths and subprocess | Optional pack; project-local config. |
-| homelab_olympus_native_probe_r51 | Olympus domain | Fixed paths and subprocess | Optional pack; validate target hardware and paths. |
-| homelab_olympus_r76 | Olympus domain | Fixed path and subprocess | Optional pack; configurable workspace. |
-| homelab_olympus_tpm_read | hardware/TPM | Fixed sudo TPM inventory helper | Optional host helper; read-only and hardware-specific. |
-| homelab_olympus_host_access | privileged host | Owner-enrolled host script runner with Docker access; explicitly not a sandbox | Do not enable by default; redesign as fixed allowlisted operations or keep unsupported. |
-| homelab_vpn_project_cleanup | VPN/project archive | Fixed owner-enrolled state and pinned workers | Optional pack; project-local state, explicit archive/restore tests. |
-| homelab_llmd_v107 | LLM daemon | Fixed endpoint/path and SSH | Optional pack; operator-defined endpoint and auth. |
-| homelab_ai_dev | developer workflow/control plane | 3,113 lines; directly invokes Docker via /var/run/docker.sock | Separate developer-operations pack; never mount Docker socket into core. |
-| homelab_desktop_diagnostics | desktop operations | Fixed desktop address, SSH and privileged operations | Optional pack; operator-provided host identity and narrow helper. |
-| homelab_vpn_backup_v1 | VPN backup | Fixed path and SSH assumptions | Optional pack; configurable backup root and restore qualification. |
+| Entry | Provisional pack | First-pass portability/security signals | Required treatment |
+|---:|---|---|---|
+| 01 | Host/network health | Fixed endpoint and SSH assumptions | Per-operator target configuration and SSH trust. |
+| 02 | Host maintenance | Fixed system configuration path; subprocess operations | Optional host pack; explicit allowlist and path policy. |
+| 03 | Privileged administration | Calls sudo against a root-owned allowlisted helper | Separate minimal host helper; never sudo inside core container. |
+| 04 | Container operations | Compose subprocess logic; no personal endpoint found in sampled range | Candidate for generic core after full path/permission review. |
+| 05 | VPS routing | Fixed address and SSH | Per-operator target and SSH identity configuration. |
+| 06 | Router WAN | Multiple fixed addresses and SSH | Per-operator network configuration and credentials. |
+| 07 | Project workflow commands | Fixed staging, consolidation and lock paths; subprocess | Optional project pack; project-local state/configuration. |
+| 08 | Artifact transfer | Project identity, file-origin and state requirements | Optional pack; per-install project registry and storage roots. |
+| 09 | Hardware/accelerator workflow | Fixed test-input and working directories; subprocess | Optional pack; validate software and paths. |
+| 10 | Remote filesystem recovery | Fixed remote endpoint, helper path and helper hash | Optional pack; operator-provided SSH target and pinned helper. |
+| 11 | Project environment v1 | Fixed endpoint/path and SSH | Optional pack; parameterize target and project root. |
+| 12 | Project environment v2 | Fixed endpoint/path and SSH | Optional pack; parameterize target and project root. |
+| 13 | Project environment v3 | Fixed endpoint/path and SSH | Optional pack; parameterize target and project root. |
+| 14 | Project preview environment | Multiple endpoint/path references and subprocess | Optional pack; review preview safety and write scope. |
+| 15 | Release workflow | Fixed deployment input path | Optional pack; operator-defined project root and release policy. |
+| 16 | Credential broker | Fixed state path | Optional pack; use project-local secret storage. |
+| 17 | Accelerator development | Fixed paths and SSH | Optional pack; parameterize host and workspace. |
+| 18 | Accelerator workflow | Multiple addresses/paths, SSH and privileged operations | Optional pack; isolate host actions and credentials. |
+| 19 | Trace analysis | Fixed state path | Optional pack; project-local state. |
+| 20 | Prefix processing | Fixed state path | Optional pack; project-local state. |
+| 21 | Offline workbench | Fixed paths and SSH | Optional pack; local/remote workspace configuration. |
+| 22 | Release packaging | Fixed state path | Optional pack; project-local state and release policy. |
+| 23 | Quality/evaluation pipeline | Fixed state path | Optional pack; project-local state. |
+| 24 | Project-root management | Fixed project-root assumptions and privileged operation | Optional pack; explicit project root and host helper. |
+| 25 | Router read-only operations | Fixed router addresses and SSH | Optional pack; operator-supplied router endpoint and auth. |
+| 26 | Router operations | Fixed router API address and direct network calls | Optional pack; per-install endpoint/token and strict operation allowlist. |
+| 27 | Project source management | Project path assumptions and subprocess | Optional pack; project-local configuration. |
+| 28 | Hardware test workflow | Fixed paths, SSH and privileged operations | Optional pack; separate host capability boundary. |
+| 29 | Hardware transport | Fixed paths and subprocess | Optional pack; project-local configuration. |
+| 30 | Native hardware probe | Fixed paths and subprocess | Optional pack; validate target hardware and paths. |
+| 31 | Hardware diagnostics | Fixed path and subprocess | Optional pack; configurable workspace. |
+| 32 | Hardware inventory | Fixed sudo inventory helper | Optional host helper; read-only and hardware-specific. |
+| 33 | Host script access | Owner-enrolled host script runner with Docker access; explicitly not a sandbox | Do not enable by default; redesign as fixed allowlisted operations or keep unsupported. |
+| 34 | Project cleanup/archive | Owner-enrolled fixed state and pinned workers | Optional pack; project-local state, explicit archive/restore tests. |
+| 35 | Local LLM daemon | Fixed endpoint/path and SSH | Optional pack; operator-defined endpoint and auth. |
+| 36 | Developer operations/control plane | 3,113 lines; directly invokes Docker via /var/run/docker.sock | Separate developer-operations pack; never mount Docker socket into core. |
+| 37 | Desktop diagnostics | Fixed desktop address, SSH and privileged operations | Optional pack; operator-provided host identity and narrow helper. |
+| 38 | Network backup | Fixed path and SSH assumptions | Optional pack; configurable backup root and restore qualification. |
 
 ## Initial pack proposal
 
-1. **Core:** protocol server, safe health/read-only diagnostics, project-local files and Git where path policy is proven.
+1. **Core:** protocol server, safe health/read-only diagnostics, project-scoped files and Git where path policy is proven.
 2. **Container operations:** Compose validation/status and read-only Docker inventory; mutating Docker operations require a separate privilege decision.
 3. **Network infrastructure:** router, VPN, VPS, SSH and desktop operations with operator-supplied endpoints and credentials.
 4. **Artifacts/projects:** project identities, file references, artifact upload and quarantine with per-install storage.
-5. **Domain packs:** MyJustice, MIDI/NPU, Tyan/Olympus and LLM-specific workflows.
-6. **Developer workflow:** Beads, OpenSpec, Codebase Memory, GitHub and Home Lab development operations.
+5. **Specialized workflows:** project, accelerator, hardware and local-LLM integrations.
+6. **Developer workflow:** source control, task tracking, specification, code-index and related tooling.
 
 A full profile may install all packs, but tools must report READY, NEEDS_CONFIG, NEEDS_CREDENTIALS, NEEDS_HOST_HELPER or UNSUPPORTED. A tool must never silently use the developer's personal endpoints or project paths.
 
@@ -89,9 +89,9 @@ A full profile may install all packs, but tools must report READY, NEEDS_CONFIG,
 The current source contains multiple privilege models:
 
 - root-owned allowlisted helper invoked through sudo;
-- fixed sudo TPM inventory;
+- fixed hardware inventory helper;
 - owner-enrolled host script execution as the core user with Docker access;
-- direct Docker socket use by the Home Lab developer control plane.
+- direct Docker socket use by the developer-operations control plane.
 
 These must not be collapsed into a broad privileged container. Each enabled host capability needs an explicit principal, named operation allowlist, argument/path validation, timeout/output bounds, audit record and negative authorization tests. Otherwise it remains disabled.
 
@@ -101,5 +101,5 @@ These must not be collapsed into a broad privileged container. Each enabled host
 - [ ] Capture exact 41/42 MCP tools/list catalogue and bind it to the admitted source manifest.
 - [ ] Map every public tool to its implementation, module, capability, pack, dependencies, environment variables, paths, credentials and read/write/privileged behavior.
 - [ ] Identify dead, superseded or duplicate modules only after confirming registrar and indirect-import consumers.
-- [ ] Decide which domain packs are generic enough to ship and which remain optional.
+- [ ] Decide which specialized packs are generic enough to ship and which remain optional.
 - [ ] Parameterize personal values in the MCP Lab copy only, after exact source admission.
