@@ -15,17 +15,19 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Current state
 
+- 2026-12-04: CI #258 and Secret scan #598 passed on `902ab09` after the SDK v2.3.0 grouped-facade/stdio/HTTP probe and the control-plane discovery-before-initialize compatibility test. The probe verifies SDK-default localhost Host validation and rejects `example.invalid:8000`. Both image builds, Compose isolation and candidate-context rejection passed. No product runtime or production service was changed.
+
 - 2026-12-04: The interactive stdio compatibility probe now models a real client: it sends each request, flushes it, and waits for the matching response before sending the next frame. This verifies the control-plane's bare `server/discover` probe returns `METHOD_NOT_FOUND` without terminating the legacy connection, then `initialize`, `notifications/initialized` and `tools/list` succeed. CI `47378196518` and Secret scan `47378196372` passed on `6a07362`; 121 unit tests (1.049 s), 16 pinned SDK 1.30.0 stdio tests and the SDK 2.3.0 grouped-facade/stdio/HTTP checks passed. The HTTP probe uses SDK-default localhost Host validation and rejects `example.invalid:8000`. Both image builds, Compose isolation and candidate-context rejection passed. No product runtime or production service was changed.
 
 - 2026-12-04: CI `47377488204` failed in the new control-plane discovery-before-initialize probe. Root cause: the batched stdio helper emitted the two-character literal `\\n` rather than a newline frame delimiter, so the server received no complete JSON-RPC messages. Corrected the test harness to send actual newline-delimited frames; product runtime and SDK security settings are unchanged. Re-run CI before treating the probe as qualified.
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest head `6a07362` passed CI `47378196518` and Secret scan `47378196372`. |
-| CI / secret scan | PASS | CI `47378196518` and Secret scan `47378196372` passed on `6a07362`: 121 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP probe including bare-discovery → initialize → initialized → tools/list on one connection. SDK-default localhost Host accepted; `example.invalid:8000` rejected. Both images, Compose isolation and candidate-context rejection passed. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Last verified code/test head `902ab09` passed CI #258 and Secret scan #598; current head `dd76508` adds image-footprint reporting and independent stage assertions, pending CI #259 / Secret #600. |
+| CI / secret scan | Baseline PASS; latest run pending | CI #258 and Secret scan #598 passed on `902ab09` after the SDK v2.3.0 probe and artifact/filesystem audit. Current head `dd76508` adds CI image-size output and explicit independent-download-stage tests; CI #259 and Secret scan #600 are pending. |
 | Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. CI reports uncompressed image sizes; cold-start benchmark waits for the real MCP server import. |
-| Performance baseline | Instrumented | CI reports uncompressed runtime and maintenance image sizes. Cold-start and request-latency benchmarks are deferred until the canonical MCP runtime is imported, avoiding misleading measurements of the temporary operator CLI. |
+| Performance baseline | Instrumentation added; first measurement pending | CI reports uncompressed runtime and maintenance image sizes. Cold-start and request-latency benchmarks are deferred until the canonical MCP runtime is imported, avoiding misleading measurements of the temporary operator CLI. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
 | Portability/security audit | In progress | 38 registrar entries; host-specific paths, IPs, SSH/privileged operations and Docker access require per-capability review and operator configuration. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
@@ -51,7 +53,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Next actions (priority order)
 
-1. Continue the module-by-module audit of the remaining registrar set, starting with host maintenance, file operations, Docker/Compose and artifact workers. Record tool side effects, privileges, external dependencies and portability requirements in `docs/tool-capability-inventory.md`.
+1. Continue the remaining registrar audit with Docker/Compose and host filesystem/SSH adapters; artifact and file-operation review is recorded in `docs/tool-capability-inventory.md`. Record side effects, privileges, external dependencies and portability requirements before any consolidation.
 2. Recover the exact deployed Compose adapter blob from an authoritative Git history or verified backup; compare bytes and behavior before admitting the source snapshot.
 3. Build the hash-complete dependency lock with a pinned build-only generator and verify hashes for all supported architectures.
 4. Select one low-risk, portable read-only capability pack as the first import slice; add source-bound tests and compare its MCP wire contract before importing broader modules.
@@ -63,6 +65,8 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — completed a read-only artifact/filesystem audit. Confirmed the base artifact group, conditional quarantine/file-reference imports, and three candidate support modules' live optional import edges. Recorded the per-call worker source transfer, fixed desktop endpoint/root, path-race distinction and pack boundaries. No source was changed or deleted.
+- 2026-12-04 — added uncompressed image-size reporting to CI and explicit tests that the runtime and maintenance images cannot consume each other's download stages. First size baseline awaits CI #259; no threshold is set until measurements are stable.
 - 2026-12-04 — CI #249 passed after the SDK v2.3.0 HTTP probe's test-only Host allowlist fix (121 unit tests, 16 stdio tests, grouped facade, HTTP, image builds and Compose checks; Secret scan #580 passed). Tightened the probe again to use the SDK's real default `localhost:<port>` DNS-rebinding allowlist and verify an external Host is rejected, rather than configuring a special test-only allowlist; fresh CI pending.
 - 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; CI #246 passed.
 - 2026-12-04 — separated Docker download stages: normal runtime fetches only tunnel-client; maintenance fetches only Gitleaks. Removed common-image state-directory creation/chown; host launcher owns project state lifecycle. Candidate build installs dependencies as root and returns to UID 65532 for runtime.
