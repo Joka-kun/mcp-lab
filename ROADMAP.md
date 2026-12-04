@@ -10,7 +10,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 - Repository: Joka-kun/mcp-lab.
 - Working branch: feat/greenfield-core, created from main commit 76a7d572dda37220073c794112bbfc07b1a9a5cbc7cfc7d29ab9fcbd8a96fdad.
-- Current branch head before the secret-scan workflow replacement: dbd5001bc6e013f04f4db033784be96cbb171afc5240e0424d5aa5765b790cc9.
+- Current branch head before this workflow correction: d33e4175454bd83eb3e44666d3ab4b4980f6fb9e4172ee4f0051ff7ea370b1f9.
 - Core implementation commit: 1789eedb0410ef1d89745c926ed2f093dcfb3597ca6104e10dccf324cc5004ad.
 - The branch intentionally starts from main, not from the legacy migration branch or stacked Draft PR #21.
 - Four mandatory upstream components are pinned as candidates with exact Linux amd64/arm64 artifact digests where applicable.
@@ -35,8 +35,8 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - GitHub CI executed all 7 tests in 0.965 seconds: five manifest tests, one in-process MCP initialize/list/call test and one real stdio initialize/list/call test.
 - Python compile, JSON parse and component-manifest validation passed.
 - Gitleaks push run #795 passed on the initial commit.
-- PR secret scan #796 first failed because the workflow token lacked pull-requests:read. After that permission was added, runs #800 and #801 reached Gitleaks but the Action required a private-repository license. No secret finding was reported.
-- Replaced the licensed Action wrapper with the pinned upstream Gitleaks 8.30.1 CLI, verified by release SHA-256, to scan Git history and the working tree without extra GitHub API permissions or a license secret. The replacement workflow still needs a fresh CI run.
+- The previous Gitleaks Action wrapper failed on a private-repository license/API requirement. It has been replaced with the pinned upstream Gitleaks 8.30.1 CLI and a verified SHA-256.
+- The first CLI workflow revision failed YAML parsing before a scan job started because its run commands were written as quoted single-line scalars. The commands are now block scalars; the scan must pass on the next push/PR run.
 - OpenSpec CLI validation, Beads initialization, Codebase Memory indexing and Superpowers skill discovery are pending; the available Home Lab project registry does not contain this GitHub repository.
 - No uv.lock is committed yet; the exact direct SDK and build dependencies are pinned in pyproject.toml. A hash-locked transitive dependency set remains an explicit packaging task.
 
