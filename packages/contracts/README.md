@@ -1,11 +1,24 @@
-# Shared tool contracts
+# Shared contracts
 
-Implemented foundation:
+This package is the SDK-independent compatibility boundary for the platform.
 
-- immutable ToolContract metadata;
-- strict tool-name and capability identifiers;
-- bounded timeout and output limits;
-- object input-schema shape with additional properties disabled;
-- deterministic registry ordering, duplicate rejection and startup freeze.
+## Tool contracts
 
-This layer validates contract metadata, not invocation payloads. Transport adapters must use a complete JSON Schema validator before dispatch and must never call a tool before authorization succeeds.
+- Immutable ToolContract metadata.
+- Strict tool-name and capability identifiers.
+- Bounded timeout and output limits.
+- Object input-schema shape with additional properties disabled.
+- Deterministic ToolRegistry ordering, duplicate rejection and startup freeze.
+
+## Backend contracts
+
+- BackendSpec identifies a stable logical backend and a concrete stdio or Streamable HTTP target.
+- stdio commands are argv arrays; shell command strings are rejected.
+- HTTP targets require HTTPS or loopback HTTP and cannot embed credentials or query-string secrets.
+- Backend environment forwarding is explicit and rejects credential-shaped variable names.
+- ToolRoute maps a stable public ToolContract to a backend ID and upstream tool name.
+- BackendRegistry validates routes, freezes before dispatch and permits an implementation target to be replaced before a new snapshot is frozen.
+
+Replacing a backend does not change the public tool contract. A new backend must still satisfy the public schema and behavior before promotion.
+
+This layer validates contract metadata and routing configuration, not invocation payloads. The gateway must perform full JSON Schema validation and authorization before dispatch.
