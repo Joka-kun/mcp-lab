@@ -98,7 +98,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 
 ## Migration boundary
 
-The current migration job is a read-only preflight. It receives the canonical existing runtime source root as a read-only mount, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager and acceptance job remain future work; the stager may write only the project runtime/ destination after preflight. Do not mount the Docker socket into an application container to orchestrate its own build.
+The current migration job is a read-only preflight. It receives the canonical existing runtime source root as a read-only mount, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager is implemented and writes only inactive .migration/candidate-* snapshots. Candidate build and offline discovery comparison are implemented as separate commands; real-source qualification and promotion remain pending. Do not mount the Docker socket into an application container to orchestrate its own build.
 
 ## Implementation status
 
@@ -106,16 +106,17 @@ The Docker-first baseline is implemented on PR #2. The host launcher is shell-on
 
 The image currently contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and Gitleaks 8.30.1. The canonical MCP runtime and its pinned dependency lock are not yet imported; the Dockerfile installs runtime dependencies only after the approved runtime lock exists. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
 
-CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #240 passed. The image has not yet been deployed to the server; existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [ADR 0007](adr/0007-canonical-runtime-owns-tool-contracts.md), [ready-made components review](research/ready-made-components.md), [deployment](deployment.md) and [the secrets model](secrets.md).
+CI #155 and Secret scan #364 passed at 077a2f95 before the migration argument guard increment. See the roadmap for subsequent checks. The image has not yet been deployed to the server; existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [ADR 0007](adr/0007-canonical-runtime-owns-tool-contracts.md), [ready-made components review](research/ready-made-components.md), [deployment](deployment.md) and [the secrets model](secrets.md).
 
 ## Compose service boundaries
 
 | Service | Mounts and permissions |
 |---|---|
-| CLI | Checkout read-only; .state and full .secrets writable; server.env injected |
-| Tunnel | Checkout read-only; .state writable; full .secrets read-only; server.env injected |
-| Agent | Checkout read-only; .state writable; server.env injected; only .secrets/server read-only; no OpenAI key |
+| CLI | Image code; .state and full .secrets writable; server.env injected |
+| Tunnel | Image code; .state writable; full .secrets read-only; server.env injected |
+| Agent | Image code; .state writable; server.env injected; only .secrets/server read-only; no OpenAI key |
 | Migrator | Source read-only; no writable project mount or secret mount; temporary checks use tmpfs /tmp |
+| Stager | Source read-only; only .migration writable; no network or secrets |
 
 All services run non-root with a read-only root filesystem, dropped capabilities and no-new-privileges. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The tunnel health listener binds only to container loopback.
 
@@ -123,7 +124,7 @@ The current migration command is read-only preflight. It checks selector parity,
 
 ### Inactive staging boundary
 
-The optional stager writes only a new `.migration/candidate-*` directory, excluded from Git and normal image builds. It runs with source read-only and network disabled; it never replaces `runtime/`. The selected server and dependency lock must match their pinned bytes. Candidate image acceptance and promotion remain separate unimplemented gates.
+The optional stager writes only a new `.migration/candidate-*` directory, excluded from Git and normal image builds. It runs with source read-only and network disabled; it never replaces `runtime/`. The selected server and dependency lock must match their pinned bytes. Candidate image build and offline discovery comparison are implemented; actual candidate qualification and promotion remain separate pending gates.
 
 ### One explicit image build
 

@@ -191,22 +191,41 @@ case "$1" in
     fi
     ;;
   migrate-runtime)
+    shift
     source_root=${MCP_LAB_SOURCE_ROOT:-}
-    need_source=0
-    mode=check
-    for arg in "$@"; do
-      if [ "$need_source" -eq 1 ]; then source_root=$arg; need_source=0; continue; fi
-      case "$arg" in
-        --source-root) need_source=1 ;;
-        --source-root=*) source_root=${arg#*=} ;;
-        --stage) mode=stage ;;
+    source_seen=0
+    mode=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --check|--stage)
+          [ -z "$mode" ] || { echo "mcp-lab: choose exactly one migration mode." >&2; exit 2; }
+          mode=${1#--}
+          ;;
+        --source-root|--source-root=*)
+          [ "$source_seen" -eq 0 ] || { echo "mcp-lab: duplicate --source-root." >&2; exit 2; }
+          source_seen=1
+          case "$1" in
+            --source-root)
+              shift
+              [ "$#" -gt 0 ] || { echo "mcp-lab: missing --source-root value." >&2; exit 2; }
+              source_root=$1
+              ;;
+            *) source_root=${1#*=} ;;
+          esac
+          ;;
         --apply|--install|--publish)
-          echo "mcp-lab: migration apply/install/publish are blocked until the two-phase Docker migration pipeline is implemented." >&2
+          echo "mcp-lab: migration apply/install/publish are blocked until qualification and promotion are approved." >&2
+          exit 2
+          ;;
+        *)
+          echo "mcp-lab: unknown migration argument: $1" >&2
           exit 2
           ;;
       esac
+      shift
     done
-    if [ "$need_source" -eq 1 ] || [ -z "$source_root" ]; then
+    mode=${mode:-check}
+    if [ -z "$source_root" ]; then
       echo "mcp-lab: pass --source-root /absolute/source/path or set MCP_LAB_SOURCE_ROOT." >&2
       exit 2
     fi

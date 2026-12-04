@@ -15,7 +15,7 @@ Run the image build and preflight explicitly:
 ./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source
 ~~~
 
-The source path must be absolute and exist. Both modes require an existing project image and do not rebuild it. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
+The source path must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
 ## What the current check verifies
 

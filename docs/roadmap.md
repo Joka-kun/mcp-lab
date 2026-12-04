@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
+
 - Architecture cleanup: one explicit Docker runtime build and no implicit Compose build/pull; removed duplicated Compose build defaults and three stale subdirectory README files, consolidated useful content into development/versioning docs. Fixed regression where stager invoked --check rather than --stage; updated regression tests. No runtime promotion or host operations. CI for this change pending.
 
 - Merged PR #9 into the lean branch (`ae2c5c3d`), preserving parallel documentation. PR #9 CI passed 53 tests and actual Compose isolation. Added bounded complete tools/list pagination, catalogue export via CLI and installed-image agent-only verification. New tests and CI pending; independent baseline and real candidate still not captured.
@@ -259,3 +261,8 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Friend-facing documentation and release hygiene | Generalized examples and maintainer references across docs/tests, marked source admission as maintainer-only, added ADR 0007 for one canonical tool registry, and completed a 38-entry functional capability inventory. Manual scan of 34 docs/tests/tooling files found no private host paths/IPs/project names in friend-facing docs; 13-doc relative-link check found zero broken links. CI #153 passed 58 tests and Docker/Compose smoke; Secret scan #360 passed. | None |
 
 | 2026-12-04 | Final docs-only qualification | Latest PR head CI #155 passed 58 unit tests, manifest/compile checks, Compose contract, linux/amd64 image build, non-root/secret-isolation smoke, workflow YAML and whitespace. Secret scan #360 passed. No source runtime import, live service, tunnel or router change. PR #2 remains Draft until source portability and 41/42-tool acceptance gates pass. | None |
+
+## 2026-12-04 — migration command safety and architecture reconciliation
+
+- Raw evidence: launcher, Compose file, candidate qualifier, Docker contract tests and current-head CI records. The existing direct MCP design remains preferred; the reviewed gateways would duplicate it. No new dependency or service introduced.
+- Next: qualify the independently captured reference catalogue and real staged candidate, then test portable configuration and clean independent deployment. Do not promote or start a tunnel before acceptance.
