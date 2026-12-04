@@ -13,7 +13,7 @@ x-common-env: &common-env
   XDG_STATE_HOME: /workspace/.state/state
 
 x-common: &common
-  image: mcp-lab:local
+  image: "mcp-lab:${MCP_LAB_PROJECT_NAME:-local}"
   build:
     context: .
     dockerfile: Dockerfile

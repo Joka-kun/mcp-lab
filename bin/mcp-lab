@@ -32,7 +32,7 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   ROOT_HASH=$(printf '%s' "$ROOT" | cksum | awk '{print $1}')
 fi
-SAFE_BASE=$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g')
+SAFE_BASE=$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-' | cut -c1-24)
 PROJECT_NAME="mcp-lab-$SAFE_BASE-$ROOT_HASH"
 export MCP_LAB_UID="$(id -u)"
 export MCP_LAB_GID="$(id -g)"

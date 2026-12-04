@@ -23,9 +23,10 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("ports:",compose)
         self.assertNotIn("/var/run/docker.sock",compose)
         self.assertNotIn("network_mode: host",compose)
+        self.assertIn('image: "mcp-lab:${MCP_LAB_PROJECT_NAME:-local}"',compose)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
-        migrator=compose.split("\\n  migrator:",1)[1]
+        migrator=compose.split("\n  migrator:",1)[1]
         self.assertIn("MCP_LAB_SOURCE_ROOT: /source",migrator)
         self.assertIn("read_only: true",migrator)
         self.assertNotIn("source: ./.state",migrator)
