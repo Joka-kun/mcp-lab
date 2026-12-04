@@ -51,25 +51,40 @@ def validate_manifest(data: Any) -> None:
     components = data.get("components")
     if not isinstance(components, list):
         raise ValueError("components must be an array")
-    by_id = {item.get("id"): item for item in components if isinstance(item, dict)}
-    if set(by_id) != _REQUIRED_COMPONENTS or len(by_id) != len(components):
+    if any(not isinstance(item, dict) for item in components):
+        raise ValueError("each component must be an object")
+    component_ids = [item.get("id") for item in components]
+    if any(not isinstance(component_id, str) or not component_id for component_id in component_ids):
+        raise ValueError("each component must have a non-empty string id")
+    if len(set(component_ids)) != len(component_ids) or set(component_ids) != _REQUIRED_COMPONENTS:
         raise ValueError("manifest must contain exactly the four mandatory Developer Ecosystem components")
+    by_id = {item["id"]: item for item in components}
 
     for component_id, component in by_id.items():
         if component.get("status") != "candidate":
             raise ValueError(f"{component_id}: unverified components must remain candidates")
         verification = component.get("verification")
-        if not isinstance(verification, dict) or verification.get("status") not in {"pending", "partial"}:
-            raise ValueError(f"{component_id}: qualification must remain pending or partial until native checks pass")
+        if not isinstance(verification, dict):
+            raise ValueError(f"{component_id}: qualification must be an object")
+        qualification = verification.get("status")
+        if qualification not in {"pending", "partial", "qualified"}:
+            raise ValueError(f"{component_id}: qualification status must be pending, partial or qualified")
         required = verification.get("required")
-        if not isinstance(required, list) or not required:
-            raise ValueError(f"{component_id}: qualification must list remaining native checks")
-        if verification["status"] == "partial":
-            evidence = verification.get("evidence")
-            if not isinstance(evidence, list) or not evidence or any(
-                not isinstance(item, str) or not item.strip() for item in evidence
-            ):
-                raise ValueError(f"{component_id}: partial qualification requires concrete evidence")
+        if not isinstance(required, list) or any(
+            not isinstance(item, str) or not item.strip() for item in required
+        ):
+            raise ValueError(f"{component_id}: remaining native checks must be an array of non-empty strings")
+        evidence = verification.get("evidence", [])
+        if not isinstance(evidence, list) or any(
+            not isinstance(item, str) or not item.strip() for item in evidence
+        ):
+            raise ValueError(f"{component_id}: qualification evidence must be an array of non-empty strings")
+        if qualification == "pending" and not required:
+            raise ValueError(f"{component_id}: pending qualification must list remaining native checks")
+        if qualification == "partial" and (not evidence or not required):
+            raise ValueError(f"{component_id}: partial qualification requires evidence and remaining native checks")
+        if qualification == "qualified" and (not evidence or required):
+            raise ValueError(f"{component_id}: qualified components require evidence and no remaining native checks")
         artifacts = component.get("artifacts")
         if component_id == "superpowers":
             if not isinstance(component.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", component["commit"]):
@@ -82,7 +97,7 @@ def validate_manifest(data: Any) -> None:
                 raise ValueError(f"{component_id}/{architecture}: artifact must be an object")
             if not isinstance(artifact.get("name"), str) or not artifact["name"]:
                 raise ValueError(f"{component_id}/{architecture}: artifact name is required")
-            if not isinstance(artifact.get("size_bytes"), int) or artifact["size_bytes"] <= 0:
+            if type(artifact.get("size_bytes")) is not int or artifact["size_bytes"] <= 0:
                 raise ValueError(f"{component_id}/{architecture}: positive artifact size is required")
             if not isinstance(artifact.get("sha256"), str) or not _SHA256.fullmatch(artifact["sha256"]):
                 raise ValueError(f"{component_id}/{architecture}: SHA-256 digest is required")
@@ -92,8 +107,14 @@ def validate_manifest(data: Any) -> None:
     platform = data.get("platform_components")
     if not isinstance(platform, list):
         raise ValueError("platform_components must be an array")
-    platform_by_id = {item.get("id"): item for item in platform if isinstance(item, dict)}
-    if set(platform_by_id) != {"mcp-python-sdk", "openai-tunnel-client"} or len(platform_by_id) != len(platform):
+    if any(not isinstance(item, dict) for item in platform):
+        raise ValueError("each platform component must be an object")
+    platform_ids = [item.get("id") for item in platform]
+    if any(not isinstance(component_id, str) or not component_id for component_id in platform_ids):
+        raise ValueError("each platform component must have a non-empty string id")
+    if len(set(platform_ids)) != len(platform_ids) or set(platform_ids) != {
+        "mcp-python-sdk", "openai-tunnel-client"
+    }:
         raise ValueError("platform manifest must contain the MCP SDK and OpenAI tunnel-client")
     for component_id, component in platform_by_id.items():
         if component.get("status") != "candidate":
