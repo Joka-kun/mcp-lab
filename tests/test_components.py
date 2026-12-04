@@ -18,12 +18,23 @@ class ComponentManifestTests(unittest.TestCase):
             {"beads", "openspec", "codebase-memory", "superpowers"},
         )
 
-    def test_every_component_is_pending_until_native_qualification(self):
+    def test_components_remain_candidates_until_native_qualification(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
         for component in data["components"]:
             with self.subTest(component=component["id"]):
                 self.assertEqual(component["status"], "candidate")
-                self.assertEqual(component["verification"]["status"], "pending")
+                self.assertIn(component["verification"]["status"], {"pending", "partial"})
+                if component["verification"]["status"] == "partial":
+                    self.assertTrue(component["verification"]["evidence"])
+                    self.assertTrue(component["verification"]["required"])
+
+    def test_partial_qualification_without_evidence_is_rejected(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        component = data["components"][0]
+        component["verification"]["status"] = "partial"
+        component["verification"].pop("evidence", None)
+        with self.assertRaisesRegex(ValueError, "partial qualification requires concrete evidence"):
+            validate_manifest(data)
 
     def test_binary_artifacts_pin_sha256_and_both_architectures(self):
         data = load_manifest(ROOT / "versions/components.lock.json")

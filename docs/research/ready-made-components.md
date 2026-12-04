@@ -14,8 +14,8 @@
 
 ## Integration details
 
-- Beads uses embedded Dolt by default. Keep the default single-writer design; add a Dolt SQL server only if measured concurrent writes require it. The CLI is the default when agents can execute shell commands.
-- OpenSpec 2.3.0 publishes standalone Linux x64 and arm64 archives. Use those binaries; Node.js is not required solely to run the standalone distribution.
+- Beads uses embedded Dolt by default. Keep the default single-writer design; add a Dolt SQL server only if measured concurrent writes require it. The CLI is the default when agents can execute shell commands. CI verifies the amd64 binary digest and a scratch create/dependency/ready/claim/close workflow; canonical workspace sync and backup/restore remain pending.
+- OpenSpec 2.3.0 publishes standalone Linux x64 and arm64 archives. Use those binaries; Node.js is not required solely to run the standalone distribution. The amd64 standalone artifact and strict change validation are exercised in CI; ARM64 execution and archive lifecycle remain pending.
 - Codebase Memory 0.12.1 publishes portable Linux amd64 and arm64 archives. Prefer these over distribution-specific builds. The graph is derived state and must be tied to the exact Git revision.
 - Superpowers is an agent-side plugin. Its upstream README documents the official Codex plugin marketplace path. It must not be modelled as a long-running MCP server.
 

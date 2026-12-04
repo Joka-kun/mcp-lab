@@ -22,7 +22,7 @@
         "linux/amd64": {"name": "beads_1.3.4_linux_amd64.tar.gz", "size_bytes": 53448333, "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a", "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"},
         "linux/arm64": {"name": "beads_1.3.4_linux_arm64.tar.gz", "size_bytes": 49521796, "sha256": "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5", "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_arm64.tar.gz"}
       },
-      "verification": {"status": "pending", "required": ["verify release digest against GitHub metadata and checksums.txt", "bd --version matches 1.3.4", "initialize project-owned state", "create/list/claim/dependency/close task workflow", "verify embedded Dolt serialization and backup/restore"]},
+      "verification": {"status": "partial", "evidence": ["CI push and pull-request runs verified the official Linux amd64 release digest and exercised bd init --skip-agents, create, dependency blocking/unblocking, ready, claim and close in an isolated scratch repository", "The smoke test verified that Beads did not overwrite the repository AGENTS.md"], "required": ["verify and execute the Linux arm64 artifact", "initialize the canonical MCP Lab Beads workspace", "verify embedded Dolt remote push/pull and backup/restore"]},
       "storage": {"default": "embedded-dolt", "writer_model": "single-writer", "multi_writer_option": "dolt sql-server", "mcp_server_policy": "CLI for shell-capable agents; beads-mcp only for MCP-only clients"}
     },
     {
@@ -44,7 +44,7 @@
         "linux/arm64": {"name": "openspec-linux-arm64.tar.gz", "size_bytes": 42432418, "sha256": "350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551", "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-arm64.tar.gz"}
       },
       "runtime_policy": "Use the official standalone binary; do not install Node.js solely for OpenSpec.",
-      "verification": {"status": "pending", "required": ["verify asset digest against GitHub metadata and SHA256SUMS", "openspec --version matches 2.3.0", "validate this OpenSpec change", "exercise proposal/validate/archive lifecycle"]}
+      "verification": {"status": "partial", "evidence": ["CI verified the official Linux amd64 standalone artifact digest and version", "openspec validate greenfield-platform --strict --json --no-interactive returned valid=true in push and pull-request CI"], "required": ["verify and execute the Linux arm64 artifact", "exercise proposal/create/update/archive lifecycle in an isolated project copy"]}
     },
     {
       "id": "codebase-memory",

@@ -59,8 +59,17 @@ def validate_manifest(data: Any) -> None:
         if component.get("status") != "candidate":
             raise ValueError(f"{component_id}: unverified components must remain candidates")
         verification = component.get("verification")
-        if not isinstance(verification, dict) or verification.get("status") != "pending":
-            raise ValueError(f"{component_id}: qualification must remain pending until native checks pass")
+        if not isinstance(verification, dict) or verification.get("status") not in {"pending", "partial"}:
+            raise ValueError(f"{component_id}: qualification must remain pending or partial until native checks pass")
+        required = verification.get("required")
+        if not isinstance(required, list) or not required:
+            raise ValueError(f"{component_id}: qualification must list remaining native checks")
+        if verification["status"] == "partial":
+            evidence = verification.get("evidence")
+            if not isinstance(evidence, list) or not evidence or any(
+                not isinstance(item, str) or not item.strip() for item in evidence
+            ):
+                raise ValueError(f"{component_id}: partial qualification requires concrete evidence")
         artifacts = component.get("artifacts")
         if component_id == "superpowers":
             if not isinstance(component.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", component["commit"]):

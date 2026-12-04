@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Latest verified implementation commit:** 6ecb716f7689  
+**Latest verified implementation commit before Beads qualification update:** be55c73a41f5  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
 This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
@@ -15,6 +15,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - The only implemented MCP tools are lab_status and developer_components.
 - The official MCP Python SDK 2.3.0 passes in-process and real STDIO protocol tests.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
+- Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and runs a scratch task/dependency lifecycle without touching the canonical project workspace.
 - Beads 1.3.4, Codebase Memory 0.12.1 and Superpowers 7.0.2 remain candidates, not installed or qualified.
 - The OpenAI tunnel-client 0.0.22 remains a candidate; no existing production tunnel or mini-PC service has been changed.
 
@@ -30,7 +31,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - The manifest validator rejects boolean schema_version values instead of accepting Python's True == 1 behavior.
 - Contributor and agent instructions reflect the actual project layout and the risk of OpenSpec init/update rewriting agent files.
 - OpenSpec strict validation is qualified in CI. Its full proposal/validate/archive lifecycle remains pending.
-- Beads initialization, Codebase Memory indexing and Superpowers skill discovery remain pending.
+- Canonical Beads workspace initialization, ARM64 execution and Dolt backup/restore remain pending. Codebase Memory indexing and Superpowers skill discovery remain pending.
 - No uv.lock is committed yet; a hash-locked transitive dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -49,6 +50,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Reject boolean schema versions.
 - [x] Correct stale contributor instructions to match the current project layout.
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
+- [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, claim/close and AGENTS.md preservation.
 
 ## P0 — Reliable CI and security signal
 
@@ -68,7 +70,8 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 ## P2 — Bootstrap native Developer Ecosystem
 
 - [ ] Initialize the project-owned Beads workspace and create real task/dependency records.
-- [ ] Install Beads 1.3.4 on amd64 and arm64; test create/list/claim/dependency/close and backup/restore.
+- [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close lifecycle in CI.
+- [ ] Verify Beads ARM64 execution, canonical Dolt remote sync and backup/restore.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [ ] Install Codebase Memory 0.12.1 portable binaries; index this exact Git revision and verify checksum, status and coverage.
