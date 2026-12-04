@@ -5,10 +5,16 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
  load_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret)
-from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_resolve_tunnel_client,
+from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
  _server_set,_setup,_tunnel_argv,main)
 
 class ConfigTests(unittest.TestCase):
+    def test_generic_runtime_migration_command_is_exposed(self):
+        args=_parser().parse_args(["migrate-runtime","--check"])
+        self.assertEqual(args.command,"migrate-runtime")
+        with self.assertRaises(SystemExit):
+            _parser().parse_args(["migrate-home-lab","--check"])
+
     def test_project_local_default_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
