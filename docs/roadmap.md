@@ -7,7 +7,7 @@
 
 - Active branch: feat/replaceable-runtime-local-agents.
 - PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft and is retained as a custom-gateway prototype.
-- The prototype has 75 passing unit tests. CI #47 and secret scan #118 passed on the pre-review documentation HEAD; the clean-sheet documentation commit is being requalified separately.
+- The prototype has 75 passing unit tests. CI #48 passed 75 tests, manifest validation, compileall, YAML and diff checks on documentation commit 88d24a1; secret scan #120 passed on the same commit.
 - Independent review selected direct tunnel-client binding to one canonical MCP server as the default architecture.
 - No production tunnel, profile, MCP server, systemd unit, port or router was changed.
 - Source admission of the existing runtime remains HOLD pending an exact, exhaustive path/hash/license/test manifest.
@@ -119,5 +119,6 @@ A task is complete only with:
 | 2026-12-04 | Gateway prototype | Added backend contracts, route registry, custom stdio client/server, CLI, configuration schema and local-agent prototype | None |
 | 2026-12-04 | Gateway hardening | Per-tool timeouts, 4 MiB upstream message bound, 32-message response queue, 10,000-tool catalogue limit, backend stream cleanup; CI #47 passed 75 tests and secret scan #118 passed on pre-review HEAD | None |
 | 2026-12-04 | Independent clean-sheet review | Inspected repository and PR, deployed runtime hash, tool-surface evidence, tunnel-client limits, official MCP SDK and gateway alternatives. Selected direct binding as default; custom gateway retained as prototype. Identified source-admission HOLD and HTTP-wrapper hardening findings. | None |
+| 2026-12-04 | Architecture documentation qualification | Added clean-sheet review, ADR 0004 and updated README, architecture, runtime baseline, local-agent and tunnel setup docs. CI #48 passed 75 tests and repository checks; secret scan #120 passed on commit 88d24a1. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.

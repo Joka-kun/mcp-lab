@@ -48,10 +48,11 @@ These capabilities must not shape the MVP unless a concrete use case demonstrate
 
 ### MCP Lab repository
 
-- PR #1 is Draft and is 70 commits ahead of main.
-- The PR changes 33 files. The reviewed branch tree contains 68 files.
+- At the start of the review, PR #1 was Draft, 70 commits ahead of main and changed 33 files. This review added two documentation files; the current PR has 71 commits and 35 changed files.
+- The branch tree contained 68 files at review start and 70 files after the review report and ADR were added.
 - CI run #47 passed 75 unit tests, manifest checks, Python compilation, workflow YAML checks and diff checks on the pre-review documentation HEAD.
-- Secret scan run #118 passed on that same pre-review HEAD.
+- CI run #48 passed the same checks and 75 unit tests on review documentation commit 88d24a1.
+- Secret scan run #120 passed on review documentation commit 88d24a1.
 - The current pyproject has no runtime dependencies and sets package=false. There is no uv.lock.
 - Five planned areas contain only a README placeholder: config, observability, agent runtime, memory, and tool execution.
 - The current example configuration defines one public route. It does not contain a mapping for the existing 42-tool runtime.
