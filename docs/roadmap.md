@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: documentation follow-up commit `0aae4542` passed CI #211 (47369032597) and Secret scan #497 (47369032662). The baseline recovery snippet uses a unique temporary file only after an exact historical SHA-256 match. No runtime, source, service or production changes.
+
 - 2026-12-04: confirmed help-fix commit `c6aa598c` CI #210 (47368801426) and Secret scan #495 (47368801233) PASS. The migration recovery snippet now writes a unique temporary file only after exact SHA-256 match, avoiding overwrite of a pre-existing `/tmp` file; the updated snippet was retested against a synthetic Git repository. The actual historical Compose blob remains unrecovered; source admission HOLD. No source/runtime/production changes.
 
 - 2026-12-04: CI #208 (47368135783) caught one CLI edge case in the new host-native help path: `--help server run` returned success instead of rejecting trailing arguments. Tightened the POSIX launcher to accept `--help`/`-h` only as a single argument; no-argument help remains side-effect-free. Follow-up CI 47368541762 and Secret scan 47368541695 PASS. Added deterministic, read-only historical blob recovery instructions to `docs/migration.md`; synthetic Git test confirms exact SHA matching before writing a temporary reference file. The recovery snippet has not been run against the actual Home Lab checkout; deployed/source baseline remains HOLD. No new files/dependencies/services; no source or production changes.
@@ -479,3 +481,5 @@ For every subsequent user request, append a dated row describing what changed, w
 - CI #210 and Secret scan #495 PASS. Updated the documented historical-blob lookup to use a unique temporary output file after the exact Git-content SHA-256 match; synthetic repository test passed. The Home Lab source history has not been searched by this snippet; wait for an operator-provided verified file before source admission. No source or production changes.
 
 | 2026-12-04 | Confirm help fix and unique baseline export | CI #210 and Secret scan #495 PASS; synthetic Git lookup PASS; actual baseline still HOLD. | No production change |
+
+| 2026-12-04 | Validate unique temporary baseline export documentation | CI #211 and Secret scan #497 PASS; source baseline recovery still HOLD pending the authorized checkout. | No production change |
