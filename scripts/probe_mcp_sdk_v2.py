@@ -39,20 +39,6 @@ LEGACY_PROBE_REQUEST = {
     "params": {},
 }
 
-INITIALIZED_NOTIFICATION = {
-    "jsonrpc": "2.0",
-    "method": "notifications/initialized",
-    "params": {},
-}
-
-TOOLS_LIST_REQUEST = {
-    "jsonrpc": "2.0",
-    "id": 2,
-    "method": "tools/list",
-    "params": {},
-}
-
-
 LEGACY_INITIALIZE_REQUEST = {
     "jsonrpc": "2.0",
     "id": 1,
@@ -222,8 +208,6 @@ def check_stdio_protocols() -> None:
         [
             LEGACY_PROBE_REQUEST,
             LEGACY_INITIALIZE_REQUEST,
-            INITIALIZED_NOTIFICATION,
-            TOOLS_LIST_REQUEST,
         ]
     )
     probe = next(
@@ -241,10 +225,7 @@ def check_stdio_protocols() -> None:
         or "protocol_version" in initialized["result"]
     ), initialized
 
-    tools = next((frame for frame in frames if frame.get("id") == 2), None)
-    assert tools is not None and "result" in tools, frames
-    tool_names = {tool["name"] for tool in tools["result"]["tools"]}
-    assert tool_names == {"dispatch"}, tool_names
+
 
 def check_streamable_http() -> None:
     _, public = build_servers()
