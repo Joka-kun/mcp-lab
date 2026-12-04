@@ -33,7 +33,7 @@ RUN set -eux; \
       *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     python /usr/local/bin/fetch-pinned-artifact \
-      --url "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_$GITLEAKS_VERSION_linux_$gl_arch.tar.gz" \
+      --url "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz" \
       --sha256 "$gl_sha" --archive-format tar.gz --member gitleaks --output /out/gitleaks; \
     /out/gitleaks version
 
