@@ -148,8 +148,8 @@ class RegistrarTests(unittest.TestCase):
     def test_compile_and_registrar_validation_reuse_one_ast_per_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\\n")
-            (root/"worker.py").write_text("def register(mcp): pass\\n")
+            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\n")
+            (root/"worker.py").write_text("def register(mcp): pass\n")
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \\
                  patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read:
                 parsed=compile_sources(root)
@@ -160,7 +160,7 @@ class RegistrarTests(unittest.TestCase):
     def test_compile_still_rejects_compile_time_syntax_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            (root/"invalid.py").write_text("return 1\\n")
+            (root/"invalid.py").write_text("return 1\n")
             with self.assertRaisesRegex(MigrationError,"syntax check failed for invalid.py"):
                 compile_sources(root)
 
@@ -280,8 +280,8 @@ class ProductLockValidationTests(unittest.TestCase):
     def test_hash_lock_is_bound_to_source_freeze_and_application_input(self):
         source=b"mcp==1.30.0\npip==24.0\n"
         application=b"mcp==1.30.0\n"
-        lock=(b"mcp==1.30.0 \\\n    --hash=sha256:"+b"a"*64+b"\n"
-              b"pywin32==312 ; sys_platform == 'win32' \\\n    --hash=sha256:"+b"b"*64+b"\n")
+        lock=(b"mcp==1.30.0 \\n    --hash=sha256:"+b"a"*64+b"\n"
+              b"pywin32==312 ; sys_platform == 'win32' \\n    --hash=sha256:"+b"b"*64+b"\n")
         with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
             validate_product_lock(source,application,lock)
 
@@ -296,7 +296,7 @@ class ProductLockValidationTests(unittest.TestCase):
     def test_hash_lock_rejects_source_pin_drift(self):
         source=b"mcp==1.30.0\npip==24.0\n"
         application=b"mcp==1.31.0\n"
-        lock=b"mcp==1.30.0 \\\n    --hash=sha256:"+b"a"*64+b"\n"
+        lock=b"mcp==1.30.0 \\n    --hash=sha256:"+b"a"*64+b"\n"
         with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
             with self.assertRaisesRegex(MigrationError,"do not match the deployed source freeze"):
                 validate_product_lock(source,application,lock)
@@ -304,7 +304,7 @@ class ProductLockValidationTests(unittest.TestCase):
     def test_hash_lock_rejects_malformed_hash(self):
         source=b"mcp==1.30.0\npip==24.0\n"
         application=b"mcp==1.30.0\n"
-        lock=b"mcp==1.30.0 \\\n    --hash=sha256:bad\n"
+        lock=b"mcp==1.30.0 \\n    --hash=sha256:bad\n"
         with patch("migrate_runtime.EXPECTED_PRODUCT_LOCK_SHA256",sha256_bytes(lock)):
             with self.assertRaisesRegex(MigrationError,"invalid hash record"):
                 validate_product_lock(source,application,lock)
