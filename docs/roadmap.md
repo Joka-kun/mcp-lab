@@ -33,7 +33,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Host systemd and host install code were removed from the operator CLI. Compose owns tunnel lifecycle. The host launcher checks Docker labels and visible host processes for duplicate or unknown Tunnel IDs; it never stops another container or process.
 - Product version inventory was narrowed to MCP Lab runtime and required build/security tooling; unrelated host tools were removed from the product manifest.
 - Git publication is intentionally separate from migration. The migrator container has no Git push path; publish only through an explicit GitHub commit/PR action after runtime acceptance.
-- This iteration did not re-read the live Home Lab source tree or run migration. The pinned hashes are the last verified source baseline; live selector parity and hash checks remain mandatory at execution time.
+- This iteration did not re-read the live existing runtime source tree or run migration. The pinned hashes are the last verified source baseline; live selector parity and hash checks remain mandatory at execution time.
 - mcp-lab verify performs independent MCP initialize/tools/list over stdio, validates unique names and object input schemas, and prints a deterministic catalogue SHA-256 without calling tools. It runs inside the pinned Docker image after runtime/requirements.lock is admitted; no host venv is used.
 - No runtime files have been imported. Docker-first code is implemented and CI-built, but mini-PC qualification and the two-phase copy/acceptance orchestrator are not complete. Migration apply remains blocked; production, tunnel profiles and router remain untouched.
 - CI built and smoke-tested linux/amd64. Remaining: qualify the image on the mini-PC without starting a service, then implement the two-phase migration, exact 41/42-tool acceptance and local/SSH stdio handshakes before any tunnel start.
@@ -60,7 +60,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Friend-ready product target
 
-MCP Lab is intended to be shared as an independent self-hosted installation, not as a copy of the owner's Home Lab.
+MCP Lab is intended to be shared as an independent self-hosted installation, not as a copy of the owner's private infrastructure.
 
 Target first-run command (not implemented yet):
 
@@ -72,7 +72,7 @@ cd mcp-lab
 
 The interactive installer must preflight Docker/Compose and the host, create project-local state and secrets, accept the operator's own Tunnel ID/API Key when ChatGPT connectivity is wanted, build/start only this checkout's Compose project, run tunnel doctor where configured, verify MCP initialize/tools/list and print connection instructions. Current install behavior builds the pinned image only; do not describe the target wizard as available until it is implemented and tested.
 
-Each friend gets their own project directory, Compose identity, secrets, Tunnel ID and Runtime API Key. The product must not depend on the developer's username, paths, hostname, IP, SSH keys, private network, router, Home Lab services or credentials.
+Each friend gets their own project directory, Compose identity, secrets, Tunnel ID and Runtime API Key. The product must not depend on the developer's username, paths, hostname, IP, SSH keys, private network, router, developer-specific services or credentials.
 
 The OpenAI tunnel is optional. Local agents use standard stdio and remote agents can use SSH stdio. The existing production runtime's loopback Streamable HTTP consumers must be inventoried before deciding whether that optional transport can be retired; v1 does not publish an MCP port by default.
 
@@ -96,7 +96,7 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 ## Phase 0.5 — Docker-first project-local deployment (hard gate)
 - [x] Record the owner's requirement: the complete MCP Lab application must run in Docker from the selected project folder.
 - [x] Audit and remove host .venv, host tunnel-client, ~/.config and user-systemd runtime paths from the operator CLI.
-- [x] Confirm Docker Engine and Compose are operational on the mini-PC using read-only checks; existing Home Lab containers were not modified.
+- [x] Confirm Docker Engine and Compose are operational on the mini-PC using read-only checks; existing existing host containers were not modified.
 - [x] Add a pinned Dockerfile: Python 3.12.16 candidate base digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 release checksums for amd64/arm64.
 - [x] Add project-root-aware Compose jobs for CLI, tunnel, stdio agent and read-only migrator; use a unique project identity and image tag per checkout.
 - [x] Move config, secret, HOME, XDG state and tunnel logs under the selected project folder.
@@ -151,7 +151,7 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 - [ ] Verify tools/list parity and read-only calls.
 - [ ] Re-register project identities and rebuild indexes after the move, as requested.
 
-**Preliminary finding (2026-12-04):** the complete server.py and a bounded first-pass scan of all 38 registrar modules found personal IPs/SSH targets, /home/core paths, domain-specific MyJustice/MIDI/Tyan/Olympus/VPN/VPS integrations and a large Home Lab control-plane module that accesses the Docker socket. This is a portability/security gate, not permission to bulk-copy and run the modules unchanged.
+**Preliminary finding (2026-12-04):** the complete server.py and a bounded first-pass scan of all 38 registrar modules found personal IPs/SSH targets, absolute home-directory paths, domain-specific project workflow/MIDI/accelerator/hardware/VPN/VPS integrations and a large private infrastructure control-plane module that accesses the Docker socket. This is a portability/security gate, not permission to bulk-copy and run the modules unchanged.
 
 ## Phase 4 — Production cutover
 
@@ -167,7 +167,7 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 - [ ] Define and test the initial supported OS/architecture matrix; do not advertise arm64 until an image build and runtime test pass.
 - [ ] Implement one guided install command that performs preflight, local configuration, secret setup, image build, optional tunnel doctor/start and MCP readiness verification.
 - [ ] Add an explicit capability/readiness report for all tools, including missing credentials and optional dependencies.
-- [ ] Test a fresh installation on a second independent server/account with no access to the developer's Home Lab.
+- [ ] Test a fresh installation on a second independent server/account with no access to the developer's private infrastructure.
 - [ ] Test restart/reboot, update from the previous release, backup, restore and rollback.
 - [ ] Finish quick-start, configuration, troubleshooting, security and recovery documentation.
 - [ ] Complete dependency/license/third-party notice review before making the repository public or distributing a release.
@@ -215,7 +215,7 @@ For every subsequent user request, append a dated row describing what changed, w
 
 | 2026-12-04 | Friend-ready product goal and ready-made component review | Owner clarified that MCP Lab must be a complete independent self-hosted product for friends. Added product vision and upstream component review; aligned acceptance with the selected Docker-first direct tunnel-client architecture. No source runtime, Docker services, tunnel or router changed. Branch feat/lean-runtime-migration / PR #2. | None |
 
-| 2026-12-04 | Read-only portability scan of current MCP source | Reviewed the complete server.py and first-pass source of all 38 registrar modules. Found hardcoded mini/desktop/router/VPS addresses, /home/core paths, SSH/privileged operations, domain-specific MyJustice/MIDI/Tyan/Olympus/VPN modules and a 3,113-line Home Lab control-plane module that accesses /var/run/docker.sock. This source is not yet friend-portable. Added a preliminary risk inventory to current-runtime-baseline.md and a provisional capability-pack model to product-vision.md. No source copy, runtime/service/tunnel/router change. | None |
+| 2026-12-04 | Read-only portability scan of current MCP source | Reviewed the complete server.py and first-pass source of all 38 registrar modules. Found hardcoded mini/desktop/router/VPS addresses, absolute home-directory paths, SSH/privileged operations, domain-specific project workflow/MIDI/accelerator/hardware/VPN modules and a 3,113-line private infrastructure control-plane module that accesses /var/run/docker.sock. This source is not yet friend-portable. Added a preliminary risk inventory to current-runtime-baseline.md and a provisional capability-pack model to product-vision.md. No source copy, runtime/service/tunnel/router change. | None |
 
 ## 2026-12-04 — architectural reassessment increment
 
@@ -227,5 +227,5 @@ For every subsequent user request, append a dated row describing what changed, w
 
 - Added real Compose mount/credential tests to CI; synthetic fixtures only, no tunnel process started.
 - Fixed selected server and lock identity verification and added inactive staging, exact byte manifest and failure cleanup tests. Stager uses no network, no secrets and no active runtime write mount.
-- Next: CI evidence, live selector/preflight compatibility, independent candidate build and catalogue acceptance. No runtime imported from Home Lab and no production operations performed.
+- Next: CI evidence, live selector/preflight compatibility, independent candidate build and catalogue acceptance. No runtime imported from private infrastructure and no production operations performed.
 - Follow-up: check/stage now require the previously installed image instead of implicitly rebuilding its tag; synchronized README and roadmap and linked the concurrent capability inventory.
