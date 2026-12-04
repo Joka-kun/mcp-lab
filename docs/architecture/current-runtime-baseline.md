@@ -55,3 +55,10 @@ The repository now provides mcp-lab verify. It uses the repository-local pinned 
 - Read-only tool-call checks.
 - Local agent stdio and SSH stdio tests.
 - Production cutover and rollback rehearsal, separately approved.
+
+
+## Docker-first deployment gate (2026-12-04)
+
+The imported source baseline is not yet a portable container runtime. The current source records a desktop address/user in server.py and some modules use existing host state paths and project registry functions. These assumptions must be audited and moved behind project-local configuration before production deployment.
+
+The Docker-first deployment requirement is now accepted. No runtime files have been imported. The source selector, source/deployment parity check and pinned hashes remain the migration inputs, but the migration must execute inside a project-scoped container with the source mounted read-only. No host .venv, systemd unit, global ~/.config path or host-installed tunnel-client is permitted.

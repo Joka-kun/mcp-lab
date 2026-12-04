@@ -2,28 +2,24 @@
 
 ## Responsibility split
 
-The official tunnel-client owns tunnel authentication, polling, response delivery and MCP transport binding. MCP Lab stores the Tunnel ID, a Runtime API Key reference and the local MCP server command. It does not implement the tunnel protocol.
+The official tunnel-client owns tunnel authentication, polling, response delivery and MCP transport binding. MCP Lab stores the Tunnel ID, a Runtime API Key file reference and the local MCP server command. It does not implement the tunnel protocol.
 
-The normal runtime requires:
-1. Tunnel ID.
-2. Runtime API Key.
-3. One MCP main-channel command or URL.
-
-Do not use an Admin API Key for the long-running tunnel daemon.
+The tunnel-client and MCP server run inside the project-scoped Docker Compose service. The host does not need a tunnel-client binary or Python runtime.
 
 ## First setup
 
-After the runtime has been imported and its virtual environment installed:
+After Docker-first support is implemented:
 
 ~~~bash
+./bin/mcp-lab install
 ./bin/mcp-lab setup --tunnel-id tunnel_0123456789abcdef0123456789abcdef
 ./bin/mcp-lab config validate
 ./bin/mcp-lab tunnel doctor
 ~~~
 
-The setup command prompts for the Runtime API Key without echoing it and writes it to ~/.config/mcp-lab/runtime-api-key with mode 0600. The local JSON config stores only a file reference. Alternatively, set CONTROL_PLANE_API_KEY and pass --api-key-ref env:CONTROL_PLANE_API_KEY.
+The setup command prompts for the Runtime API Key without echoing it and writes it to .secrets/runtime-api-key under the project directory with mode 0600. The non-secret config is stored in .state/config.json and refers to the mounted container path file:/run/secrets/runtime-api-key.
 
-The CLI invokes the official tunnel-client using its native --control-plane.tunnel-id, --control-plane.api-key and --mcp.command flags. Native flags and configuration precedence are owned by tunnel-client.
+The tunnel service mounts the secret read-only. Do not place the key in Git, a Dockerfile, image layer, command-line literal or ordinary .env file. Do not use an Admin API Key for the long-running tunnel daemon.
 
 ## ChatGPT connector
 
@@ -31,35 +27,42 @@ Configure the ChatGPT MCP connector once and select the same Tunnel ID. The runt
 
 The runtime daemon and ChatGPT connector need Tunnels Read + Use permission. Tunnel CRUD requires a separate admin permission and key; it is not needed for normal runtime.
 
+## Starting and stopping
+
+The tunnel is a Compose service scoped to this checkout:
+
+~~~bash
+./bin/mcp-lab tunnel start
+./bin/mcp-lab tunnel status
+./bin/mcp-lab tunnel logs
+./bin/mcp-lab tunnel stop
+~~~
+
+No user systemd unit is installed. The host launcher must check Docker metadata for an existing active tunnel container using the same Tunnel ID before starting this project. It must never stop or kill a container owned by another project.
+
 ## Replacing the MCP server
 
 ~~~bash
-./bin/mcp-lab server set --command "/opt/new-mcp/.venv/bin/python /opt/new-mcp/server.py"
+./bin/mcp-lab server set --command "/workspace/.state/venv/bin/python /workspace/runtime/server.py"
 ./bin/mcp-lab tunnel doctor
-systemctl --user restart mcp-lab-tunnel.service
+./bin/mcp-lab tunnel restart
 ~~~
 
-server set launches the candidate and verifies MCP initialize, tools/list and input schemas before saving the new command. A failed check leaves the old binding untouched; no tools are called automatically. Any business-specific read-only smoke test is separate. The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
+The final container path and command will be set by the Docker implementation. The candidate must pass MCP initialize, tools/list and input-schema checks before saving. A failed check leaves the previous binding untouched; no tools are called automatically. The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
 
-## Single-instance and request limits
+## Limits and safety
 
-- Stdio supports one active tunnel-client process per Tunnel ID. Stop the old process before starting the new one.
-- Hosted requests have a 120-second deadline. Tool execution deadlines must leave room for transport and queue overhead.
-- The hosted serialized request/response limit is 10 MiB. Keep tool outputs bounded.
-- Use tunnel-client doctor --explain before starting the runtime.
-- Check /healthz, /readyz and MCP discovery after startup.
-
-## Existing profile safety
-
-- Do not overwrite homelab2 or homelab.
-- MCP Lab uses its own local config and passes native tunnel-client flags.
-- Do not run MCP Lab and the old tunnel service concurrently with the same Tunnel ID.
-- The CLI's service enable/restart commands inspect active tunnel-client processes. A process using the same Tunnel ID, or one whose Tunnel ID cannot be established (for example a profile-based launch), blocks the operation. MCP Lab never kills an existing process.
-- The generated systemd unit pins the resolved absolute Python interpreter and tunnel-client paths. User services require a file: API-key reference; env: references are for foreground commands.
+- Use one active tunnel-client process per Tunnel ID for the stdio binding.
+- Hosted requests have a 120-second deadline; tool deadlines must leave room for transport and queue overhead.
+- Keep outputs bounded by the hosted request/response limit.
+- Never expose an MCP port to the LAN or public internet.
+- Existing homelab and homelab2 profiles remain untouched.
+- The initial container baseline remains tunnel-client v0.0.20; v0.0.22 is not promoted without isolated qualification.
 
 Official references:
 
 - https://github.com/openai/tunnel-client/blob/master/docs/configuration.md
 - https://github.com/openai/tunnel-client/blob/master/docs/end-user-guide.md
+- https://github.com/openai/tunnel-client/blob/master/docs/deployment/docker.md
 - https://github.com/openai/tunnel-client/blob/master/docs/connectors.md
 - https://chatgpt.com/#settings/Connectors

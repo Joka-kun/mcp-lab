@@ -1,88 +1,61 @@
 # One-command runtime migration
 
-The migration is run on the mini-PC because the canonical source tree is local to that host.
+## Status: blocked pending Docker-first implementation
 
-## Command
+The owner requires the complete MCP Lab application to run inside Docker from the selected project folder. The current migration implementation still creates a host .venv, invokes host Python/Gitleaks and assumes host-side paths. It does not satisfy that requirement.
 
-~~~bash
-git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git ~/mcp-lab && cd ~/mcp-lab
+**Do not run the current migration apply/install/publish command.** The command has not been run, and the original Home Lab source and production services remain untouched.
 
-# Read-only preflight
-./bin/mcp-lab migrate-home-lab
+## Target command surface
 
-# Apply only after the preflight passes
-./bin/mcp-lab migrate-home-lab --apply --install --publish
-~~~
-
-The private repository requires GitHub authentication. Use an SSH clone URL instead if the mini-PC already has an authorized GitHub SSH key.
-
-## Prerequisites
-
-- Gitleaks **8.30.1** available on PATH; the migration refuses other versions.
-- Python 3.12 or uv for the isolated runtime environment.
-- Git configured with user.name and user.email.
-- Authenticated Git access for both clone and push.
-- The reviewed Home Lab source tree mounted at /olympus/hermes-data/projects/Home_Lab/source.
-
-## Read-only preflight (recommended)
-
-After cloning and changing into `~/mcp-lab`, run:
+After the container migration runner is implemented, the mini-PC workflow will be:
 
 ~~~bash
-./bin/mcp-lab migrate-home-lab
+git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git /path/to/project
+cd /path/to/project
+
+# Read-only preflight inside the pinned migration container
+./bin/mcp-lab migrate-home-lab --check
+
+# Apply only after the preflight and container build pass
+./bin/mcp-lab migrate-home-lab --apply --publish
 ~~~
 
-This performs the source selector parity check, exact module selection, Python/uv toolchain check, Python syntax compilation and Gitleaks scan in a temporary directory. It does not copy runtime files, create .venv, write config, start services or create Git commits. Proceed to the apply command only after this preflight passes.
+The checkout may be placed in any user-selected project directory. The command must not depend on /root, the caller's HOME, a host Python installation or a globally installed tunnel-client.
 
-The command does not install Gitleaks or tunnel-client, start services, or change system configuration. `--publish` requires `--install` so publication cannot precede the MCP handshake. If the handshake fails, the source and production remain untouched and no commit or push is made. Newly created runtime files are rolled back; the isolated venv is retained for troubleshooting. Pre-existing identical runtime files are never deleted.
+## Required migration design
 
-If migration completes its local commit but pushing fails, fix Git authentication and rerun the command from the existing ~/mcp-lab clone:
+1. The host launcher resolves the checkout root and invokes a project-scoped Compose migration job.
+2. The canonical source root is mounted read-only at a fixed container path such as /source; the repository checkout is the only writable source destination.
+3. The selector's read-only parity check, pinned source hashes, module selection, collision rule, syntax compilation and Gitleaks scan run inside the migration container.
+4. The migration copies only the 56 approved Python modules, dependency lock and generated source manifest. It never moves or deletes the original source.
+5. The project image is built with the exact imported dependency lock and pinned MCP SDK.
+6. MCP initialize/tools/list acceptance runs in a container with zero tool calls and accepts only the 41-tool default or 42-tool configured profile.
+7. The exact tool catalogue and input schemas are recorded, bound to the source manifest by SHA-256 and scanned with Gitleaks.
+8. Publication occurs only after all gates pass. Git authentication must be supplied without copying private keys or tokens into the image or repository.
 
-~~~bash
-./bin/mcp-lab migrate-home-lab --apply --install --publish
-~~~
+The migration orchestrator must not mount the Docker socket into an application container. The host-side launcher may sequence Compose build/run operations; application logic and runtime checks remain containerized.
 
-Do not clone again: the publisher recognizes the already-imported files and retries pushing the existing commit without creating a duplicate.
+## Deliberate exclusions
 
-## What the command does
+The migration does not copy:
+- .git, host virtual environments, caches or build output;
+- project indexes, project registries, project identities or workflow/task-tracking state;
+- databases, logs, backups, user data or model weights;
+- .env, API keys, private keys, certificates or tunnel profiles;
+- systemd units, sudoers files, root helpers, firewall rules or router configuration;
+- generated deployment output or unrelated host files.
 
-1. Checks the exact source selector, server and requirements-lock SHA-256 values.
-2. Runs the selector's read-only --check against the deployed runtime.
-3. Selects 50 runtime modules after the explicit exclusion plus six candidate-only modules.
-4. Resolves the one declared basename collision in favor of the runtime copy.
-5. Copies only 56 Python files, the requirements lock and a generated per-file SHA-256 manifest.
-6. Compiles every Python file without executing the server.
-7. Runs Gitleaks on the staged snapshot.
-8. Creates .venv and synchronizes the pinned runtime dependencies.
-9. After installation and copy, launches the imported server through the pinned MCP SDK and performs initialize/tools/list without calling tools; accepts only the 41- or 42-tool runtime contract.
-10. Writes runtime/TOOL-CATALOGUE.json with the exact server identity, tool names, descriptions and input schemas; scans this generated snapshot with Gitleaks.
-11. Only after protocol and secret acceptance, stages the runtime files, source manifest and tool-catalogue snapshot, scans the staged diff, commits and pushes this branch.
+All MCP Lab config, mutable data and logs are stored under the selected project directory. The original source tree remains available for rollback.
 
-## What it does not do
+## Acceptance gates
 
-- It does not move or delete the original source.
-- It does not copy project indexes, registries, databases, workflow/task-tracking state or caches.
-- It does not copy API keys, tunnel profiles, environment files, logs or backups.
-- It does not install or start a systemd service.
-- It does not stop or replace the existing MCP server or tunnel-client.
-- It does not change router, firewall or network configuration.
-
-## After migration
-
-Review runtime/SOURCE-MANIFEST.json and runtime/TOOL-CATALOGUE.json, then run:
-
-~~~bash
-./bin/mcp-lab status
-./bin/mcp-lab config validate
-./bin/mcp-lab tunnel doctor
-~~~
-
-Run the read-only protocol check before configuring the tunnel:
-
-~~~bash
-./bin/mcp-lab verify --expected-count 41
-~~~
-
-Use expected-count 42 when the optional artifact tool is enrolled. The verifier performs MCP initialize and tools/list only; it calls no tools and needs no Tunnel ID or Runtime API Key. Then run config/tunnel commands after mcp-lab setup. Do not start a new tunnel-client process until the old process using the same Tunnel ID is stopped.
-
-Project identities and indexes are rebuilt after the move. This is intentional and was approved by the owner.
+- Container image builds reproducibly for the supported mini-PC architecture.
+- Container processes run as non-root and have no Docker socket or host-home mount.
+- Source mount is read-only and project checkout is the only writable migration target.
+- Gitleaks 8.30.1 and syntax checks pass on the exact staged snapshot.
+- Dependency/import checks pass in the built image.
+- MCP initialize/tools/list passes for the exact 41/42-tool profile; no tools are called during protocol acceptance.
+- Tool catalogue hash matches the manifest binding.
+- Local agent stdio and desktop-to-mini-PC SSH stdio pass.
+- Existing tunnel-client and production service remain untouched until a separate cutover is approved.

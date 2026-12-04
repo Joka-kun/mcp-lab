@@ -8,27 +8,27 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Repository: private Joka-kun/mcp-lab.
 - Main remains unchanged at 76a7d57.
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
-- Product PR #2 remains Draft on feat/lean-runtime-migration; latest verified code and migration snapshot is 87c1f24. PR #1 remains Draft as the historical Gateway prototype. Temporary validation PRs #3–#7 are closed.
-- CI #91 passed on 87c1f24: 35/35 unit tests, manifest validation, Python compileall, workflow YAML and diff-check. Secret scans #209 (push) and #210 (PR) passed. Earlier CI #83/#84 and #86/#87 issues were corrected before the final passing runs.
-- The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
+- Product PR #2 remains Draft on feat/lean-runtime-migration; latest code snapshot is 87c1f24 and current branch HEAD is 00fc99b (documentation-only preflight clarification). PR #1 remains Draft as the historical Gateway prototype. Temporary validation PRs #3–#7 are closed.
+- CI #91 passed on 87c1f24: 35/35 unit tests, manifest validation, Python compileall, workflow YAML and diff-check. Latest CI #92 and Secret scans #211 (push) / #212 (PR) passed on 00fc99b. Earlier CI #83/#84 and #86/#87 issues were corrected before the final passing runs.
+- The product topology remains one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access, but deployment is now Docker-first and project-local. The host launcher is Compose-only; all application processes run in containers.
 - Native tunnel-client flags used by the CLI were checked against the exact upstream v0.0.20 tag (commit c2144b0904980bcbae2636cdca4f4167e9818e0b, matching the installed build); actual local doctor execution remains pending.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
 - The last verified source snapshot contained 51 top-level runtime Python files; one FCC temporary module is explicitly excluded. The migration must repeat selector parity and all pinned hash checks immediately before copying.
 - Seven candidate names are in the active selector; one is a reviewed basename collision where the runtime copy wins. Six candidate-only modules are added, yielding 56 Python files.
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
-- The migration script runs the selector's read-only --check before copying, scans the staging tree with Gitleaks, syntax-checks all modules, installs an isolated venv, performs MCP initialize/tools/list with zero tool calls, accepts only 41/42 tools, writes runtime/TOOL-CATALOGUE.json with exact server identity/tool descriptions/input schemas, binds it to SOURCE-MANIFEST.json by SHA-256, scans the catalogue with Gitleaks, and stages the runtime only after acceptance.
+- The current migration script is host-oriented: it creates a repository-local .venv and runs Python/Gitleaks on the host. This implementation is superseded by the Docker-first requirement and must be replaced before any apply/install/publish run. The acceptance contract remains selector parity, Gitleaks, syntax, pinned dependencies, read-only MCP initialize/tools/list (41/42 tools), exact TOOL-CATALOGUE.json and SHA-256 binding.
 - If protocol acceptance fails, only files created by that migration attempt are removed; the source tree and production remain untouched, and the isolated venv is retained for troubleshooting.
-- Running `mcp-lab migrate-home-lab` without flags is now a full non-mutating preflight: selector parity, source selection, Python/uv toolchain, syntax compilation and Gitleaks in a temporary directory; it creates no runtime files or venv.
+- The existing no-flag migration preflight still invokes host Python/uv/Gitleaks. It is not approved for use under the new deployment contract and must move into the pinned migration container before it is run.
 - Local-agent configs now launch a stable `mcp-lab server run` wrapper; changing server.command does not require regenerating agent configuration.
 - Server replacement verifies the candidate before saving the new command. SSH stdio requires an explicit remote root, BatchMode and strict host-key checking.
-- The generated systemd unit pins absolute Python and tunnel-client paths, requires a file-backed API key, refuses to overwrite a different unit, and blocks enable/restart when an external tunnel-client has the same or unknown Tunnel ID.
+- The optional host systemd implementation is superseded and must be removed. Compose owns the tunnel lifecycle; the host launcher must inspect Docker metadata to prevent duplicate active containers using the same Tunnel ID.
 - Product version inventory was narrowed to MCP Lab runtime and required build/security tooling; unrelated host tools were removed from the product manifest.
 - Migration publish retry is now safe after a local commit but failed push: --publish retries pushing the existing commit when no staged changes remain. A regression test uses a local bare Git remote and verifies a repeated retry does not create another commit.
 - This iteration did not re-read the live Home Lab source tree or run migration. The pinned hashes are the last verified source baseline; live selector parity and hash checks remain mandatory at execution time.
 - mcp-lab verify performs independent MCP initialize/tools/list over stdio, validates unique names and object input schemas, and prints a deterministic catalogue SHA-256 without calling tools. It runs with the pinned venv SDK and does not require OpenAI tunnel credentials.
-- No runtime files have been imported yet. No tunnel profile, service, port, firewall or router has been changed.
-- Remaining operator qualification is now host-level: run the generated systemd unit on the mini-PC, confirm its cgroup exclusion and process guard against the real legacy tunnel-client, and verify the installed binary through mcp-lab tunnel doctor.
+- No runtime files have been imported yet. No tunnel profile, service, port, firewall or router has been changed. The migration apply command remains blocked until Docker-first deployment and project-local path acceptance are implemented.
+- Remaining operator qualification is container-level: build the pinned image on the mini-PC, verify non-root/project-local writes and the Docker duplicate-tunnel guard, then run tunnel-client doctor and MCP acceptance inside the container. Do not install a user systemd unit.
 - Project indexes and registries are intentionally not migrated; the user approved re-registering projects after the runtime move.
 
 ## Product completion criteria
@@ -51,6 +51,20 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Define stdio-first local-agent integration and SSH stdio for another LAN host.
 - [x] Pass CI for the minimal CLI, migration and verifier (CI #79 and #80; Secret scans #186 and #188).
 - [ ] Review and merge the lean implementation PR separately from PR #1.
+
+## Phase 0.5 — Docker-first project-local deployment (hard gate)
+
+- [x] Record the owner's requirement: the complete MCP Lab application must run in Docker from the selected project folder.
+- [x] Audit the current PR implementation and identify host .venv, host tunnel-client, ~/.config and systemd dependencies that violate the requirement.
+- [x] Confirm Docker Engine and Compose are operational on the mini-PC using read-only checks; the existing /olympus Compose project was not modified.
+- [ ] Add a pinned multi-architecture Docker image containing Python, the production MCP SDK, official tunnel-client and Gitleaks.
+- [ ] Add a project-root-aware Compose definition for CLI, tunnel and ephemeral stdio-agent jobs.
+- [ ] Move config, secrets, HOME/XDG, state and logs under the selected project folder.
+- [ ] Run containers as non-root; prohibit Docker socket, host network, privileged mode, host-home mounts and published MCP ports.
+- [ ] Add a read-only source mount and containerized copy-only migration/acceptance pipeline.
+- [ ] Replace systemd lifecycle and in-container-only duplicate checks with project-scoped Compose lifecycle and a host-side Docker metadata guard.
+- [ ] Add Compose validation, image build, filesystem-boundary and local/SSH stdio tests.
+- [ ] Only after all gates pass, reconsider the one-command migration. Production cutover remains separate.
 
 ## Phase 1 — Runtime migration
 
@@ -76,14 +90,14 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Implement server binding replacement without changing tunnel identity.
 - [x] Implement generic MCP stdio config and optional SSH stdio config.
 - [x] Separate server-only config from optional OpenAI tunnel credentials; local agents can launch without a Tunnel ID or Runtime API Key.
-- [x] Generate an optional user systemd service unit with absolute Python and tunnel-client paths.
-- [x] Require file-backed Runtime API Key references for systemd; keep env: references for foreground commands.
-- [x] Add generic process-level duplicate tunnel detection; block same/unknown Tunnel IDs without killing processes.
+- [ ] Replace the host-side systemd service implementation with a project-scoped Docker Compose tunnel service.
+- [ ] Mount the Runtime API Key as a project-local, read-only Docker secret; keep its reference out of image layers and command-line literals.
+- [ ] Add a host-side Docker metadata guard for duplicate active Tunnel IDs across container namespaces.
 - [x] Add verify-before-switch for replacement server commands.
 - [x] Generate stable local-agent wrapper configuration independent of server.command.
-- [ ] Qualify the service and process guard against the live mini-PC systemd/cgroup environment.
+- [ ] Qualify Compose lifecycle and the cross-container duplicate-tunnel guard on the mini-PC without touching the existing tunnel.
 - [x] Verify native flag names and secret-reference support against the exact official tunnel-client v0.0.20 source.
-- [ ] Run mcp-lab tunnel doctor against the installed mini-PC binary and confirm its live config resolution.
+- [ ] Run mcp-lab tunnel doctor inside the pinned container image and confirm file-backed secret/config resolution.
 - [ ] Qualify v0.0.22 separately; do not upgrade the active service automatically.
 - [ ] Configure the ChatGPT connector once and verify discovery after cutover.
 
@@ -136,5 +150,7 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 | 2026-12-04 | Runtime tool-catalogue acceptance snapshot | Added full server identity, tool names, descriptions and input schemas to runtime/TOOL-CATALOGUE.json after read-only initialize/tools/list; bound the snapshot to SOURCE-MANIFEST.json by SHA-256, scanned it with Gitleaks, and staged it with the runtime only after acceptance. Branch/PR: feat/lean-runtime-migration / PR #2; commit ba62182. CI #88 passed 34/34 tests; Secret scans #203/#204 passed. Live migration and production cutover were not run. | None |
 | 2026-12-04 | Final migration rollback hardening | Extended migration rollback to cover filesystem errors while writing the acceptance snapshot, preserving only pre-existing files and leaving the source/production untouched. Branch/PR: feat/lean-runtime-migration / PR #2; commit fe4f2f2. CI #89 passed 34/34 tests; Secret scans #205/#206 passed. Migration command remains unexecuted. | None |
 | 2026-12-04 | Non-mutating migration preflight | Expanded the no-flag migration command to check selector parity, selected module set, Python/uv availability, syntax and Gitleaks in a temporary directory; no runtime files, venv, services or Git commits are created. Branch/PR: feat/lean-runtime-migration / PR #2; commit 87c1f24. CI #91 passed 35/35 tests; Secret scans #209/#210 passed. Production untouched. | None |
+
+| 2026-12-04 | Docker-first deployment requirement and architecture gate | Accepted project-local Compose deployment; audited host-based CLI/systemd/venv mismatch; confirmed mini-PC Docker/Compose read-only health; documented ADR 0006 and blocked migration apply until containerized implementation. Branch feat/lean-runtime-migration / PR #2; docs commit pending CI. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.

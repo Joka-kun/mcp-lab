@@ -2,84 +2,105 @@
 
 ## Decision
 
-MCP Lab is a modular monolith with one canonical MCP server, one operator CLI and the official OpenAI tunnel-client.
+MCP Lab is a modular monolith with one canonical MCP server, the official OpenAI tunnel-client and a thin operator CLI. Docker Compose is the application deployment and lifecycle boundary.
 
-The MCP server owns tools, schemas and application logic. The official tunnel-client owns tunnel authentication, polling, response delivery and the ChatGPT transport binding. Local agents connect directly to the same MCP server over standard MCP stdio.
+The MCP server owns tools, schemas and application logic. The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT transport. Local agents connect directly to the same MCP server over standard MCP stdio.
 
 ## Runtime topology
 
 ~~~text
-ChatGPT connector
+Host
+  Docker Engine + Compose
+  bin/mcp-lab (thin dispatcher only)
        |
-OpenAI Secure MCP Tunnel
-       |
-official tunnel-client
-       | main / stdio
        v
-one canonical MCP server
-       |
-registered tool modules
-       ^
-       |
-local MCP agents (stdio or SSH stdio)
-
-mcp-lab CLI -> local config, server binding, diagnostics and lifecycle
+Project-local Compose project
+  CLI job -------- setup / doctor / migration / verify
+  tunnel service - official tunnel-client
+                       | stdio
+                       v
+                   canonical MCP server
+                       ^
+                       |
+  agent job --------- stdio MCP clients
 ~~~
 
-No custom gateway, agent-runtime process, database, Redis, message broker or UI is required.
+No custom gateway, agent-runtime process, database, Redis, message broker, UI or HTTP listener is required for the initial architecture.
 
-## Component boundaries
+## Host/container boundary
 
-| Component | Owns | Does not own |
+| Component | Owns | Must not own |
 |---|---|---|
-| MCP server | Tool catalogue, schemas, application logic and MCP protocol | Tunnel polling or OpenAI authentication |
-| tunnel-client | Tunnel ID, Runtime API Key, polling, response delivery and channel binding | Tool definitions or business logic |
-| mcp-lab CLI | Setup, local config, doctor, server selection, agent snippets and service lifecycle | A second MCP protocol implementation |
-| Local agents | MCP client sessions and their own workflows | Server-side tool implementations |
-| systemd | Process supervision and restart policy | Application routing or tool policy |
+| Host launcher | Resolve this checkout's root; invoke Compose with an explicit project directory and project identity | Python execution, MCP server, tunnel-client, application state |
+| Docker Compose | Build, start, stop and inspect only this project | Other Compose projects or global Docker cleanup |
+| CLI container | Setup, config, migration, diagnostics and verification | Host Python, host HOME, Docker socket |
+| Tunnel container | Official tunnel-client and its stdio MCP child | A second MCP implementation or another tunnel process for the same Tunnel ID |
+| Agent job | An ephemeral stdio MCP client/server process | OpenAI Runtime API Key or a separate gateway |
+
+The launcher must not depend on the caller's current working directory. It resolves the repository root from its own location and passes that root explicitly to Docker Compose. The Compose project identity must be deterministic and scoped to this checkout.
+
+## Project-local filesystem contract
+
+All application-owned writable files stay under the selected project folder:
+
+- .state/config.json: non-secret config.
+- .state/data/: mutable application state.
+- .state/logs/: application logs.
+- .state/home/ and XDG paths: container home/config/cache paths.
+- .secrets/runtime-api-key: Runtime API Key, mode 0600.
+
+The tunnel container receives the secret as a read-only file at /run/secrets/runtime-api-key; the config stores only the file reference file:/run/secrets/runtime-api-key. Setup may write the project-local secret directory; normal runtime containers must not.
+
+The container must not write to /root, the host user's home, global ~/.config, or an unrelated project directory. Runtime modules with fixed absolute state paths must be adapted to a project-local configurable state root before production use.
+
+## Container security
+
+- Run as the invoking host UID/GID, never as container root.
+- Use a read-only container root filesystem where practical; mount only explicit project-local writable directories and a bounded temporary filesystem.
+- Drop Linux capabilities and enable no-new-privileges.
+- Do not use privileged mode, host networking, a Docker socket mount or public MCP ports.
+- Do not mount the whole host home directory.
+- Mount the existing Home Lab source root read-only and only into the migration job.
+- Keep secrets out of images, Git, logs, command-line literals and ordinary .env files.
+
+The host wrapper may inspect Docker metadata to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces.
 
 ## Replaceable server binding
 
 Local configuration contains only:
 - Tunnel ID;
-- Runtime API Key reference (file: or env:);
+- Runtime API Key file reference;
 - MCP server command as an argv array.
 
-The CLI converts that configuration into official tunnel-client flags. Replacing the server updates only server.command. Tunnel ID, Runtime API Key reference and the ChatGPT connector remain unchanged.
+The official tunnel-client receives the configured server command. Replacing server.command must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
 
-A replacement server is not automatically compatible merely because it speaks MCP. `mcp-lab server set` launches the candidate and requires initialize, tools/list and input-schema checks before saving the new binding. This protocol check calls no tools. Business-specific read-only smoke calls remain a separate, explicitly selected acceptance step; the CLI never guesses which tools are safe to invoke.
-
-The migration verifier can emit the full catalogue. After successful 41/42-tool acceptance, the migration stores exact tool descriptions and input schemas in `runtime/TOOL-CATALOGUE.json` and scans that file with Gitleaks before publishing it.
+A replacement server must pass initialize, tools/list and input-schema checks before the binding is saved. This protocol check calls no tools. Business-specific read-only smoke calls remain a separate, explicitly selected acceptance step.
 
 ## Local-agent interoperability
 
-Stdio is the default transport because it requires no listening port and is supported by MCP-compatible local clients that can launch a process. Generated local entries launch the stable `bin/mcp-lab server run` wrapper, which forwards stdio and fixes the working directory; changing `server.command` does not invalidate saved agent configuration. For an agent on another LAN host, use SSH stdio to launch the same wrapper on the mini-PC.
+Stdio is the default transport because it requires no listening port. Generated local-agent entries launch an ephemeral Compose job that starts the same canonical server and forwards stdin/stdout. Changing server.command must not invalidate saved agent configuration.
 
-A shared HTTP endpoint is deferred. The imported legacy runtime may contain an HTTP transport, but MCP Lab does not expose or start it by default. Add loopback Streamable HTTP only when a concrete client cannot use stdio/SSH and after its authentication boundary is qualified. Do not revive the custom gateway for convenience.
+For an agent on another LAN host, use SSH stdio to launch the same Compose job on the mini-PC. The remote project root is explicit; no HTTP port is opened.
 
 The OpenAI tunnel is not required for local agents. They do not receive the Runtime API Key.
 
 ## Runtime and dependency boundary
 
-- Existing production MCP SDK remains pinned to v1.30.0.
-- MCP SDK v2.3.0 remains an isolated candidate until the actual 41/42-tool runtime passes parity.
-- Use the exact runtime dependency lock imported with the source snapshot.
-- Do not upgrade tunnel-client automatically. Installed v0.0.20 remains the active baseline; v0.0.22 remains a candidate pending isolated qualification.
-- The hosted tunnel request deadline is 120 seconds. Tool timeouts must leave room for transport and queue overhead.
+- Existing production MCP SDK remains pinned to v1.30.0 until the exact imported 41/42-tool runtime is qualified.
+- MCP SDK v2.3.0 remains an isolated candidate.
+- The installed OpenAI tunnel-client v0.0.20 remains the initial container baseline; v0.0.22 remains a candidate pending isolated qualification.
+- Pin container base images and downloaded binaries by immutable digest/SHA-256 for each supported architecture.
+- The Gitleaks version remains pinned at 8.30.1 and runs inside the migration container.
 
-## Security
+## Migration boundary
 
-- Store the Runtime API Key in a mode-0600 file for the supervised systemd service. An env: reference is supported for foreground doctor/run commands; systemd installation rejects it unless a separately managed user-manager environment is deliberately configured.
-- Store only a file: or env: reference in config.
-- Never put a literal key in Git, logs, prompts, MCP tool descriptions or command-line arguments.
-- Do not use an Admin API Key for the long-running tunnel daemon.
-- Keep existing tunnel profiles untouched.
-- Never run two tunnel-client processes for the same Tunnel ID.
-- A shared bearer token is not per-agent identity. The default local stdio process runs under the invoking OS user.
+The migration job receives the canonical Home Lab source root as a read-only mount and the selected repository folder as its only writable source destination. It copies only the selector-approved runtime inputs, preserves the original source, and does not import indexes, registries, databases, secrets, logs or service state.
 
-## Conditional HTTP/facade exception
+The migration must be redesigned so dependency installation, syntax/security checks and MCP acceptance run in containers. Do not mount the Docker socket into an application container to orchestrate its own build.
 
-A thin SDK-based facade or HTTP adapter is allowed only after a concrete requirement and acceptance test demonstrate it is needed. If introduced, use official MCP SDK Client/Server APIs, keep it in-process first, and avoid a second tool registry.
+## Implementation status
+
+The Docker-first direction is accepted, but the current PR implementation is still host-oriented. It still creates a host .venv, uses host ~/.config paths and generates an optional user systemd unit. Those paths are not approved for deployment and must be replaced before migration. See [ADR 0006](adr/0006-project-local-docker-deployment.md).
 
 ## Deferred
 
