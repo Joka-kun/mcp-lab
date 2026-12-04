@@ -51,8 +51,8 @@ class DockerContractTests(unittest.TestCase):
             "cli":{"./.state","./.secrets"},
             "tunnel":{"./.state","./.secrets"},
             "agent":{"./.state","./.secrets/server"},
-            "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"'},
-            "stager":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"',"./.migration"},
+            "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"','"${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"'},
+            "stager":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"','"${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"',"./.migration"},
         }
         services=compose.split("\nservices:\n",1)[1]
         import re
@@ -71,6 +71,8 @@ class DockerContractTests(unittest.TestCase):
         compose=(ROOT/"compose.yaml").read_text()
         migrator=compose.split("\n  migrator:",1)[1].split("\n  stager:",1)[0]
         self.assertIn("MCP_LAB_SOURCE_ROOT: /source",migrator)
+        self.assertIn("MCP_LAB_DEPLOYED_ROOT: /deployed",migrator)
+        self.assertIn("network_mode: none",migrator)
         self.assertIn("read_only: true",migrator)
         self.assertNotIn("source: ./.state",migrator)
         self.assertNotIn("source: ./runtime",migrator)
@@ -111,6 +113,10 @@ class DockerContractTests(unittest.TestCase):
             env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],
                  "MCP_LAB_TEST_DOCKER_LOG":str(log)}
             env.pop("MCP_LAB_SOURCE_ROOT",None)
+            env.pop("MCP_LAB_DEPLOYED_ROOT",None)
+            deployed=Path(tmp)/"deployed"
+            deployed.mkdir()
+            env["MCP_LAB_DEPLOYED_ROOT"]=str(deployed)
             def run(args):
                 log.write_text("")
                 result=subprocess.run(["sh",str(root/"bin/mcp-lab"),"migrate-runtime",*args],
@@ -121,6 +127,7 @@ class DockerContractTests(unittest.TestCase):
                 ["--stgae"], ["--apply"], ["--install"], ["--publish"],
                 ["--source-root",str(source),"--source-root="+str(source)],
                 ["--source-root"], ["--source-root="], ["--source-root","--stage"],
+                ["--deployed-root="], ["--deployed-root",str(deployed),"--deployed-root="+str(deployed)],
             ):
                 with self.subTest(args=args):
                     # Only append a valid path when the invalid case does not specify one.
@@ -133,7 +140,7 @@ class DockerContractTests(unittest.TestCase):
             for args,expected in (
                 (["--source-root",str(source)],"migrator migrate-runtime --check"),
                 (["--check","--source-root="+str(source)],"migrator migrate-runtime --check"),
-                (["--stage","--source-root",str(source)],"stager migrate-runtime --stage"),
+                (["--stage","--source-root",str(source),"--deployed-root",str(deployed)],"stager migrate-runtime --stage"),
             ):
                 with self.subTest(args=args):
                     result,calls=run(args)

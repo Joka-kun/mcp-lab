@@ -10,7 +10,7 @@ The canonical source root on the test server is:
 
 operator-selected source directory (mounted read-only as /source)
 
-The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c). Its --check mode is read-only and verifies source/deployment parity, excluded modules, candidate collisions, dependency versions and deployment manifest integrity.
+The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c). This is the reviewed checkpoint, not a claim that the current source still matches. Its legacy --check depends on host-specific paths and is not executed inside MCP Lab. Instead, the offline migrator verifies exact file inventory, byte hashes, deployment manifest and recorded versions against both explicit read-only roots.
 
 ## Exact selection
 
@@ -39,7 +39,7 @@ The migration script refuses to proceed if the selector, server or dependency lo
 The maintainer-only staged migration:
 
 1. verifies the exact selector, server and lock hashes;
-2. runs the selector's read-only --check;
+2. directly compares selected source bytes against deployed files and their deployment manifest; never executes the host deployment script;
 3. selects the exact 56 Python modules;
 4. compiles every Python file and scans the temporary snapshot with Gitleaks;
 5. only in explicit --stage mode writes the exact selected files, lock and SOURCE-MANIFEST.json into a new inactive .migration/candidate-* directory;

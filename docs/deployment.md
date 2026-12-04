@@ -53,7 +53,7 @@ All paths are relative to the selected checkout. No `/root`, host HOME, host `~/
 | `cli` | `.state`, `.secrets` | Image code read-only; non-root; no Docker socket |
 | `tunnel` | `.state` | Image code read-only; `.secrets` read-only; no published health/MCP port |
 | `agent` | `.state` | Image code read-only; `server.env` injected and `.secrets/server/` read-only; no OpenAI Runtime API Key; stdio only |
-| `migrator` | None | Source read-only; root filesystem read-only; temporary checks use tmpfs `/tmp` |
+| `migrator` | None | Source and deployed runtime read-only; no network; root filesystem read-only; temporary checks use tmpfs `/tmp` |
 
 `install` builds one project-tagged runtime image. Compose uses that installed image with pull_policy: never; normal commands do not build or pull it. A candidate is built separately.
 
@@ -71,10 +71,10 @@ The host wrapper checks Compose labels and scans visible host process arguments 
 ./bin/mcp-lab status
 
 # Run source parity, toolchain, syntax and Gitleaks checks in the read-only migrator.
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-The migration source path must be absolute and exist. The host wrapper resolves it to a physical path before passing it to Compose. The migrator container mounts it read-only and has no writable project mount.
+Both source and deployed runtime paths must be absolute and exist. The host wrapper resolves both to physical paths before passing them to Compose. The migrator mounts both read-only, has no network and no writable project mount.
 
 After the two-phase runtime migration and exact MCP acceptance pass, the remaining operator commands will be:
 

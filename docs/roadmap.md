@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: CI #158 and Secret scan #372 PASS at 5934d20. Live read-only inspection found the legacy selector now hashes to b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 (reviewed pin remains unchanged). It hard-codes original host paths and interpreter. Actual deployed manifest records 56 files, Python 3.12.3, MCP 1.30.0 and Pydantic 2.14.3. Replaced host selector execution with an offline direct comparison of source/deployment files, exact manifest and version stamp using two read-only mounts; added negative tests. Current source pin drift remains HOLD until separately reviewed; no live import or service changes. New CI pending.
+
 - 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
 
 - Architecture cleanup: one explicit Docker runtime build and no implicit Compose build/pull; removed duplicated Compose build defaults and three stale subdirectory README files, consolidated useful content into development/versioning docs. Fixed regression where stager invoked --check rather than --stage; updated regression tests. No runtime promotion or host operations. CI for this change pending.
@@ -266,3 +268,7 @@ For every subsequent user request, append a dated row describing what changed, w
 
 - Raw evidence: launcher, Compose file, candidate qualifier, Docker contract tests and current-head CI records. The existing direct MCP design remains preferred; the reviewed gateways would duplicate it. No new dependency or service introduced.
 - Next: qualify the independently captured reference catalogue and real staged candidate, then test portable configuration and clean independent deployment. Do not promote or start a tunnel before acceptance.
+
+## 2026-12-04 — portable source/deployment parity
+
+- Replaced execution of the legacy host deployment script with direct data verification, no extra dependency; both migrator and stager have no network. Required explicit deployed root; no host interpreter or production paths in product defaults. Reject missing/extra/changed files, bad manifests and non-regular input. Recorded version stamp is evidence, not a live interpreter probe. Next: review the changed selector and independently capture current live catalogue before staging; do not silently repin.

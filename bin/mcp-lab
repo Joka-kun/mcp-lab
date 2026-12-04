@@ -194,6 +194,8 @@ case "$1" in
     shift
     source_root=${MCP_LAB_SOURCE_ROOT:-}
     source_seen=0
+    deployed_root=${MCP_LAB_DEPLOYED_ROOT:-}
+    deployed_seen=0
     mode=
     while [ "$#" -gt 0 ]; do
       case "$1" in
@@ -211,6 +213,18 @@ case "$1" in
               source_root=$1
               ;;
             *) source_root=${1#*=} ;;
+          esac
+          ;;
+        --deployed-root|--deployed-root=*)
+          [ "$deployed_seen" -eq 0 ] || { echo "mcp-lab: duplicate --deployed-root." >&2; exit 2; }
+          deployed_seen=1
+          case "$1" in
+            --deployed-root)
+              shift
+              [ "$#" -gt 0 ] || { echo "mcp-lab: missing --deployed-root value." >&2; exit 2; }
+              deployed_root=$1
+              ;;
+            *) deployed_root=${1#*=} ;;
           esac
           ;;
         --apply|--install|--publish)
@@ -236,6 +250,13 @@ case "$1" in
     [ -d "$source_root" ] || { echo "mcp-lab: source root does not exist: $source_root" >&2; exit 2; }
     source_root=$(CDPATH= cd -- "$source_root" && pwd -P)
     export MCP_LAB_SOURCE_ROOT="$source_root"
+    case "$deployed_root" in
+      /*) ;;
+      *) echo "mcp-lab: pass an absolute --deployed-root or set MCP_LAB_DEPLOYED_ROOT." >&2; exit 2 ;;
+    esac
+    [ -d "$deployed_root" ] || { echo "mcp-lab: deployed root does not exist." >&2; exit 2; }
+    deployed_root=$(CDPATH= cd -- "$deployed_root" && pwd -P)
+    export MCP_LAB_DEPLOYED_ROOT="$deployed_root"
     require_image
     if [ "$mode" = stage ]; then
       [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }

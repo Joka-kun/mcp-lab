@@ -10,16 +10,16 @@ Run the image build and preflight explicitly:
 
 ~~~sh
 ./bin/mcp-lab install
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 # Optional inactive candidate, after reviewing the preflight:
-./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-The source path must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
+The source and deployed runtime paths must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The host launcher resolves both physical paths, then Compose mounts them at `/source` and `/deployed` read-only. Both migration services have no network. The original host deployment script is not executed; its pinned selection rules and the deployed manifest are checked against actual file bytes. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
 ## What the current check verifies
 
-1. The source selector and deployed source parity.
+1. The pinned source selector and exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
 2. Pinned selector and source hashes.
 3. The selected runtime/candidate module set and exclusion rules.
 4. Python 3.12 toolchain availability inside the image.
