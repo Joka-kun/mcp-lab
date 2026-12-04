@@ -28,6 +28,30 @@ The source path must be absolute and exist. Omission of the mode defaults to rea
 
 A successful check means only that the selected source snapshot is internally consistent and passes these preflight checks. It does not mean the runtime has been imported or that the MCP protocol is accepted.
 
+## Exact selection
+
+- runtime/: 51 top-level Python files.
+- Excluded: one temporary module explicitly excluded by the source selector.
+- Included runtime modules: 50.
+- Active candidate list: seven names from the deployment selector.
+- one duplicate candidate module exists in both source roots with different bytes. The selector pins the two SHA-256 prefixes and explicitly chooses the runtime copy.
+- Six candidate-only modules are added.
+- Expected imported Python file count: 56.
+
+The migration script refuses to proceed if the selector, server or dependency lock hash changes, if the source/deployment parity check fails, if a selected file is missing, if an unexpected collision appears, or if the selected file count changes.
+
+## Pinned source identities
+
+| Input | SHA-256 |
+|---|---|
+| Deployment selector | 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c |
+| runtime/server.py | bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286 |
+| Runtime requirements lock | 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11 |
+| Runtime side of scoped-router collision | 1cf70937d65e |
+| Candidate side of scoped-router collision | 58eee02245e6 |
+
+The checkpoint above describes the reviewed legacy snapshot, not an already qualified release. A changed selector or source is a hard HOLD until independently reviewed; do not silently update a pin.
+
 ## Blocked operations
 
 - `--apply`, `--install` and `--publish` are rejected.
@@ -74,7 +98,16 @@ If acceptance fails, roll back only files created by Phase A. Do not remove pre-
 
 ## Exclusions
 
-The migration must not import project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests or systemd state.
+The migration imports only selector-approved Python sources and the pinned dependency lock. Do not copy:
+
+- `.git`, `.venv`, `__pycache__`, build output or caches;
+- project indexes, registries, identities or workflow/task-tracking state;
+- databases, logs, backups, customer/user data or model weights;
+- `.env`, API keys, private keys, certificates or tunnel profiles;
+- systemd units, sudoers files, root helpers, firewall rules or router configuration;
+- historical installers, deployment output or generated `deployment_sha256.json`.
+
+Project identities and indexes are registered or rebuilt separately after runtime migration. The original source tree is never modified, and migration never stages or publishes Git changes.
 
 The canonical existing runtime source remains read-only throughout source admission. No production service or router change is part of migration.
 
