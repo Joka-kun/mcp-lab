@@ -1,3 +1,5 @@
+> **Maintainer-only procedure:** source admission is used by maintainers to import a selected existing MCP runtime into the repository. It is not part of normal installation for friends or other operators.
+
 # Runtime source admission and migration policy
 
 ## Scope
