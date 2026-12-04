@@ -90,6 +90,14 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError,"group/world-writable"):
                 validate_secret_available("file:"+str(key))
 
+    def test_secret_validation_does_not_create_missing_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary)/"missing"
+            with self.assertRaisesRegex(ConfigError,"private file parent"):
+                validate_secret_available("file:"+str(parent/"runtime-api-key"))
+            self.assertFalse(parent.exists())
+
+
     def test_secret_file_rejects_symlink_without_following(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
