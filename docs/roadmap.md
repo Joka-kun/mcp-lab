@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed CI 47360522629 and Secret scan 47360522472 PASS at `9b28dbd` after redundant actions lock removal. Reconciled concurrent SDK integration/timeout hardening; shared one strict server binding loader between local launch and independent discovery, resolved executable consistently and added tests for absent/directory/dangling config, exact command and custom key redaction. Kept unconditional default key redaction in verify and the real SDK integration fixture. No new files/dependencies or production changes; integrated CI pending.
+
 - 2026-12-04: confirmed `9b28dbdc` CI 47360522629 and Secret scan 47360522472 PASS, including removal of duplicate CI lock. Verified SDK v1.30.0 list_tools signature at upstream tag. Added real two-page stdio integration in disposable CI-only SDK environment, single finite total timeout, always-redacted tunnel key and strict optional config loading. No new production files/dependencies/services; transitive test dependencies are not production locked. New CI pending; no live runtime or tunnel changes.
 
 - 2026-12-04: removed redundant `versions/actions.lock.json` (three duplicated action references) and Python regex/lock comparison. Workflow YAML is canonical for action pins; existing Ruby YAML validation now checks actual parsed step and reusable-workflow references, full SHA and repeated-reference consistency, with positive/negative fixtures. Local synthetic check passed; full CI pending. Product manifest/compatibility validation retained; Dependabot updates no longer require a second lock edit. No runtime or production change.
@@ -318,3 +320,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — verify official MCP SDK boundary
 
 - Exercise real pinned SDK and raw synthetic stdio fixture without another server implementation in production; retain complete catalogue, zero tool calls and credential-redaction tests. Simplify timeout handling and reuse optional config loader. Next: verify CI, then independently capture real source catalogue and qualify candidate. No runtime promotion.
+
+| 2026-12-04 | Single server binding loader | Reuse strict optional config loading across local launch and discovery, resolve the same executable, test invalid config and redaction; preserve parallel real SDK integration. Previous CI/Secret scan confirmed PASS; this commit pending. | No production change |

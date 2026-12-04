@@ -1,10 +1,11 @@
-import asyncio,importlib.metadata,os,sys,tempfile,unittest
+import asyncio,contextlib,importlib.metadata,io,os,sys,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from verify_runtime import VerificationError,catalogue_snapshot,command_from_json,collect_tools,verify
+from verify_runtime import VerificationError,catalogue_snapshot,command_from_json,collect_tools,verify,main
+from mcp_lab_control.config import MCPConfig,save_config
 
 class RuntimeCatalogueTests(unittest.TestCase):
     def test_catalogue_is_sorted_and_hashed_deterministically(self):
@@ -51,6 +52,43 @@ class RuntimeCatalogueTests(unittest.TestCase):
         for raw in ('{"command":"python"}','[""]','not-json'):
             with self.subTest(raw=raw):
                 with self.assertRaises(VerificationError):command_from_json(raw)
+
+class VerificationBindingTests(unittest.TestCase):
+    def run_main(self,path,root):
+        with patch("sys.argv",["verify_runtime.py","--config",str(path)]), \
+             patch("verify_runtime.ROOT",root), \
+             patch("verify_runtime.verify",new_callable=AsyncMock) as probe, \
+             contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+            probe.return_value={"status":"PASS","catalogue":[]}
+            result=main()
+        return result,probe
+
+    def test_only_absent_config_uses_canonical_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);(root/"runtime").mkdir()
+            (root/"runtime/server.py").write_text("pass")
+            path=root/"config.json"
+            with patch.dict(os.environ,{"MCP_LAB_PYTHON":sys.executable}):
+                code,probe=self.run_main(path,root)
+                self.assertEqual(code,0)
+                probe.assert_awaited_once()
+                self.assertEqual(probe.await_args.args[0],(str(Path(sys.executable).resolve()),str(root/"runtime/server.py")))
+                path.mkdir()
+                code,probe=self.run_main(path,root)
+                self.assertEqual(code,1);probe.assert_not_called()
+                path.rmdir();path.symlink_to(root/"missing")
+                code,probe=self.run_main(path,root)
+                self.assertEqual(code,1);probe.assert_not_called()
+
+    def test_existing_config_selects_exact_command_and_redacts_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);path=root/"config.json"
+            save_config(MCPConfig("tunnel_0123456789abcdef0123456789abcdef",
+                "env:SYNTHETIC_TUNNEL_KEY",(sys.executable,"alternate.py")),path)
+            code,probe=self.run_main(path,root)
+            self.assertEqual(code,0);probe.assert_awaited_once()
+            self.assertEqual(probe.await_args.args[0],(str(Path(sys.executable).resolve()),"alternate.py"))
+            self.assertIn("SYNTHETIC_TUNNEL_KEY",probe.await_args.args[3])
 
 class PaginationTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_timeout_fails_before_starting_server(self):

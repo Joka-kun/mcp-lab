@@ -110,6 +110,11 @@ def load_optional_config(path:str|Path|None=None)->MCPConfig|None:
     except FileNotFoundError:return None
     return load_config(target)
 
+def load_server_config(path:str|Path|None,repository_root:str|Path)->MCPConfig:
+    """Only an absent configuration permits the canonical default binding."""
+    config=load_optional_config(path)
+    return config if config is not None else MCPConfig(None,None,default_server_command(repository_root))
+
 def _write_private_file(target:Path,payload:bytes,*,replace:bool)->Path:
     """Atomic owner-only write; create-only never replaces a competing file."""
     parent=target.parent

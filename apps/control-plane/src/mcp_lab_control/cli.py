@@ -4,14 +4,13 @@ import argparse,getpass,json,os,shlex,shutil,subprocess,sys
 from pathlib import Path, PurePosixPath
 from typing import Sequence
 from .config import (ConfigError,MCPConfig,default_config_path,default_secret_path,default_server_command,
- load_config,load_optional_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
+ load_config,load_optional_config,load_server_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
  validate_server_command,validate_tunnel_id,write_secret)
 
 ROOT=Path(os.environ.get("MCP_LAB_ROOT",str(Path(__file__).resolve().parents[4]))).resolve()
 
 def _load_server_config(args):
-    path=Path(args.config or default_config_path()).expanduser()
-    return load_optional_config(path) or MCPConfig(None,None,default_server_command(ROOT))
+    return load_server_config(args.config,ROOT)
 
 def _config(args):
     config=load_config(args.config)
