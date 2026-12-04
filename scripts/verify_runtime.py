@@ -7,7 +7,7 @@ from typing import Any
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
-from mcp_lab_control.config import default_config_path,load_server_config,validate_server_command,resolve_executable
+from mcp_lab_control.config import default_config_path,load_server_config,validate_server_command,resolve_executable,server_environment
 
 CATALOGUE_FORMAT=2
 
@@ -81,9 +81,7 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
         from mcp.types import PaginatedRequestParams
     except ImportError as exc:
         raise VerificationError("MCP Python SDK is not installed; run ./bin/mcp-lab install") from exc
-    child_env=os.environ.copy()
-    for name in (redacted_env or set())|{"MCP_LAB_TUNNEL_CLIENT","CONTROL_PLANE_API_KEY"}:
-        child_env.pop(name,None)
+    child_env=server_environment(redacted_env)
     parameters=StdioServerParameters(
         command=command[0],args=list(command[1:]),env=child_env
     )

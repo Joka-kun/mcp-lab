@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 from typing import Sequence
 from .config import (ConfigError,MCPConfig,default_config_path,default_secret_path,default_server_command,
  load_config,load_optional_config,load_server_config,resolve_executable,save_config,validate_api_key_ref,validate_secret_available,
- validate_server_command,validate_tunnel_id,write_secret)
+ validate_server_command,validate_tunnel_id,write_secret,server_environment)
 
 ROOT=Path(os.environ.get("MCP_LAB_ROOT",str(Path(__file__).resolve().parents[4]))).resolve()
 
@@ -99,8 +99,9 @@ def _server_run(args):
     _require_agent_context()
     config=_load_server_config(args)
     command=(resolve_executable(config.server_command),*config.server_command[1:])
+    redacted={config.api_key_ref[4:]} if config.api_key_ref and config.api_key_ref.startswith("env:") else set()
     os.chdir(ROOT)
-    os.execv(command[0],command)
+    os.execve(command[0],command,server_environment(redacted))
 
 def _verify_server_command(command,api_key_ref=None):
     script=ROOT/"scripts"/"verify_runtime.py"

@@ -99,6 +99,35 @@ class DeploymentParityTests(unittest.TestCase):
             manifest["python"]="0.0.0"
             marker.write_text(json.dumps(manifest))
             with self.assertRaisesRegex(MigrationError,"version stamp changed"):verify_deployed(root,selected)
+    def test_reports_all_three_way_drift_classes_without_importing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            selected={name:b"source" for name in ("source.py","deployed.py","manifest.py","all.py","unrecorded.py")}
+            recorded={name:sha256_bytes(data) for name,data in selected.items()}
+            recorded["source.py"]=sha256_bytes(b"old")
+            recorded["manifest.py"]=sha256_bytes(b"old")
+            recorded["all.py"]=sha256_bytes(b"old")
+            del recorded["unrecorded.py"]
+            actual={**selected,"source.py":b"old","deployed.py":b"modified","all.py":b"third","unrecorded.py":b"modified"}
+            for name,data in actual.items():(root/name).write_bytes(data)
+            # Extra unadmitted files must not be opened, even when reporting drift.
+            os.mkfifo(root/"extra.py")
+            (root/"deployment_sha256.json").write_text(json.dumps({**EXPECTED_DEPLOYED_VERSIONS,"files":recorded}))
+            with self.assertRaises(MigrationError) as caught:verify_deployed(root,selected)
+            message=str(caught.exception)
+            for detail in ("inventory mismatch","source differs; deployed matches manifest","source matches manifest",
+                           "source matches deployed","all three hashes differ","no manifest entry",
+                           "source.py","deployed.py","manifest.py","all.py","unrecorded.py","extra.py"):
+                self.assertIn(detail,message)
+    def test_malformed_deployment_inventory_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            marker=root/"deployment_sha256.json"
+            for value in (None,[],{"../server.py":"a"*64},{"server.py":"not-a-digest"}):
+                with self.subTest(value=value):
+                    marker.write_text(json.dumps({**EXPECTED_DEPLOYED_VERSIONS,"files":value}))
+                    with self.assertRaisesRegex(MigrationError,"invalid deployment manifest file inventory"):
+                        verify_deployed(root,{"server.py":b"pass"})
     def test_legacy_selector_is_never_executed(self):
         source=(ROOT/"scripts/migrate_runtime.py").read_text()
         self.assertNotIn('["bash",str(selector)',source)
