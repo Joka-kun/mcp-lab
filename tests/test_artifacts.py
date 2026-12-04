@@ -76,8 +76,10 @@ class ArtifactInstallerTests(unittest.TestCase):
                 second = install_component(root, "beads", system="Linux", machine="x86_64")
                 self.assertEqual(second, binary)
                 self.assertEqual(opener.call_count, 1)
-                receipt = (binary.parent.parent / "install.json").read_text(encoding="utf-8")
-                self.assertIn("1.3.4", receipt)
+                receipt = json.loads((binary.parent.parent / "install.json").read_text(encoding="utf-8"))
+                self.assertEqual(receipt["schema_version"], 2)
+                self.assertEqual(receipt["binary_size_bytes"], binary.stat().st_size)
+                self.assertEqual(receipt["binary_sha256"], hashlib.sha256(binary.read_bytes()).hexdigest())
                 inventory = component_inventory(
                     root,
                     manifest_path=ROOT / "versions" / "components.lock.json",
@@ -88,6 +90,36 @@ class ArtifactInstallerTests(unittest.TestCase):
                 superpowers = next(item for item in inventory if item["id"] == "superpowers")
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
+
+    def test_installed_binary_tampering_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+                binary.write_bytes(b"tampered executable")
+                with self.assertRaisesRegex(ArtifactError, "binary SHA-256 mismatch"):
+                    component_inventory(root, system="Linux", machine="x86_64")
+
+    def test_non_object_install_receipt_is_handled_as_unverified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / ".state" / "components" / "beads" / "1.3.4" / "linux_amd64"
+            binary_dir = target / "bin"
+            binary_dir.mkdir(parents=True)
+            binary = binary_dir / "bd"
+            binary.write_bytes(b"not a trusted installation")
+            binary.chmod(0o755)
+            (target / "install.json").write_text("[]", encoding="utf-8")
+            manifest = load_manifest(ROOT / "versions" / "components.lock.json")
+            with patch("mcp_lab.artifacts.load_manifest", return_value=manifest):
+                inventory = component_inventory(root, system="Linux", machine="x86_64")
+            beads = next(item for item in inventory if item["id"] == "beads")
+            self.assertFalse(beads["installed"])
 
     def test_bad_digest_does_not_create_installation(self):
         archive = make_archive()

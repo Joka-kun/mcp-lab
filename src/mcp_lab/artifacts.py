@@ -46,6 +46,8 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
 _MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 _MAX_BINARY_BYTES = 512 * 1024 * 1024
+_MAX_RECEIPT_BYTES = 64 * 1024
+_HASH_CHUNK_BYTES = 1024 * 1024
 _CHUNK_SIZE = 1024 * 1024
 
 
@@ -240,6 +242,14 @@ def _extract_executable(archive_path: Path, destination: Path, allowed_names: tu
     destination.chmod(0o755)
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _installed_binary(
     target: Path,
     component_id: str,
@@ -257,14 +267,18 @@ def _installed_binary(
     receipt = target / "install.json"
     if binary_dir.is_symlink() or binary.is_symlink() or receipt.is_symlink():
         raise ArtifactError(f"refusing symlink inside component installation: {target}")
-    if not binary_dir.is_dir():
+    if not binary_dir.is_dir() or not receipt.is_file():
         return None
     try:
+        if receipt.stat().st_size > _MAX_RECEIPT_BYTES:
+            return None
         data = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+    if not isinstance(data, dict):
+        return None
     expected = {
-        "schema_version": 1,
+        "schema_version": 2,
         "component_id": component_id,
         "version": version,
         "platform": architecture,
@@ -275,6 +289,16 @@ def _installed_binary(
         return None
     if not binary.is_file() or not os.access(binary, os.X_OK):
         return None
+    binary_size = binary.stat().st_size
+    if binary_size <= 0 or binary_size > _MAX_BINARY_BYTES:
+        raise ArtifactError(f"installed binary has an invalid size: {binary}")
+    if data.get("binary_size_bytes") != binary_size:
+        raise ArtifactError(f"installed binary size does not match its receipt: {binary}")
+    expected_binary_sha = data.get("binary_sha256")
+    if not isinstance(expected_binary_sha, str) or not _SHA256.fullmatch(expected_binary_sha):
+        return None
+    if _sha256_file(binary) != expected_binary_sha:
+        raise ArtifactError(f"installed binary SHA-256 mismatch: {binary}")
     return binary
 
 
@@ -331,7 +355,7 @@ def install_component(
         return existing
     if target.exists() or target.is_symlink():
         raise ArtifactError(
-            f"installation path already exists but its receipt is invalid; refusing to overwrite: {target}"
+            f"installation path has no valid integrity receipt; refusing to overwrite: {target}"
         )
 
     stage = Path(tempfile.mkdtemp(prefix=".install-", dir=version_root))
@@ -350,13 +374,15 @@ def install_component(
         _extract_executable(archive_path, binary_path, _EXECUTABLES[component_id])
         archive_path.unlink()
         receipt = {
-            "schema_version": 1,
+            "schema_version": 2,
             "component_id": component_id,
             "version": component["version"],
             "platform": architecture,
             "artifact_name": artifact["name"],
             "artifact_sha256": artifact["sha256"],
             "binary_path": f"bin/{binary_name}",
+            "binary_size_bytes": binary_path.stat().st_size,
+            "binary_sha256": _sha256_file(binary_path),
         }
         receipt_path = stage / "install.json"
         with receipt_path.open("x", encoding="utf-8") as output:
