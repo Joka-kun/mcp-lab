@@ -480,7 +480,7 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
         write_snapshot(stage,payload,manifest)
-        parsed_sources=compile_sources(stage)
+        parsed_sources=compile_source_bytes(selected)
         count=validate_registrations(stage,parsed_sources)
         print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
         scan_secrets(stage)

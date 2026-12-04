@@ -251,12 +251,18 @@ class MigrationPreflightTests(unittest.TestCase):
             with patch("migrate_runtime.verify_selector",return_value=(lock,server)), patch("migrate_runtime.load_product_lock",return_value=b"product-lock\n"):
                 with patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)):
                     with patch("migrate_runtime.check_runtime_toolchain") as toolchain:
-                        with patch("migrate_runtime.compile_sources") as compile_check, patch("migrate_runtime.validate_registrations",return_value=38) as registry_check:
+                        parsed=object()
+                        with patch("migrate_runtime.compile_source_bytes",return_value=parsed) as compile_check, \
+                             patch("migrate_runtime.validate_registrations",return_value=38) as registry_check:
                             with patch("migrate_runtime.scan_secrets") as secret_check:
                                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
                                     result=migrate(source,deployed=root/"deployed")
             self.assertEqual(result,0)
-            toolchain.assert_called_once();compile_check.assert_called_once();registry_check.assert_called_once();secret_check.assert_called_once()
+            toolchain.assert_called_once()
+            compile_check.assert_called_once_with({"server.py":server})
+            registry_check.assert_called_once()
+            self.assertIs(registry_check.call_args.args[1],parsed)
+            secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
             self.assertFalse((root/".venv").exists())
     def test_stage_reuses_exact_scanned_manifest_and_payload(self):
