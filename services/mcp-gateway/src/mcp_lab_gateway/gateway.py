@@ -82,7 +82,9 @@ def _validate_value(value: Any, schema: dict[str, Any], path: str) -> None:
 def validate_tool_arguments(contract: ToolContract, arguments: dict[str, Any]) -> None:
     if not isinstance(arguments, dict):
         raise InvalidToolArgumentsError("tool arguments must be an object")
-    _validate_value(arguments, dict(contract.input_schema), "arguments")
+    # ToolContract recursively freezes nested schema mappings. Export a detached
+    # JSON-compatible tree before validating invocation values.
+    _validate_value(arguments, contract.to_dict()["input_schema"], "arguments")
 
 
 class MCPGateway:
