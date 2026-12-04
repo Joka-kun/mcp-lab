@@ -92,6 +92,30 @@ class ArtifactInstallerTests(unittest.TestCase):
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
 
+    def test_fast_inventory_skips_binary_hash_and_marks_integrity_unverified(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+            ):
+                install_component(root, "beads", system="Linux", machine="x86_64")
+            with patch(
+                "mcp_lab.artifacts._sha256_file",
+                side_effect=AssertionError("fast inventory must not hash installed binaries"),
+            ):
+                inventory = component_inventory(
+                    root,
+                    system="Linux",
+                    machine="x86_64",
+                    verify_integrity=False,
+                )
+            beads = next(item for item in inventory if item["id"] == "beads")
+            self.assertTrue(beads["installed"])
+            self.assertFalse(beads["integrity_verified"])
+
     def test_installed_binary_tampering_is_rejected(self):
         archive = make_archive()
         manifest = beads_manifest(archive)

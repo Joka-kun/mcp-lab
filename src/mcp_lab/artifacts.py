@@ -256,6 +256,8 @@ def _installed_binary(
     version: str,
     architecture: str,
     artifact: dict[str, Any],
+    *,
+    verify_integrity: bool = True,
 ) -> Path | None:
     if target.is_symlink():
         raise ArtifactError(f"refusing symlinked component installation: {target}")
@@ -297,7 +299,7 @@ def _installed_binary(
     expected_binary_sha = data.get("binary_sha256")
     if not isinstance(expected_binary_sha, str) or not _SHA256.fullmatch(expected_binary_sha):
         return None
-    if _sha256_file(binary) != expected_binary_sha:
+    if verify_integrity and _sha256_file(binary) != expected_binary_sha:
         raise ArtifactError(f"installed binary SHA-256 mismatch: {binary}")
     return binary
 
@@ -407,6 +409,7 @@ def component_inventory(
     manifest_path: Path | None = None,
     system: str | None = None,
     machine: str | None = None,
+    verify_integrity: bool = True,
 ) -> list[dict[str, Any]]:
     manifest = load_manifest(manifest_path)
     validate_manifest(manifest)
@@ -426,7 +429,12 @@ def component_inventory(
             if version_root is not None:
                 target = version_root / architecture.replace("/", "_")
                 binary = _installed_binary(
-                    target, component_id, component["version"], architecture, artifact
+                    target,
+                    component_id,
+                    component["version"],
+                    architecture,
+                    artifact,
+                    verify_integrity=verify_integrity,
                 )
         inventory.append({
             "id": component_id,
@@ -436,6 +444,7 @@ def component_inventory(
             "status": component["status"],
             "qualification": component["verification"]["status"],
             "installed": binary is not None,
+            "integrity_verified": binary is not None and verify_integrity,
             "binary": str(binary) if binary else None,
             "installation_model": "agent-side" if component_id == "superpowers" else "project-local",
         })

@@ -31,6 +31,7 @@ class DeveloperComponent(BaseModel):
     status: str
     qualification: str
     installed: bool
+    integrity_verified: bool
     binary: str | None
     installation_model: str
 
@@ -41,7 +42,7 @@ def _current_project_root() -> Path:
 
 def lab_status_snapshot() -> LabStatus:
     """Build the canonical status snapshot from the same inventory as the CLI."""
-    components = component_inventory(_current_project_root())
+    components = component_inventory(_current_project_root(), verify_integrity=False)
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
     agent_side = sum(item["installation_model"] == "agent-side" for item in components)
@@ -76,7 +77,10 @@ def create_server() -> MCPServer:
     @server.tool()
     def developer_components() -> list[DeveloperComponent]:
         """List upstream Developer components, installation state and qualification evidence."""
-        return [DeveloperComponent(**item) for item in component_inventory(_current_project_root())]
+        return [
+            DeveloperComponent(**item)
+            for item in component_inventory(_current_project_root(), verify_integrity=False)
+        ]
 
     return server
 

@@ -4,11 +4,12 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mcp import Client, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from mcp_lab.server import create_server
+from mcp_lab.server import create_server, lab_status_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,9 +40,22 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             component_data = unwrap_result(components)
             self.assertEqual(len(component_data), 4)
             self.assertTrue(all(item["installed"] is False for item in component_data))
+            self.assertTrue(all(item["integrity_verified"] is False for item in component_data))
             self.assertTrue(all(item["name"] for item in component_data))
             superpowers = next(item for item in component_data if item["id"] == "superpowers")
             self.assertEqual(superpowers["installation_model"], "agent-side")
+
+    def test_status_snapshot_uses_fast_receipt_inventory(self):
+        with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}):
+            with patch("mcp_lab.server.component_inventory", return_value=[
+                {
+                    "qualification": "pending",
+                    "installed": False,
+                    "installation_model": "project-local",
+                }
+            ]) as inventory:
+                lab_status_snapshot()
+        inventory.assert_called_once_with(ROOT, verify_integrity=False)
 
     async def test_real_stdio_initialize_list_and_call(self):
         env = dict(os.environ)
