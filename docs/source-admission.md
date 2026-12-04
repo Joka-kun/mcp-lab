@@ -6,7 +6,7 @@ MCP Lab imports only the exact runtime inputs selected by the current deployment
 
 The canonical source root on the mini-PC is:
 
-/olympus/hermes-data/projects/Home_Lab/source
+operator-selected source directory (mounted read-only as /source)
 
 The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c). Its --check mode is read-only and verifies source/deployment parity, excluded modules, candidate collisions, dependency versions and deployment manifest integrity.
 
