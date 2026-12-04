@@ -35,7 +35,7 @@ No custom gateway, agent-runtime process, database, Redis, message broker, UI or
 | Docker Compose | Build, start, stop and inspect only this project | Other Compose projects or global Docker cleanup |
 | CLI container | Setup, config, migration, diagnostics and verification | Host Python, host HOME, Docker socket |
 | Tunnel container | Official tunnel-client and its stdio MCP child | A second MCP implementation or another tunnel process for the same Tunnel ID |
-| Agent job | An ephemeral stdio MCP client/server process | OpenAI Runtime API Key or a separate gateway |
+| Agent job | Ephemeral stdio MCP process with server-only env/file secrets | OpenAI Runtime API Key or a separate gateway |
 
 The launcher must not depend on the caller's current working directory. It resolves the repository root from its own location and passes that root explicitly to Docker Compose. The Compose project identity must be deterministic and scoped to this checkout.
 
@@ -47,9 +47,11 @@ All application-owned writable files stay under the selected project folder:
 - .state/data/: mutable application state.
 - .state/logs/: application logs.
 - .state/home/ and XDG paths: container home/config/cache paths.
-- .secrets/runtime-api-key: Runtime API Key, mode 0600.
+- .secrets/runtime-api-key: OpenAI Runtime API Key, mode 0600.
+- .secrets/server.env: server-only environment variables, mode 0600; injected into CLI/tunnel/agent.
+- .secrets/server/: server-only file credentials, mode 0700; mounted read-only into tunnel and agent.
 
-The tunnel container receives the secret as a read-only file at /run/secrets/runtime-api-key; the config stores only the file reference file:/run/secrets/runtime-api-key. Setup may write the project-local secret directory; normal runtime containers must not.
+The tunnel container receives the OpenAI key as a read-only file at /run/secrets/runtime-api-key; the config stores only the file reference file:/run/secrets/runtime-api-key. Server-only variables from server.env are injected into CLI/tunnel/agent, while file credentials are exposed at /run/secrets/server. The local agent receives only server credentials, never the OpenAI key. Only the CLI service has read/write access to the full .secrets directory.
 
 The container must not write to /root, the host user's home, global ~/.config, or an unrelated project directory. Runtime modules with fixed absolute state paths must be adapted to a project-local configurable state root before production use.
 
@@ -61,7 +63,7 @@ The container must not write to /root, the host user's home, global ~/.config, o
 - Do not use privileged mode, host networking, a Docker socket mount or public MCP ports.
 - Do not mount the whole host home directory.
 - Mount the existing Home Lab source root read-only and only into the migration job.
-- Keep secrets out of images, Git, logs, command-line literals and ordinary .env files.
+- Keep secrets out of images, Git, logs, command-line literals and root-level Compose interpolation .env files; use the scoped project-local .secrets layout.
 
 The host wrapper may inspect Docker metadata to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces.
 
@@ -82,7 +84,7 @@ Stdio is the default transport because it requires no listening port. Generated 
 
 For an agent on another LAN host, use SSH stdio to launch the same Compose job on the mini-PC. The remote project root is explicit; no HTTP port is opened.
 
-The OpenAI tunnel is not required for local agents. They do not receive the Runtime API Key.
+The OpenAI tunnel is not required for local agents. They receive only server-specific env/file secrets and never receive the Runtime API Key.
 
 ## Runtime and dependency boundary
 
@@ -94,9 +96,7 @@ The OpenAI tunnel is not required for local agents. They do not receive the Runt
 
 ## Migration boundary
 
-The migration job receives the canonical Home Lab source root as a read-only mount and the selected repository folder as its only writable source destination. It copies only the selector-approved runtime inputs, preserves the original source, and does not import indexes, registries, databases, secrets, logs or service state.
-
-The migration must be redesigned so dependency installation, syntax/security checks and MCP acceptance run in containers. Do not mount the Docker socket into an application container to orchestrate its own build.
+The current migration job is a read-only preflight. It receives the canonical Home Lab source root as a read-only mount, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager and acceptance job remain future work; the stager may write only the project runtime/ destination after preflight. Do not mount the Docker socket into an application container to orchestrate its own build.
 
 ## Implementation status
 

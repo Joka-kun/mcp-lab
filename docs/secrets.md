@@ -37,4 +37,4 @@ Place file-based server credentials under `.secrets/server/`. The canonical serv
 - No secret is baked into the Docker image, committed to Git, printed by `config show` or passed as a literal command-line argument.
 - `.secrets/` is excluded by both `.gitignore` and `.dockerignore`.
 
-For tunnel key rotation, rerun `./bin/mcp-lab setup --replace-key` after confirming the new key; the CLI writes the new file atomically. For server credential rotation, edit the project-local server env/file secret and recreate only the relevant MCP Lab service.
+For tunnel key rotation, rerun `./bin/mcp-lab setup --force --replace-key` after confirming the new key; the CLI writes the new file atomically. For server credential rotation, edit the project-local server env/file secret; new agent invocations pick up the change, while the tunnel service should be restarted with `./bin/mcp-lab tunnel restart`.

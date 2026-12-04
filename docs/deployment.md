@@ -36,7 +36,7 @@ All paths are relative to the selected checkout. No `/root`, host HOME, host `~/
 |---|---|---|
 | `cli` | `.state`, `.secrets` | Checkout read-only; non-root; no Docker socket |
 | `tunnel` | `.state` | Checkout read-only; `.secrets` read-only; no published health/MCP port |
-| `agent` | `.state` | Checkout read-only; no secret mount; stdio only |
+| `agent` | `.state` | Checkout read-only; `server.env` injected and `.secrets/server/` read-only; no OpenAI Runtime API Key; stdio only |
 | `migrator` | None | Source read-only; root filesystem read-only; temporary checks use tmpfs `/tmp` |
 
 Every service uses a read-only root filesystem, dropped Linux capabilities and `no-new-privileges`. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The internal tunnel health listener binds only to container loopback.
