@@ -8,19 +8,22 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Repository: private Joka-kun/mcp-lab.
 - Main remains unchanged at 76a7d57.
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
-- Current verified code/docs snapshot: 93f4949; current branch head before this Roadmap-only update: 62a7aeb. Product PR #2 remains Draft. Temporary validation PRs #3–#7 are closed.
-- CI #75 and #76 passed on snapshot 93f4949: 21/21 unit tests, manifest validation, Python compileall, workflow YAML and diff check. Secret scans #178 and #180 passed.
+- Product PR #2 remains Draft on feat/lean-runtime-migration; latest code hardening commit is 1d567b4. PR #1 remains Draft as the historical Gateway prototype. Temporary validation PRs #3–#7 are closed.
+- CI #79 passed on 3a2fa94; CI #80 passed on code hardening commit 1d567b4, including manifest validation, unit tests, compileall, workflow YAML and diff-check. Secret scans #186 and #188 passed on their respective PR snapshots.
 - PR #1 remains Draft as a historical custom-gateway prototype; it is not the selected architecture and must not be merged as the product runtime.
 - The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
 - Native tunnel-client flags used by the CLI were checked against the exact upstream v0.0.20 tag (commit c2144b0904980bcbae2636cdca4f4167e9818e0b, matching the installed build); actual local doctor execution remains pending.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
-- Current source tree contains 51 top-level runtime Python files; one FCC temporary module is explicitly excluded.
+- The last verified source snapshot contained 51 top-level runtime Python files; one FCC temporary module is explicitly excluded. The migration must repeat selector parity and all pinned hash checks immediately before copying.
 - Seven candidate names are in the active selector; one is a reviewed basename collision where the runtime copy wins. Six candidate-only modules are added, yielding 56 Python files.
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
 - The migration script runs the selector's read-only --check before copying, scans the staging tree with Gitleaks, syntax-checks all modules, installs an isolated venv, and stages only the imported runtime files.
+- Migration publish retry is now safe after a local commit but failed push: --publish retries pushing the existing commit when no staged changes remain. A regression test uses a local bare Git remote and verifies a repeated retry does not create another commit.
+- This iteration did not re-read the live Home Lab source tree or run migration. The pinned hashes are the last verified source baseline; live selector parity and hash checks remain mandatory at execution time.
 - mcp-lab verify performs independent MCP initialize/tools/list over stdio, validates unique names and object input schemas, and prints a deterministic catalogue SHA-256 without calling tools. It runs with the pinned venv SDK and does not require OpenAI tunnel credentials.
 - No runtime files have been imported yet. No tunnel profile, service, port, firewall or router has been changed.
+- Operator hardening still open: qualify systemd PATH and environment propagation, broaden duplicate-tunnel detection beyond two known legacy service names, and verify a replacement server before saving its new binding.
 - Project indexes and registries are intentionally not migrated; the user approved re-registering projects after the runtime move.
 
 ## Product completion criteria
@@ -32,6 +35,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 5. Any MCP-compatible local agent can connect directly over stdio; remote desktop clients can use SSH stdio.
 6. The current 41/42-tool surface is verified against the imported runtime before production cutover.
 7. Production changes have a separate backup, rollback and explicit cutover.
+8. A replacement MCP server passes initialize/tools/list verification before its server.command becomes active.
 
 ## Phase 0 — Architecture and repository simplification
 
@@ -39,7 +43,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Create a clean implementation branch from main instead of inheriting the gateway prototype.
 - [x] Select direct binding to the official tunnel-client as the default.
 - [x] Define stdio-first local-agent integration and SSH stdio for another LAN host.
-- [x] Pass CI for the minimal CLI, migration and verifier (CI #75/#76, 21/21 tests; Secret scans #178/#180).
+- [x] Pass CI for the minimal CLI, migration and verifier (CI #79 and #80; Secret scans #186 and #188).
 - [ ] Review and merge the lean implementation PR separately from PR #1.
 
 ## Phase 1 — Runtime migration
@@ -47,6 +51,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Pin the exact deployment selector, runtime server and dependency-lock hashes.
 - [x] Identify the 50 active runtime modules, six candidate-only modules, one exclusion and one collision rule.
 - [x] Build a copy-only migration script with source/deployment parity, secret-scan and syntax gates.
+- [x] Make --publish retry a local migration commit after a failed push without creating a duplicate commit; regression-tested with a local bare remote.
 - [ ] Run the one-command migration on the mini-PC.
 - [ ] Review the generated 56-file SHA-256 source manifest and Gitleaks result.
 - [ ] Confirm the imported runtime's dependency versions and import behavior.
@@ -62,7 +67,9 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Implement server binding replacement without changing tunnel identity.
 - [x] Implement generic MCP stdio config and optional SSH stdio config.
 - [x] Separate server-only config from optional OpenAI tunnel credentials; local agents can launch without a Tunnel ID or Runtime API Key.
-- [x] Implement optional user systemd service generation with a single-instance guard.
+- [x] Generate an optional user systemd service unit.
+- [ ] Qualify systemd PATH/env propagation and broaden duplicate-tunnel detection beyond the two known legacy service names.
+- [ ] Add a verify-before-switch flow for replacement server commands.
 - [x] Verify native flag names and secret-reference support against the exact official tunnel-client v0.0.20 source.
 - [ ] Run mcp-lab tunnel doctor against the installed mini-PC binary and confirm its live config resolution.
 - [ ] Qualify v0.0.22 separately; do not upgrade the active service automatically.
@@ -112,5 +119,6 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 | 2026-12-04 | Final documentation validation | Updated the permanent roadmap and migration status. CI #68 passed on 7f666e0 with 18/18 tests, manifest validation, compileall, workflow YAML and diff-check; Secret scan #164 passed. | None |
 | 2026-12-04 | Read-only MCP runtime verifier | Added mcp-lab verify using the pinned MCP SDK client. It launches the selected server over stdio, performs initialize and tools/list, validates unique names and object input schemas, and prints a deterministic catalogue digest without calling tools. CI #75/#76 passed 21/21 tests; Secret scans #178/#180 passed on snapshot 93f4949. Actual imported runtime verification remains pending. | None |
 | 2026-12-04 | tunnel-client v0.0.20 compatibility review | Verified that the exact installed upstream tag/commit supports the CLI's native Tunnel ID, API-key reference and MCP command flags for both doctor and run. The mini-PC binary has not yet been executed through the new wrapper; that live check remains pending. | None |
+| 2026-12-04 | PR #2 audit and migration publisher hardening | Audited the live PR/CI state, fixed the commit-created/push-failed retry gap, and added a local bare-remote regression test. CI #80 and Secret scan #188 passed. Systemd environment, complete single-instance detection, verify-before-switch, live source recheck and runtime import remain open. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.

@@ -10,6 +10,24 @@ git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-l
 
 The private repository requires GitHub authentication. Use an SSH clone URL instead if the mini-PC already has an authorized GitHub SSH key.
 
+## Prerequisites
+
+- Gitleaks **8.30.1** available on PATH; the migration refuses other versions.
+- Python 3.12 or uv for the isolated runtime environment.
+- Git configured with user.name and user.email.
+- Authenticated Git access for both clone and push.
+- The reviewed Home Lab source tree mounted at /olympus/hermes-data/projects/Home_Lab/source.
+
+The command does not install Gitleaks or tunnel-client, start services, or change system configuration.
+
+If migration completes its local commit but pushing fails, fix Git authentication and rerun the command from the existing ~/mcp-lab clone:
+
+~~~bash
+./bin/mcp-lab migrate-home-lab --apply --install --publish
+~~~
+
+Do not clone again: the publisher recognizes the already-imported files and retries pushing the existing commit without creating a duplicate.
+
 ## What the command does
 
 1. Checks the exact source selector, server and requirements-lock SHA-256 values.
