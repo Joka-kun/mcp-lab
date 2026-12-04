@@ -1,4 +1,4 @@
-# ADR 0012: MCP Lab owns its self-hosted control plane
+# ADR 0013: MCP Lab owns its self-hosted control plane
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
@@ -15,11 +15,11 @@ MCP Lab is intended to replace the installed Home Lab system, not extend it. A p
 - No installed Home Lab component is a product dependency, source of truth, bootstrap service or required control plane.
 - MCP Lab must initialize and operate on a clean host with no other home-lab platform installed or reachable.
 - Existing host-management systems may be used only as ordinary hosts or as explicit, optional migration sources. Migration must be scoped, reviewable and never required for normal operation.
-- MCP Lab should implement only the project/workspace registry, lifecycle and infrastructure capabilities required by its product. It must not recreate unrelated Home Lab features or import the legacy service topology.
+- MCP Lab should implement only the project/workspace registry, lifecycle and infrastructure capabilities required by this product. It must not recreate unrelated Home Lab features or import the legacy service topology.
 
 ## Bootstrap rule
 
-The project must not deadlock because Beads is not initialized yet. Bootstrap the exact pinned upstream artifact, verify its digest, then initialize the canonical workspace with `bd init --skip-agents`. Until bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not fabricate Beads IDs or claim Beads is active.
+The project must not deadlock because Beads is not initialized yet. Use MCP Lab's own checksum-pinned candidate installer, verify the upstream artifact digest, then initialize the canonical workspace with `bd init --skip-agents`. Until bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not fabricate Beads IDs or claim Beads is active.
 
 ## Consequences
 

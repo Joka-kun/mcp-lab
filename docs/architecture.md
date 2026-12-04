@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Greenfield foundation in implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011 and ADR 0012.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012 and ADR 0013.
 
 ## 1. Objective
 
@@ -86,6 +86,6 @@ Measure the real product: cold startup, MCP initialize/list/call latency, RSS, i
 
 ## 11. Current implementation boundary
 
-Implemented: one SDK-backed stdio Core, two read-only status tools, candidate component manifest validation, in-process and stdio integration tests. CI partially qualifies Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 on Linux amd64 through isolated native workflows; these tests do not yet constitute managed production integrations.
+Implemented: one SDK-backed stdio Core, two read-only status tools, candidate component manifest validation, in-process and stdio integration tests, and an installed project CLI for status, component inventory, candidate installation, bootstrap and server startup. The candidate installer verifies pinned archive size and SHA-256, extracts only one allowlisted regular executable without unpacking archive paths, writes a versioned receipt atomically, and keeps installations under project-local `.state/components/`. It is idempotent and does not activate or qualify candidates. CI partially qualifies Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 on Linux amd64 through isolated native workflows; these tests do not yet constitute managed production integrations.
 
-Not yet implemented: canonical Beads workspace, OpenSpec archive lifecycle, MCP Lab-owned Codebase Memory index receipt/stale-evidence gate and rebuild lifecycle, Superpowers installation, component installation/updates, Docker packaging, tunnel integration, workspace tools, infrastructure operations and performance baselines.
+Not yet implemented: canonical Beads workspace, OpenSpec archive lifecycle, MCP Lab-owned Codebase Memory index receipt/stale-evidence gate and rebuild lifecycle, Superpowers installation, signed-checksum verification, native ARM64 qualification, component activation/doctor/update/rollback, Docker packaging, tunnel integration, workspace tools, infrastructure operations and performance baselines.

@@ -35,7 +35,14 @@
 ## 4. Self-hosted product ownership
 
 - [x] 4.1 Record the standalone control-plane boundary and prohibit installed Home Lab runtime/registry dependencies.
-- [ ] 4.2 Add and pass a source-level regression guard against imports from external Home Lab control-plane modules.
+- [x] 4.2 Add and pass a source-level regression guard against imports from external Home Lab control-plane modules.
 - [ ] 4.3 Implement project-owned bootstrap for the pinned Beads, OpenSpec and Codebase Memory binaries with checksum/signature verification.
 - [ ] 4.4 Implement MCP Lab-owned workspace selection, profile/configuration and component lifecycle without an external project registry.
 - [ ] 4.5 Validate install, developer workflows, update and recovery on a clean host with no Home Lab installed or reachable.
+
+## 5. Project-local candidate artifact installation
+
+- [x] 5.1 Add CLI commands to list pinned components, install one candidate and bootstrap the Developer profile.
+- [x] 5.2 Verify exact archive size and SHA-256; safely extract only an allowlisted regular-file executable and write an atomic versioned install receipt under `.state/components/`.
+- [ ] 5.3 Verify upstream signed checksum bundles and native ARM64 execution before any component is activated.
+- [ ] 5.4 Add doctor, explicit activation, update and rollback lifecycle with clean-room recovery tests.

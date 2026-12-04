@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Latest verified implementation commit:** 8c6dfad692eb  
+**Latest verified implementation commit:** 1faf81aa2a0467fe76abc7e5f5971ca4c900c6cc601f9081ed6d2184fde7cdd2  
 **Current working branch:** feat/greenfield-core  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
@@ -16,7 +16,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## Verified baseline
 
 - The greenfield branch starts from main and is independent of the legacy migration branch.
-- The current product tree is deliberately small: one MCP Core package, one candidate component manifest, focused tests, CI and product/architecture docs.
+- The current product tree is deliberately small: one MCP Core package, a small project-local artifact installer/CLI, one candidate component manifest, focused tests, CI and product/architecture docs.
 - The only implemented MCP tools are lab_status and developer_components.
 - The official MCP Python SDK 2.3.0 passes in-process and real STDIO protocol tests.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
@@ -26,9 +26,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Latest verification findings
 
-- Push CI run 47440593496 and pull-request CI run 47440601762 passed all workflow steps.
-- Pull-request secret-scan run 47440601745 passed blocking full-history and working-tree Gitleaks scans.
-- All 17 manifest and MCP protocol tests passed.
+- Push CI run 47442708881 and pull-request CI run 47442715145 passed all workflow steps on commit `1faf81aa2a0467fe76abc7e5f5971ca4c900c6cc601f9081ed6d2184fde7cdd2`.
+- Push secret-scan run 47442708921 and pull-request secret-scan run 47442715247 passed blocking full-history and working-tree Gitleaks scans on the same revision.
+- All 31 unit, CLI, artifact-safety and MCP integration tests passed.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -64,6 +64,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Add Codebase Memory 0.12.1 amd64 exact-checkout fast-index, metadata freshness, graph search, inbound trace and read-only scout MCP STDIO smoke tests with isolated cache/runtime.
 - [x] Record ADR 0011: only expose Codebase Memory's scout profile to agents; keep indexing/maintenance outside the agent-facing tool surface.
 - [x] Record ADR 0012: use an MCP Lab-owned index receipt because upstream v0.12.1 does not persist the graph's indexed Git SHA.
+- [x] Record ADR 0013: MCP Lab owns its self-hosted control plane; installed Home Lab services and registries are not dependencies.
+- [x] Add the project-local candidate artifact installer and CLI bootstrap for Beads, OpenSpec and Codebase Memory with exact archive-size/SHA-256 checks, safe single-binary extraction, versioned receipts and idempotent installs.
+- [x] Add artifact-installer tests for wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence and supported Linux architecture mapping.
 
 ## P0 — Reliable CI and security signal
 
@@ -78,7 +81,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - [ ] Generate a hash-locked transitive Python dependency lock for supported platforms.
 - [ ] Implement a minimal self-hosted installer/runtime and Docker Compose packaging; do not import the old Home Lab runtime or its service topology.
-- [ ] Bootstrap the project's own Beads workspace, OpenSpec CLI, Codebase Memory and agent-side Superpowers from verified pins.
+- [ ] Execute the project-local bootstrap, initialize the canonical Beads workspace and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
+- [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Add an MCP Lab-owned workspace registry/configuration and profile lifecycle.
 - [ ] Qualify the official tunnel-client in a separate project-local profile without changing any existing production tunnel.
 - [ ] Prove clean-host installation and recovery with no Home Lab installed or reachable.
@@ -98,7 +102,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads, OpenSpec and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
-- [ ] Add component install/doctor/update/backup/restore/rollback with checksum/signature verification and side-by-side activation.
+- [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local receipts; installation does not activate or qualify components.
+- [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [ ] Store an atomic Codebase Memory index receipt (canonical root, indexed Git SHA, clean-tree state, binary version and index time); gate graph answers on it. Do not treat v0.12.1's live index_status.git.head_sha as a persisted indexed revision.
 - [ ] Keep Superpowers installation agent-side; do not create a daemon.
 
