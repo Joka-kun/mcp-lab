@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: read-only canonical source audit completed for five registrar modules; pinned server registration verified. Three 61-line versioned environment adapters repeat SSH execution/validation; consolidate only after admission, retaining operation contracts. Found confirmation-description mismatch, 325-second run deadline, hash-check/reopen gap and privileged adapter output/request bounds. Documented concrete acceptance gates in tool-capability-inventory.md. PR #10/#12 independent CI/secret scans passed; PR #11 changed concurrently, so no overwrite or blind merge. No source/runtime/production mutations.
+
 - 2026-12-04: verified preceding head `5934d20d` CI 47356538152 and Secret scan 47356536692 PASS. Default-deny normal Docker context introduced; CI tests synthetic excluded files and a rejected named candidate build. Migration now rejects dangling candidate and parent directory symlinks, non-regular files without blocking, honors an explicit empty collision allowlist, and handles subprocess timeouts. New CI pending; live source/runtime and production untouched.
 
 - 2026-12-04: confirmed CI #155 (47356027039) and Secret scan #364 (47356027031) PASS at 077a2f95. Tightened host migration argument parsing: unknown arguments, duplicate source options and ambiguous modes fail closed; no migration job is dispatched. Added subprocess tests using a fake Docker executable, including paths with spaces and valid check/stage dispatch. Corrected stale mount and candidate-stage descriptions. New commit CI pending; no runtime, service, tunnel or host changes.
@@ -276,3 +278,5 @@ For every subsequent user request, append a dated row describing what changed, w
 - Replaced broad denylist with explicit Docker input allowlist; no new dependencies or services. Added real build-time negative tests for secret-shaped files and unadmitted named candidate contexts, plus migration regression tests. Retained all essential source files, lock/manifest and runtime placeholder. Live source qualification and independent reference capture remain open. No production changes.
 
 - Follow-up: keep Docker context exceptions file-specific, not directory-wide, because matching parent directories can re-include their contents. CI synthetic file checks must pass before qualification. See https://docs.docker.com/build/concepts/context/.
+
+| 2026-12-04 | Focused source portability and parallel PR review | Five complete registrar reads; three near-duplicate versioned adapters, confirmation mismatch, helper and subprocess boundaries identified. Documented consolidation and negative tests; preserve concurrent verifier changes. Runtime import still pending. | No production change |
