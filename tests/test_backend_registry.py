@@ -9,11 +9,11 @@ from mcp_lab_contracts import (
     BackendConfigurationError,
     BackendNotFoundError,
     BackendRegistry,
+    BackendRegistryFrozenError,
     BackendSpec,
     BackendTransport,
     DuplicateBackendError,
     DuplicateRouteError,
-    RegistryFrozenError,
     ToolContract,
     ToolRoute,
     ToolRouteNotFoundError,
@@ -39,7 +39,7 @@ class BackendSpecTests(unittest.TestCase):
         backend = BackendSpec(
             id="primary",
             transport=BackendTransport.STDIO,
-            command=("/usr/bin/python3", "/opt/mcp/server.py"),
+            command=("/usr/bin/python3", "/opt/old-server.py"),
         )
         self.assertEqual(backend.transport, BackendTransport.STDIO)
         self.assertEqual(backend.command[0], "/usr/bin/python3")
@@ -47,6 +47,10 @@ class BackendSpecTests(unittest.TestCase):
     def test_shell_command_string_is_rejected(self):
         with self.assertRaisesRegex(BackendConfigurationError, "argv tuple"):
             BackendSpec(id="primary", transport="stdio", command="python server.py")
+
+    def test_missing_command_sequence_is_rejected_cleanly(self):
+        with self.assertRaisesRegex(BackendConfigurationError, "argv sequence"):
+            BackendSpec(id="primary", transport="stdio", command=None)
 
     def test_http_backend_requires_https_or_loopback_http(self):
         secure = BackendSpec(
@@ -99,6 +103,15 @@ class BackendSpecTests(unittest.TestCase):
             env_allowlist=("HOMELAB_ARTIFACT_FILE_HOSTS", "PATH"),
         )
         self.assertEqual(backend.env_allowlist, ("HOMELAB_ARTIFACT_FILE_HOSTS", "PATH"))
+
+    def test_invalid_environment_allowlist_is_rejected_cleanly(self):
+        with self.assertRaises(BackendConfigurationError):
+            BackendSpec(
+                id="primary",
+                transport="stdio",
+                command=("python", "server.py"),
+                env_allowlist=(["not", "hashable"],),
+            )
 
 
 class BackendRegistryTests(unittest.TestCase):
@@ -160,11 +173,11 @@ class BackendRegistryTests(unittest.TestCase):
 
     def test_frozen_registry_rejects_backend_or_route_mutation(self):
         self.registry.freeze()
-        with self.assertRaises(RegistryFrozenError):
+        with self.assertRaises(BackendRegistryFrozenError):
             self.registry.replace_backend(
                 BackendSpec(id="primary", transport="stdio", command=("python", "new.py"))
             )
-        with self.assertRaises(RegistryFrozenError):
+        with self.assertRaises(BackendRegistryFrozenError):
             self.registry.register_route(ToolRoute(make_contract("other"), "primary", "other"))
 
     def test_lists_are_deterministic(self):
