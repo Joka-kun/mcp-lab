@@ -5,7 +5,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- Cleanup consolidation: PR #18 is the single integration target for host packaging and migration docs cleanup. PR #17 combined CI 47360389481 and Secret scan 47360389525 passed; retain #17 until #18 merges. Preserve native logging and workflow pin simplification; combined CI pending. Production unchanged.
+- 2026-12-04: confirmed `9b28dbdc` CI 47360522629 and Secret scan 47360522472 PASS, including removal of duplicate CI lock. Verified SDK v1.30.0 list_tools signature at upstream tag. Added real two-page stdio integration in disposable CI-only SDK environment, single finite total timeout, always-redacted tunnel key and strict optional config loading. No new production files/dependencies/services; transitive test dependencies are not production locked. New CI pending; no live runtime or tunnel changes.
 
 - 2026-12-04: removed redundant `versions/actions.lock.json` (three duplicated action references) and Python regex/lock comparison. Workflow YAML is canonical for action pins; existing Ruby YAML validation now checks actual parsed step and reusable-workflow references, full SHA and repeated-reference consistency, with positive/negative fixtures. Local synthetic check passed; full CI pending. Product manifest/compatibility validation retained; Dependabot updates no longer require a second lock edit. No runtime or production change.
 
@@ -315,6 +315,10 @@ For every subsequent user request, append a dated row describing what changed, w
 
 | 2026-12-04 | Remove duplicate CI action lock | Delete one redundant tracked file; replace regex and duplicated pin data with parsed-workflow validation using existing Ruby; retain full SHA and consistency checks. Synthetic fixture validation passed; full CI pending. | No production change |
 
+## 2026-12-04 — verify official MCP SDK boundary
+
+- Exercise real pinned SDK and raw synthetic stdio fixture without another server implementation in production; retain complete catalogue, zero tool calls and credential-redaction tests. Simplify timeout handling and reuse optional config loader. Next: verify CI, then independently capture real source catalogue and qualify candidate. No runtime promotion.
+
 | 2026-12-04 | Consolidate migration documentation and catalogue implementation | PR #11 merged (ef168bc) after CI 47358738994 and Secret scan 47358739059 passed; redundant PR #10 closed. Consolidated source-admission policy, exact selection, reviewed pins and exclusions into docs/migration.md; removed duplicate docs/source-admission.md and redirected the runtime placeholder link. CONTRIBUTING now links to canonical development checks. Historical ADRs, runtime placeholder and acceptance gates retained. Cleanup CI pending; no source runtime or production changes. | None |
 
 ## 2026-12-04 — remove obsolete host packaging layer
@@ -329,3 +333,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — reconcile canonical cleanup with workflow pin simplification
 
 - PR #17 combined head 07a46399 passed CI 47360389481 and Secret scan 47360389525. Consolidated into ready-for-review PR #18 (the canonical integration target), retaining the latest workflow-based action pin checks and removing the obsolete actions.lock.json without reintroducing its Python validator or documentation references. Retain both cleanup deletions and uv exclusion test. No new PR, files or dependencies. Fresh CI required; no runtime source or production changes.
+
+| 2026-12-04 | Preserve cleanup and native logging regression | PR #18 head f84c033 passed CI 47361112214 and secret scan 47361112215; new base 57ba199 includes improved runtime verifier. Reconcile from current base, retaining the native bounded logging test lost in the competing cleanup branch and all verifier/CI changes. Remove two obsolete files and uv entry; no new dependencies. Integrated CI pending; no runtime or production changes. | None |
