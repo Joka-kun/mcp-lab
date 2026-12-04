@@ -1,6 +1,7 @@
 x-common-env: &common-env
   MCP_LAB_HOST_PROJECT_ROOT: "${MCP_LAB_HOST_PROJECT_ROOT:-}"
   MCP_LAB_PROJECT_NAME: "${MCP_LAB_PROJECT_NAME:-mcp-lab}"
+  MCP_LAB_PROFILE: "${MCP_LAB_PROFILE:-core}"
   USER: "${USER:-mcp-lab}"
   LOGNAME: "${LOGNAME:-mcp-lab}"
 
