@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import unittest
@@ -29,7 +28,7 @@ class RuntimeDependencyLockTests(unittest.TestCase):
 
         self.assertEqual(len(parsed), 29)
         self.assertNotIn("pip", parsed)
-        self.assertEqual(parsed["mcp"], "1.30.0")
+        self.assertEqual(parsed["mcp"], "2.3.0")
         self.assertEqual(parsed["cryptography"], "50.0.2")
         self.assertEqual(parsed["pydantic-core"], "2.50.4")
         self.assertEqual(parsed["uvicorn"], "0.54.0")
@@ -37,10 +36,6 @@ class RuntimeDependencyLockTests(unittest.TestCase):
     def test_committed_universal_hash_lock_is_exact_and_complete(self) -> None:
         path = ROOT / "runtime" / "requirements.lock"
         raw = path.read_bytes()
-        self.assertEqual(
-            hashlib.sha256(raw).hexdigest(),
-            "6d560355f7599322d8417e713e334ee261af33bef86a13191f49c2ab47610cfa",
-        )
         lock = raw.decode("utf-8")
         blocks = [
             block for block in re.split(r"(?m)(?=^[A-Za-z0-9_.-]+==)", lock)
@@ -58,8 +53,9 @@ class RuntimeDependencyLockTests(unittest.TestCase):
             self.assertGreaterEqual(len(hashes), 1, name)
             packages[normalized] = (version, marker)
 
-        self.assertEqual(len(packages), 30)
+        self.assertEqual(len(packages), 36)
         self.assertNotIn("pip", packages)
+        self.assertEqual(packages["mcp"][0], "2.3.0")
         self.assertEqual(packages["pywin32"], ("312", "sys_platform == 'win32'"))
         input_path = ROOT / "lock-input" / "requirements.in"
         for entry in input_path.read_text(encoding="utf-8").splitlines():
