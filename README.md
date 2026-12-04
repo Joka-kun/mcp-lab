@@ -60,10 +60,10 @@ Run these from any working directory; the launcher resolves the repository path 
 ./bin/mcp-lab status
 
 # Read-only source qualification in the migrator container.
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-The migration command is maintainer-only and is not needed by friends or normal operators. The source root must be an absolute existing directory. The migrator mounts it read-only. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
+The migration command is maintainer-only and is not needed by friends or normal operators. Both source and deployed runtime roots must be absolute existing directories. The migrator mounts both read-only and has no network. It compares actual deployed Python bytes and deployment manifest with the selected source, without executing the legacy deployment script. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
 
 An explicit `--stage` option copies the qualified snapshot into a new inactive `.migration/candidate-*` directory. Both modes require a previously built image and do not request a rebuild. The live source has not yet been qualified in the new stager.
 
