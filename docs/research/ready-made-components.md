@@ -120,3 +120,35 @@ Release metadata and upstream documentation were rechecked on 2026-12-04. A newe
 | [OpenAI tunnel-client](https://github.com/openai/tunnel-client/releases/tag/v0.0.22) | Stable v0.0.22 released 2026-12-02. MCP Lab's active baseline remains v0.0.20; v0.0.22 is already recorded as a candidate. | Keep the official client. Qualify v0.0.22 in an isolated profile with checksum, doctor, stdio smoke and rollback evidence; do not promote it just because it is latest. |
 | [MCP reference servers](https://github.com/modelcontextprotocol/servers) | Latest bundle v2.6.0 (2026-11-27) includes security fixes across filesystem, Git and fetch servers. The Git server is still described as early development and requires MCP Python SDK 2.x; filesystem has explicit command-line directory allowlists and read-only options. | Consider only for narrow single-host capability packs. They are not drop-in replacements for MCP Lab's host-selecting multi-host operations; filesystem has broader write/move/delete capabilities and Git has write tools. Require read-only mounts, pinned packages and adversarial path/permission tests. |
 | [GitHub MCP Server](https://github.com/github/github-mcp-server) | Official MIT-licensed server supports GitHub repository, issue/PR, Actions and code/security workflows through remote or local deployment. | Prefer upstream over a new GitHub API adapter if remote GitHub capabilities are needed. It does not replace local Git or host access; enable only required toolsets and least-privilege credentials. |
+
+## MCP SDK and FastMCP boundary review (2026-12-04)
+
+### Evidence from the actual source
+
+The legacy runtime's framework coupling is concentrated in `server.py`:
+
+- It is the only runtime file importing `mcp.server.fastmcp` and `mcp.types`.
+- It is the only file accessing the private `_tool_manager` and `_mcp_server` attributes.
+- The 38 registrar modules receive the server object as an argument and register through its tool API; they do not import FastMCP or MCP SDK types directly.
+- No resource, prompt or custom-route registration calls were found in the runtime modules.
+
+The current server uses the private tool manager to retrieve Tool objects for grouped dispatch, then removes the original tool names. It also uses the private low-level server to run a custom stdio input filter for the `server/discover` probe. These are concentrated maintenance risks, not a reason to rewrite all 38 registrars.
+
+### Upstream options
+
+| Option | Verified upstream state | Architectural assessment |
+|---|---|---|
+| [Official MCP Python SDK v2.3.0](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0) | Stable, MIT. Adds native `server/discover` handling and dual-era protocol support. Its `MCPServer` exposes public tool registration, removal, listing, calling and stdio run APIs. The old FastMCP import was removed/renamed to `MCPServer`; protocol types moved to `mcp_types`. | Preferred migration candidate. It removes the need for the custom unknown-method stdio filter. It has no public `get_tool`, so grouped dispatch needs a small, explicit application-owned registration registry. |
+| [FastMCP v3.4.12](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12) | Latest stable 3.x reviewed. Its slim package depends on MCP SDK 1.x (`mcp<2`). | Preserves a FastMCP-style API but remains on the old protocol line; it does not remove the `server/discover` compatibility filter. Not a useful upgrade target for this issue. |
+| [FastMCP v4.2.7a3](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a3) | Pre-release. Its slim package depends on MCP SDK 2.x and exposes public `get_tool`/tool-call methods. | Easiest FastMCP-shaped migration and a useful reference, but a pre-release plus a larger framework surface is not appropriate for the stable friend-facing product. Do not adopt it for v1. |
+
+### Decision and acceptance gate
+
+Keep the current production baseline at MCP SDK 1.30.0 until a reproducible migration spike passes. The preferred candidate is the official MCP SDK v2.3.0 directly, not a gateway and not FastMCP 4 prerelease.
+
+Prototype a public-API-only, application-owned tool registry that captures registered tool functions and validation metadata before publishing only the grouped external tools. Do not merely hide original tools from `tools/list` while leaving them callable by name; the grouped catalog must not create a direct-call bypass. If the registry requires undocumented/private SDK internals, stop and retain the current pin rather than replacing one private dependency with another.
+
+The existing `versions/stack.lock.json` statement that an SDK v2.3.0 synthetic POC passed is not reproducible from a checked-in test or script. Add a committed CI harness before relying on that claim. It must cover sync and async tools, schema/required-field validation, context injection, structured and unstructured results, grouped dispatch, direct-call rejection for hidden tools, legacy initialization, `server/discover`, stdio and Streamable HTTP. After the exact runtime snapshot is admitted, compare the complete 41/42-tool catalogue digest and representative behavior across all 38 registrar modules.
+
+No SDK version change is approved by this review. A newer SDK release or a passing synthetic echo test alone is not evidence of runtime compatibility.
+
