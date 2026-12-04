@@ -31,7 +31,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. CI reports uncompressed image sizes; cold-start benchmark waits for the real MCP server import. |
 | Performance baseline | Measured | Latest Linux/amd64 uncompressed Docker sizes: runtime 55,034,938 B (52.49 MiB), maintenance 53,547,430 B (51.07 MiB). The latest Dockerfile refactor removes separate `unzip`/`tar` OS packages and shares the curl download layer; final image size is effectively unchanged. Cold-start/request latency wait until the canonical MCP runtime is imported. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
-| Portability/security audit | In progress | 38 registrar entries; host-specific paths, IPs, SSH/privileged operations and Docker access require per-capability review and operator configuration. |
+| Portability/security audit | In progress | Artifact, Compose, host-maintenance and AI developer packs reviewed. The AI-dev registrar eagerly loads 90 KB of stage modules and reads external qualification evidence at import; it is not portable to a clean core container. Remaining registrar review and per-install capability configuration are open. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
 
 ## Hard release gates
@@ -67,6 +67,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — reviewed the AI developer workflow pack: 220 KB main registrar plus stage 2/3, fixed external state/project roots, eager evidence-file reads and Docker host dependency. Recorded ready-made Beads/OpenSpec/Codebase Memory/GitHub replacements and the need for lazy optional-pack loading. No source or production changes.
 - 2026-12-04 — completed read-only artifact/filesystem and Docker Compose adapter reviews. Recorded conditional imports for artifact quarantine candidates, per-call remote worker source transfer, fixed desktop roots, the legacy path-race distinction, and the source/deployed Compose divergence with the mutating apply boundary. No Home Lab source, production service or host configuration was changed.
 - 2026-12-04 — completed a read-only artifact/filesystem audit. Confirmed the base artifact group, conditional quarantine/file-reference imports, and three candidate support modules' live optional import edges. Recorded the per-call worker source transfer, fixed desktop endpoint/root, path-race distinction and pack boundaries. No source was changed or deleted.
 - 2026-12-04 — CI #259 measured uncompressed Linux/amd64 image sizes: runtime 55,034,935 B (52.49 MiB), maintenance 53,547,431 B (51.07 MiB). CI #260 and Secret scan #602 passed on `9f3edb0`. Added explicit tests that runtime and maintenance images cannot consume each other's download stages; no size threshold is set until measurements are stable.

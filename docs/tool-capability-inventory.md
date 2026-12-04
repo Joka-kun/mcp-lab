@@ -240,3 +240,32 @@ The selected `homelab_compose.py` source was read in full (17,028 bytes / 434 li
 - The adapter still contains owner-specific project roots (`/olympus`, `/srv`), a default project, Hermes override context and a special `fcc-provider-scope` recreate rule. These must become validated per-install configuration and a declared service policy; never carry the developer's roots or service names into a friend install.
 - The MCP Lab core image intentionally has neither Docker CLI nor Docker socket access. This adapter cannot simply be imported into the default container. Any future Compose-management capability needs a narrow host-side helper with fixed named operations, service allowlists, explicit authorization and audit; do not add a general Docker socket mount.
 - No Compose or filesystem source was modified or deleted. The filesystem worker remains a separate optional host capability with its own roots, write policy and tests.
+
+
+## Focused review: AI developer workflow pack and eager-import dependencies (2026-12-04)
+
+Read-only review of `homelab_ai_dev.py`, its two stage modules and the shared resource wrapper. No tool was executed; no Home Lab source, project state, Docker service or production configuration was changed.
+
+| Module | Observed identity | Role |
+|---|---|---|
+| `homelab_ai_dev.py` | 220,410 bytes / 3,113 lines; SHA-256 `44fde516c86d0edaf4010f13348468f36cc867be5927fdccc34d452664dfaa32` | Registers one broad `lab_ai_dev` action-dispatch tool. |
+| `homelab_ai_dev_stage2.py` | 32,746 bytes / 492 lines; SHA-256 `e643f7ec59e33f96e58e9217a2d63f6e0319224f655134886fe03ff1d7e396a5` | Task/spec/source qualification and role checks. |
+| `homelab_ai_dev_stage3.py` | 58,160 bytes / 724 lines; SHA-256 `1a04e1abe179156e6db6e2a86524d9093639b835900415695b8420b0a13ba3f6` | Source admission, staged snapshot, scanner qualification and workflow receipts. |
+| `homelab_resources_v1.py` | 6,725 bytes / 132 lines; SHA-256 `b86441be8e146ac430dd684d6c8e5a2cc1bf7d292a9b879398757a268088c28a` | Shared bounded Git/Docker process and receipt helpers. |
+
+### Import and startup blockers
+
+- `server.py` registers `homelab_ai_dev` unconditionally. Importing the module executes top-level imports of `homelab_ai_dev_stage2`, `homelab_ai_dev_stage3` and `homelab_scoped_router_candidate`; it then reads `ROOT/evidence/qualification-v2.json` and `ROOT/evidence/qualification-v3.json` to decide whether to install role wrappers. These are not lazy imports or per-call checks.
+- The module hard-codes `ROOT=/home/core/.local/share/homelab-ai-dev` and `PROJECTS=/olympus/hermes-data/projects`. It expects a pre-existing releases tree for Beads, OpenSpec, Codebase Memory and Superpowers, plus qualification evidence and project state under that external root. A clean friend install does not provide these paths. The selected `source/runtime` tree has no `evidence/` directory. Importing this registrar unchanged into a clean MCP Lab container is therefore not portable and can fail before the MCP server starts.
+- `homelab_resources_v1.container_capture` invokes the host Docker CLI at `/usr/bin/docker`; stage 3 also inspects and runs a pinned scanner image through Docker. The MCP Lab core intentionally has neither Docker CLI nor `/var/run/docker.sock`. The developer pack cannot function in the default container without a separate host-side integration.
+- The single public `lab_ai_dev` tool multiplexes many task, specification, Git, source-index, audit and engineering-workflow actions through generic `action/project/value/other` arguments. This keeps the catalogue compact but produces a very broad, weakly typed action surface. Preserve the existing contract during source admission; for a new product API, consider typed subgroups only after exact 41/42-tool parity is recorded.
+
+### Reuse and simplification
+
+- The module depends on real, already available tools: Beads (`bd`), OpenSpec, Codebase Memory and Git. The project research already prefers the established Beads/OpenSpec/Codebase Memory tools and the official GitHub MCP server where contracts match. Avoid rewriting those systems or duplicating GitHub API coverage.
+- Keep only the thin local adapter functions that enforce project identity, scoped paths, compare-and-swap writes, evidence receipts and policy. Move these into a small portable project-workflow core with explicit per-install roots and readiness checks.
+- Load stage 2/3 only when the developer-workflow pack is explicitly enabled; do not import a 300+ KB toolchain and read external qualification files merely to start the default MCP server. The pack must fail closed with `NEEDS_CONFIG` / `NEEDS_HOST_HELPER` rather than crashing server startup.
+- The module's `get_project` is imported by artifact quarantine, and `tracked_project_write` is imported by the privileged admin adapter. Those consumers should depend on a small project identity/authorization interface, not the full developer workflow registrar.
+- `homelab_archive_custody.py` is present under `source/candidates`, not `source/runtime`; `homelab_ai_dev._native_archive_binding` imports it only inside the function. Archive actions therefore require a separately admitted candidate dependency and must not be advertised as READY in the default profile.
+- No source file was deleted. This pack is an optional developer/maintainer capability, not a core runtime dependency. Preserve its scoped Git and workflow receipts until a tested replacement is accepted.
+
