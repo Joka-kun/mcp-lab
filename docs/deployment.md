@@ -2,7 +2,7 @@
 
 ## Status
 
-The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2 (Draft). CI #106 passed 41 unit tests, Compose validation, a Linux/amd64 image build and smoke checks for the non-root image user, tunnel-client and Gitleaks. Secret scan #240 passed.
+The last fully green pre-split baseline was PR #2 head `1e4fa6c` (CI #222: 119 unit tests, pinned MCP SDK stdio integration, Linux/amd64 image build/smoke, Compose mount and credential isolation; Secret scan #520 passed). The runtime/maintenance image split is now under fresh qualification.
 
 The image has not yet been installed on the test server. A read-only Docker inventory showed existing existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
@@ -118,6 +118,6 @@ The common stage no longer explicitly requests Bash as an additional OS package;
 
 ## Shared OS base
 
-A single pinned Python base stage installs CA certificates once. The runtime build downloads only tunnel-client; curl/unzip remain in an intermediate stage and do not enter the final image. Gitleaks and tar are downloaded only when the separate maintenance image is requested. The default runtime image contains only the runtime verifier, not the migration selector, candidate qualifier or Gitleaks. This reduces routine image size and avoids building security/migration tooling for ordinary installs.
+A single pinned Python base stage installs CA certificates once. The runtime build downloads only tunnel-client; curl/unzip remain in an intermediate stage and do not enter the final image. Gitleaks and tar are downloaded only when the separate maintenance image is requested. The only maintenance script copied into the default runtime image is `verify_runtime.py`; the migration selector, candidate qualifier and Gitleaks are excluded. This reduces routine image size and avoids building security/migration tooling for ordinary installs.
 
 The host launcher handles `./bin/mcp-lab --help` (and no arguments) before checking Docker or creating `.state`/`.secrets`. First-run discovery is therefore available before the image is built. Operational commands still require Docker Engine and Compose v2.

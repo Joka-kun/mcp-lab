@@ -168,8 +168,12 @@ def validate_build_pins(stack: dict[str, Any], dockerfile: str) -> list[str]:
             if not match or re.findall(rf"^ARG {variable}=(\S+)$", dockerfile, re.M) != [match.group(1)]:
                 errors.append(f"Dockerfile: {component} release pin differs from stack manifest")
             for arch in ("amd64", "arm64"):
-                line = re.findall(rf"^\s*{arch}\) ([^\n]+)$", dockerfile, re.M)
-                hashes = re.findall(rf"\b{prefix}_sha=([a-f0-9]{{64}})\b", line[0]) if len(line) == 1 else []
+                lines = re.findall(rf"^\s*{arch}\) ([^\n]+)$", dockerfile, re.M)
+                hashes = [
+                    value
+                    for line in lines
+                    for value in re.findall(rf"\b{prefix}_sha=([a-f0-9]{{64}})\b", line)
+                ]
                 if hashes != [artifact["sha256_by_arch"][f"linux/{arch}"]]:
                     errors.append(f"Dockerfile: {component} {arch} checksum differs from stack manifest")
     except (KeyError, TypeError):

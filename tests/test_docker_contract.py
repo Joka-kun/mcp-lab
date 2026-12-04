@@ -264,8 +264,8 @@ class DockerContractTests(unittest.TestCase):
             for name in ("Dockerfile","compose.yaml"):(root/name).touch()
             fake=Path(temporary)/"fake-bin";fake.mkdir()
             log=Path(temporary)/"docker.log"
-            (fake/"id").write_text('#!/bin/sh\\ncase "$1" in -u|-g) echo 1000 ;; *) exit 1 ;; esac\\n')
-            (fake/"docker").write_text('#!/bin/sh\\nprintf "%s\\\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\\n')
+            (fake/"id").write_text('#!/bin/sh\ncase "$1" in -u|-g) echo 1000 ;; *) exit 1 ;; esac\n')
+            (fake/"docker").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\n')
             for item in fake.iterdir():item.chmod(0o755)
             env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],"MCP_LAB_TEST_DOCKER_LOG":str(log)}
             normal=subprocess.run(["sh",str(root/"bin/mcp-lab"),"install"],env=env,capture_output=True,text=True,timeout=10)
