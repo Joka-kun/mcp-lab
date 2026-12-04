@@ -299,6 +299,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("tar -xzf",downloads)
         self.assertNotIn("no-install-recommends curl unzip tar",downloads)
         self.assertIn("curl tar",security)
+        self.assertIn("mkdir -p /out /tmp/gitleaks",security)
         self.assertNotIn("unzip",security)
         self.assertNotIn("ca-certificates",downloads)
         self.assertNotIn("apt-get install",common)
