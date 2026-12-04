@@ -151,7 +151,7 @@ jobs:
           fi
       - name: Check whitespace errors
         run: git diff --check
-developer-ecosystem:
+  developer-ecosystem:
     name: Verify mandatory Developer Ecosystem
     runs-on: ubuntu-latest
     timeout-minutes: 30
