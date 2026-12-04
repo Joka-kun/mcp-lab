@@ -10,10 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab import __version__
-from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory, install_component
-from mcp_lab.server import create_server, lab_status_snapshot
-from mcp_lab.components import component_summaries, default_manifest_path
 from mcp_lab.server import create_server, lab_status_snapshot
 
 _BOOTSTRAP_COMPONENTS = ("beads", "openspec", "codebase-memory")
@@ -28,7 +25,6 @@ def _parser() -> argparse.ArgumentParser:
         prog="mcp-lab",
         description="Inspect, bootstrap and run the local MCP Lab platform.",
     )
-    parser.add_argument("--version", action="version", version=f"mcp-lab {__version__}")
     parser.add_argument("--version", action="version", version=f"mcp-lab {__version__}")
     parser.add_argument(
         "--root",
