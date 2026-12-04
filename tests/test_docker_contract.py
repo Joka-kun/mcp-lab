@@ -372,6 +372,11 @@ class DockerContractTests(unittest.TestCase):
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("python -m pip check",candidate)
         self.assertIn("python -m pip check",runtime)
+        self.assertIn("python -m pip uninstall --yes pip",runtime)
+        self.assertIn("rm -rf /usr/local/lib/python3.12/ensurepip",runtime)
+        self.assertLess(runtime.index("python -m pip check"),runtime.index("python -m pip uninstall --yes pip"))
+        self.assertNotIn("pip uninstall",candidate)
+        self.assertEqual(dockerfile.count("--disable-pip-version-check"),2)
 
     def test_candidate_uses_separate_image_and_no_secret_mounts(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
