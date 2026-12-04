@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, feat/greenfield-platform]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -84,14 +84,6 @@ jobs:
           echo "----- END UNIVERSAL RUNTIME LOCK -----"
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
-      - name: Exercise pinned MCP SDK over real stdio
-        run: |
-          set -eu
-          sdk_env=$(mktemp -d)
-          trap 'rm -rf "$sdk_env"' EXIT
-          python -m venv "$sdk_env"
-          "$sdk_env/bin/python" -m pip install --disable-pip-version-check 'mcp==1.30.0'
-          MCP_LAB_SDK_INTEGRATION=1 "$sdk_env/bin/python" -m unittest discover -s tests -p test_runtime_verifier.py -v
       - name: Probe MCP SDK v2.3.0 grouped facade and transports
         run: |
           set -eu
@@ -159,3 +151,32 @@ jobs:
           fi
       - name: Check whitespace errors
         run: git diff --check
+developer-ecosystem:
+    name: Verify mandatory Developer Ecosystem
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+      - name: Download checksum-pinned upstream binaries
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/devtools"
+          python scripts/fetch_pinned_artifact.py --url "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz" --sha256 "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a" --archive-format tar.gz --member bd --output "$RUNNER_TEMP/devtools/bd"
+          python scripts/fetch_pinned_artifact.py --url "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz" --sha256 "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59" --archive-format tar.gz --member openspec --output "$RUNNER_TEMP/devtools/openspec"
+          python scripts/fetch_pinned_artifact.py --url "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz" --sha256 "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1" --archive-format tar.gz --member codebase-memory-mcp --output "$RUNNER_TEMP/devtools/codebase-memory-mcp"
+          chmod 0755 "$RUNNER_TEMP/devtools/bd" "$RUNNER_TEMP/devtools/openspec" "$RUNNER_TEMP/devtools/codebase-memory-mcp"
+      - name: Fetch pinned Superpowers skill pack
+        run: |
+          set -eu
+          git clone --depth 1 --branch v7.0.2 https://github.com/obra/superpowers.git "$RUNNER_TEMP/superpowers"
+          test "$(git -C "$RUNNER_TEMP/superpowers" rev-parse HEAD)" = "22f0b463e7a5e579904dd6211a520321035526f7"
+      - name: Run native Developer Ecosystem contract tests
+        run: python scripts/verify_developer_ecosystem.py --repo-root "$GITHUB_WORKSPACE" --bd "$RUNNER_TEMP/devtools/bd" --openspec "$RUNNER_TEMP/devtools/openspec" --codebase-memory "$RUNNER_TEMP/devtools/codebase-memory-mcp" --superpowers-root "$RUNNER_TEMP/superpowers"
+

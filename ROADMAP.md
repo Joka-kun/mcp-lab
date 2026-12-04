@@ -16,7 +16,7 @@ The mandatory Developer profile contains Beads, OpenSpec, Codebase Memory and Su
 - The inherited CI baseline on parent commit `3b08ca3` passed CI #427 and Secret scan #778. This is evidence for the inherited scaffold only, not for changes on the new greenfield branch.
 - An isolated public-API MCP Python SDK v2.3.0 probe passed grouped dispatch, schema validation, STDIO discovery/initialize and Streamable HTTP Host-policy checks on the inherited branch.
 - Official upstream release versions, Linux amd64/arm64 artifact hashes and MIT licenses have been recorded for Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1. Superpowers 7.0.2 is pinned to an exact upstream commit.
-- The greenfield architecture, ADR 0008, Developer Ecosystem contract and OpenSpec change are being established in this branch.
+- The greenfield architecture, ADR 0008, Developer Ecosystem contract and OpenSpec change were committed in e774910.
 - Previous migration-specific documentation is preserved under `docs/archive/` as historical evidence.
 
 ## Not yet implemented or qualified
@@ -87,7 +87,7 @@ No production host, tunnel, router, service or credential has been changed.
 
 ## Next concrete actions
 
-1. Commit the greenfield architecture, ADR, OpenSpec proposal/specs and upstream version pins.
-2. Add CI qualification for Beads, OpenSpec, Codebase Memory and Superpowers.
-3. Initialize the persistent Beads task store for this repository.
-4. Implement the smallest MCP Core vertical slice with tests before expanding capabilities.
+1. Pass the new checksum-pinned Developer Ecosystem CI qualification.
+2. Initialize the persistent Beads task store for this repository.
+3. Implement the smallest MCP Core vertical slice with tests before expanding capabilities.
+4. Replace remaining migration-specific runtime checks after their dependencies are mapped.
