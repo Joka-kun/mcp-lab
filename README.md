@@ -4,10 +4,7 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 ## Current status
 
-The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). The last fully green baseline `b2e5ce5` passed CI #249 and Secret scan #580: 121 unit tests, 16 pinned MCP SDK stdio tests, the SDK v2.3.0 grouped facade and Streamable HTTP probe, both image builds, Compose isolation and candidate-context rejection. A follow-up tightens the HTTP probe to use the SDK's default localhost Host allowlist and verify rejection of an unapproved Host; fresh CI is pending.
-- The Docker image was built in CI, not installed on the test server. A read-only existing host Docker inventory confirmed existing containers remain present; no MCP Lab container was started and no existing container was stopped.
-- No runtime files have been imported. Maintainer-only migration supports read-only preflight and explicit inactive staging under `.migration/`; build its separate image with `./bin/mcp-lab install --maintenance` first. Apply, install and publish migration modes remain blocked; candidate build and offline catalogue comparison are implemented but not yet qualified.
-- No production tunnel, existing runtime source, router or production service was changed.
+The Docker-first migration scaffold is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). It is not yet a friend-ready MCP installation: the canonical runtime has not been imported, and full 41/42-tool acceptance and guided onboarding remain release gates. The Docker image has been built in CI, not installed on the test server. Canonical CI evidence and release gates live in the [roadmap](docs/roadmap.md).
 
 The images pin a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. The default runtime downloads only tunnel-client and excludes Gitleaks/migration scripts; the separate maintenance image downloads Gitleaks and excludes tunnel-client. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
 

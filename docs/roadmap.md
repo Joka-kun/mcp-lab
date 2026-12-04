@@ -15,12 +15,14 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Current state
 
+- 2026-12-04: The interactive stdio compatibility probe now models a real client: it sends each request, flushes it, and waits for the matching response before sending the next frame. This verifies the control-plane's bare `server/discover` probe returns `METHOD_NOT_FOUND` without terminating the legacy connection, then `initialize`, `notifications/initialized` and `tools/list` succeed. CI `47378196518` and Secret scan `47378196372` passed on `6a07362`; 121 unit tests (1.049 s), 16 pinned SDK 1.30.0 stdio tests and the SDK 2.3.0 grouped-facade/stdio/HTTP checks passed. The HTTP probe uses SDK-default localhost Host validation and rejects `example.invalid:8000`. Both image builds, Compose isolation and candidate-context rejection passed. No product runtime or production service was changed.
+
 - 2026-12-04: CI `47377488204` failed in the new control-plane discovery-before-initialize probe. Root cause: the batched stdio helper emitted the two-character literal `\\n` rather than a newline frame delimiter, so the server received no complete JSON-RPC messages. Corrected the test harness to send actual newline-delimited frames; product runtime and SDK security settings are unchanged. Re-run CI before treating the probe as qualified.
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Baseline `b2e5ce5` passed CI #249 and Secret scan #580; a follow-up now tests the SDK default Host allowlist and negative Host rejection. |
-| CI / secret scan | PASS + follow-up | CI #249 and Secret scan #580 passed on `b2e5ce5`: 121 unit tests, 16 pinned SDK stdio tests, SDK v2 grouped facade/stdio/HTTP, both image builds, Compose isolation and candidate-context rejection. The follow-up replaces a test-only `testserver` allowlist with the SDK default `localhost:<port>` allowlist and asserts that `example.invalid:8000` is rejected; fresh CI pending. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest head `6a07362` passed CI `47378196518` and Secret scan `47378196372`. |
+| CI / secret scan | PASS | CI `47378196518` and Secret scan `47378196372` passed on `6a07362`: 121 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP probe including bare-discovery → initialize → initialized → tools/list on one connection. SDK-default localhost Host accepted; `example.invalid:8000` rejected. Both images, Compose isolation and candidate-context rejection passed. |
 | Product foundation | Implemented | Python 3.12.16, pinned uv, project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
@@ -70,3 +72,5 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 - 2026-12-04 — added a reproducible SDK v2.3.0 grouped-facade probe. CI #247 exposed a missing modern per-request envelope on `server/discover`; the probe now supplies it. CI #248 confirmed grouped dispatch, schema validation, no direct-call bypass, `server/discover` over stdio and legacy initialize, then exposed a test-only 421 because Starlette's `testserver` Host was not allowed by the SDK's localhost DNS-rebinding defaults. The fix adds an exact `testserver` allowlist only to the isolated test app; production security defaults remain unchanged. CI rerun pending.
 
 | 2026-12-04 | Fix batched stdio probe framing | CI `47377488204` isolated the failure to the test harness: escaped literal `\\n` prevented JSON-RPC frame delivery. Corrected to actual newline delimiters; CI rerun pending. | None |
+
+| 2026-12-04 | Qualify control-plane discovery before legacy MCP handshake | The probe now uses interactive stdio I/O and waits for each response, proving the unknown bare discovery request does not terminate the connection before legacy initialize and tools/list. CI `47378196518` and Secret scan `47378196372` passed. README and deployment guide now link to this single canonical status instead of duplicating CI facts. | None |

@@ -2,7 +2,7 @@
 
 ## Status
 
-Last fully green baseline: `b2e5ce5` on PR #2 (CI #249 PASS; Secret scan #580 PASS). CI passed 121 unit tests, 16 pinned MCP SDK stdio tests, the SDK v2.3.0 grouped facade and Streamable HTTP probe, both image builds/smoke checks, resolved Compose mount boundaries, credential isolation and rejection of an unadmitted candidate build context. A follow-up now tests the SDK's default localhost Host allowlist and rejection of an unapproved Host; fresh CI pending.
+The canonical CI/security status, verified test evidence and remaining release gates are maintained in the [roadmap](roadmap.md). Runtime import and production cutover remain blocked until source provenance, dependency reproducibility, capability portability and full MCP parity are independently qualified.
 
 The runtime and maintenance download stages are independent: the default runtime downloads only the pinned tunnel-client, while the maintenance image downloads only Gitleaks. The migration/candidate images do not contain tunnel-client; the default runtime contains no Gitleaks or migration-only scripts. The host launcher creates project-local state, so no state-directory/chown layer is baked into the common image.
 
