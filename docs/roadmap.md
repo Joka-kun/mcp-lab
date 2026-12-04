@@ -1,7 +1,7 @@
 # MCP Lab roadmap
 
 Last updated: 2026-12-04 (UTC+03:00)
-Canonical current status and next actions. The former append-only request log is preserved in [roadmap history](history/roadmap-log-2026-12-04.md). Keep this file concise; add a dated summary here for each meaningful engineering request.
+Canonical current status and next actions. The former append-only request log is preserved in [roadmap history](history/README.md). Keep this file concise; add a dated summary here for each meaningful engineering request.
 
 ## Product outcome
 
