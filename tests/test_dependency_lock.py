@@ -92,8 +92,16 @@ class RuntimeDependencyLockTests(unittest.TestCase):
             "--python-version 3.12.16",
             "--no-annotate",
             "--default-index https://pypi.org/simple",
+            'python3 "$ROOT/scripts/fetch_pinned_artifact.py"',
+            "--archive-format tar.gz",
+            "--member uv",
+            '--output "$UV_BIN"',
+            '--sha256 "$UV_SHA256"',
         ):
             self.assertIn(token, content)
+
+        for redundant_host_tool in ("curl ", "tar -x", "sha256sum"):
+            self.assertNotIn(redundant_host_tool, content)
 
         stack = json.loads((ROOT / "versions" / "stack.lock.json").read_text(encoding="utf-8"))
         component = next(item for item in stack["components"] if item["id"] == "uv-lock-generator")
