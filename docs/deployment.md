@@ -53,9 +53,9 @@ All paths are relative to the selected checkout. No `/root`, host HOME, host `~/
 | `cli` | `.state`, `.secrets` | Image code read-only; non-root; no Docker socket |
 | `tunnel` | `.state` | Image code read-only; `.secrets` read-only; no published health/MCP port |
 | `agent` | `.state` | Image code read-only; `server.env` injected and `.secrets/server/` read-only; no OpenAI Runtime API Key; stdio only |
-| `migrator` | None | Source and deployed runtime read-only; no network; root filesystem read-only; temporary checks use tmpfs `/tmp` |
+| `migrator` / `stager` | Only the stager writes inactive `.migration/` | Separate maintainer image; source and deployed runtime read-only; no network or secrets; root filesystem read-only; temporary checks use tmpfs `/tmp` |
 
-`install` builds one project-tagged runtime image. Compose uses that installed image with pull_policy: never; normal commands do not build or pull it. A candidate is built separately.
+`install` builds only the project-tagged runtime image. Maintainers explicitly use `install --maintenance` to build a separate migration image containing Gitleaks and migration/candidate tooling. Normal operator installs do not download or ship these maintenance-only tools. Compose uses installed images with `pull_policy: never`; normal commands do not build or pull them. A candidate is built separately.
 
 Every service uses a read-only root filesystem, dropped Linux capabilities and `no-new-privileges`. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The internal tunnel health listener binds only to container loopback.
 
@@ -64,8 +64,11 @@ The host wrapper checks Compose labels and scans visible host process arguments 
 ## Commands
 
 ~~~sh
-# Build one shared runtime image; no containers are started.
+# Build the small runtime image; no containers are started.
 ./bin/mcp-lab install
+
+# Maintainers only: also build the separate offline migration image.
+./bin/mcp-lab install --maintenance
 
 # Read current project-local status.
 ./bin/mcp-lab status
@@ -92,7 +95,7 @@ These tunnel commands are implemented but must not be used until the canonical r
 
 - Python 3.12.16 slim Bookworm is pinned by a multi-architecture manifest digest as a candidate. The production runtime remains on Python 3.12.3 until imported-runtime acceptance.
 - Official OpenAI tunnel-client v0.0.20 release archives are pinned by SHA-256 for amd64 and arm64.
-- Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64.
+- Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64, but are downloaded only for the separate maintenance image.
 - CI currently builds and smoke-tests linux/amd64. An arm64 build remains a separate qualification gate.
 - Runtime dependencies are installed during image build from `runtime/requirements.lock` once the approved migration stage creates that file. No host dependency installation is part of deployment.
 
@@ -109,12 +112,12 @@ Build context is default-deny: only explicitly admitted application/runtime inpu
 
 Tunnel and local stdio processes replace the Python dispatcher with `exec`, preserving the existing Compose init boundary and avoiding a custom stdout relay. Tunnel output uses Docker's native local driver with 10m × 3 rotation. Engine-managed logs are not part of project-local application state or backup. No Docker daemon configuration is changed.
 
-The offline `migrator` and `stager` share one Compose definition and the same two read-only source mounts. The stager alone adds the writable inactive `.migration` directory; neither job receives server or tunnel credentials. CI verifies the resolved native Compose JSON model, including exact mount targets, read-only flags and network isolation, rather than relying solely on source text.
+The offline `migrator` and `stager` use a separate project-tagged maintenance image and share one Compose definition and the same two read-only source mounts. The stager alone adds the writable inactive `.migration` directory; neither job receives server or tunnel credentials. CI verifies the resolved native Compose JSON model, including exact mount targets, read-only flags and network isolation, rather than relying solely on source text.
 
 The common stage no longer explicitly requests Bash as an additional OS package; the pinned Python base image may already include it. Dockerfile build steps use the base image's POSIX `/bin/sh`, and runtime commands invoke Python or pinned native binaries directly. The host `bin/mcp-lab` launcher is independently POSIX sh.
 
 ## Shared OS base
 
-A single pinned Python base stage installs CA certificates once. The download stage extends it with curl/unzip/tar only for fetching and unpacking pinned release archives; the common runtime stage inherits the CA-enabled base without repeating apt metadata refresh or package installation. Download utilities remain outside the final common/runtime layers. This avoids duplicate OS-package work while preserving a single runtime image for CLI, tunnel, agent and offline migration jobs.
+A single pinned Python base stage installs CA certificates once. The runtime build downloads only tunnel-client; curl/unzip remain in an intermediate stage and do not enter the final image. Gitleaks and tar are downloaded only when the separate maintenance image is requested. The default runtime image contains only the runtime verifier, not the migration selector, candidate qualifier or Gitleaks. This reduces routine image size and avoids building security/migration tooling for ordinary installs.
 
 The host launcher handles `./bin/mcp-lab --help` (and no arguments) before checking Docker or creating `.state`/`.secrets`. First-run discovery is therefore available before the image is built. Operational commands still require Docker Engine and Compose v2.

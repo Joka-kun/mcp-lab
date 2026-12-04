@@ -18,7 +18,7 @@ usage() {
 Usage: ./bin/mcp-lab COMMAND [ARGS...]
 
 Project setup:
-  install                         Build the pinned project image
+  install [--maintenance]         Build runtime image; optionally add maintainer tools
   setup --tunnel-id ID            Configure this installation's OpenAI tunnel
   config {show|validate|tunnel-id}
   status                          Show project-local configuration
@@ -35,6 +35,9 @@ Runtime migration:
   migrate-runtime [--check|--stage] --source-root PATH --deployed-root PATH
   candidate-build NAME MANIFEST_SHA256
   candidate-verify MANIFEST_SHA256 < baseline.json
+
+Maintainer migration and candidate commands require:
+  ./bin/mcp-lab install --maintenance
 
 Run from the project checkout as a non-root user. Docker Compose v2 is required
 for operational commands. Help does not require Docker or create project state.
@@ -80,6 +83,7 @@ else
 fi
 SAFE_BASE=$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-' | cut -c1-24)
 PROJECT_NAME="mcp-lab-$SAFE_BASE-$ROOT_HASH"
+MIGRATION_IMAGE="mcp-lab-migration:$PROJECT_NAME"
 export MCP_LAB_UID="$(id -u)"
 export MCP_LAB_GID="$(id -g)"
 export MCP_LAB_PROJECT_NAME="$PROJECT_NAME"
@@ -92,6 +96,13 @@ compose() {
 require_image() {
   docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || {
     echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
+    exit 2
+  }
+}
+
+require_migration_image() {
+  docker image inspect "$MIGRATION_IMAGE" >/dev/null 2>&1 || {
+    echo "mcp-lab: maintainer image missing; run ./bin/mcp-lab install --maintenance first." >&2
     exit 2
   }
 }
@@ -145,8 +156,17 @@ start_tunnel() {
 case "$1" in
   install)
     shift
-    [ "$#" -eq 0 ] || { echo "mcp-lab: install takes no arguments." >&2; exit 2; }
+    maintenance=0
+    if [ "$#" -eq 1 ] && [ "$1" = "--maintenance" ]; then
+      maintenance=1
+    elif [ "$#" -ne 0 ]; then
+      echo "mcp-lab: usage: ./bin/mcp-lab install [--maintenance]" >&2
+      exit 2
+    fi
     docker build --pull --target runtime --tag "mcp-lab:$PROJECT_NAME" "$ROOT"
+    if [ "$maintenance" -eq 1 ]; then
+      docker build --pull --target migration --tag "$MIGRATION_IMAGE" "$ROOT"
+    fi
     ;;
   tunnel)
     shift
@@ -216,8 +236,8 @@ case "$1" in
     if [ "$action" = candidate-build ]; then
       path="$ROOT/.migration/$name"
       [ ! -L "$ROOT/.migration" ] && [ ! -L "$path" ] && [ -d "$path" ] || { echo "Candidate directory is missing or symlinked" >&2; exit 2; }
-      require_image
-      docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$MCP_LAB_UID:$MCP_LAB_GID" --mount "type=bind,src=$path,dst=/candidate,readonly" --entrypoint python "mcp-lab:$PROJECT_NAME" /workspace/scripts/qualify_candidate.py check /candidate "$digest"
+      require_migration_image
+      docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$MCP_LAB_UID:$MCP_LAB_GID" --mount "type=bind,src=$path,dst=/candidate,readonly" --entrypoint python "$MIGRATION_IMAGE" /workspace/scripts/qualify_candidate.py check /candidate "$digest"
       docker buildx build --load --target candidate --build-context "admitted_runtime=$path" --build-arg "SOURCE_MANIFEST_SHA256=$digest" --tag "$candidate_tag" "$ROOT"
       docker image inspect --format '{{.Id}}' "$candidate_tag"
     else
@@ -292,7 +312,7 @@ case "$1" in
     [ -d "$deployed_root" ] || { echo "mcp-lab: deployed root does not exist." >&2; exit 2; }
     deployed_root=$(CDPATH= cd -- "$deployed_root" && pwd -P)
     export MCP_LAB_DEPLOYED_ROOT="$deployed_root"
-    require_image
+    require_migration_image
     if [ "$mode" = stage ]; then
       [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
       (umask 077; mkdir -p "$ROOT/.migration")

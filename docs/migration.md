@@ -9,13 +9,13 @@ The old host-oriented apply/install/publish path has been removed. The migration
 Run the image build and preflight explicitly:
 
 ~~~sh
-./bin/mcp-lab install
+./bin/mcp-lab install --maintenance
 ./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 # Optional inactive candidate, after reviewing the preflight:
 ./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-The source and deployed runtime paths must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The launcher resolves both paths and Compose mounts them at `/source` and `/deployed` read-only. Both jobs have no network. The pinned legacy selector is inspected as data, never executed. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
+The source and deployed runtime paths must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require the explicit maintainer image built with `./bin/mcp-lab install --maintenance` and do not rebuild it. The default runtime image intentionally excludes migration and Gitleaks tooling. The launcher resolves both paths and Compose mounts them at `/source` and `/deployed` read-only. Both jobs have no network. The pinned legacy selector is inspected as data, never executed. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
 ## What the current check verifies
 

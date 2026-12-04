@@ -93,6 +93,7 @@ services:
 
   migrator: &migration-job
     <<: *common
+    image: "mcp-lab-migration:${MCP_LAB_PROJECT_NAME:-local}"
     network_mode: none
     environment:
       <<: *common-env

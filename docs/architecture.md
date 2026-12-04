@@ -33,9 +33,9 @@ No custom gateway, agent-runtime process, database, Redis, message broker, UI or
 |---|---|---|
 | Host launcher | Resolve this checkout's root; initialize project-local paths; enforce the command allowlist; invoke scoped Compose operations; inspect host Docker metadata for duplicate Tunnel IDs | Python application logic, MCP protocol, tunnel-client process, global Docker cleanup |
 | Docker Compose | Build, start, stop and inspect only this project | Other Compose projects or global Docker cleanup |
-| CLI container | Setup, config, migration, diagnostics and verification | Host Python, host HOME, Docker socket |
+| CLI container | Setup, config, diagnostics and MCP verification | Host Python, host HOME, Docker socket, migration-only tooling |
 | Tunnel container | Official tunnel-client and its stdio MCP child | A second MCP implementation or another tunnel process for the same Tunnel ID |
-| Agent job | Ephemeral stdio MCP process with server-only env/file secrets | OpenAI Runtime API Key or a separate gateway |
+| Agent job | Ephemeral stdio MCP process with server-only env/file secrets | OpenAI Runtime API Key or a separate gateway |\n| Maintenance image | Offline source qualification/staging and candidate checks; Gitleaks | Runtime credentials, network access, active-runtime writes |
 
 The launcher must not depend on the caller's current working directory. It resolves the repository root from its own location and passes that root explicitly to Docker Compose. The Compose project identity must be deterministic and scoped to this checkout.
 
@@ -51,7 +51,7 @@ All application-owned writable files stay under the selected project folder:
 - .secrets/server.env: server-only environment variables, mode 0600; injected into CLI/tunnel/agent.
 - .secrets/server/: server-only file credentials, mode 0700; mounted read-only into tunnel and agent.
 
-The tunnel container receives the OpenAI key as a read-only file at /run/secrets/runtime-api-key; the config stores only the file reference file:/run/secrets/runtime-api-key. Server-only variables from server.env are injected into CLI/tunnel/agent, while file credentials are exposed at /run/secrets/server. The local agent receives only server credentials, never the OpenAI key. Only the CLI service has read/write access to the full .secrets directory.
+The default runtime image contains the operator CLI, tunnel-client and MCP verifier only. Offline migration/candidate qualification and Gitleaks live in an explicitly built maintenance image. The tunnel container receives the OpenAI key as a read-only file at /run/secrets/runtime-api-key; the config stores only the file reference file:/run/secrets/runtime-api-key. Server-only variables from server.env are injected into CLI/tunnel/agent, while file credentials are exposed at /run/secrets/server. The local agent receives only server credentials, never the OpenAI key. Only the CLI service has read/write access to the full .secrets directory.
 
 The container must not write to /root, the host user's home, global ~/.config, or an unrelated project directory. Runtime modules with fixed absolute state paths must be adapted to a project-local configurable state root before production use.
 

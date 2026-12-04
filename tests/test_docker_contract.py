@@ -249,27 +249,67 @@ class DockerContractTests(unittest.TestCase):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         compose=(ROOT/"compose.yaml").read_text()
         self.assertIn('docker build --pull --target runtime --tag "mcp-lab:$PROJECT_NAME" "$ROOT"',launcher)
+        self.assertIn('docker build --pull --target migration --tag "$MIGRATION_IMAGE" "$ROOT"',launcher)
+        self.assertIn('MIGRATION_IMAGE="mcp-lab-migration:$PROJECT_NAME"',launcher)
+        self.assertIn('install [--maintenance]',launcher)
         self.assertNotIn("compose build",launcher)
         self.assertNotIn("compose run --rm --build",launcher)
         self.assertNotIn("compose up -d --build",launcher)
         self.assertNotIn("  build:",compose)
         self.assertIn("pull_policy: never",compose)
-    def test_shared_os_base_keeps_download_tools_out_of_runtime(self):
+    def test_install_builds_maintenance_image_only_when_requested(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/"project";(root/"bin").mkdir(parents=True)
+            shutil.copy2(ROOT/"bin/mcp-lab",root/"bin/mcp-lab")
+            for name in ("Dockerfile","compose.yaml"):(root/name).touch()
+            fake=Path(temporary)/"fake-bin";fake.mkdir()
+            log=Path(temporary)/"docker.log"
+            (fake/"id").write_text('#!/bin/sh\\ncase "$1" in -u|-g) echo 1000 ;; *) exit 1 ;; esac\\n')
+            (fake/"docker").write_text('#!/bin/sh\\nprintf "%s\\\\n" "$*" >> "$MCP_LAB_TEST_DOCKER_LOG"\\n')
+            for item in fake.iterdir():item.chmod(0o755)
+            env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],"MCP_LAB_TEST_DOCKER_LOG":str(log)}
+            normal=subprocess.run(["sh",str(root/"bin/mcp-lab"),"install"],env=env,capture_output=True,text=True,timeout=10)
+            self.assertEqual(normal.returncode,0,normal.stderr)
+            normal_calls=log.read_text().splitlines()
+            self.assertEqual(len([line for line in normal_calls if line.startswith("build ")]),1)
+            self.assertIn("--target runtime",normal_calls[-1])
+            log.write_text("")
+            maintenance=subprocess.run(["sh",str(root/"bin/mcp-lab"),"install","--maintenance"],env=env,capture_output=True,text=True,timeout=10)
+            self.assertEqual(maintenance.returncode,0,maintenance.stderr)
+            maintenance_calls=[line for line in log.read_text().splitlines() if line.startswith("build ")]
+            self.assertEqual(len(maintenance_calls),2)
+            self.assertIn("--target runtime",maintenance_calls[0])
+            self.assertIn("--target migration",maintenance_calls[1])
+    def test_shared_os_base_keeps_maintenance_tools_out_of_runtime(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("FROM ${PYTHON_BASE_IMAGE} AS base",dockerfile)
         self.assertIn("FROM base AS downloads",dockerfile)
+        self.assertIn("FROM downloads AS security-downloads",dockerfile)
         self.assertIn("FROM base AS common",dockerfile)
+        self.assertIn("FROM common AS migration",dockerfile)
+        self.assertIn("FROM migration AS candidate",dockerfile)
         base=dockerfile.split("FROM ${PYTHON_BASE_IMAGE} AS base",1)[1].split("FROM base AS downloads",1)[0]
-        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM base AS common",1)[0]
-        common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS candidate",1)[0]
+        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM downloads AS security-downloads",1)[0]
+        security=dockerfile.split("FROM downloads AS security-downloads",1)[1].split("FROM base AS common",1)[0]
+        common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS migration",1)[0]
+        migration=dockerfile.split("FROM common AS migration",1)[1].split("FROM migration AS candidate",1)[0]
         self.assertIn("ca-certificates",base)
         self.assertNotIn("curl",base)
-        self.assertIn("curl unzip tar",downloads)
+        self.assertIn("curl unzip",downloads)
+        self.assertNotIn("tar",downloads)
+        self.assertIn("tar",security)
         self.assertNotIn("ca-certificates",downloads)
         self.assertNotIn("apt-get install",common)
+        self.assertNotIn("gitleaks",common.lower())
+        self.assertNotIn("migrate_runtime.py",common)
+        self.assertNotIn("qualify_candidate.py",common)
+        self.assertIn("COPY scripts/verify_runtime.py",common)
+        self.assertIn("gitleaks",migration.lower())
+        self.assertIn("migrate_runtime.py",migration)
+        self.assertIn("qualify_candidate.py",migration)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
-        candidate=dockerfile.split("FROM common AS candidate",1)[1].split("FROM common AS runtime",1)[0]
+        candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("python -m pip check",candidate)
         self.assertIn("python -m pip check",runtime)
@@ -277,11 +317,13 @@ class DockerContractTests(unittest.TestCase):
     def test_candidate_uses_separate_image_and_no_secret_mounts(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         launcher=(ROOT/"bin/mcp-lab").read_text()
-        self.assertIn("FROM common AS candidate",dockerfile)
+        self.assertIn("FROM migration AS candidate",dockerfile)
         self.assertIn("COPY --from=admitted_runtime . /workspace/runtime",dockerfile)
         self.assertIn("FROM common AS runtime",dockerfile)
         self.assertIn('candidate_tag="mcp-lab-candidate:',launcher)
         self.assertIn("--target candidate --build-context",launcher)
+        self.assertIn('require_migration_image',launcher)
+        self.assertIn('"$MIGRATION_IMAGE" /workspace/scripts/qualify_candidate.py check',launcher)
         verify=launcher.split('image_id=$(docker image inspect',1)[1].split("    fi",1)[0]
         self.assertIn("--network none",verify)
         self.assertIn("--read-only",verify)
@@ -317,6 +359,7 @@ class ResolvedComposeTests(unittest.TestCase):
             for name in ("migrator","stager"):
                 with self.subTest(service=name):
                     service=services[name]
+                    self.assertEqual(service["image"],"mcp-lab-migration:mcp-lab-ci")
                     self.assertEqual(service["network_mode"],"none")
                     self.assertTrue(service["read_only"])
                     self.assertIn("ALL",service["cap_drop"])
