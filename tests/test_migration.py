@@ -3,7 +3,7 @@ from unittest.mock import patch
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_home_lab_runtime import MigrationError,collect_sources,publish_runtime,verify_imported_runtime
+from migrate_home_lab_runtime import MigrationError,collect_sources,publish_runtime,verify_imported_runtime,migrate,sha256_bytes
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -43,6 +43,26 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaises(MigrationError):
                 collect_sources(root,expected_runtime_count=5,candidates=("candidate_only.py",),
                     excluded=frozenset({"excluded.py"}),collision_allow={})
+
+
+class MigrationPreflightTests(unittest.TestCase):
+    def test_dry_run_checks_toolchain_syntax_and_secrets_without_copying(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);source=root/"source"
+            server=b"print('mcp')\n"
+            metadata={"server_sha256":sha256_bytes(b"server"),"selected_candidate_inputs":[]}
+            with patch("migrate_home_lab_runtime.verify_selector",return_value=(None,b"mcp==1.30.0\n",b"server")):
+                with patch("migrate_home_lab_runtime.collect_sources",return_value=({"server.py":server},metadata)):
+                    with patch("migrate_home_lab_runtime.check_runtime_toolchain") as toolchain:
+                        with patch("migrate_home_lab_runtime.compile_sources") as compile_check:
+                            with patch("migrate_home_lab_runtime.scan_secrets") as secret_check:
+                                result=migrate(root,source,apply=False,install=False,publish=False)
+            self.assertEqual(result,0)
+            toolchain.assert_called_once()
+            compile_check.assert_called_once()
+            secret_check.assert_called_once()
+            self.assertFalse((root/"runtime").exists())
+            self.assertFalse((root/".venv").exists())
 
 
 class MigrationAcceptanceTests(unittest.TestCase):

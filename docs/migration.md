@@ -18,6 +18,16 @@ The private repository requires GitHub authentication. Use an SSH clone URL inst
 - Authenticated Git access for both clone and push.
 - The reviewed Home Lab source tree mounted at /olympus/hermes-data/projects/Home_Lab/source.
 
+## Read-only preflight (recommended)
+
+After cloning and changing into `~/mcp-lab`, run:
+
+~~~bash
+./bin/mcp-lab migrate-home-lab
+~~~
+
+This performs the source selector parity check, exact module selection, Python/uv toolchain check, Python syntax compilation and Gitleaks scan in a temporary directory. It does not copy runtime files, create .venv, write config, start services or create Git commits. Proceed to the apply command only after this preflight passes.
+
 The command does not install Gitleaks or tunnel-client, start services, or change system configuration. `--publish` requires `--install` so publication cannot precede the MCP handshake. If the handshake fails, the source and production remain untouched and no commit or push is made. Newly created runtime files are rolled back; the isolated venv is retained for troubleshooting. Pre-existing identical runtime files are never deleted.
 
 If migration completes its local commit but pushing fails, fix Git authentication and rerun the command from the existing ~/mcp-lab clone:

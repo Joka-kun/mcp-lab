@@ -124,6 +124,23 @@ def compile_sources(stage:Path):
         try:compile(path.read_bytes(),str(path),"exec")
         except (SyntaxError,ValueError) as exc:raise MigrationError(f"Python syntax check failed for {path.name}: {exc}") from exc
 
+def check_runtime_toolchain():
+    uv=shutil.which("uv")
+    if uv:
+        result=subprocess.run([uv,"--version"],capture_output=True,text=True,check=False)
+        version=(result.stdout or result.stderr).strip()
+        if result.returncode!=0 or not version.startswith("uv "):
+            raise MigrationError("uv is present but its version check failed")
+        print(f"BUILD TOOLCHAIN PASS: {version}")
+        return
+    python=shutil.which("python3.12")
+    if not python:raise MigrationError("Python 3.12 or uv is required for the runtime migration")
+    result=subprocess.run([python,"--version"],capture_output=True,text=True,check=False)
+    version=(result.stdout or result.stderr).strip()
+    if result.returncode!=0 or not version.startswith("Python 3.12."):
+        raise MigrationError("the available interpreter is not Python 3.12")
+    print(f"BUILD TOOLCHAIN PASS: {version}")
+
 def install_runtime(repository_root:Path,lock_path:Path):
     venv=repository_root/".venv";uv=shutil.which("uv")
     if uv:
@@ -259,8 +276,7 @@ def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
     print(f"MIGRATION PREFLIGHT PASS: {len(selected)} Python files, {len(metadata['selected_candidate_inputs'])} candidate-only modules, {len(EXCLUDED)} excluded module")
     print(f"Selector SHA-256: {EXPECTED_SELECTOR_SHA256}")
     print("Source deployment parity: PASS (read-only selector --check)")
-    if not apply:
-        print("DRY RUN ONLY: pass --apply to copy files; source and production were not changed");return 0
+    check_runtime_toolchain()
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-stage-") as temporary:
         stage=Path(temporary)
         for name,data in selected.items():(stage/name).write_bytes(data)
@@ -268,6 +284,10 @@ def migrate(root:Path,source:Path,*,apply:bool,install:bool,publish:bool):
         manifest=(json.dumps(metadata,indent=2,sort_keys=True)+"\n").encode()
         (stage/"SOURCE-MANIFEST.json").write_bytes(manifest)
         compile_sources(stage);scan_secrets(stage)
+        if not apply:
+            print("DRY RUN PASS: source parity, toolchain, syntax and Gitleaks checks completed")
+            print("DRY RUN ONLY: no runtime files, venv, services, tunnel profiles or Git commits were changed")
+            return 0
         if install:install_runtime(root,stage/"requirements.lock")
         destination=root/"runtime"
         if destination.is_symlink():raise MigrationError("runtime destination must not be a symlink")
