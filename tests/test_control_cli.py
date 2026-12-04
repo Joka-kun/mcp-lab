@@ -120,6 +120,23 @@ class CommandTests(unittest.TestCase):
             args.ssh_target="operator@server.example;touch /tmp/pwned"
             with patch("mcp_lab_control.cli.ROOT",root):
                 with self.assertRaises(ConfigError):_agent_config(args)
+    def test_server_set_refuses_tunnel_credential_context(self):
+        args=argparse.Namespace(config=None,command="python /new/server.py")
+        with patch.dict(os.environ,{"MCP_LAB_SECRET_PATH":"/run/secrets/runtime-api-key"}), \
+             patch("mcp_lab_control.cli._verify_server_command") as verify:
+            with self.assertRaisesRegex(ConfigError,"agent container"):_server_set(args)
+            verify.assert_not_called()
+    def test_server_set_can_initialize_without_canonical_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json"
+            args=argparse.Namespace(config=path,command="python /new/server.py")
+            with patch.dict(os.environ,{},clear=True), \
+                 patch("mcp_lab_control.cli.default_server_command",side_effect=AssertionError("not installed")), \
+                 patch("mcp_lab_control.cli.resolve_executable",return_value="/usr/bin/python3"), \
+                 patch("mcp_lab_control.cli._verify_server_command",return_value=0) as verify:
+                with contextlib.redirect_stdout(io.StringIO()):_server_set(args)
+            verify.assert_called_once_with(("/usr/bin/python3","/new/server.py"),None)
+            self.assertEqual(load_config(path),MCPConfig(None,None,("/usr/bin/python3","/new/server.py")))
     def test_server_set_keeps_existing_binding_when_candidate_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json"

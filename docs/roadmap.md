@@ -5,7 +5,11 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- Runtime admission improvement: static registrar validation uses the existing literal table, with no second registry or new dependency. Deployed server SHA matches; 56 modules and 38 registrar entries observed. Three near-identical project-test adapters are consolidation candidates after admission. Canonical source root outside current connector scope; live source parity, runtime import and CI for this change pending. PR #13 CI and Secret scan passed; not merged at inspection.
+- Runtime admission improvement proposed: static registrar validation uses the existing literal table, with no second registry or new dependency. Deployed server SHA matches; 56 modules and 38 registrar entries observed. Three near-identical project-test adapters are consolidation candidates after admission. Canonical source root outside current connector scope; live source parity, runtime import and CI for this change pending.
+
+- 2026-12-04: confirmed CI 47357694161 and Secret scan 47357694184 PASS at `0c05945a` including default-deny Docker context and rejected candidate-build probe. Simplified source admission to one manifest serializer and one snapshot writer for both scanned preflight and inactive staging. Removed the unused external uv/Python probe and duplicate per-file hash bookkeeping; bounded Gitleaks subprocesses and checked exact version. Regression tests assert identical scanned/staged bytes and refusal of changed manifests. New CI pending; no source import or production operations.
+
+- 2026-12-04: read-only canonical source audit completed for five registrar modules; pinned server registration verified. Three 61-line versioned environment adapters repeat SSH execution/validation; consolidate only after admission, retaining operation contracts. Found confirmation-description mismatch, 325-second run deadline, hash-check/reopen gap and privileged adapter output/request bounds. Documented concrete acceptance gates in tool-capability-inventory.md. PR #10/#12 independent CI/secret scans passed; PR #11 changed concurrently, so no overwrite or blind merge. No source/runtime/production mutations.
 
 - 2026-12-04: verified preceding head `5934d20d` CI 47356538152 and Secret scan 47356536692 PASS. Default-deny normal Docker context introduced; CI tests synthetic excluded files and a rejected named candidate build. Migration now rejects dangling candidate and parent directory symlinks, non-regular files without blocking, honors an explicit empty collision allowlist, and handles subprocess timeouts. New CI pending; live source/runtime and production untouched.
 
@@ -279,8 +283,20 @@ For every subsequent user request, append a dated row describing what changed, w
 
 - Follow-up: keep Docker context exceptions file-specific, not directory-wide, because matching parent directories can re-include their contents. CI synthetic file checks must pass before qualification. See https://docs.docker.com/build/concepts/context/.
 
+| 2026-12-04 | Focused source portability and parallel PR review | Five complete registrar reads; three near-duplicate versioned adapters, confirmation mismatch, helper and subprocess boundaries identified. Documented consolidation and negative tests; preserve concurrent verifier changes. Runtime import still pending. | No production change |
+
+## 2026-12-04 — unify migration snapshot contract
+
+- One payload/manifest contract and one snapshot writer; retain exact byte and source checkpoints, candidate isolation, scan and qualification gates. No new files, dependencies or services. Tests cover identical scanned/staged content, changed manifest rejection and interpreter validation. Next: CI and independent source/candidate qualification. Live source remains unqualified.
+
+| 2026-12-04 | Isolate server selection and unblock independent server-only setup | Reused the agent Compose job for server set; rejected candidate verification in the tunnel-credential CLI context; allowed initial alternative binding without an imported default server. Added three regression checks and documented trusted candidate requirements. No new services, dependencies or files. Base CI 47357694161 and secret scan 47357694184 passed; this change awaits CI. Live runtime import, catalogue parity, clean installation and promotion remain open. No production changes. | None |
+
+| 2026-12-04 | Integrate agent-bound server selection | PR #14 merged (45f4591) after CI 47358405785 and Secret scan 47358405731 passed. Candidate verification now reuses the agent service without the tunnel key mount; initial alternate server binding supported. Discovery is not an untrusted code sandbox or functional acceptance. PR #11 catalogue consolidation and PR #13 native logging require reconciliation; PR #15 source parity remains pending, no runtime admission or cutover. No production changes. | None |
+
 ## 2026-12-04 — runtime registration integrity and duplication review
 
 - Read deployed runtime in approved read-only scope: 56 Python files; 504-line server.py matches pinned SHA-256; 38 literal registrar entries. Fully read three duplicate-pattern 61-line versioned adapters, Compose and developer indirection modules; worker read partial. Documented consolidation candidates, differing confirmations, and host boundary. Source root access denied by connector; do not bypass or treat deployed listing as source admission.
 - Added static literal registration checks to migration and candidate integrity, regression coverage for missing/duplicate/nonliteral entries, and updated existing migration and capability inventory docs. No new files/dependencies/registry. CI and real source qualification pending; no source or production changes.
 - Prior PR #13 passed CI 47357840674 and Secret scan 47357840749; PRs #10/#11 catalogue overlap still unresolved at inspection. Next: reconcile PRs, obtain authorized source preflight, capture independent catalogue, stage and qualify runtime before consolidating adapters.
+
+- Reconciled concurrent staging manifest and interpreter simplification from f24b114e, including its new tests; no competing changes overwritten.

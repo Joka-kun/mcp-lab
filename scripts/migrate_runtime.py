@@ -73,10 +73,10 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     runtime_paths=sorted(path for path in runtime_dir.iterdir() if path.name.endswith(".py"))
     if len(runtime_paths)!=expected_runtime_count:
         raise MigrationError(f"runtime module count changed: expected {expected_runtime_count}, found {len(runtime_paths)}")
-    selected={};source_hashes={}
+    selected={}
     for path in runtime_paths:
         if path.name in excluded:continue
-        data=read_regular_file(path);selected[path.name]=data;source_hashes[path.name]=sha256_bytes(data)
+        selected[path.name]=read_regular_file(path)
     collision_allow=COLLISION_ALLOW if collision_allow is None else collision_allow;candidate_sources=[]
     for name in candidates:
         runtime_path=runtime_dir/name;candidate_path=candidates_dir/name
@@ -92,11 +92,10 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
                     actual=(sha256_bytes(runtime_data)[:12],sha256_bytes(candidate_data)[:12])
                     if expected is None or actual!=expected:
                         raise MigrationError(f"unreviewed basename collision for {name}: runtime={actual[0]} candidate={actual[1]}")
-                selected[name]=runtime_data;source_hashes[name]=sha256_bytes(runtime_data)
-            else:selected[name]=runtime_data;source_hashes[name]=sha256_bytes(runtime_data)
+            selected[name]=runtime_data
         else:
-            data=read_regular_file(candidate_path);selected[name]=data
-            source_hashes[name]=sha256_bytes(data);candidate_sources.append(name)
+            selected[name]=read_regular_file(candidate_path)
+            candidate_sources.append(name)
     if len(selected)!=expected_imported_count:
         raise MigrationError(f"selected runtime size changed: expected {expected_imported_count}, found {len(selected)}")
     if set(selected)&set(excluded):raise MigrationError("an explicitly excluded module entered the migration set")
@@ -107,18 +106,17 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
       "excluded_files":sorted(excluded),"selected_candidate_inputs":candidate_sources,
       "collision_resolution":{name:{"runtime_sha256_prefix":v[0],"candidate_sha256_prefix":v[1],"selected":"runtime"}
         for name,v in sorted(collision_allow.items()) if name in selected},
-      "files":dict(sorted(source_hashes.items())),
       "state_policy":"project indexes, registries, databases, secrets, logs and service state are intentionally not copied"}
     return selected,metadata
 
 def scan_secrets(stage:Path):
     gitleaks=shutil.which("gitleaks")
     if not gitleaks:raise MigrationError("gitleaks is required; install the pinned v8.30.1 binary first")
-    version=subprocess.run([gitleaks,"version"],capture_output=True,text=True,check=False)
+    version=subprocess.run([gitleaks,"version"],capture_output=True,text=True,check=False,timeout=15)
     version_text=(version.stdout or version.stderr).strip()
-    if version.returncode!=0 or "8.30.1" not in version_text:
+    if version.returncode!=0 or version_text not in {"8.30.1","v8.30.1"}:
         raise MigrationError("expected Gitleaks 8.30.1, found "+(version_text or "unknown"))
-    result=subprocess.run([gitleaks,"dir","--redact","--no-banner",str(stage)],capture_output=True,text=True,check=False)
+    result=subprocess.run([gitleaks,"dir","--redact","--no-banner",str(stage)],capture_output=True,text=True,check=False,timeout=120)
     if result.stdout:print(result.stdout.rstrip())
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
     if result.returncode!=0:raise MigrationError("Gitleaks found a possible secret; nothing was copied")
@@ -162,51 +160,50 @@ def validate_registrations(stage:Path)->int:
     return len(entries)
 
 def check_runtime_toolchain():
-    uv=shutil.which("uv")
-    if uv:
-        result=subprocess.run([uv,"--version"],capture_output=True,text=True,check=False)
-        version=(result.stdout or result.stderr).strip()
-        if result.returncode!=0 or not version.startswith("uv "):
-            raise MigrationError("uv is present but its version check failed")
-        print(f"BUILD TOOLCHAIN PASS: {version}")
-        return
-    python=shutil.which("python3.12")
-    if not python:raise MigrationError("Python 3.12 or uv is required for the runtime migration")
-    result=subprocess.run([python,"--version"],capture_output=True,text=True,check=False)
-    version=(result.stdout or result.stderr).strip()
-    if result.returncode!=0 or not version.startswith("Python 3.12."):
-        raise MigrationError("the available interpreter is not Python 3.12")
-    print(f"BUILD TOOLCHAIN PASS: {version}")
+    if sys.version_info[:2]!=(3,12):
+        raise MigrationError("migration must run on the image's Python 3.12 interpreter")
+    print(f"BUILD TOOLCHAIN PASS: Python {sys.version.split()[0]}")
 
-def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict)->Path:
-    """Write a new, inactive candidate only; the manifest is the completion marker."""
-    if output.is_symlink() or not output.is_dir():
-        raise MigrationError("staging destination must be an existing real directory")
+MANIFEST_NAME="SOURCE-MANIFEST.json"
+
+def snapshot_manifest(files:dict[str,bytes],metadata:dict)->bytes:
+    """The bytes scanned in preflight are the bytes written during staging."""
     for name in files:
-        if Path(name).name!=name or name in {"",".","..","SOURCE-MANIFEST.json"}:
+        if Path(name).name!=name or name in {"",".","..",MANIFEST_NAME}:
             raise MigrationError("invalid staging basename")
-    manifest=dict(metadata)
-    manifest["files"]={name:sha256_bytes(data) for name,data in sorted(files.items())}
-    target=Path(tempfile.mkdtemp(prefix="candidate-",dir=output))
-    try:
-        for name,data in sorted(files.items()):
-            with (target/name).open("xb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            if sha256_bytes(read_regular_file(target/name))!=manifest["files"][name]:
-                raise MigrationError("staged file digest mismatch")
-        with (target/"SOURCE-MANIFEST.json").open("x",encoding="utf-8") as handle:
-            handle.write(json.dumps(manifest,indent=2,sort_keys=True)+"\n")
+    manifest={**metadata,"files":{name:sha256_bytes(data) for name,data in sorted(files.items())}}
+    return (json.dumps(manifest,indent=2,sort_keys=True)+"\n").encode("utf-8")
+
+def write_snapshot(target:Path,files:dict[str,bytes],manifest:bytes):
+    # The completion marker is written only after every payload file is verified.
+    for name,data in [*sorted(files.items()),(MANIFEST_NAME,manifest)]:
+        with (target/name).open("xb") as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if read_regular_file(target/name)!=data:
+            raise MigrationError("staged file digest mismatch")
+    fd=os.open(target,os.O_RDONLY|getattr(os,"O_DIRECTORY",0))
+    try:os.fsync(fd)
+    finally:os.close(fd)
+
+def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict,*,manifest:bytes|None=None)->Path:
+    """Write a new inactive candidate, preserving all other directories."""
+    if output.is_symlink() or not output.is_dir():
+        raise MigrationError("staging destination must be an existing real directory")
+    expected=snapshot_manifest(files,metadata)
+    if manifest is not None and manifest!=expected:
+        raise MigrationError("preflight manifest differs from staging manifest")
+    target=Path(tempfile.mkdtemp(prefix="candidate-",dir=output))
+    try:
+        write_snapshot(target,files,expected)
     except BaseException:
         shutil.rmtree(target)
         raise
     return target
 
 def migrate(root:Path,source:Path,*,output:Path|None=None):
-    selector,lock_bytes,server_bytes=verify_selector(source)
+    _,lock_bytes,server_bytes=verify_selector(source)
     selected,metadata=collect_sources(source)
     if selected.get("server.py")!=server_bytes or sha256_bytes(server_bytes)!=metadata["server_sha256"]:
         raise MigrationError("selected server identity changed during preflight")
@@ -216,21 +213,18 @@ def migrate(root:Path,source:Path,*,output:Path|None=None):
     print(f"Selector SHA-256: {EXPECTED_SELECTOR_SHA256}")
     print("Source deployment parity: PASS (read-only selector --check)")
     check_runtime_toolchain()
+    payload={**selected,"requirements.lock":lock_bytes}
+    manifest=snapshot_manifest(payload,metadata)
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
-        for name,data in selected.items():
-            (stage/name).write_bytes(data)
-        (stage/"requirements.lock").write_bytes(lock_bytes)
-        payload={**selected,"requirements.lock":lock_bytes}
-        metadata={**metadata,"files":{name:sha256_bytes(data) for name,data in sorted(payload.items())}}
-        (stage/"SOURCE-MANIFEST.json").write_text(json.dumps(metadata,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+        write_snapshot(stage,payload,manifest)
         compile_sources(stage)
         count=validate_registrations(stage)
         print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
         scan_secrets(stage)
     print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
     if output is not None:
-        candidate=stage_snapshot(output,payload,metadata)
+        candidate=stage_snapshot(output,payload,metadata,manifest=manifest)
         print(f"STAGED INACTIVE CANDIDATE: {candidate.name}")
         print("SOURCE-MANIFEST SHA-256: "+sha256_bytes(read_regular_file(candidate/"SOURCE-MANIFEST.json")))
         print("Not accepted or installed; active runtime and Git are unchanged.")

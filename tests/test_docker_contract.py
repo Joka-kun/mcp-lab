@@ -67,6 +67,11 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn('docker image inspect "mcp-lab:$PROJECT_NAME"',launcher)
         self.assertIn("compose run --rm -T --no-deps agent server run",launcher)
         self.assertNotIn("compose run --rm -T --build --no-deps agent server run",launcher)
+    def test_server_set_runs_in_agent_not_tunnel_credential_container(self):
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
+        self.assertIn('compose run --rm -T --no-deps agent "$@"',branch)
+        self.assertNotIn(" cli ",branch)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
         migrator=compose.split("\n  migrator:",1)[1].split("\n  stager:",1)[0]

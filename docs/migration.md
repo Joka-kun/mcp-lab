@@ -46,7 +46,7 @@ The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 - Use a dedicated stager Compose job; do not make the preflight container writable.
 - Mount the admitted source read-only.
 - Mount only `.migration/` as the writable destination, not active `runtime/`; the stager has no network or secret mount.
-- Each attempt creates a unique candidate directory. The manifest is written last and records the exact Python and lock byte hashes. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
+- Each attempt creates a unique candidate directory. The same canonical manifest and payload bytes used for syntax and Gitleaks checks are written during staging; the manifest is written last and every file is read back. The migration checks the running Python 3.12 interpreter, not an external uv executable. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
 - Copy the selector-approved runtime files and pinned dependency lock byte-for-byte.
 - Generate `SOURCE-MANIFEST.json` from the exact copied bytes.
 - Preserve pre-existing project files and record the precise set created by this staging attempt.
