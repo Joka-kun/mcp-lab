@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -233,7 +234,7 @@ def main() -> int:
     for directory in (home, cache, runtime):
         directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o700)
-    project_id = "mcp-lab-" + __import__("hashlib").sha256(os.fsencode(str(repo))).hexdigest()[:16]
+    project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(repo))).hexdigest()[:16]
 
     env = os.environ.copy()
     env.update(
@@ -320,7 +321,7 @@ def main() -> int:
 
         status_text = result_text(status)
         if project_id not in status_text:
-            raise RuntimeError("one-shot index_status did not find mcp-lab-ci")
+            raise RuntimeError(f"one-shot index_status did not find {project_id}")
         if str(repo) not in status_text or git_head_before not in status_text or "head_sha" not in status_text:
             raise RuntimeError(
                 f"one-shot index_status did not confirm the exact Git checkout: {status_text[:3000]}"
@@ -334,7 +335,7 @@ def main() -> int:
                 f"one-shot coverage did not confirm the requested fresh source file: {coverage_text[:3000]}"
             )
 
-        asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before))
+        asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before, project_id))
 
         git_head_after = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
         git_status_after = run(
