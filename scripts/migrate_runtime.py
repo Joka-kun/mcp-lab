@@ -112,25 +112,18 @@ def read_regular_file(path:Path,max_bytes:int=MAX_SOURCE_FILE_BYTES)->bytes:
     try:return _read_regular_file_at(parent_fd,path.name,max_bytes,str(path))
     finally:os.close(parent_fd)
 
-def verify_selector(source_root:Path):
-    for directory in ("deployment","runtime","candidates"):
-        if (source_root/directory).is_symlink():raise MigrationError(f"symlinked source directory: {directory}")
-    selector=source_root/"deployment"/"deploy_runtime_20261130.sh"
-    lock=source_root/"runtime-requirements.lock.txt";server=source_root/"runtime"/"server.py"
-    selector_bytes=read_regular_file(selector,128*1024)
-    lock_bytes=read_regular_file(lock,128*1024);server_bytes=read_regular_file(server)
+def validate_selector_bytes(selector_bytes:bytes,lock_bytes:bytes,server_bytes:bytes)->None:
     if sha256_bytes(selector_bytes)!=EXPECTED_SELECTOR_SHA256:
         raise MigrationError("deployment selector changed since the reviewed checkpoint; stop and re-review it")
     if sha256_bytes(lock_bytes)!=EXPECTED_SOURCE_FREEZE_SHA256:
         raise MigrationError("runtime dependency lock changed since the reviewed checkpoint; stop and re-review it")
     if sha256_bytes(server_bytes)!=EXPECTED_SERVER_SHA256:
         raise MigrationError("canonical server.py changed since the reviewed checkpoint; stop and re-review it")
-    selector_text=selector_bytes.decode("utf-8")
+    try:selector_text=selector_bytes.decode("utf-8")
+    except UnicodeError as exc:raise MigrationError("deployment selector is not UTF-8") from exc
     markers=[*CANDIDATES,*EXCLUDED,"homelab_scoped_router_candidate.py:1cf70937d65e:58eee02245e6"]
     missing=[marker for marker in markers if marker not in selector_text]
     if missing:raise MigrationError("selector contents do not match the reviewed module set: "+", ".join(missing))
-    return lock_bytes,server_bytes
-
 
 def _normalized_distribution_name(name:str)->str:
     return re.sub(r"[-_.]+","-",name).lower()
@@ -201,19 +194,28 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     collision_allow:dict[str,tuple[str,str]]|None=None,
     expected_imported_count:int=EXPECTED_IMPORTED_PYTHON_FILES):
     source_root=Path(source_root)
-    root_fd=_open_directory(source_root)
-    runtime_fd=None;candidates_fd=None
+    if not source_root.is_absolute():source_root=Path.cwd()/source_root
+    if ".." in source_root.parts or not source_root.name:raise MigrationError("invalid source root")
+    parent_fd=_open_directory(source_root.parent)
+    root_fd=None;deployment_fd=None;runtime_fd=None;candidates_fd=None
     try:
+        root_fd=_open_directory_at(parent_fd,source_root.name,str(source_root))
+        root_before=os.fstat(root_fd)
+        deployment_fd=_open_directory_at(root_fd,"deployment",str(source_root/"deployment"))
         runtime_fd=_open_directory_at(root_fd,"runtime",str(source_root/"runtime"))
         candidates_fd=_open_directory_at(root_fd,"candidates",str(source_root/"candidates"))
-        runtime_before=os.fstat(runtime_fd);candidates_before=os.fstat(candidates_fd)
+        deployment_before=os.fstat(deployment_fd);runtime_before=os.fstat(runtime_fd);candidates_before=os.fstat(candidates_fd)
+        selector_bytes=_read_regular_file_at(deployment_fd,"deploy_runtime_20261130.sh",128*1024,str(source_root/"deployment/deploy_runtime_20261130.sh"))
+        lock_bytes=_read_regular_file_at(root_fd,"runtime-requirements.lock.txt",128*1024,str(source_root/"runtime-requirements.lock.txt"))
+        server_bytes=_read_regular_file_at(runtime_fd,"server.py",MAX_SOURCE_FILE_BYTES,str(source_root/"runtime/server.py"))
+        validate_selector_bytes(selector_bytes,lock_bytes,server_bytes)
         runtime_paths=sorted(name for name in os.listdir(runtime_fd) if name.endswith(".py"))
         if len(runtime_paths)!=expected_runtime_count:
             raise MigrationError(f"runtime module count changed: expected {expected_runtime_count}, found {len(runtime_paths)}")
         selected={}
         for name in runtime_paths:
             if name in excluded:continue
-            selected[name]=_read_regular_file_at(runtime_fd,name,MAX_SOURCE_FILE_BYTES,str(source_root/"runtime"/name))
+            selected[name]=server_bytes if name=="server.py" else _read_regular_file_at(runtime_fd,name,MAX_SOURCE_FILE_BYTES,str(source_root/"runtime"/name))
         collision_allow=COLLISION_ALLOW if collision_allow is None else collision_allow
         candidate_sources=[]
         for name in candidates:
@@ -255,14 +257,17 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
           "collision_resolution":{name:{"runtime_sha256_prefix":v[0],"candidate_sha256_prefix":v[1],"selected":"runtime"}
             for name,v in sorted(collision_allow.items()) if name in selected},
           "state_policy":"project indexes, registries, databases, secrets, logs and service state are intentionally not copied"}
+        _assert_pinned_directory(root_fd,"deployment",deployment_fd,deployment_before,"deployment selector directory")
         _assert_pinned_directory(root_fd,"runtime",runtime_fd,runtime_before,"runtime source directory")
         _assert_pinned_directory(root_fd,"candidates",candidates_fd,candidates_before,"candidate source directory")
-        return selected,metadata
+        _assert_pinned_directory(parent_fd,source_root.name,root_fd,root_before,"source root")
+        return selected,metadata,lock_bytes
     finally:
         if candidates_fd is not None:os.close(candidates_fd)
         if runtime_fd is not None:os.close(runtime_fd)
-        os.close(root_fd)
-
+        if deployment_fd is not None:os.close(deployment_fd)
+        if root_fd is not None:os.close(root_fd)
+        os.close(parent_fd)
 def read_json_object(raw:bytes)->dict:
     def unique(pairs):
         result={}
@@ -462,9 +467,8 @@ def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict,*,manifest:by
     return target
 
 def migrate(source:Path,*,deployed:Path,output:Path|None=None):
-    lock_bytes,server_bytes=verify_selector(source)
-    selected,metadata=collect_sources(source)
-    if selected.get("server.py")!=server_bytes or sha256_bytes(server_bytes)!=metadata["server_sha256"]:
+    selected,metadata,lock_bytes=collect_sources(source)
+    if "server.py" not in selected or sha256_bytes(selected["server.py"])!=metadata["server_sha256"]:
         raise MigrationError("selected server identity changed during preflight")
     if sha256_bytes(lock_bytes)!=metadata["source_runtime_freeze_sha256"]:
         raise MigrationError("selected source freeze identity changed during preflight")
