@@ -19,7 +19,7 @@ class CandidateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
-              EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_LOCK_SHA256=m["runtime_requirements_sha256"]):
+              EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]):
                 check_candidate(path,digest)
                 (path/"server.py").write_text("changed")
                 with self.assertRaisesRegex(MigrationError,"file digest mismatch"):check_candidate(path,digest)
@@ -27,7 +27,7 @@ class CandidateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
-              EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_LOCK_SHA256=m["runtime_requirements_sha256"]):
+              EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]):
                 with self.assertRaisesRegex(MigrationError,"manifest digest mismatch"):check_candidate(path,"0"*64)
                 (path/"extra.py").write_text("pass")
                 with self.assertRaisesRegex(MigrationError,"unexpected or missing"):check_candidate(path,digest)
@@ -35,7 +35,7 @@ class CandidateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",EXPECTED_IMPORTED_PYTHON_FILES=2,
-              EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_LOCK_SHA256=m["runtime_requirements_sha256"],CANDIDATES=("missing.py",)):
+              EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"],CANDIDATES=("missing.py",)):
                 with self.assertRaisesRegex(MigrationError,"selector-required"):check_candidate(path,digest)
                 manifest=path/"SOURCE-MANIFEST.json"
                 data=json.loads(manifest.read_bytes());del data["deployment_manifest_sha256"]
