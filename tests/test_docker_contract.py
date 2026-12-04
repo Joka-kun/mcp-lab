@@ -235,6 +235,19 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("compose up -d --build",launcher)
         self.assertNotIn("  build:",compose)
         self.assertIn("pull_policy: never",compose)
+    def test_shared_os_base_keeps_download_tools_out_of_runtime(self):
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        self.assertIn("FROM ${PYTHON_BASE_IMAGE} AS base",dockerfile)
+        self.assertIn("FROM base AS downloads",dockerfile)
+        self.assertIn("FROM base AS common",dockerfile)
+        base=dockerfile.split("FROM ${PYTHON_BASE_IMAGE} AS base",1)[1].split("FROM base AS downloads",1)[0]
+        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM base AS common",1)[0]
+        common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS candidate",1)[0]
+        self.assertIn("ca-certificates",base)
+        self.assertNotIn("curl",base)
+        self.assertIn("curl unzip tar",downloads)
+        self.assertNotIn("ca-certificates",downloads)
+        self.assertNotIn("apt-get install",common)
     def test_candidate_uses_separate_image_and_no_secret_mounts(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         launcher=(ROOT/"bin/mcp-lab").read_text()

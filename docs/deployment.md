@@ -112,3 +112,7 @@ Tunnel and local stdio processes replace the Python dispatcher with `exec`, pres
 The offline `migrator` and `stager` share one Compose definition and the same two read-only source mounts. The stager alone adds the writable inactive `.migration` directory; neither job receives server or tunnel credentials. CI verifies the resolved native Compose JSON model, including exact mount targets, read-only flags and network isolation, rather than relying solely on source text.
 
 The common stage no longer explicitly requests Bash as an additional OS package; the pinned Python base image may already include it. Dockerfile build steps use the base image's POSIX `/bin/sh`, and runtime commands invoke Python or pinned native binaries directly. The host `bin/mcp-lab` launcher is independently POSIX sh.
+
+## Shared OS base
+
+A single pinned Python base stage installs CA certificates once. The download stage extends it with curl/unzip/tar only for fetching and unpacking pinned release archives; the common runtime stage inherits the CA-enabled base without repeating apt metadata refresh or package installation. Download utilities remain outside the final common/runtime layers. This avoids duplicate OS-package work while preserving a single runtime image for CLI, tunnel, agent and offline migration jobs.

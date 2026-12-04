@@ -1,12 +1,17 @@
 ARG PYTHON_BASE_IMAGE=python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
-FROM ${PYTHON_BASE_IMAGE} AS downloads
+FROM ${PYTHON_BASE_IMAGE} AS base
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM base AS downloads
 ARG TARGETARCH
 ARG TUNNEL_CLIENT_VERSION=0.0.20
 ARG GITLEAKS_VERSION=8.30.1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip tar \
+    && apt-get install -y --no-install-recommends curl unzip tar \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /out /tmp/tunnel /tmp/gitleaks
 
@@ -28,7 +33,7 @@ RUN set -eux; \
     test -n "$gl_bin"; install -m 0755 "$gl_bin" /out/gitleaks; \
     /out/tunnel-client --version; /out/gitleaks version
 
-FROM ${PYTHON_BASE_IMAGE} AS common
+FROM base AS common
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/workspace/apps/control-plane/src \
@@ -39,10 +44,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_CONFIG_HOME=/workspace/.state/config \
     XDG_DATA_HOME=/workspace/.state/data \
     XDG_STATE_HOME=/workspace/.state/state
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY --from=downloads /out/gitleaks /usr/local/bin/gitleaks
