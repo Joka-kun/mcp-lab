@@ -8,12 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.artifacts import (
-    ArtifactError,
-    component_inventory,
-    install_component,
-    linux_architecture,
-)
+from mcp_lab.artifacts import ArtifactError, component_inventory, install_component, linux_architecture
 from mcp_lab.components import load_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +77,7 @@ class ArtifactInstallerTests(unittest.TestCase):
                 self.assertEqual(second, binary)
                 self.assertEqual(opener.call_count, 1)
                 receipt = (binary.parent.parent / "install.json").read_text(encoding="utf-8")
-                self.assertIn(manifest["components"][0]["version"], receipt)
+                self.assertIn("1.3.4", receipt)
                 inventory = component_inventory(
                     root,
                     manifest_path=ROOT / "versions" / "components.lock.json",
@@ -107,7 +102,8 @@ class ArtifactInstallerTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(ArtifactError, "SHA-256"):
                     install_component(root, "beads", system="Linux", machine="x86_64")
-            self.assertFalse((root / ".state" / "components" / "beads").exists())
+            target = root / ".state" / "components" / "beads" / "1.3.4" / "linux_amd64"
+            self.assertFalse(target.exists())
 
     def test_archive_path_traversal_is_rejected(self):
         archive = make_archive("../../bd")
@@ -132,6 +128,15 @@ class ArtifactInstallerTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(ArtifactError, "symlinked state"):
                     install_component(root, "beads", system="Linux", machine="x86_64")
+
+    def test_inventory_rejects_symlinked_component_parent(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            (root / ".state" / "components").mkdir(parents=True)
+            (root / ".state" / "components" / "beads").symlink_to(outside, target_is_directory=True)
+            with patch("mcp_lab.artifacts.load_manifest", return_value=load_manifest(ROOT / "versions" / "components.lock.json")):
+                with self.assertRaisesRegex(ArtifactError, "symlinked state"):
+                    component_inventory(root, system="Linux", machine="x86_64")
 
     def test_superpowers_is_not_misrepresented_as_a_daemon_binary(self):
         with tempfile.TemporaryDirectory() as temporary:

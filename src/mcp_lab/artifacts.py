@@ -12,7 +12,6 @@ import os
 import platform
 import re
 import shutil
-import stat
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -66,6 +65,11 @@ def linux_architecture(system: str | None = None, machine: str | None = None) ->
     return _ARCHITECTURES[selected_machine]
 
 
+def _safe_segment(value: str) -> None:
+    if not isinstance(value, str) or not _SAFE_SEGMENT.fullmatch(value):
+        raise ArtifactError("component identity or version is not a safe path segment")
+
+
 def _safe_directory_chain(root: Path, parts: tuple[str, ...]) -> Path:
     current = root
     for part in parts:
@@ -77,6 +81,20 @@ def _safe_directory_chain(root: Path, parts: tuple[str, ...]) -> Path:
         except FileExistsError:
             pass
         if current.is_symlink() or not current.is_dir():
+            raise ArtifactError(f"state path is not a real directory: {current}")
+        current.chmod(0o700)
+    return current
+
+
+def _existing_directory_chain(root: Path, parts: tuple[str, ...]) -> Path | None:
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ArtifactError(f"refusing symlinked state directory: {current}")
+        if not current.exists():
+            return None
+        if not current.is_dir():
             raise ArtifactError(f"state path is not a real directory: {current}")
     return current
 
@@ -97,15 +115,12 @@ def _component(manifest: dict[str, Any], component_id: str) -> dict[str, Any]:
     raise ArtifactError(f"unsupported Developer Ecosystem component: {component_id}")
 
 
-def _artifact_for(
-    component: dict[str, Any],
-    architecture: str,
-) -> dict[str, Any]:
+def _artifact_for(component: dict[str, Any], architecture: str) -> dict[str, Any]:
     artifacts = component.get("artifacts")
     artifact = artifacts.get(architecture) if isinstance(artifacts, dict) else None
     if not isinstance(artifact, dict):
         raise ArtifactError(f"{component['id']} has no pinned artifact for {architecture}")
-    if not isinstance(artifact.get("size_bytes"), int) or artifact["size_bytes"] <= 0:
+    if type(artifact.get("size_bytes")) is not int or artifact["size_bytes"] <= 0:
         raise ArtifactError(f"{component['id']} artifact has an invalid pinned size")
     if not isinstance(artifact.get("sha256"), str) or not _SHA256.fullmatch(artifact["sha256"]):
         raise ArtifactError(f"{component['id']} artifact has an invalid SHA-256 pin")
@@ -171,8 +186,7 @@ def _download_verified(
         raise ArtifactError(
             f"artifact size mismatch: expected {expected_size}, received {received}"
         )
-    actual_sha256 = digest.hexdigest()
-    if actual_sha256 != expected_sha256:
+    if digest.hexdigest() != expected_sha256:
         raise ArtifactError("artifact SHA-256 does not match the pinned digest")
 
 
@@ -272,14 +286,17 @@ def component_install_status(
     manifest = load_manifest(manifest_path)
     validate_manifest(manifest)
     component = _component(manifest, component_id)
+    _safe_segment(component_id)
+    _safe_segment(component["version"])
     architecture = linux_architecture(system, machine)
     artifact = _artifact_for(component, architecture)
     root = _project_root(project_root)
-    state = root / ".state"
-    components = state / "components"
-    target = components / component_id / component["version"] / architecture.replace("/", "_")
-    if state.is_symlink() or components.is_symlink():
-        raise ArtifactError("refusing symlinked MCP Lab state directory")
+    version_root = _existing_directory_chain(
+        root, (".state", "components", component_id, component["version"])
+    )
+    if version_root is None:
+        return None
+    target = version_root / architecture.replace("/", "_")
     return _installed_binary(target, component_id, component["version"], architecture, artifact)
 
 
@@ -295,11 +312,11 @@ def install_component(
     manifest = load_manifest(manifest_path)
     validate_manifest(manifest)
     component = _component(manifest, component_id)
+    _safe_segment(component_id)
+    _safe_segment(component["version"])
     architecture = linux_architecture(system, machine)
     artifact = _artifact_for(component, architecture)
     root = _project_root(project_root)
-    if not _SAFE_SEGMENT.fullmatch(component_id) or not _SAFE_SEGMENT.fullmatch(component["version"]):
-        raise ArtifactError("component identity or version is not a safe path segment")
 
     version_root = _safe_directory_chain(
         root,
@@ -369,24 +386,24 @@ def component_inventory(
     inventory: list[dict[str, Any]] = []
     for component in manifest["components"]:
         component_id = component["id"]
+        _safe_segment(component_id)
+        _safe_segment(component["version"])
         binary = None
         if component_id in _EXECUTABLES:
             artifact = _artifact_for(component, architecture)
-            target = (
-                root / ".state" / "components" / component_id
-                / component["version"] / architecture.replace("/", "_")
+            version_root = _existing_directory_chain(
+                root, (".state", "components", component_id, component["version"])
             )
-            state = root / ".state"
-            components = state / "components"
-            if state.is_symlink() or components.is_symlink():
-                raise ArtifactError("refusing symlinked MCP Lab state directory")
-            binary = _installed_binary(
-                target, component_id, component["version"], architecture, artifact
-            )
+            if version_root is not None:
+                target = version_root / architecture.replace("/", "_")
+                binary = _installed_binary(
+                    target, component_id, component["version"], architecture, artifact
+                )
         inventory.append({
             "id": component_id,
             "version": component["version"],
             "integration": component["integration"],
+            "status": component["status"],
             "qualification": component["verification"]["status"],
             "installed": binary is not None,
             "binary": str(binary) if binary else None,
