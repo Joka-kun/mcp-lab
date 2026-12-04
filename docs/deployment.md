@@ -4,6 +4,8 @@
 
 The canonical CI/security status, verified test evidence and remaining release gates are maintained in the [roadmap](roadmap.md). Runtime import and production cutover remain blocked until source provenance, dependency reproducibility, capability portability and full MCP parity are independently qualified.
 
+The universal product dependency lock is committed and CI-qualified. The migration image reads the 29-pin application input and hash lock from a separate /workspace/lock-input directory, verifies that the application pins match the 30-entry deployed source freeze after excluding installer-only pip==24.0, and stages only requirements.lock inside the candidate runtime inventory. CI regenerates and byte-compares the lock, then verifies binary-only wheel availability on Linux amd64 and arm64. The runtime image defers dependency installation until canonical runtime/server.py is admitted. This closes dependency-lock reproducibility, not the independent source/deployed Compose provenance gate.
+
 The artifact-download stages remain independent: the default runtime downloads only the pinned tunnel-client, while the maintenance image downloads only Gitleaks. Both reuse one build-only downloader layer; curl and archive extraction stay out of the final images. Migration/candidate images do not contain tunnel-client; the default runtime contains no Gitleaks or migration-only scripts. The host launcher creates project-local state, so no state-directory/chown layer is baked into the common image.
 
 The image has not yet been installed on the test server. A read-only Docker inventory showed existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
