@@ -31,15 +31,15 @@ Do not use broad staging, reset, clean, force-push or history rewriting. Prefer 
 
 ## Test ownership
 
-- `test_control_cli.py`: configuration, secret handling, operator CLI and agent bindings.
-- `test_core_server.py`: canonical MCP Core behavior and tool contracts.
-- `test_dependency_lock.py`: reproducible Python dependency lock.
-- `test_developer_ecosystem_manifest.py`: pinned Beads/OpenSpec/Codebase Memory/Superpowers metadata.
-- `test_docker_contract.py`: Dockerfile, Compose, launcher, image and mount/security contracts.
-- `test_documentation_contract.py`: active documentation must not resurrect retired migration workflows.
-- `test_fetch_pinned_artifact.py`: HTTPS artifact download, checksum and safe archive-member extraction.
-- `test_runtime_verifier.py`: MCP initialize/tools/list verification without invoking tools.
-- `test_validate_manifests.py`: product version and compatibility manifests.
+- `tests/test_control_cli.py`: configuration, secret handling, operator CLI and agent bindings.
+- `tests/test_core_server.py`: canonical MCP Core behavior and tool contracts.
+- `tests/test_dependency_lock.py`: reproducible Python dependency lock.
+- `tests/test_developer_ecosystem_manifest.py`: pinned Beads/OpenSpec/Codebase Memory/Superpowers metadata.
+- `tests/test_docker_contract.py`: Dockerfile, Compose, launcher, image and mount/security contracts.
+- `tests/test_documentation_contract.py`: active documentation must not resurrect retired migration workflows.
+- `tests/test_fetch_pinned_artifact.py`: HTTPS artifact download, checksum and safe archive-member extraction.
+- `tests/test_runtime_verifier.py`: MCP initialize/tools/list verification without invoking tools.
+- `tests/test_validate_manifests.py`: product version and compatibility manifests.
 
 CI also parses workflow YAML to validate immutable action pins and performs native Compose integration checks. Tests prove only the contracts they actually exercise; they do not prove a clean-host installation, a live ChatGPT tunnel or full Developer/Infrastructure product acceptance.
 
