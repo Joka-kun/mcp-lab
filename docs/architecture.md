@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Greenfield foundation in implementation.  
-**Decision records:** ADR 0008, ADR 0009 and ADR 0010.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010 and ADR 0011.
 
 ## 1. Objective
 
@@ -42,7 +42,7 @@ The server reports Core readiness separately from full product readiness. A comp
 
 - **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
 - **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. Do not install Node solely for OpenSpec when using the official standalone binary.
-- **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. Keep its index/cache under its own state root. Trust graph results only after a successful index for the exact Git SHA and coverage verification.
+- **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Trust graph results only after a successful index for the exact Git SHA and coverage verification.
 - **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
 
 ## 5. Bounded adapter contract
@@ -80,6 +80,6 @@ Measure the real product: cold startup, MCP initialize/list/call latency, RSS, i
 
 ## 10. Current implementation boundary
 
-Implemented: one SDK-backed stdio Core, two read-only status tools, candidate component manifest validation, in-process and stdio integration tests.
+Implemented: one SDK-backed stdio Core, two read-only status tools, candidate component manifest validation, in-process and stdio integration tests. CI partially qualifies Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 on Linux amd64 through isolated native workflows; these tests do not yet constitute managed production integrations.
 
-Not yet implemented: native CLI adapters, component installation/updates, Docker packaging, tunnel integration, workspace tools, infrastructure operations, backup/restore and performance baselines.
+Not yet implemented: canonical Beads workspace, OpenSpec archive lifecycle, Codebase Memory exact-revision freshness/rebuild lifecycle and MCP Lab-managed adapter, Superpowers installation, component installation/updates, Docker packaging, tunnel integration, workspace tools, infrastructure operations and performance baselines.

@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Latest verified implementation commit:** e4fd0c831c08  
+**Latest verified implementation commit:** 71054db902b6  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
 This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
@@ -16,22 +16,25 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - The official MCP Python SDK 2.3.0 passes in-process and real STDIO protocol tests.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
 - Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
-- Beads and OpenSpec remain partial candidates, not fully qualified product dependencies. Codebase Memory 0.12.1 and Superpowers 7.0.2 remain pending.
+- Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 remains pending.
 - The OpenAI tunnel-client 0.0.22 remains a candidate; no existing production tunnel or mini-PC service has been changed.
 
 ## Latest verification findings
 
-- Push CI run 47435723148 and pull-request CI run 47435731841 passed.
-- All ten manifest and MCP protocol tests passed in 0.975 seconds.
+- Push CI run 47438955354 and pull-request CI run 47438962433 passed.
+- All 17 manifest and MCP protocol tests passed in 0.873 seconds.
 - OpenSpec 2.3.0 standalone artifact checksum and version verification passed. Strict validation returned valid=true for greenfield-platform.
 - Beads 1.3.4 official amd64 release digest and version verification passed.
 - The Beads scratch workflow verified init with --skip-agents/--skip-hooks, task creation, dependency blocking, ready-work filtering, blocker close, dependent readiness, Dolt backup sync, restore into a fresh workspace, restored issue visibility, and restored ready-work state.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
-- Push secret-scan run 47435723162 and pull-request secret-scan run 47435731838 passed. Both full Git-history and working-tree scans are blocking.
+- Push secret-scan run 47438955379 and pull-request secret-scan run 47438962410 passed. Both full Git-history and working-tree scans are blocking.
 - Two historical generic-api-key matches were verified as actual Git commit IDs in older ROADMAP revisions, not credentials. Only their two exact fingerprints are allowlisted in .gitleaksignore; there is no rule-wide suppression or broad baseline.
 - The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call. It still returns fresh dictionaries so callers cannot mutate the cached data.
 - The manifest validator rejects boolean schema_version values and requires concrete evidence before accepting partial component qualification.
-- Canonical Beads workspace initialization, ARM64 execution and canonical remote sync remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory indexing and Superpowers skill discovery remain pending.
+- Codebase Memory 0.12.1 official amd64 artifact digest, byte size and executable version were verified. CI performed a fast index with persistence disabled, then verified status, graph search for component_summaries and coverage of src/mcp_lab/components.py.
+- The native Codebase Memory STDIO server was tested with --tool-profile=scout. Expected read-only tools were available; index_repository, delete_project, manage_adr and ingest_traces were absent. Status, coverage and graph search calls succeeded over MCP.
+- Codebase Memory cache/runtime state stayed outside the Git working tree; watcher_enabled, auto_watch and auto_index were disabled in the disposable test environment.
+- Canonical Beads workspace initialization, ARM64 execution and canonical remote sync remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, exact Git SHA freshness/stale-index detection, rebuild/recovery and managed runtime integration remain pending. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -52,6 +55,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Correct stale contributor instructions to match the current project layout.
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
 - [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, backup/restore and AGENTS.md preservation.
+- [x] Add Codebase Memory 0.12.1 amd64 fast-index and read-only scout MCP STDIO smoke tests with isolated cache/runtime.
 
 ## P0 — Reliable CI and security signal
 
@@ -75,7 +79,8 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [ ] Verify Beads ARM64 execution and canonical project remote push/pull.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
-- [ ] Install Codebase Memory 0.12.1 portable binaries; index this exact Git revision and verify checksum, status and coverage.
+- [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version and CI index/status/search/coverage plus restricted scout MCP profile.
+- [ ] Verify Codebase Memory signed checksum, ARM64, exact Git SHA freshness/stale-index detection and rebuild/recovery.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four components.
 

@@ -15,9 +15,10 @@
 - [ ] 2.3 Initialize the canonical Beads workspace, verify Dolt remote push/pull and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
 - [ ] 2.5 Exercise the OpenSpec proposal/validate/archive lifecycle in an isolated project copy.
-- [ ] 2.6 Install Codebase Memory 0.12.1 portable binary, index this exact revision and verify SHA/coverage.
-- [ ] 2.7 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
-- [ ] 2.8 Exercise one end-to-end engineering change using all four components.
+- [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; run fast index, status, graph search, coverage and native STDIO scout-profile tests in CI.
+- [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; validate exact Git SHA freshness, stale-index detection and rebuild/recovery.
+- [ ] 2.8 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
+- [ ] 2.9 Exercise one end-to-end engineering change using all four components.
 
 ## 3. Product lifecycle and access
 
