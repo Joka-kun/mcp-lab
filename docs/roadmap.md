@@ -255,3 +255,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — simplify build ownership and remove stale documentation
 
 - Consolidated build ownership in Dockerfile and explicit install; normal services reuse one local image. Removed stale CLI/tests/version READMEs and folded nonredundant guidance into current docs. Corrected misleading source-admission instructions and stager mode. Tests added/updated; qualification pending. No source/runtime/tunnel/router or host service mutation.
+
+| 2026-12-04 | Friend-facing documentation and release hygiene | Generalized examples and maintainer references across docs/tests, marked source admission as maintainer-only, added ADR 0007 for one canonical tool registry, and completed a 38-entry functional capability inventory. Manual scan of 34 docs/tests/tooling files found no private host paths/IPs/project names in friend-facing docs; 13-doc relative-link check found zero broken links. CI #153 passed 58 tests and Docker/Compose smoke; Secret scan #360 passed. | None |
