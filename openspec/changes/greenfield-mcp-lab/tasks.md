@@ -14,8 +14,11 @@
 - [x] Establish the MCP Lab repository, OpenSpec, CI and official upstream documentation as the only project sources of truth.
 - [x] Specify MCP Lab as a complete standalone replacement with no legacy runtime, registry, state, secrets or host-global toolchain dependency.
 - [x] Move migration-first and machine-specific runtime records out of the active product tree.
-- [ ] Prove clean-room installation on a host without any previous MCP/Home Lab system.
 - [x] Replace the synthetic SDK grouped-facade probe with tests of the actual MCP Lab Core.
+- [x] Replace stale migration-era instructions in the active development, local-agent, tunnel, secrets and recovery guides.
+- [x] Add documentation contract tests to prevent retired workflows from returning.
+- [ ] Pass fresh CI and Secret Scan on the documentation-cleanup commits.
+- [ ] Prove clean-room installation on a host without any previous MCP/Home Lab system.
 
 ## 2. Developer Ecosystem
 
