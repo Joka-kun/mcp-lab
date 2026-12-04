@@ -25,10 +25,19 @@ Backend replacement must not silently change the public tool name, schema or per
 
 - stdio uses an argv array and never invokes a shell.
 - Streamable HTTP uses HTTPS, or loopback HTTP only.
-- Parent process environment is not inherited wholesale. Only explicit non-secret allowlisted variables may be passed to a stdio backend.
+- Parent process environment is not inherited wholesale. The stdio client passes PATH plus explicit non-secret allowlisted variables.
 - Tunnel runtime/admin keys are never forwarded to upstream servers.
 - Mutating tools require scoped capability, exact target, explicit confirmation, audit and rollback.
 
-## Implementation status
+## Implemented core
 
-The SDK-independent contracts and registry are implemented under packages/contracts. The protocol server, stdio/HTTP backend clients, reload manager and end-to-end transport parity tests remain on the Roadmap.
+- Bounded stdio MCP client: initialize, paginated tools/list, tools/call and supervised child shutdown.
+- Public route reconciliation against upstream tool names and exact input-schema equality.
+- Exact permission checks before upstream calls.
+- Basic JSON input validation and public output-byte budgets.
+- Fail-closed handling for timeouts and malformed protocol responses.
+- Deterministic fake backend integration tests, including secret environment isolation.
+
+## Remaining work
+
+The MCP protocol-facing gateway server, Streamable HTTP backend client, complete JSON Schema validator, controlled config reload, local-agent server, audit/telemetry and live end-to-end acceptance suite remain on the Roadmap. The current dispatch core is not yet a production MCP server.
