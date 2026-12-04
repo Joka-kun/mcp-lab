@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Implementation base for this update:** 51be45da27cc  
+**Latest implementation commit:** ff1c65fe01fb  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
 This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
@@ -13,18 +13,20 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - The greenfield branch starts from main and is independent of the legacy migration branch.
 - The current product tree is deliberately small: one MCP Core package, one candidate component manifest, focused tests, CI and product/architecture docs.
 - The only implemented MCP tools are lab_status and developer_components.
-- The official MCP Python SDK 2.3.0 passed earlier in-process and real STDIO protocol tests.
+- The official MCP Python SDK 2.3.0 passed in-process and real STDIO protocol tests.
 - Beads 1.3.4, OpenSpec 2.3.0, Codebase Memory 0.12.1 and Superpowers 7.0.2 remain candidates, not installed or qualified.
 - The OpenAI tunnel-client 0.0.22 remains a candidate; no existing production tunnel or mini-PC service has been changed.
 
 ## Latest verification findings
 
-- GitHub CI run #47432881184 passed on the current baseline: dependency install, component-pin validation, all seven tests, Python compile and JSON validation succeeded.
-- Secret scan run #47432881177 passed both current-branch history and working-tree scans. Two generic-api-key matches in older ROADMAP revisions were verified as actual Git commit IDs in this repository's SHA-256 object format, not credentials.
-- Only those two exact historical Gitleaks fingerprints are allowlisted in .gitleaksignore; no rule-wide suppression or broad baseline is used. The history scan remains blocking.
-- The previous CI setup-python resolution error did not reproduce on the subsequent run; the pinned v7.1.0 action completed successfully. No downgrade is needed.
-- The component-summary hot path will read the cached manifest without deep-copying the entire manifest on each MCP tool call. It will still return fresh dictionaries so callers cannot mutate the cached data.
-- The manifest validator will reject boolean schema_version values instead of accepting Python's True == 1 behavior.
+- Push CI run 47433186797 and pull-request CI run 47433195305 passed on ff1c65fe01fb.
+- All nine unit and MCP protocol tests passed in 1.005 seconds; component pin validation, Python compilation, JSON validation and whitespace checks passed.
+- Push secret-scan run 47433185981 and pull-request secret-scan run 47433194411 passed. Both full Git-history and working-tree scans are blocking.
+- Two historical generic-api-key matches were verified as actual Git commit IDs in older ROADMAP revisions, not credentials. Only their two exact fingerprints are allowlisted in .gitleaksignore; there is no rule-wide suppression or broad baseline.
+- The setup-python v7.1.0 action completed successfully on the subsequent CI run; the earlier resolution error did not reproduce. No downgrade is needed.
+- The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call. It still returns fresh dictionaries so callers cannot mutate the cached data.
+- The manifest validator rejects boolean schema_version values instead of accepting Python's True == 1 behavior.
+- Contributor instructions now reference the actual current validation script and source layout.
 - OpenSpec CLI validation, Beads initialization, Codebase Memory indexing and Superpowers skill discovery remain pending. No unsupported completion is claimed.
 - No uv.lock is committed yet; a hash-locked transitive dependency set remains an explicit packaging task.
 
@@ -39,17 +41,18 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Add manifest validation that prevents unverified components from being marked active.
 - [x] Add in-process and real STDIO initialize/list/call tests.
 - [x] Keep the current implementation small; remove unused migration-era service/package scaffolding from this branch.
-- [x] Restore blocking history and working-tree secret scans with two exact, reviewed commit-ID false-positive exceptions.
-- [ ] Reduce per-call manifest-copy overhead and harden schema-version type validation.
-- [ ] Correct stale contributor instructions to match the current project layout.
+- [x] Restore blocking full-history and working-tree secret scans with two exact, reviewed commit-ID false-positive exceptions.
+- [x] Reduce per-call manifest-copy overhead without exposing the cached mutable object.
+- [x] Reject boolean schema versions.
+- [x] Correct stale contributor instructions to match the current project layout.
 
 ## P0 — Reliable CI and security signal
 
-- [x] Verify the setup-python action pin on a fresh workflow run.
+- [x] Verify the setup-python action pin on fresh workflow runs.
 - [x] Attribute both historical Gitleaks findings to SHA-256 Git commit IDs.
 - [x] Keep the current working-tree scan clean.
-- [x] Add only the two exact fingerprints to the ignore file and keep history scanning blocking.
-- [ ] Re-run CI and secret scanning after this update and record exact run IDs and outcomes.
+- [x] Add only the two exact fingerprints to the ignore file and keep full-history scanning blocking.
+- [x] Re-run push and pull-request CI and secret scanning after the changes.
 
 ## P1 — Minimal reproducible runtime
 
@@ -106,4 +109,4 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 ## Update policy
 
-After every project-changing request/session, update the exact branch HEAD, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
+After every project-changing request/session, update the exact branch baseline, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
