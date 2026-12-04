@@ -289,7 +289,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("FROM common AS migration",dockerfile)
         self.assertIn("FROM migration AS candidate",dockerfile)
         base=dockerfile.split("FROM ${PYTHON_BASE_IMAGE} AS base",1)[1].split("FROM base AS downloads",1)[0]
-        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM downloads AS security-downloads",1)[0]
+        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM base AS security-downloads",1)[0]
         security=dockerfile.split("FROM base AS security-downloads",1)[1].split("FROM base AS common",1)[0]
         common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS migration",1)[0]
         migration=dockerfile.split("FROM common AS migration",1)[1].split("FROM migration AS candidate",1)[0]
