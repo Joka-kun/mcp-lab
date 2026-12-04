@@ -30,6 +30,27 @@ DISCOVER_REQUEST = {
     },
 }
 
+LEGACY_PROBE_REQUEST = {
+    "jsonrpc": "2.0",
+    "id": "openai-mcp-discover",
+    "method": "server/discover",
+    "params": {},
+}
+
+INITIALIZED_NOTIFICATION = {
+    "jsonrpc": "2.0",
+    "method": "notifications/initialized",
+    "params": {},
+}
+
+TOOLS_LIST_REQUEST = {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "tools/list",
+    "params": {},
+}
+
+
 LEGACY_INITIALIZE_REQUEST = {
     "jsonrpc": "2.0",
     "id": 1,
@@ -122,10 +143,11 @@ async def _serve_stdio() -> None:
     await public.run_stdio_async()
 
 
-def _stdio_request(request: dict[str, Any]) -> dict[str, Any]:
+def _stdio_exchange(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    payload = "".join(json.dumps(request) + "\\n" for request in requests)
     process = subprocess.run(
         [sys.executable, __file__, "--stdio-server"],
-        input=json.dumps(request) + "\n",
+        input=payload,
         capture_output=True,
         text=True,
         timeout=15,
@@ -141,13 +163,16 @@ def _stdio_request(request: dict[str, Any]) -> dict[str, Any]:
         line = line.strip()
         if line.startswith("{"):
             frames.append(json.loads(line))
-    response = next((frame for frame in frames if frame.get("id") == 1), None)
+    return frames
+
+
+def _stdio_request(request: dict[str, Any]) -> dict[str, Any]:
+    frames = _stdio_exchange([request])
+    response = next((frame for frame in frames if frame.get("id") == request["id"]), None)
     if response is None:
-        raise AssertionError(
-            f"stdio response missing; stdout={process.stdout!r}; stderr={process.stderr!r}"
-        )
+        raise AssertionError(f"stdio response missing for {request['method']}: {frames!r}")
     if "error" in response:
-        raise AssertionError(f"stdio request failed: {response['error']}")
+        raise AssertionError(f"stdio request {request['method']} failed: {response['error']}")
     return response["result"]
 
 
@@ -155,11 +180,35 @@ def check_stdio_protocols() -> None:
     discovered = _stdio_request(DISCOVER_REQUEST)
     assert "2026-07-28" in json.dumps(discovered), discovered
 
-    initialized = _stdio_request(LEGACY_INITIALIZE_REQUEST)
+    # The control-plane sends a bare discovery probe before legacy initialize.
+    # It must receive METHOD_NOT_FOUND without terminating the stdio connection.
+    frames = _stdio_exchange(
+        [
+            LEGACY_PROBE_REQUEST,
+            LEGACY_INITIALIZE_REQUEST,
+            INITIALIZED_NOTIFICATION,
+            TOOLS_LIST_REQUEST,
+        ]
+    )
+    probe = next(
+        (frame for frame in frames if frame.get("id") == "openai-mcp-discover"),
+        None,
+    )
+    assert probe is not None, frames
+    assert probe.get("error", {}).get("code") == -32601, probe
+    assert probe.get("error", {}).get("message") == "Method not found", probe
+
+    initialized = next((frame for frame in frames if frame.get("id") == 1), None)
+    assert initialized is not None and "result" in initialized, frames
     assert (
-        "protocolVersion" in initialized or "protocol_version" in initialized
+        "protocolVersion" in initialized["result"]
+        or "protocol_version" in initialized["result"]
     ), initialized
 
+    tools = next((frame for frame in frames if frame.get("id") == 2), None)
+    assert tools is not None and "result" in tools, frames
+    tool_names = {tool["name"] for tool in tools["result"]["tools"]}
+    assert tool_names == {"dispatch"}, tool_names
 
 def check_streamable_http() -> None:
     _, public = build_servers()
