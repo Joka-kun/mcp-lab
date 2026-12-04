@@ -232,12 +232,12 @@
         "status": "pending",
         "evidence": [
           "Official GitHub release metadata identifies v0.13.13 as the latest stable release on 2026-12-04 and provides SHA-256 digests for Linux x86_64 and aarch64 archives.",
-          "Official uv documentation supports pip-compatible compilation with --generate-hashes, --no-build, --python-version and --python-platform.",
-          "Official repository license files confirm MIT OR Apache-2.0."
+          "Official uv documentation supports pip-compatible compilation with --generate-hashes, --no-build, --python-version and --universal.",
+          "Official repository license files confirm MIT OR Apache-2.0.",
+          "Committed runtime/requirements.in and scripts/compile_runtime_lock.sh; CI now generates a universal hash lock and validates wheel availability for Linux amd64 and arm64."
         ],
         "open_gates": [
-          "Commit the exact Python 3.12.16 application pin input and checksum-verifying generator script.",
-          "Generate and review the pip-compatible hash lock; verify wheel/hash coverage for both Linux amd64 and arm64.",
+          "Generate and review the pip-compatible universal hash lock; verify wheel/hash coverage for both Linux amd64 and arm64.",
           "Update migration staging to verify source freeze parity and copy the generated lock offline.",
           "Prove uv is absent from runtime and maintenance images."
         ],
