@@ -254,15 +254,36 @@ def scan_secrets(stage:Path):
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
     if result.returncode!=0:raise MigrationError("Gitleaks found a possible secret; nothing was copied")
 
-def compile_sources(stage:Path):
+def compile_sources(stage:Path)->dict[str,ast.Module]:
+    """Compile each staged module once and retain its AST for registrar checks."""
+    parsed={}
     for path in sorted(stage.glob("*.py")):
-        try:compile(read_regular_file(path),str(path),"exec")
-        except (SyntaxError,ValueError) as exc:raise MigrationError(f"Python syntax check failed for {path.name}: {exc}") from exc
+        try:
+            tree=ast.parse(read_regular_file(path),filename=path.name)
+            compile(tree,str(path),"exec")
+        except (SyntaxError,ValueError) as exc:
+            raise MigrationError(f"Python syntax check failed for {path.name}: {exc}") from exc
+        parsed[path.name]=tree
+    return parsed
 
-def validate_registrations(stage:Path)->int:
-    """Check the pinned runtime's literal dynamic registrar table without importing code."""
+def validate_registrations(stage:Path,parsed_sources:dict[str,ast.Module]|None=None)->int:
+    """Check the literal registrar table without imports or duplicate source parsing."""
+    def source_tree(name:str)->ast.Module:
+        path=stage/name
+        if not path.is_file():
+            raise MigrationError("missing registrar module: "+Path(name).stem)
+        if parsed_sources is not None:
+            tree=parsed_sources.get(name)
+            if not isinstance(tree,ast.Module):
+                raise MigrationError("missing syntax-checked source: "+name)
+            return tree
+        try:
+            return ast.parse(read_regular_file(path),filename=path.name)
+        except (SyntaxError,ValueError) as exc:
+            raise MigrationError("invalid registrar source: "+Path(name).stem) from exc
+
     try:
-        tree=ast.parse(read_regular_file(stage/"server.py"),filename="server.py")
+        tree=source_tree("server.py")
         values=[]
         for node in tree.body:
             if isinstance(node,ast.AnnAssign) and isinstance(node.target,ast.Name) and node.target.id=="REGISTRATIONS":
@@ -282,12 +303,7 @@ def validate_registrations(stage:Path)->int:
         module,name=entry
         if module in seen:raise MigrationError("duplicate registrar module: "+module)
         seen.add(module)
-        path=stage/(module+".py")
-        if not path.is_file():raise MigrationError("missing registrar module: "+module)
-        try:
-            module_tree=ast.parse(read_regular_file(path),filename=path.name)
-        except (SyntaxError,ValueError) as exc:
-            raise MigrationError("invalid registrar source: "+module) from exc
+        module_tree=source_tree(module+".py")
         if not any(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==name for node in module_tree.body):
             raise MigrationError("missing top-level registrar definition: "+module+"."+name)
     return len(entries)
@@ -356,8 +372,8 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     with tempfile.TemporaryDirectory(prefix="mcp-lab-runtime-check-") as temporary:
         stage=Path(temporary)
         write_snapshot(stage,payload,manifest)
-        compile_sources(stage)
-        count=validate_registrations(stage)
+        parsed_sources=compile_sources(stage)
+        count=validate_registrations(stage,parsed_sources)
         print(f"REGISTRAR TABLE PASS: {count} local modules (static; no imports executed)")
         scan_secrets(stage)
     print("READ-ONLY CHECK PASS: source parity, pinned toolchain, syntax and Gitleaks")
