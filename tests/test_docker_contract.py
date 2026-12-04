@@ -220,6 +220,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn(" AS candidate",dockerfile)
         self.assertIn("USER 65532:65532",dockerfile)
         self.assertIn("python -m pip uninstall --yes pip",dockerfile)
+        self.assertIn("rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12",dockerfile)
         self.assertIn("rm -rf /usr/local/lib/python3.12/ensurepip",dockerfile)
 
 class ResolvedComposeTests(unittest.TestCase):

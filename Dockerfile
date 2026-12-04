@@ -42,8 +42,9 @@ RUN if [ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requiremen
     fi \
     && python -m pip check \
     && python -m pip uninstall --yes pip \
+    && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 \
     && rm -rf /usr/local/lib/python3.12/ensurepip \
-    && python -c 'import importlib.util; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None'
+    && python -c 'import importlib.util; from pathlib import Path; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None; assert not any((Path("/usr/local/bin") / name).exists() for name in ("pip","pip3","pip3.12"))'
 COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY apps/control-plane/src /workspace/apps/control-plane/src
 COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
