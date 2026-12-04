@@ -1,15 +1,15 @@
-# Default deny: only the files consumed by Dockerfile are admitted.
+# Default deny: only the files consumed by the runtime Dockerfile are admitted.
 **
 !Dockerfile
+!apps/
+!apps/control-plane/
+!apps/control-plane/src/
+!apps/control-plane/src/mcp_lab_control/
 !apps/control-plane/src/mcp_lab_control/*.py
-!scripts/migrate_runtime.py
-!scripts/qualify_candidate.py
+!scripts/
 !scripts/verify_runtime.py
 !scripts/fetch_pinned_artifact.py
+!runtime/
 !runtime/*.py
-!lock-input/
-!lock-input/requirements.in
 !runtime/requirements.lock
-!runtime/SOURCE-MANIFEST.json
-!runtime/TOOL-CATALOGUE.json
 !runtime/README.md

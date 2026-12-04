@@ -13,42 +13,12 @@ if [ ! -f "$ROOT/compose.yaml" ] || [ ! -f "$ROOT/Dockerfile" ]; then
   exit 2
 fi
 
-_mcp_reject_symlink_components() {
-  _mcp_label=$1
-  _mcp_path=$2
-  case "$_mcp_path" in
-    /*) ;;
-    *) echo "mcp-lab: $_mcp_label path must be absolute." >&2; return 1 ;;
-  esac
-  case "$_mcp_path" in
-    *//*) echo "mcp-lab: $_mcp_label path must not contain empty components." >&2; return 1 ;;
-  esac
-  _mcp_current=
-  _mcp_rest=${_mcp_path#/}
-  while [ -n "$_mcp_rest" ]; do
-    case "$_mcp_rest" in
-      */*) _mcp_component=${_mcp_rest%%/*}; _mcp_rest=${_mcp_rest#*/} ;;
-      *) _mcp_component=$_mcp_rest; _mcp_rest= ;;
-    esac
-    [ -n "$_mcp_component" ] || continue
-    case "$_mcp_component" in
-      .|..) echo "mcp-lab: $_mcp_label path must not contain '.' or '..' components." >&2; return 1 ;;
-    esac
-    _mcp_current="$_mcp_current/$_mcp_component"
-    if [ -L "$_mcp_current" ]; then
-      echo "mcp-lab: refusing symlinked $_mcp_label path component: $_mcp_current" >&2
-      return 1
-    fi
-  done
-  [ -d "$_mcp_path" ] || { echo "mcp-lab: $_mcp_label path is not an existing directory." >&2; return 1; }
-}
-
 usage() {
   cat <<'EOF'
 Usage: ./bin/mcp-lab COMMAND [ARGS...]
 
 Project setup:
-  install [--maintenance]         Build runtime image; optionally add maintainer tools
+  install                         Build the runtime image
   setup --tunnel-id ID            Configure this installation's OpenAI tunnel
   config {show|validate|tunnel-id}
   status                          Show project-local configuration
@@ -60,14 +30,6 @@ MCP server and agents:
 
 Tunnel:
   tunnel {start|stop|restart|status|logs|doctor}
-
-Runtime migration:
-  migrate-runtime [--check|--stage] --source-root PATH --deployed-root PATH
-  candidate-build NAME MANIFEST_SHA256
-  candidate-verify MANIFEST_SHA256 < baseline.json
-
-Maintainer migration and candidate commands require:
-  ./bin/mcp-lab install --maintenance
 
 Run from the project checkout as a non-root user. Docker Compose v2 is required
 for operational commands. Help does not require Docker or create project state.
@@ -113,7 +75,6 @@ else
 fi
 SAFE_BASE=$(basename "$ROOT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-' | cut -c1-24)
 PROJECT_NAME="mcp-lab-$SAFE_BASE-$ROOT_HASH"
-MIGRATION_IMAGE="mcp-lab-migration:$PROJECT_NAME"
 export MCP_LAB_UID="$(id -u)"
 export MCP_LAB_GID="$(id -g)"
 export MCP_LAB_PROJECT_NAME="$PROJECT_NAME"
@@ -126,13 +87,6 @@ compose() {
 require_image() {
   docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || {
     echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
-    exit 2
-  }
-}
-
-require_migration_image() {
-  docker image inspect "$MIGRATION_IMAGE" >/dev/null 2>&1 || {
-    echo "mcp-lab: maintainer image missing; run ./bin/mcp-lab install --maintenance first." >&2
     exit 2
   }
 }
@@ -186,17 +140,8 @@ start_tunnel() {
 case "$1" in
   install)
     shift
-    maintenance=0
-    if [ "$#" -eq 1 ] && [ "$1" = "--maintenance" ]; then
-      maintenance=1
-    elif [ "$#" -ne 0 ]; then
-      echo "mcp-lab: usage: ./bin/mcp-lab install [--maintenance]" >&2
-      exit 2
-    fi
+    [ "$#" -eq 0 ] || { echo "mcp-lab: usage: ./bin/mcp-lab install" >&2; exit 2; }
     docker build --pull --target runtime --tag "mcp-lab:$PROJECT_NAME" "$ROOT"
-    if [ "$maintenance" -eq 1 ]; then
-      docker build --pull --target migration --tag "$MIGRATION_IMAGE" "$ROOT"
-    fi
     ;;
   tunnel)
     shift
@@ -246,113 +191,6 @@ case "$1" in
   verify)
     require_image
     compose run --rm -T --no-deps agent "$@"
-    ;;
-  candidate-build|candidate-verify)
-    action=$1
-    shift
-    if [ "$action" = candidate-build ]; then
-      [ "$#" -eq 2 ] || { echo "Usage: mcp-lab candidate-build candidate-NAME MANIFEST_SHA256" >&2; exit 2; }
-      name=$1
-      digest=$2
-      case "$name" in candidate-*) ;; *) echo "Invalid candidate name" >&2; exit 2 ;; esac
-      case "$name" in *[!a-zA-Z0-9_-]*) echo "Invalid candidate name" >&2; exit 2 ;; esac
-    else
-      [ "$#" -eq 1 ] || { echo "Usage: mcp-lab candidate-verify MANIFEST_SHA256 < baseline.json" >&2; exit 2; }
-      digest=$1
-    fi
-    case "$digest" in *[!0-9a-f]*|'') echo "Invalid manifest SHA-256" >&2; exit 2 ;; esac
-    [ "${#digest}" -eq 64 ] || { echo "Invalid manifest SHA-256" >&2; exit 2; }
-    candidate_tag="mcp-lab-candidate:$PROJECT_NAME-$digest"
-    if [ "$action" = candidate-build ]; then
-      path="$ROOT/.migration/$name"
-      [ ! -L "$ROOT/.migration" ] && [ ! -L "$path" ] && [ -d "$path" ] || { echo "Candidate directory is missing or symlinked" >&2; exit 2; }
-      require_migration_image
-      docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$MCP_LAB_UID:$MCP_LAB_GID" --mount "type=bind,src=$path,dst=/candidate,readonly" --entrypoint python "$MIGRATION_IMAGE" /workspace/scripts/qualify_candidate.py check /candidate "$digest"
-      docker buildx build --load --target candidate --build-context "admitted_runtime=$path" --build-arg "SOURCE_MANIFEST_SHA256=$digest" --tag "$candidate_tag" "$ROOT"
-      docker image inspect --format '{{.Id}}' "$candidate_tag"
-    else
-      image_id=$(docker image inspect --format '{{.Id}}' "$candidate_tag")
-      docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=64m --pids-limit 128 --memory 512m --user 65532:65532 -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e XDG_DATA_HOME=/tmp -e XDG_STATE_HOME=/tmp --entrypoint python "$image_id" /workspace/scripts/qualify_candidate.py verify /workspace/runtime "$digest" --image-id "$image_id"
-    fi
-    ;;
-  migrate-runtime)
-    shift
-    source_root=${MCP_LAB_SOURCE_ROOT:-}
-    source_seen=0
-    deployed_root=${MCP_LAB_DEPLOYED_ROOT:-}
-    deployed_seen=0
-    mode=
-    while [ "$#" -gt 0 ]; do
-      case "$1" in
-        --check|--stage)
-          [ -z "$mode" ] || { echo "mcp-lab: choose exactly one migration mode." >&2; exit 2; }
-          mode=${1#--}
-          ;;
-        --source-root|--source-root=*)
-          [ "$source_seen" -eq 0 ] || { echo "mcp-lab: duplicate --source-root." >&2; exit 2; }
-          source_seen=1
-          case "$1" in
-            --source-root)
-              shift
-              [ "$#" -gt 0 ] || { echo "mcp-lab: missing --source-root value." >&2; exit 2; }
-              source_root=$1
-              ;;
-            *) source_root=${1#*=} ;;
-          esac
-          ;;
-        --deployed-root|--deployed-root=*)
-          [ "$deployed_seen" -eq 0 ] || { echo "mcp-lab: duplicate --deployed-root." >&2; exit 2; }
-          deployed_seen=1
-          case "$1" in
-            --deployed-root)
-              shift
-              [ "$#" -gt 0 ] || { echo "mcp-lab: missing --deployed-root value." >&2; exit 2; }
-              deployed_root=$1
-              ;;
-            *) deployed_root=${1#*=} ;;
-          esac
-          ;;
-        --apply|--install|--publish)
-          echo "mcp-lab: migration apply/install/publish are blocked until qualification and promotion are approved." >&2
-          exit 2
-          ;;
-        *)
-          echo "mcp-lab: unknown migration argument: $1" >&2
-          exit 2
-          ;;
-      esac
-      shift
-    done
-    mode=${mode:-check}
-    if [ -z "$source_root" ]; then
-      echo "mcp-lab: pass --source-root /absolute/source/path or set MCP_LAB_SOURCE_ROOT." >&2
-      exit 2
-    fi
-    case "$source_root" in
-      /*) ;;
-      *) echo "mcp-lab: source root must be an absolute path." >&2; exit 2 ;;
-    esac
-    _mcp_reject_symlink_components "source root" "$source_root" || exit 2
-    export MCP_LAB_SOURCE_ROOT="$source_root"
-    case "$deployed_root" in
-      /*) ;;
-      *) echo "mcp-lab: pass an absolute --deployed-root or set MCP_LAB_DEPLOYED_ROOT." >&2; exit 2 ;;
-    esac
-    _mcp_reject_symlink_components "deployed root" "$deployed_root" || exit 2
-    export MCP_LAB_DEPLOYED_ROOT="$deployed_root"
-    require_migration_image
-    if [ "$mode" = stage ]; then
-      [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
-      (umask 077; mkdir -p "$ROOT/.migration")
-      chmod 700 "$ROOT/.migration"
-      compose run --rm --no-deps stager migrate-runtime --stage
-    else
-      compose run --rm --no-deps migrator migrate-runtime --check
-    fi
-    ;;
-  service)
-    echo "mcp-lab: host systemd management was removed; use ./bin/mcp-lab tunnel {start|stop|status|logs}." >&2
-    exit 2
     ;;
   setup|config|agent|status)
     require_image
