@@ -15,7 +15,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Current state
 
-- 2026-12-04: CI 47385793193 successfully downloaded and SHA-256-verified uv 0.13.13, compiled the universal 30-package hash lock, and reached the wheel-coverage gate. The first pip download probe failed on cffi==2.1.1 because the check used manylinux_2_28 tags, which are stricter than the pinned Debian Bookworm/glibc 2.36 runtime baseline. Keep the source pin unchanged; align the wheel probe to manylinux_2_34_x86_64/aarch64 and rerun. The generated lock is available in the CI log but is not yet committed.
+- 2026-12-04: CI 47386159595 successfully downloaded and SHA-256-verified uv 0.13.13 and compiled the universal hash lock. The cross-platform pip download probe then failed on cffi==2.1.1. PyPI confirms cp312 manylinux2014 wheels exist for x86_64 and aarch64; the issue is that pip's explicit --platform list does not automatically expand to older compatible manylinux tags. The next probe explicitly includes manylinux_2_34, manylinux_2_28, manylinux2014 and manylinux_2_17 for each architecture. Keep the source pin unchanged. The generated lock is available in the CI log but is not yet committed.
 
 - 2026-12-04: First CI run for the new uv lock bootstrap (47385536126) verified the v0.13.13 release archive checksum and extracted the binary, then stopped at an overly strict version-string equality check (the binary includes a platform suffix). Relaxed the check to require the exact v0.13.13 prefix while retaining the verified archive digest. Hash lock generation and amd64/arm64 wheel checks have not yet run; fresh CI pending.
 
