@@ -213,9 +213,9 @@ case "$1" in
       [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
       (umask 077; mkdir -p "$ROOT/.migration")
       chmod 700 "$ROOT/.migration"
-      compose run --rm --no-deps stager migrate-runtime "$@"
+      compose run --rm --no-deps stager migrate-runtime --check
     else
-      compose run --rm --no-deps migrator migrate-runtime "$@"
+      compose run --rm --no-deps migrator migrate-runtime --check
     fi
     ;;
   service)
