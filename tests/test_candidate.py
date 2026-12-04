@@ -58,14 +58,15 @@ class CandidateTests(unittest.TestCase):
     def test_candidate_reuses_compiled_asts_for_registrar_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
+            parsed=compile_sources(path)
             with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",
                 EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
                 EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]), \
-                 patch("qualify_candidate.compile_sources",wraps=compile_sources) as compile_check, \
+                 patch("qualify_candidate.compile_sources",return_value=parsed) as compile_check, \
                  patch("qualify_candidate.validate_registrations",wraps=validate_registrations) as validate_check:
                 check_candidate(path,digest)
             compile_check.assert_called_once_with(path)
-            self.assertIs(validate_check.call_args.args[1],compile_check.return_value)
+            self.assertIs(validate_check.call_args.args[1],parsed)
 
     def test_exact_snapshot_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
