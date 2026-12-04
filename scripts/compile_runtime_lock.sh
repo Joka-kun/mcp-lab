@@ -39,15 +39,14 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 mkdir -p -- "$OUTPUT_DIR" "$TMP_DIR/home"
 
-ARCHIVE="$TMP_DIR/uv.tar.gz"
 URL="https://github.com/astral-sh/uv/releases/download/0.13.13/uv-$UV_ARCH-unknown-linux-gnu.tar.gz"
-curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 3 "$URL" -o "$ARCHIVE"
-printf '%s  %s\n' "$UV_SHA256" "$ARCHIVE" | sha256sum --check --status || {
-  echo "uv release archive SHA-256 mismatch" >&2
-  exit 1
-}
-tar -xzf "$ARCHIVE" -C "$TMP_DIR"
-UV_BIN="$TMP_DIR/uv-$UV_ARCH-unknown-linux-gnu/uv"
+UV_BIN="$TMP_DIR/uv"
+python3 "$ROOT/scripts/fetch_pinned_artifact.py" \
+  --url "$URL" \
+  --sha256 "$UV_SHA256" \
+  --archive-format tar.gz \
+  --member uv \
+  --output "$UV_BIN"
 [ -x "$UV_BIN" ] || { echo "uv binary missing from verified archive" >&2; exit 1; }
 UV_VERSION=$("$UV_BIN" --version)
 case "$UV_VERSION" in
