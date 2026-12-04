@@ -56,6 +56,8 @@ The default runtime image contains the operator CLI, tunnel-client and MCP verif
 
 The container must not write to /root, the host user's home, global ~/.config, or an unrelated project directory. Runtime modules with fixed absolute state paths must be adapted to a project-local configurable state root before production use.
 
+Private config/secret publication is descriptor-relative: every parent component is opened with `O_DIRECTORY|O_NOFOLLOW`; `..` and symlink components are rejected. Missing directories are created at mode 0700. Existing group/world-writable directories are rejected unless sticky and owned by root or the current user. The final target must be a regular file owned by the current user. New content is written to a 0600 temporary file in the pinned directory, then atomically linked (create-only) or replaced, and the file and parent directory are fsynced. Existing parent permissions are preserved; the control plane never chmods an arbitrary caller-selected directory.
+
 ## Container security
 
 Application code is copied into the image and is not shadowed by a checkout-wide bind mount. Only explicitly required state and secret subdirectories are mounted. This prevents the agent from reading the tunnel credential via `/workspace/.secrets/` and ensures that rebuilding the image is required to change its application code. The shared state and tunnel subprocess are not separate hostile-runtime trust boundaries.
