@@ -92,7 +92,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 ## Runtime and dependency boundary
 
 - Existing production MCP SDK remains pinned to v1.30.0 until the exact imported 41/42-tool runtime is qualified.
-- MCP SDK v2.3.0 remains an isolated candidate. CI #254 passed a synthetic public-API grouped-facade probe; the real 38 registrars and full 41/42-tool contract remain unqualified.
+- MCP SDK v2.3.0 remains an isolated candidate. CI #259 passed the synthetic public-API grouped-facade/stdio/HTTP probe and the control-plane discovery-before-initialize sequence; the real 38 registrars and full 41/42-tool contract remain unqualified.
 - The installed OpenAI tunnel-client v0.0.20 remains the initial container baseline; v0.0.22 remains a candidate pending isolated qualification.
 - Pin container base images and downloaded binaries by immutable digest/SHA-256 for each supported architecture.
 - Gitleaks remains pinned at 8.30.1 for source admission and is included only in the separate maintenance image. The default runtime image contains neither Gitleaks nor migration-only scripts.
@@ -127,7 +127,7 @@ The current migration command is read-only preflight. It checks selector parity,
 
 The optional stager writes only a new `.migration/candidate-*` directory, excluded from Git and normal image builds. It runs with source read-only and network disabled; it never replaces `runtime/`. The selected server and dependency lock must match their pinned bytes. Candidate image build and offline discovery comparison are implemented; actual candidate qualification and promotion remain separate pending gates.
 
-### One explicit image build
+### Two explicit image targets
 
 The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds only the project-tagged runtime image. `install --maintenance` additionally builds a separate project-tagged maintenance image for offline migrator/stager and candidate qualification. Diagnostics, stdio and tunnel lifecycle reuse the runtime image; ordinary installs do not download or build maintenance tooling. Candidate build remains separate.
 
@@ -143,7 +143,7 @@ The operator CLI execs the selected runtime or official tunnel-client instead of
 
 The repository is still a migration scaffold, not a friend-ready runtime: `runtime/` contains only its intentional placeholder and the canonical server has not been imported. Do not describe the current image build as a completed MCP installation.
 
-The reviewed Home Lab source has 38 ordered dynamic registrations and a 41/42-tool environment-dependent contract. Its `server.py` uses FastMCP private attributes (`_tool_manager` and `_mcp_server`) for grouped tools and guarded stdio, pinning the current source to MCP SDK 1.30.0 internals. Keep that access behind the existing narrow compatibility boundary; SDK 2.3.0 remains a candidate until the imported runtime, complete wire catalogue and private-API adapter tests pass.
+The reviewed Home Lab source has 38 ordered dynamic registrations and a 41/42-tool environment-dependent contract. Its `server.py` uses FastMCP private attributes (`_tool_manager` and `_mcp_server`) for grouped tools and guarded stdio, pinning the current source to MCP SDK 1.30.0 internals. A synthetic SDK 2.3.0 public-API grouped-facade probe now passes sync/async dispatch, original-schema validation, direct-call rejection, discovery and legacy stdio initialization, plus Streamable HTTP with the SDK's default localhost Host policy. Keep production on SDK 1.30.0 until the actual imported runtime, context behavior, structured outputs and complete 41/42-tool wire catalogue pass equivalent tests.
 
 The source also contains host-specific addresses, absolute state paths and privileged helpers. These must become validated per-install configuration and explicitly enabled capability packs before friends can deploy the same repository safely. The complete module-by-module privilege and dependency audit remains open; see [tool capability inventory](tool-capability-inventory.md).
 
