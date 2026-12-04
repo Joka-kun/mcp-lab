@@ -59,17 +59,29 @@ class ConfigTests(unittest.TestCase):
             path=Path(temporary)/"config.json";config=MCPConfig(None,None,("/usr/bin/python3","/srv/mcp-lab/runtime/server.py"))
             save_config(config,path);self.assertEqual(load_config(path),config);self.assertIsNone(load_config(path).tunnel_id)
     def test_secret_file_must_be_owned_by_current_user_and_readable(self):
-        path=Path("/run/secrets/runtime-api-key")
-        cases=(
-            (os.geteuid()+1,stat.S_IFREG|0o600,"owned by the current user"),
-            (os.geteuid(),stat.S_IFREG,"readable by the current user"),
-            (os.geteuid(),stat.S_IFREG|0o644,"permissions must be 0600"),
-        )
-        for owner,mode,message in cases:
-            info=os.stat_result((mode,0,0,1,owner,os.getegid(),32,0,0,0))
-            with self.subTest(owner=owner,mode=mode),patch.object(Path,"lstat",return_value=info):
-                with self.assertRaisesRegex(ConfigError,message):
-                    validate_secret_available("file:"+str(path))
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"runtime-api-key"
+            path.write_text("synthetic-runtime-key-material")
+            path.chmod(0o600)
+            cases=(
+                (os.geteuid()+1,stat.S_IFREG|0o600,"owned by the current user"),
+                (os.geteuid(),stat.S_IFREG,"readable by the current user"),
+                (os.geteuid(),stat.S_IFREG|0o644,"permissions must be 0600"),
+                (os.geteuid(),stat.S_IFREG|0o700,"permissions must be 0600"),
+            )
+            for owner,mode,message in cases:
+                info=os.stat_result((mode,0,0,1,owner,os.getegid(),32,0,0,0))
+                with self.subTest(owner=owner,mode=mode),patch("mcp_lab_control.config.os.fstat",return_value=info):
+                    with self.assertRaisesRegex(ConfigError,message):
+                        validate_secret_available("file:"+str(path))
+
+    def test_secret_file_rejects_symlink_without_following(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            target=root/"real-key";target.write_text("synthetic-runtime-key-material");target.chmod(0o600)
+            link=root/"runtime-api-key";link.symlink_to(target)
+            with self.assertRaisesRegex(ConfigError,"not accessible or is a symlink"):
+                validate_secret_available("file:"+str(link))
     def test_duplicate_json_keys_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json";path.write_text('{"schema_version":1,"schema_version":1}')
