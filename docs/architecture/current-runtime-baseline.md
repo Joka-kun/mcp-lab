@@ -70,7 +70,7 @@ A first-pass static review of all 38 registrar modules and the complete server.p
 
 Observed examples:
 
-- server.py hardcodes the mini-PC/desktop identity and desktop SSH username/address. Artifact quarantine uses an absolute state directory under the developer's fixed state directory.
+- server.py hardcodes the test server/desktop identity and desktop SSH username/address. Artifact quarantine uses an absolute state directory under the developer's fixed state directory.
 - project workflow modules reference fixed fixed project staging, consolidation and lock paths.
 - accelerator/hardware modules reference fixed fixed test-input and working directories.
 - VPN/router modules contain the owner's router address and direct network/API calls.
@@ -100,7 +100,7 @@ The server.py entrypoint itself documents stdio-only operation. The baseline sep
 
 A targeted read of the helper-backed modules confirmed several distinct privilege models:
 
-- the admin adapter invokes sudo -n against a root-owned /usr/local/libexec/homelab-admin allowlisted helper.
+- the admin adapter invokes sudo -n against a root-owned a root-owned allowlisted helper allowlisted helper.
 - the hardware inventory adapter invokes a fixed sudo TPM inventory helper.
 - the host script runner explicitly describes itself as a host script runner with Docker access, "not a sandbox"; it runs as the core user from a fixed staging/state path and is owner-enrolled.
 - the network cleanup adapter uses an owner-enrolled fixed state tree and pinned worker/backup scripts.
