@@ -280,3 +280,28 @@ Read-only review of `homelab_ai_dev.py`, its two stage modules and the shared re
 - `homelab_archive_custody.py` is present under `source/candidates`, not `source/runtime`; `homelab_ai_dev._native_archive_binding` imports it only inside the function. Archive actions therefore require a separately admitted candidate dependency and must not be advertised as READY in the default profile.
 - No source file was deleted. This pack is an optional developer/maintainer capability, not a core runtime dependency. Preserve its scoped Git and workflow receipts until a tested replacement is accepted.
 
+
+
+## Focused review: desktop diagnostics, remote filesystem, SSHFS and VPN backup (2026-12-04)
+
+| Module | Observed identity | Surface and boundary |
+|---|---|---|
+| `homelab_desktop_diagnostics.py` | 10,563 bytes / 194 lines; SHA-256 `aaf3d9bcc27032101268e9dd5e03456ee75fff557b51e7c9bce40ca54219563b` | One read-only desktop diagnostics tool; RAM, PSS/SwapPss, slab, Shmem/tmpfs, ZRAM and NVIDIA GPU. |
+| `homelab_extended.py` | 6,330 bytes / 119 lines; SHA-256 `79c4ae59ba7f373f0753374d372a673a4351b0e0a7efbd9e20e5f3ca9b5399b0` | Thirteen remote file/Git/Docker tools over the general filesystem worker. |
+| `homelab_sshfs_recovery.py` | 2,946 bytes / 69 lines; SHA-256 `42c40b0cd0272602149733f98cf8787401911f4f0d7b16c720770c1b00160614` | One fixed-action SSHFS inspect/recover tool. |
+| `homelab_vpn_backup_v1.py` | 15,047 bytes / 331 lines; SHA-256 `8053805ad6e1cd964819c23befa6833697e9282f7163385eb77b7e8f5870753a` | Fixed OpenWrt backup/status/verification tool; no restore or flash action. |
+
+- Desktop diagnostics uses a fixed SSH destination `admin@192.168.2.50`, strict host-key checking, batch mode, no sudo and no caller-supplied path/command. It Base64-encodes and sends its complete embedded 10 KB collector script on each request, with a 35-second timeout and 180 KB response cap. The measurements are useful and read-only, but the fixed desktop and repeated code transfer make this an optional desktop pack, not a portable core service. Prefer one reviewed, hash-pinned installed collector at a fixed remote path; retain strict SSH verification and benchmark before adding connection multiplexing.
+- `homelab_extended.invoke` runs the worker locally on mini-PC, but Base64-transfers the complete `homelab_worker.py` to the fixed desktop IP on every desktop request. It exposes list/read/write/replace/search, Git status/diff, Python syntax, Docker ps/stats/logs and an explicitly confirmed Docker restart. The restart is mutating and can cause downtime. Keep read-only and mutating actions separately authorized; do not expose this as a generic shell or Docker socket.
+- The write and replace handlers lazily import `tracked_project_write` from the 220 KB `homelab_ai_dev` module. This means simple remote file writes depend on the full owner-specific developer workflow and its external evidence/release state. Extract a small project receipt/CAS helper with configured roots; do not import the whole AI-dev pack just to record a file change.
+- SSHFS recovery targets only `/home/admin/project` through the fixed helper `/home/admin/.local/share/minipc-sshfs/mj_sshfs_recover.py`. It allows inspect or a separately confirmed recovery action, with no sudo, arbitrary mount path, user or service. It is an owner-specific operational helper and should be a separately enrolled host pack.
+- VPN backup uses a fixed SSH operation allowlist and private state. It validates archive/member paths, digests and size limits, uses `O_NOFOLLOW`/locks, streams tar over SSH and includes negative self-tests. The public action can create and verify backups but does not restore, flash or reboot. Keep it as a separate router-backup capability; do not replace it with a generic tar/SSH command.
+- These adapters have different privilege and lifecycle boundaries. Share a small validated SSH transport only if it preserves per-host identity, host-key pinning, operation allowlists, deadlines and audit. Do not combine desktop diagnostics, filesystem writes, SSHFS recovery and router backup into one universal worker.
+
+## Cleanup audit: retired FCC temporary runner (2026-12-04)
+
+- `runtime/homelab_fcc_temporary.py` is 5,409 bytes / 117 lines, SHA-256 `9979ae9d4c59f6c49a6d31357d7346a35cc57e11d9925f436812735a472288a5`. It defines a four-hour owner-only lease and three temporary FCC script-runner tools, but a read-only search across 256 source files found no import references.
+- The deployment script explicitly lists it in `EXCLUDE_DEPLOY`; its comment records that `server.py` registers no FCC tool and that the temporary lease was retired in the 2026-11-28 work log. The MCP Lab selector already lists it in `EXCLUDED`, and `docs/migration.md` records one excluded temporary module.
+- The historical `SOURCE_MANIFEST.active_server_import_order` still mentions it, but the deployment script explicitly marks that inventory entry stale. The active deployment selector and actual import graph take precedence.
+- **Disposition:** keep the source copy for provenance until the source owner archives it; keep it excluded from the MCP Lab candidate/runtime and the 41/42-tool catalogue. No source deletion is needed. This is the one confirmed unshipped/unused runtime file; other unregistered Python files are entrypoints or helper modules with import edges and are not deletion candidates on filename alone.
+

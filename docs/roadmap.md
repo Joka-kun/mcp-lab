@@ -64,6 +64,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — audited desktop diagnostics, remote filesystem, SSHFS recovery and VPN backup. Confirmed per-call Base64 worker transfer, fixed desktop/mini roots, lazy dependency on the AI-dev receipt helper, and distinct backup/recovery privileges. Verified the retired FCC temporary runner has zero imports and is already excluded by deployment and migration selectors. No source files were deleted.
 - 2026-12-04 — enabled pip caching for isolated CI Python test environments, keyed by the reviewed stack lock. This reuses test wheels without adding runtime dependencies or changing the product image. CI #278 / Secret scan #629 passed; no CI-time reduction is claimed until comparable cache-hit timings are recorded.
 - 2026-12-04 — enabled setup-python's pip cache for the isolated SDK test environments, keyed by `.github/workflows/ci.yml` and `versions/stack.lock.json`. This reuses test wheels without adding runtime dependencies or changing the product image. CI validation pending.
 - 2026-12-04 — simplified Docker build stages and Compose defaults: one curl-only downloader, Python stdlib ZIP/TAR extraction, no separate `unzip`/`tar` packages, shared Compose anchors and image-defined static environment. CI #273 / Secret scan #624 passed.
