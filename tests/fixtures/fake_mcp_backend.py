@@ -33,6 +33,13 @@ for line in sys.stdin:
     elif method == "notifications/initialized":
         continue
     elif method == "tools/list":
+        if "--oversized" in sys.argv:
+            sys.stdout.write(
+                '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}%s\n'
+                % (json.dumps(request_id), " " * (4 * 1024 * 1024))
+            )
+            sys.stdout.flush()
+            continue
         send({
             "jsonrpc": "2.0",
             "id": request_id,
@@ -40,7 +47,8 @@ for line in sys.stdin:
                 "tools": [
                     {"name": "health", "description": "Health", "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
                     {"name": "echo", "description": "Echo", "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}, "required": ["message"], "additionalProperties": False}},
-                    {"name": "inspect_env", "description": "Inspect safe environment forwarding", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+                    {"name": "inspect_env", "description": "Inspect safe environment forwarding", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+                    {"name": "slow", "description": "Slow test tool", "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}}
                 ]
             }
         })

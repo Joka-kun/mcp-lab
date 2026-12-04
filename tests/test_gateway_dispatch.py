@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +12,7 @@ sys.path.insert(0, str(ROOT / "services/mcp-gateway/src"))
 
 from mcp_lab_auth import Principal
 from mcp_lab_contracts import BackendRegistry, BackendSpec, ToolContract, ToolRoute
-from mcp_lab_gateway.backend_client import BackendTimeoutError, StdioBackendClient
+from mcp_lab_gateway.backend_client import BackendProtocolError, BackendTimeoutError, StdioBackendClient
 from mcp_lab_gateway.gateway import (
     GatewayError,
     GatewayOutputLimitError,
@@ -24,7 +25,7 @@ from mcp_lab_gateway.gateway import (
 FIXTURE = ROOT / "tests/fixtures/fake_mcp_backend.py"
 
 
-def contract(name, permission, properties=None, required=None, max_output_bytes=65536):
+def contract(name, permission, properties=None, required=None, max_output_bytes=65536, timeout_seconds=5):
     return ToolContract(
         name=name,
         description=f"Test contract for {name}",
@@ -35,7 +36,7 @@ def contract(name, permission, properties=None, required=None, max_output_bytes=
             "required": required or [],
             "additionalProperties": False,
         },
-        timeout_seconds=5,
+        timeout_seconds=timeout_seconds,
         max_output_bytes=max_output_bytes,
     )
 
@@ -68,6 +69,17 @@ class StdioBackendClientTests(unittest.TestCase):
             client.call_tool("slow", {})
         self.assertIsNotNone(client._process.poll())
         client.close()
+
+    def test_backend_message_size_is_bounded(self):
+        spec = BackendSpec(
+            id="primary",
+            transport="stdio",
+            command=(sys.executable, str(FIXTURE), "--oversized"),
+            startup_timeout_seconds=5,
+            request_timeout_seconds=5,
+        )
+        with self.assertRaisesRegex(BackendProtocolError, "4 MiB limit"):
+            StdioBackendClient(spec)
 
     def test_runtime_key_is_not_forwarded_to_backend(self):
         spec = BackendSpec(
@@ -132,6 +144,25 @@ class MCPGatewayTests(unittest.TestCase):
         principal = Principal("local-agent", frozenset({"platform:health:read"}))
         with self.assertRaises(PermissionDeniedError):
             self.gateway.call_tool(principal, "echo", {"message": "hello"})
+
+    def test_tool_contract_timeout_overrides_backend_default(self):
+        registry = BackendRegistry()
+        registry.register_backend(self.spec)
+        registry.register_route(ToolRoute(
+            contract("slow", "platform:slow:use", timeout_seconds=1),
+            "primary",
+            "slow",
+        ))
+        registry.freeze()
+        gateway = MCPGateway(registry, {"primary": self.client})
+        principal = Principal("local-agent", frozenset({"platform:slow:use"}))
+        started = time.monotonic()
+        with self.assertRaisesRegex(GatewayError, "invocation failed"):
+            gateway.call_tool(principal, "slow", {})
+        # The backend's default is five seconds and the fixture sleeps for two.
+        # The contract's one-second budget must terminate it before completion.
+        self.assertLess(time.monotonic() - started, 2.8)
+        self.assertIsNotNone(self.client._process.poll())
 
     def test_invalid_arguments_are_rejected_before_backend_call(self):
         principal = Principal("local-agent", frozenset({"platform:echo:use"}))

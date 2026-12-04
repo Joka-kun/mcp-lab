@@ -28,7 +28,7 @@ class GatewayOutputLimitError(GatewayError):
 class BackendInvoker(Protocol):
     tools: tuple[dict[str, Any], ...]
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
+    def call_tool(self, name: str, arguments: dict[str, Any], *, timeout_seconds: int) -> dict[str, Any]: ...
 
 
 def _is_json_number(value: Any) -> bool:
@@ -174,7 +174,11 @@ class MCPGateway:
         validate_tool_arguments(contract, arguments)
         client = self.backends[resolved.backend.id]
         try:
-            result = client.call_tool(resolved.route.upstream_name, arguments)
+            result = client.call_tool(
+                resolved.route.upstream_name,
+                arguments,
+                timeout_seconds=contract.timeout_seconds,
+            )
         except Exception as exc:
             # Do not leak backend stderr, process environment or raw exception
             # details to a remote MCP caller.

@@ -12,6 +12,15 @@ from typing import Any
 from mcp_lab_contracts import BackendSpec, BackendTransport
 
 
+MAX_BACKEND_MESSAGE_BYTES = 4 * 1024 * 1024
+MAX_BACKEND_QUEUED_MESSAGES = 32
+MAX_DISCOVERED_TOOLS = 10_000
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
 class BackendClientError(RuntimeError):
     """Base error for upstream MCP backend failures."""
 
@@ -54,7 +63,7 @@ class StdioBackendClient:
             raise TypeError("StdioBackendClient requires a stdio BackendSpec")
         self.spec = spec
         self._lock = threading.Lock()
-        self._responses: queue.Queue[str | None] = queue.Queue()
+        self._responses: queue.Queue[str | BackendProtocolError | None] = queue.Queue(maxsize=MAX_BACKEND_QUEUED_MESSAGES)
         self._next_id = 0
         self._ignored_response_ids: set[int] = set()
         self._closed = False
@@ -95,13 +104,33 @@ class StdioBackendClient:
             self.close()
             raise
 
+    def _queue_response(self, response: str | BackendProtocolError | None) -> bool:
+        while not self._closed:
+            try:
+                self._responses.put(response, timeout=0.1)
+                return True
+            except queue.Full:
+                # Backpressure is intentional: a noisy backend must not grow
+                # an unbounded in-memory response queue.
+                continue
+        return False
+
     def _read_stdout(self) -> None:
         try:
             assert self._process.stdout is not None
-            for line in self._process.stdout:
-                self._responses.put(line)
+            while not self._closed:
+                line = self._process.stdout.readline(MAX_BACKEND_MESSAGE_BYTES + 1)
+                if line == "":
+                    break
+                if not line.endswith("\n") or len(line.encode("utf-8")) > MAX_BACKEND_MESSAGE_BYTES:
+                    self._queue_response(BackendProtocolError("stdio backend message exceeds the 4 MiB limit or is unterminated"))
+                    break
+                if not self._queue_response(line):
+                    break
+        except (UnicodeDecodeError, OSError):
+            self._queue_response(BackendProtocolError("stdio backend output is not valid UTF-8"))
         finally:
-            self._responses.put(None)
+            self._queue_response(None)
 
     def _write_message(self, message: dict[str, Any]) -> None:
         if self._closed or self._process.poll() is not None:
@@ -161,12 +190,15 @@ class StdioBackendClient:
                     else:
                         self._ignored_response_ids.add(request_id)
                     raise BackendTimeoutError(f"stdio backend timed out during {method}") from exc
+                if isinstance(line, BackendProtocolError):
+                    self.close()
+                    raise line
                 if line is None:
                     self.close()
                     raise BackendUnavailableError("stdio backend closed its output stream")
                 try:
-                    response = json.loads(line)
-                except json.JSONDecodeError as exc:
+                    response = json.loads(line, parse_constant=_reject_constant)
+                except (json.JSONDecodeError, ValueError, RecursionError) as exc:
                     self.close()
                     raise BackendProtocolError("stdio backend returned invalid JSON") from exc
                 if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
@@ -270,6 +302,9 @@ class StdioBackendClient:
             page = result.get("tools")
             if not isinstance(page, list) or any(not isinstance(tool, dict) for tool in page):
                 raise BackendProtocolError("stdio backend tools/list response is invalid")
+            if len(tools) + len(page) > MAX_DISCOVERED_TOOLS:
+                self.close()
+                raise BackendProtocolError("stdio backend tool catalogue exceeds the 10000-tool limit")
             tools.extend(page)
             next_cursor = result.get("nextCursor")
             if next_cursor is None:
@@ -280,12 +315,28 @@ class StdioBackendClient:
             cursor = next_cursor
         raise BackendProtocolError("stdio backend tools/list exceeded the 1000-page safety limit")
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        timeout_seconds: int | None = None,
+    ) -> dict[str, Any]:
         if not isinstance(name, str) or not name:
             raise ValueError("upstream tool name must be non-empty")
         if not isinstance(arguments, dict):
             raise ValueError("tool arguments must be an object")
-        return self._request("tools/call", {"name": name, "arguments": arguments})
+        if timeout_seconds is not None and (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, int)
+            or not 1 <= timeout_seconds <= 300
+        ):
+            raise ValueError("timeout_seconds must be between 1 and 300")
+        return self._request(
+            "tools/call",
+            {"name": name, "arguments": arguments},
+            timeout=timeout_seconds,
+        )
 
     def close(self) -> None:
         if self._closed:
@@ -305,6 +356,8 @@ class StdioBackendClient:
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait(timeout=1)
+        if hasattr(self, "_reader") and self._reader is not threading.current_thread():
+            self._reader.join(timeout=1)
 
     def __enter__(self) -> "StdioBackendClient":
         return self
