@@ -23,12 +23,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.16"
-      - name: Validate version and compatibility manifests
+      - name: Validate version, compatibility and platform configuration manifests
         run: python scripts/validate_manifests.py
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Compile Python tooling and packages
-        run: python -m compileall -q scripts tests packages
+        run: python -m compileall -q scripts tests packages apps services
       - name: Validate workflow YAML syntax
         run: |
           ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'
