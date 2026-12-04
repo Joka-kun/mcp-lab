@@ -58,7 +58,7 @@ def verify_selector(source_root:Path):
     markers=[*CANDIDATES,*EXCLUDED,"homelab_scoped_router_candidate.py:1cf70937d65e:58eee02245e6"]
     missing=[marker for marker in markers if marker not in selector_text]
     if missing:raise MigrationError("selector contents do not match the reviewed module set: "+", ".join(missing))
-    return selector,lock_bytes,server_bytes
+    return lock_bytes,server_bytes
 
 def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTIME_PYTHON_FILES,
     candidates:Iterable[str]=CANDIDATES,excluded:frozenset[str]=EXCLUDED,
@@ -78,10 +78,12 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     for name in candidates:
         runtime_path=runtime_dir/name;candidate_path=candidates_dir/name
         if runtime_path.is_symlink() or candidate_path.is_symlink():raise MigrationError(f"symlinked candidate input: {name}")
-        runtime_exists=runtime_path.exists();candidate_exists=candidate_path.exists()
+        runtime_exists=name in selected;candidate_exists=candidate_path.exists()
+        if runtime_path.exists()!=runtime_exists:
+            raise MigrationError(f"runtime candidate inventory changed during selection: {name}")
         if not runtime_exists and not candidate_exists:raise MigrationError(f"selected candidate is missing from both source roots: {name}")
         if runtime_exists:
-            runtime_data=read_regular_file(runtime_path)
+            runtime_data=selected[name]
             if candidate_exists:
                 candidate_data=read_regular_file(candidate_path)
                 if runtime_data!=candidate_data:
@@ -89,7 +91,6 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
                     actual=(sha256_bytes(runtime_data)[:12],sha256_bytes(candidate_data)[:12])
                     if expected is None or actual!=expected:
                         raise MigrationError(f"unreviewed basename collision for {name}: runtime={actual[0]} candidate={actual[1]}")
-            selected[name]=runtime_data
         else:
             selected[name]=read_regular_file(candidate_path)
             candidate_sources.append(name)
@@ -265,8 +266,8 @@ def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict,*,manifest:by
         raise
     return target
 
-def migrate(root:Path,source:Path,*,deployed:Path,output:Path|None=None):
-    _,lock_bytes,server_bytes=verify_selector(source)
+def migrate(source:Path,*,deployed:Path,output:Path|None=None):
+    lock_bytes,server_bytes=verify_selector(source)
     selected,metadata=collect_sources(source)
     if selected.get("server.py")!=server_bytes or sha256_bytes(server_bytes)!=metadata["server_sha256"]:
         raise MigrationError("selected server identity changed during preflight")
@@ -306,9 +307,8 @@ def main():
     modes.add_argument("--check",action="store_true",help="run read-only source qualification")
     modes.add_argument("--stage",action="store_true",help="copy qualified bytes to an inactive candidate under /migration")
     args=parser.parse_args()
-    root=Path(__file__).resolve().parents[1]
     try:
-        return migrate(root,args.source_root.expanduser().resolve(),deployed=args.deployed_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
+        return migrate(args.source_root.expanduser().resolve(),deployed=args.deployed_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
     except (MigrationError,OSError,subprocess.SubprocessError,UnicodeError) as exc:
         print(f"MIGRATION HOLD: {exc}",file=sys.stderr)
         return 1

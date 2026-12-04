@@ -201,6 +201,12 @@ class CommandTests(unittest.TestCase):
             args.ssh_target="operator@server.example;touch /tmp/pwned"
             with patch("mcp_lab_control.cli.ROOT",root):
                 with self.assertRaises(ConfigError):_agent_config(args)
+    def test_server_set_refuses_tunnel_credential_context(self):
+        args=argparse.Namespace(config=None,command="python /new/server.py")
+        with patch.dict(os.environ,{"MCP_LAB_SECRET_PATH":"/run/secrets/runtime-api-key"}), \
+             patch("mcp_lab_control.cli._verify_server_command") as verify:
+            with self.assertRaisesRegex(ConfigError,"agent container"):_server_set(args)
+            verify.assert_not_called()
     def test_server_run_and_verify_refuse_tunnel_credential_context(self):
         for argv in (["server","run"],["verify"]):
             args=_parser().parse_args(argv)
@@ -208,12 +214,6 @@ class CommandTests(unittest.TestCase):
                  patch("mcp_lab_control.cli.os.execve") as execute, patch("mcp_lab_control.cli.subprocess.run") as run:
                 with self.assertRaisesRegex(ConfigError,"agent container"):args.handler(args)
                 execute.assert_not_called();run.assert_not_called()
-    def test_server_set_refuses_tunnel_credential_context(self):
-        args=argparse.Namespace(config=None,command="python /new/server.py")
-        with patch.dict(os.environ,{"MCP_LAB_SECRET_PATH":"/run/secrets/runtime-api-key"}), \
-             patch("mcp_lab_control.cli._verify_server_command") as verify:
-            with self.assertRaisesRegex(ConfigError,"agent container"):_server_set(args)
-            verify.assert_not_called()
     def test_server_set_can_initialize_without_canonical_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json"

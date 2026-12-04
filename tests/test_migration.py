@@ -24,6 +24,18 @@ class MigrationSelectionTests(unittest.TestCase):
                 excluded=frozenset({"excluded.py"}),collision_allow=allow,expected_imported_count=4)
             self.assertNotIn("excluded.py",selected);self.assertEqual(selected["collision.py"],a)
             self.assertIn("candidate_only.py",selected);self.assertEqual(manifest["imported_python_file_count"],4)
+    def test_collision_uses_already_selected_runtime_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);self._fixture(root)
+            a=(root/"runtime/collision.py").read_bytes()
+            b=(root/"candidates/collision.py").read_bytes()
+            allow={"collision.py":(sha256_bytes(a)[:12],sha256_bytes(b)[:12])}
+            with patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read:
+                selected,_=collect_sources(root,expected_runtime_count=4,candidates=("collision.py","candidate_only.py"),
+                    excluded=frozenset({"excluded.py"}),collision_allow=allow,expected_imported_count=4)
+            self.assertEqual(selected["collision.py"],a)
+            self.assertEqual(sum(call.args[0]==root/"runtime/collision.py" for call in read.call_args_list),1)
+
     def test_unreviewed_collision_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);self._fixture(root)
@@ -173,13 +185,13 @@ class MigrationPreflightTests(unittest.TestCase):
             server=b"print('mcp')\n"
             lock=b"mcp==1.30.0\n"
             metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
-            with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)):
+            with patch("migrate_runtime.verify_selector",return_value=(lock,server)):
                 with patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)):
                     with patch("migrate_runtime.check_runtime_toolchain") as toolchain:
                         with patch("migrate_runtime.compile_sources") as compile_check, patch("migrate_runtime.validate_registrations",return_value=38) as registry_check:
                             with patch("migrate_runtime.scan_secrets") as secret_check:
                                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
-                                    result=migrate(root,source,deployed=root/"deployed")
+                                    result=migrate(source,deployed=root/"deployed")
             self.assertEqual(result,0)
             toolchain.assert_called_once();compile_check.assert_called_once();registry_check.assert_called_once();secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
@@ -192,11 +204,11 @@ class MigrationPreflightTests(unittest.TestCase):
             scanned={}
             def scan(path):
                 scanned.update({p.name:p.read_bytes() for p in path.iterdir()})
-            with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)), \
+            with patch("migrate_runtime.verify_selector",return_value=(lock,server)), \
                  patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)), \
                  patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.validate_registrations",return_value=38), patch("migrate_runtime.scan_secrets",side_effect=scan):
                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
-                    self.assertEqual(migrate(root,root/"source",deployed=root/"deployed",output=output),0)
+                    self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
             candidate,=output.iterdir()
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
     def test_stage_refuses_changed_manifest(self):
@@ -215,9 +227,9 @@ class MigrationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);server=b"original";lock=b"lock"
             metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
-            with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)), patch("migrate_runtime.collect_sources",return_value=({"server.py":b"changed"},metadata)):
+            with patch("migrate_runtime.verify_selector",return_value=(lock,server)), patch("migrate_runtime.collect_sources",return_value=({"server.py":b"changed"},metadata)):
                 with self.assertRaisesRegex(MigrationError,"selected server identity"):
-                    migrate(root,root/"source",deployed=root/"deployed")
+                    migrate(root/"source",deployed=root/"deployed")
     def test_inactive_snapshot_contains_exact_bytes_and_preserves_existing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);existing=root/"existing";existing.write_text("keep")
