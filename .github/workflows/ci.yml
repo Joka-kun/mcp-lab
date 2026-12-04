@@ -110,6 +110,8 @@ jobs:
           docker build --pull --target migration --tag mcp-lab-migration:ci .
           docker run --rm --entrypoint python mcp-lab-migration:ci -c 'from pathlib import Path; assert Path("/workspace/scripts/migrate_runtime.py").is_file(); assert Path("/workspace/scripts/qualify_candidate.py").is_file(); assert Path("/workspace/scripts/verify_runtime.py").is_file(); assert Path("/usr/local/bin/gitleaks").is_file(); assert not Path("/usr/local/bin/tunnel-client").exists(); assert not Path("/workspace/scripts/validate_manifests.py").exists()'
           docker run --rm --entrypoint gitleaks mcp-lab-migration:ci version
+          docker image inspect --format='runtime_image_bytes={{.Size}}' mcp-lab:ci
+          docker image inspect --format='maintenance_image_bytes={{.Size}}' mcp-lab-migration:ci
       - name: Verify actual Compose mount and credential isolation
         run: |
           set -eu

@@ -23,8 +23,9 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 |---|---|---|
 | Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest head `6a07362` passed CI `47378196518` and Secret scan `47378196372`. |
 | CI / secret scan | PASS | CI `47378196518` and Secret scan `47378196372` passed on `6a07362`: 121 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP probe including bare-discovery → initialize → initialized → tools/list on one connection. SDK-default localhost Host accepted; `example.invalid:8000` rejected. Both images, Compose isolation and candidate-context rejection passed. |
-| Product foundation | Implemented | Python 3.12.16, pinned uv, project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. |
-| Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. |
+| Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
+| Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. CI reports uncompressed image sizes; cold-start benchmark waits for the real MCP server import. |
+| Performance baseline | Instrumented | CI reports uncompressed runtime and maintenance image sizes. Cold-start and request-latency benchmarks are deferred until the canonical MCP runtime is imported, avoiding misleading measurements of the temporary operator CLI. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
 | Portability/security audit | In progress | 38 registrar entries; host-specific paths, IPs, SSH/privileged operations and Docker access require per-capability review and operator configuration. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
@@ -50,7 +51,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Next actions (priority order)
 
-1. Artifact and file-operation review is now recorded in `docs/tool-capability-inventory.md`. Continue the remaining registrar audit with Docker/Compose and host filesystem/SSH adapters; record side effects, privileges, external dependencies and portability requirements before any consolidation.
+1. Continue the module-by-module audit of the remaining registrar set, starting with host maintenance, file operations, Docker/Compose and artifact workers. Record tool side effects, privileges, external dependencies and portability requirements in `docs/tool-capability-inventory.md`.
 2. Recover the exact deployed Compose adapter blob from an authoritative Git history or verified backup; compare bytes and behavior before admitting the source snapshot.
 3. Build the hash-complete dependency lock with a pinned build-only generator and verify hashes for all supported architectures.
 4. Select one low-risk, portable read-only capability pack as the first import slice; add source-bound tests and compare its MCP wire contract before importing broader modules.
@@ -62,7 +63,6 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
-- 2026-12-04 — completed a read-only artifact/filesystem audit. Confirmed the base artifact group, conditional quarantine/file-reference imports, and three candidate support modules' live optional import edges. Recorded the per-call worker source transfer, fixed desktop endpoint/root, path-race distinction and pack boundaries. No source was changed or deleted.
 - 2026-12-04 — CI #249 passed after the SDK v2.3.0 HTTP probe's test-only Host allowlist fix (121 unit tests, 16 stdio tests, grouped facade, HTTP, image builds and Compose checks; Secret scan #580 passed). Tightened the probe again to use the SDK's real default `localhost:<port>` DNS-rebinding allowlist and verify an external Host is rejected, rather than configuring a special test-only allowlist; fresh CI pending.
 - 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; CI #246 passed.
 - 2026-12-04 — separated Docker download stages: normal runtime fetches only tunnel-client; maintenance fetches only Gitleaks. Removed common-image state-directory creation/chown; host launcher owns project state lifecycle. Candidate build installs dependencies as root and returns to UID 65532 for runtime.

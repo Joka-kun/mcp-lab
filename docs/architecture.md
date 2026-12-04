@@ -35,7 +35,8 @@ No custom gateway, agent-runtime process, database, Redis, message broker, UI or
 | Docker Compose | Build, start, stop and inspect only this project | Other Compose projects or global Docker cleanup |
 | CLI container | Setup, config, diagnostics and MCP verification | Host Python, host HOME, Docker socket, migration-only tooling |
 | Tunnel container | Official tunnel-client and its stdio MCP child | A second MCP implementation or another tunnel process for the same Tunnel ID |
-| Agent job | Ephemeral stdio MCP process with server-only env/file secrets | OpenAI Runtime API Key or a separate gateway |\n| Maintenance image | Offline source qualification/staging and candidate checks; Gitleaks | Runtime credentials, network access, active-runtime writes |
+| Agent job | Ephemeral stdio MCP process with server-only env/file secrets | OpenAI Runtime API Key or a separate gateway |
+| Maintenance image | Offline source qualification/staging and candidate checks; Gitleaks | Runtime credentials, network access, active-runtime writes |
 
 The launcher must not depend on the caller's current working directory. It resolves the repository root from its own location and passes that root explicitly to Docker Compose. The Compose project identity must be deterministic and scoped to this checkout.
 
@@ -91,10 +92,10 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 ## Runtime and dependency boundary
 
 - Existing production MCP SDK remains pinned to v1.30.0 until the exact imported 41/42-tool runtime is qualified.
-- MCP SDK v2.3.0 remains an isolated candidate.
+- MCP SDK v2.3.0 remains an isolated candidate. CI #254 passed a synthetic public-API grouped-facade probe; the real 38 registrars and full 41/42-tool contract remain unqualified.
 - The installed OpenAI tunnel-client v0.0.20 remains the initial container baseline; v0.0.22 remains a candidate pending isolated qualification.
 - Pin container base images and downloaded binaries by immutable digest/SHA-256 for each supported architecture.
-- Gitleaks remains pinned at 8.30.1 for source admission. Because migration and runtime services currently share one image, the binary and migration scripts are present in the common image; this is temporary maintainer tooling, not a required runtime capability.
+- Gitleaks remains pinned at 8.30.1 for source admission and is included only in the separate maintenance image. The default runtime image contains neither Gitleaks nor migration-only scripts.
 
 ## Migration boundary
 
@@ -104,9 +105,9 @@ The current migration job is a read-only preflight. It receives source and deplo
 
 The Docker-first baseline is implemented on PR #2. The host launcher is shell-only; the Python operator CLI runs inside the pinned image. Compose defines one-shot CLI, long-running official tunnel-client, ephemeral stdio agent and read-only source migrator jobs. Each checkout gets a deterministic Compose project name and unique image tag derived from its resolved path.
 
-The image currently contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and Gitleaks 8.30.1. The canonical MCP runtime and its pinned dependency lock are not yet imported; the Dockerfile installs runtime dependencies only after the approved runtime lock exists. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
+The default runtime image contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and MCP verifier. The separate maintenance image contains Gitleaks 8.30.1 and offline migration/candidate scripts; neither image downloads or ships the other image's binary. The canonical MCP runtime and its pinned dependency lock are not yet imported; the Dockerfile installs runtime dependencies only after the approved runtime lock exists. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
 
-The latest PR #2 head `31f65b6` passed CI #217 (117 unit tests, pinned MCP SDK stdio integration, Compose mount/credential-isolation checks and a Linux/amd64 image build) and Secret scan #509. This validates the Docker-first baseline, not the imported runtime or production deployment. Runtime admission remains blocked by the exact historical Compose blob and a dependency lock that must gain hashes without weakening `--require-hashes`. See the roadmap for the remaining gates. The image has not yet been deployed to the server; existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [ADR 0007](adr/0007-canonical-runtime-owns-tool-contracts.md), [ready-made components review](research/ready-made-components.md), [deployment](deployment.md) and [the secrets model](secrets.md).
+CI #254 and Secret scan #590 passed on code/test head `6a07362`: 121 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, the SDK 2.3.0 grouped-facade/stdio/HTTP probe and the control-plane discovery-before-initialize compatibility test. The next code head `3c5d4f` narrows the legacy probe to the behavior actually required; its CI is pending. This validates compatibility prototypes, not the imported runtime or production deployment. Runtime admission remains blocked by the exact historical Compose blob and a dependency lock that must gain hashes without weakening `--require-hashes`. The image has not yet been deployed to the server; existing host containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [ADR 0007](adr/0007-canonical-runtime-owns-tool-contracts.md), [ready-made components review](research/ready-made-components.md), [deployment](deployment.md) and [the secrets model](secrets.md).
 
 ## Compose service boundaries
 
@@ -128,7 +129,7 @@ The optional stager writes only a new `.migration/candidate-*` directory, exclud
 
 ### One explicit image build
 
-The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds one shared runtime image; diagnostics, stdio and tunnel lifecycle reuse it. Candidate build remains separate. No extra build service or repeated per-service build configuration is needed.
+The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds only the project-tagged runtime image. `install --maintenance` additionally builds a separate project-tagged maintenance image for offline migrator/stager and candidate qualification. Diagnostics, stdio and tunnel lifecycle reuse the runtime image; ordinary installs do not download or build maintenance tooling. Candidate build remains separate.
 
 ### Minimal build context
 
@@ -146,7 +147,7 @@ The reviewed Home Lab source has 38 ordered dynamic registrations and a 41/42-to
 
 The source also contains host-specific addresses, absolute state paths and privileged helpers. These must become validated per-install configuration and explicitly enabled capability packs before friends can deploy the same repository safely. The complete module-by-module privilege and dependency audit remains open; see [tool capability inventory](tool-capability-inventory.md).
 
-The shared image currently carries Gitleaks and one-off source migration/candidate scripts because migration jobs reuse the common image. Do not remove them while source admission is blocked. After the runtime has been imported and independently accepted, remove migration-only commands, scripts and Gitleaks from the default friend-facing runtime image; retain the admission pipeline in CI or a maintainer-only path if future upstream imports still require it. Do not add a second image prematurely.
+The runtime and maintenance images are already separated: the friend-facing runtime excludes Gitleaks and migration-only scripts, while the explicitly built maintenance image carries offline admission tooling. Keep that admission pipeline while source provenance and runtime parity remain blocked. After the imported runtime is accepted, reassess whether any maintenance command can move into CI rather than the maintenance image. Do not add another application runtime or service without a measured requirement.
 
 Target remains a modular monolith: one canonical server, explicit capability packs and typed external configuration. Split a capability into another process/container only where the permission boundary or resource profile justifies it. Do not add a gateway, database, Redis or Kubernetes layer to the single-owner v1.
 ### Imported runtime host-capability compatibility gate

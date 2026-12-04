@@ -319,6 +319,8 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("USER 65532:65532",candidate)
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("COPY --from=downloads /out/tunnel-client",runtime)
+        self.assertNotIn("COPY --from=security-downloads",runtime)
+        self.assertNotIn("COPY --from=downloads",migration)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
