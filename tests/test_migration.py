@@ -291,7 +291,8 @@ class MigrationPreflightTests(unittest.TestCase):
             with patch("migrate_runtime.verify_selector",return_value=(lock,server)), \
                  patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)), \
                  patch("migrate_runtime.load_product_lock",return_value=b"product-lock\n"), \
-                 patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.validate_registrations",return_value=38), patch("migrate_runtime.scan_secrets",side_effect=scan):
+                 patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.validate_registrations",return_value=38), patch("migrate_runtime.scan_secrets",side_effect=scan), \
+                 patch("migrate_runtime.read_regular_file",side_effect=AssertionError("staged manifest digest is already verified")):
                 with patch("migrate_runtime.verify_deployed",return_value="a"*64):
                     self.assertEqual(migrate(root/"source",deployed=root/"deployed",output=output),0)
             candidate,=output.iterdir()

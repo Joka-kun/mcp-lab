@@ -490,7 +490,7 @@ def migrate(source:Path,*,deployed:Path,output:Path|None=None):
     if output is not None:
         candidate=stage_snapshot(output,payload,metadata,manifest=manifest)
         print(f"STAGED INACTIVE CANDIDATE: {candidate.name}")
-        print("SOURCE-MANIFEST SHA-256: "+sha256_bytes(read_regular_file(candidate/"SOURCE-MANIFEST.json")))
+        print("SOURCE-MANIFEST SHA-256: "+sha256_bytes(manifest))
         print("Not accepted or installed; active runtime and Git are unchanged.")
     else:
         print("No runtime files, project state, image, service, tunnel profile or Git ref was changed.")
