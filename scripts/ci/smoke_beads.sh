@@ -59,6 +59,7 @@ init_workspace "$workspace"
   dependent="$("$BEADS_BIN" create "CI dependency consumer" -p 2 --silent)"
   test -n "$blocker"
   test -n "$dependent"
+  printf '%s\n' "$dependent" > "$root/dependent-id"
 
   "$BEADS_BIN" dep add "$dependent" "$blocker"
   ready_before="$("$BEADS_BIN" list --ready --json --flat --limit 0)"
@@ -73,6 +74,7 @@ init_workspace "$workspace"
   test -n "$(find "$backup" -mindepth 1 -print -quit)"
 )
 
+dependent="$(cat "$root/dependent-id")"
 init_workspace "$restore_workspace"
 
 (
