@@ -1,3 +1,5 @@
+**Maintainer-only:** this procedure is for importing an existing runtime snapshot into the repository. End users and friends do not run it; they use the guided install flow.
+
 # Runtime migration
 
 ## Status: read-only preflight and inactive staging implemented; apply remains blocked
