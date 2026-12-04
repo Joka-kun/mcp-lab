@@ -23,6 +23,13 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("ports:",compose)
         self.assertNotIn("/var/run/docker.sock",compose)
         self.assertNotIn("network_mode: host",compose)
+    def test_migrator_preflight_has_no_writable_project_mounts(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        migrator=compose.split("\\n  migrator:",1)[1]
+        self.assertIn("MCP_LAB_SOURCE_ROOT: /source",migrator)
+        self.assertIn("read_only: true",migrator)
+        self.assertNotIn("source: ./.state",migrator)
+        self.assertNotIn("source: ./runtime",migrator)
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)

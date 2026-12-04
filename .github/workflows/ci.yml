@@ -36,7 +36,7 @@ jobs:
       - name: Build and smoke-test the container image
         run: |
           docker build --pull --tag mcp-lab:ci .
-          docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, sys; assert sys.version_info[:2] == (3, 12)'
+          docker run --rm --entrypoint python mcp-lab:ci -c 'import mcp_lab_control.cli, os, sys; assert sys.version_info[:3] == (3, 12, 16); assert os.getuid() == 65532'
           docker run --rm --entrypoint tunnel-client mcp-lab:ci --version
           docker run --rm --entrypoint gitleaks mcp-lab:ci version
       - name: Validate workflow YAML syntax

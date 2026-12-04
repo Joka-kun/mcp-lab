@@ -94,13 +94,11 @@ services:
     environment:
       <<: *common-env
       MCP_LAB_SOURCE_ROOT: /source
+      HOME: /tmp
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_DATA_HOME: /tmp/data
+      XDG_STATE_HOME: /tmp/state
     volumes:
-      - type: bind
-        source: ./runtime
-        target: /workspace/runtime
-      - type: bind
-        source: ./.state
-        target: /workspace/.state
       - type: bind
         source: "${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"
         target: /source

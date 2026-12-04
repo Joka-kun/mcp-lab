@@ -156,6 +156,12 @@ case "$1" in
       echo "mcp-lab: pass --source-root /absolute/source/path or set MCP_LAB_SOURCE_ROOT." >&2
       exit 2
     fi
+    case "$source_root" in
+      /*) ;;
+      *) echo "mcp-lab: source root must be an absolute path." >&2; exit 2 ;;
+    esac
+    [ -d "$source_root" ] || { echo "mcp-lab: source root does not exist: $source_root" >&2; exit 2; }
+    source_root=$(CDPATH= cd -- "$source_root" && pwd -P)
     export MCP_LAB_SOURCE_ROOT="$source_root"
     compose run --rm --build --no-deps migrator migrate-home-lab --check "$@"
     ;;
