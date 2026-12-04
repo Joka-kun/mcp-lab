@@ -153,6 +153,6 @@ Required measurements include p50/p95/p99 latency, timeout/error rate, backend s
 
 ## Implementation status
 
-Implemented: immutable ToolContract, deterministic ToolRegistry, exact-match PermissionPolicy, BackendSpec, ToolRoute, BackendRegistry, stdio/HTTP target validation and backend-swap unit tests.
+Implemented: immutable ToolContract, deterministic ToolRegistry, exact-match PermissionPolicy, BackendSpec, ToolRoute, BackendRegistry, stdio backend client, paginated tools/list discovery, stable route dispatch, exact permission checks, basic schema validation, output budgets, strict upstream schema reconciliation and backend environment isolation. The stdio client fails closed on timeout or protocol violations.
 
-Not yet implemented: runtime config loader, stdio and Streamable HTTP backend adapters, gateway protocol server, tunnel setup wizard, local-agent server and live acceptance tests. See the [Roadmap](roadmap.md).
+Not yet implemented: full JSON Schema validation, runtime config loader, MCP protocol-facing gateway server, Streamable HTTP backend client, local-agent server, tunnel setup wizard, controlled registry reload and live acceptance tests. See the [Roadmap](roadmap.md).
