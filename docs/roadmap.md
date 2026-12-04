@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated: 2026-12-04 (UTC+03:00)  
+Last updated: 2026-12-04 (UTC+03:00)
 Update rule: this is the canonical project status. Every meaningful engineering request updates current status, next actions and the append-only request log.
 
 ## Current status
@@ -8,6 +8,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Repository: private Joka-kun/mcp-lab.
 - Main remains unchanged at 76a7d57.
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
+- Current implementation snapshot: bf3fa72; product PR #2 remains Draft. Temporary validation PRs #3 and #4 were closed after their CI runs.
+- CI #66 passed on the exact current implementation snapshot: 18/18 unit tests, manifest validation, Python compileall, workflow YAML and diff check. Secret scan #160 passed.
 - PR #1 remains Draft as a historical custom-gateway prototype; it is not the selected architecture and must not be merged as the product runtime.
 - The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
@@ -35,7 +37,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Create a clean implementation branch from main instead of inheriting the gateway prototype.
 - [x] Select direct binding to the official tunnel-client as the default.
 - [x] Define stdio-first local-agent integration and SSH stdio for another LAN host.
-- [ ] Pass CI for the new minimal CLI and migration tooling.
+- [x] Pass CI for the new minimal CLI and migration tooling (CI #66, 18/18 tests; Secret scan #160).
 - [ ] Review and merge the lean implementation PR separately from PR #1.
 
 ## Phase 1 — Runtime migration
@@ -56,6 +58,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Implement official tunnel-client doctor/run wrappers.
 - [x] Implement server binding replacement without changing tunnel identity.
 - [x] Implement generic MCP stdio config and optional SSH stdio config.
+- [x] Separate server-only config from optional OpenAI tunnel credentials; local agents can launch without a Tunnel ID or Runtime API Key.
 - [x] Implement optional user systemd service generation with a single-instance guard.
 - [ ] Test the CLI against the installed tunnel-client v0.0.20.
 - [ ] Qualify v0.0.22 separately; do not upgrade the active service automatically.
@@ -101,5 +104,6 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 | 2026-12-04 | Clean-sheet architecture review | Selected direct binding to the official tunnel-client and one canonical MCP server; gateway is conditional, not default | None |
 | 2026-12-04 | Source/deployment review | Located exact selector; verified server and lock hashes; found 50 active runtime modules plus six candidate-only modules, one exclusion and one collision rule | None |
 | 2026-12-04 | Lean migration implementation | Created feat/lean-runtime-migration from main; added minimal operator CLI, copy-only migration tooling, source parity/Gitleaks/syntax/dependency gates, local-agent config and updated docs. Runtime source not yet copied. | None |
+| 2026-12-04 | CLI and migration hardening | Added optional tunnel configuration so local MCP agents do not need OpenAI credentials; added SSH stdio tests, pinned Gitleaks 8.30.1 preflight and idempotent publish behavior. CI #66 passed 18/18 tests, manifest validation, compileall, YAML and diff-check; Secret scan #160 passed. Product PR #2 remains Draft. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
