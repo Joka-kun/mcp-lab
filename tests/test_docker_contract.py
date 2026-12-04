@@ -28,6 +28,10 @@ class DockerContractTests(unittest.TestCase):
         compose=(ROOT/"compose.yaml").read_text()
         agent=compose.split("\n  agent:",1)[1].split("\n  migrator:",1)[0]
         tunnel=compose.split("\n  tunnel:",1)[1].split("\n  agent:",1)[0]
+        cli=compose.split("\n  cli:",1)[1].split("\n  tunnel:",1)[0]
+        self.assertIn("MCP_LAB_SECRET_PATH: /run/secrets/runtime-api-key",cli)
+        self.assertIn("MCP_LAB_SECRET_PATH: /run/secrets/runtime-api-key",tunnel)
+        self.assertNotIn("MCP_LAB_SECRET_PATH",agent)
         self.assertIn("./.secrets/server.env",agent)
         self.assertIn("source: ./.secrets/server",agent)
         self.assertIn("target: /run/secrets/server",agent)
@@ -44,6 +48,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("read_only: true",migrator)
         self.assertNotIn("source: ./.state",migrator)
         self.assertNotIn("source: ./runtime",migrator)
+        self.assertNotIn("MCP_LAB_SECRET_PATH",migrator)
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)
@@ -55,5 +60,6 @@ class DockerContractTests(unittest.TestCase):
         ):
             self.assertIn(digest,dockerfile)
         self.assertIn("USER 65532:65532",dockerfile)
+        self.assertNotIn("MCP_LAB_SECRET_PATH",dockerfile)
 
 if __name__=="__main__":unittest.main()

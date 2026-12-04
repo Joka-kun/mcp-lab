@@ -35,7 +35,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MCP_LAB_IN_CONTAINER=1 \
     MCP_LAB_ROOT=/workspace \
     MCP_LAB_CONFIG_PATH=/workspace/.state/config.json \
-    MCP_LAB_SECRET_PATH=/run/secrets/runtime-api-key \
     HOME=/workspace/.state/home \
     XDG_CONFIG_HOME=/workspace/.state/config \
     XDG_DATA_HOME=/workspace/.state/data \
