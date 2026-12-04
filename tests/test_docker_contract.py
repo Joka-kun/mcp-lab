@@ -383,7 +383,7 @@ class DockerContractTests(unittest.TestCase):
             "!Dockerfile",
             "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/migrate_runtime.py",
             "!scripts/qualify_candidate.py","!scripts/verify_runtime.py",
-            "!runtime/*.py","!runtime/requirements.lock",
+            "!runtime/*.py","!runtime/requirements.in","!runtime/requirements.lock",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
