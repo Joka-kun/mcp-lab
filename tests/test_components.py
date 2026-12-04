@@ -70,6 +70,18 @@ class ComponentManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-empty string id"):
             validate_manifest(data)
 
+    def test_non_string_qualification_status_is_rejected(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        data["components"][0]["verification"]["status"] = []
+        with self.assertRaisesRegex(ValueError, "qualification status must be"):
+            validate_manifest(data)
+
+    def test_platform_component_id_must_be_a_non_empty_string(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        data["platform_components"][0]["id"] = []
+        with self.assertRaisesRegex(ValueError, "platform component must have a non-empty string id"):
+            validate_manifest(data)
+
     def test_boolean_artifact_size_is_rejected(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
         artifact = data["components"][0]["artifacts"]["linux/amd64"]
