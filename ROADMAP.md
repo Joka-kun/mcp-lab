@@ -47,7 +47,8 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Keep the current implementation small; remove unused migration-era service/package scaffolding from this branch.
 - [x] Restore blocking full-history and working-tree secret scans with two exact, reviewed commit-ID false-positive exceptions.
 - [x] Reduce per-call manifest-copy overhead without exposing the cached mutable object.
-- [x] Reject boolean schema versions and require evidence for partial qualification.
+- [x] Reject boolean schema versions and require evidence for partial and fully qualified states; a qualified component must have no remaining native checks.
+- [x] Validate component identifiers before building manifest indexes and reject boolean artifact sizes.
 - [x] Correct stale contributor instructions to match the current project layout.
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
 - [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, backup/restore and AGENTS.md preservation.
