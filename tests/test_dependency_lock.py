@@ -48,7 +48,7 @@ class RuntimeDependencyLockTests(unittest.TestCase):
         ]
         packages = {}
         for block in blocks:
-            first = block.splitlines()[0].strip().removesuffix("\\\\").strip()
+            first = block.splitlines()[0].strip().rstrip(chr(92)).strip()
             match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\\s*;\\s*(.+))?", first)
             self.assertIsNotNone(match, first)
             name, version, marker = match.groups()
