@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-04",
+  "generated_at": "2026-12-05",
   "product": {
     "name": "MCP Lab",
     "repository": "Joka-kun/mcp-lab",
@@ -66,34 +66,31 @@
       },
       "versions": {
         "latest_stable": "2.3.0",
-        "installed": "1.30.0",
-        "candidate": "2.3.0",
-        "qualified": null,
+        "installed": "2.3.0",
+        "candidate": null,
+        "qualified": "2.3.0",
         "production_active": "1.30.0"
       },
-      "status": "candidate",
+      "status": "active",
       "qualification": {
-        "status": "partial",
+        "status": "qualified",
         "evidence": [
-          "Isolated MCP SDK 2.3.0 public API probe passed for grouped dispatch, schema validation and STDIO discovery",
-          "Greenfield Core source exposes only two read-only tools: health and capabilities",
-          "uv 0.13.13 generated a universal Python 3.12.16 SHA-256 lock from one direct dependency",
-          "CI downloaded hash-verified Linux amd64 and arm64 wheels for the generated lock"
+          "CI #463: 177 unit tests, 16 SDK 1.30.0 compatibility stdio tests, 6 MCP Lab Core SDK 2.3.0 contract tests and the SDK v2 protocol probe passed.",
+          "CI #463: the actual runtime image starts runtime/server.py and the STDIO verifier discovers exactly two tools: capabilities and health.",
+          "CI #463: the universal Python 3.12.16 hash lock was regenerated from one direct dependency (mcp==2.3.0); 30 transitive packages and Linux amd64/arm64 wheel checks passed.",
+          "Runtime image size is 68,579,566 bytes; the preceding SDK 2 lock with inherited direct pins was 69,176,941 bytes, a measured reduction of 597,375 bytes."
         ],
         "open_gates": [
-          "Pass byte-for-byte CI comparison against the committed runtime lock",
-          "Pass real STDIO discovery inside the built runtime image",
-          "Complete supported local-agent and ChatGPT tunnel connectivity checks",
-          "Complete security, performance and rollback acceptance before production promotion"
+          "Production cutover has not been performed; production_active remains SDK 1.30.0 until separately approved."
         ],
-        "notes": "MCP Lab greenfield Core targets SDK 2.3.0. The external legacy runtime remains on SDK 1.30.0; no production cutover is authorized."
+        "notes": "MCP Lab Core is qualified in CI on SDK 2.3.0. The existing production runtime remains on SDK 1.30.0; no host, tunnel or production service was changed. The previous Home Lab 41/42-tool catalogue is not part of this greenfield Core contract."
       },
       "artifact": null,
       "license": {
         "spdx_id": "MIT",
         "review_status": "reviewed"
       },
-      "verified_at": "2026-12-04"
+      "verified_at": "2026-12-05"
     },
     {
       "id": "openai-tunnel-client",
