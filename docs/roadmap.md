@@ -298,3 +298,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — simplify private configuration persistence
 
 - One atomic writer for both config and key files; initial key creation uses a no-clobber hard link in the same directory. Reject invalid config before writing, broken symlinks, special files and non-integer schema versions. Validate server before secret side effects. Preserve current CLI and independent local-agent path. New CI pending; no runtime source or production changes.
+
+| 2026-12-04 | Consolidate migration documentation and catalogue implementation | PR #11 merged (ef168bc) after CI 47358738994 and Secret scan 47358739059 passed; redundant PR #10 closed. Consolidated source-admission policy, exact selection, reviewed pins and exclusions into docs/migration.md; removed duplicate docs/source-admission.md and redirected the runtime placeholder link. CONTRIBUTING now links to canonical development checks. Historical ADRs, runtime placeholder and acceptance gates retained. Cleanup CI pending; no source runtime or production changes. | None |
