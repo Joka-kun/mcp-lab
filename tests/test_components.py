@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.components import component_summaries, load_manifest, validate_manifest
+from mcp_lab.components import component_summaries, default_manifest_path, load_manifest, validate_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -120,6 +121,14 @@ class ComponentManifestTests(unittest.TestCase):
         data["schema_version"] = True
         with self.assertRaisesRegex(ValueError, "schema_version 1"):
             validate_manifest(data)
+
+    def test_missing_product_root_manifest_falls_back_to_source_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(os.environ, {"MCP_LAB_ROOT": temporary}, clear=True):
+                self.assertEqual(
+                    default_manifest_path(),
+                    ROOT / "versions" / "components.lock.json",
+                )
 
     def test_component_summaries_are_fresh_objects(self):
         with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}, clear=False):

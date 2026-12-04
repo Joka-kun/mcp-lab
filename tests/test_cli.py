@@ -41,6 +41,37 @@ class CLITests(unittest.TestCase):
         self.assertTrue(all(item["qualification"] in {"pending", "partial"} for item in payload))
         self.assertTrue(all(item["installed"] is False for item in payload))
 
+    def test_codebase_index_uses_explicit_workspace_and_coverage(self):
+        workspace = Path("/tmp/selected-workspace")
+        receipt = {"schema_version": 1, "git_head_sha": "a" * 40}
+        with patch("mcp_lab.cli.index_workspace", return_value=receipt) as index:
+            code, output = self.run_cli([
+                "codebase", "index", "--workspace", str(workspace),
+                "--mode", "full", "--coverage-path", "src/main.py",
+            ])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), {"status": "indexed", "receipt": receipt})
+        index.assert_called_once_with(
+            ROOT, workspace, mode="full", coverage_paths=("src/main.py",)
+        )
+
+    def test_codebase_status_requires_fresh_receipt_and_coverage(self):
+        stale = {"status": "stale", "fresh": False, "reasons": ["git_revision_mismatch"]}
+        with patch("mcp_lab.cli.index_status", return_value=stale):
+            code, output = self.run_cli([
+                "codebase", "status", "--workspace", str(ROOT),
+                "--coverage-path", "src/mcp_lab/components.py", "--require-fresh",
+            ])
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output), stale)
+
+    def test_codebase_require_fresh_needs_a_coverage_path(self):
+        stderr = StringIO()
+        with redirect_stderr(stderr):
+            code = main(["codebase", "status", "--require-fresh"])
+        self.assertEqual(code, 2)
+        self.assertIn("--require-fresh needs at least one --coverage-path", stderr.getvalue())
+
     def test_server_run_starts_canonical_stdio_server(self):
         server = Mock()
         with patch("mcp_lab.cli.create_server", return_value=server):

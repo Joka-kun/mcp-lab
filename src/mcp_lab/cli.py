@@ -11,6 +11,7 @@ from typing import Any
 
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory, install_component
+from mcp_lab.codebase import index_status, index_workspace
 from mcp_lab.server import create_server, lab_status_snapshot
 
 _BOOTSTRAP_COMPONENTS = ("beads", "openspec", "codebase-memory")
@@ -50,6 +51,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     bootstrap.add_argument("--profile", choices=("developer",), default="developer")
     bootstrap.set_defaults(handler="bootstrap")
+
+    codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
+    codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
+    codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
+    codebase_index.add_argument("--workspace", type=Path, default=Path.cwd())
+    codebase_index.add_argument("--mode", choices=("fast", "moderate", "full"), default="fast")
+    codebase_index.add_argument("--coverage-path", action="append", required=True)
+    codebase_index.set_defaults(handler="codebase_index")
+    codebase_status = codebase_commands.add_parser("status", help="check the receipt and current index freshness")
+    codebase_status.add_argument("--workspace", type=Path, default=Path.cwd())
+    codebase_status.add_argument("--coverage-path", action="append", default=[])
+    codebase_status.add_argument("--require-fresh", action="store_true")
+    codebase_status.set_defaults(handler="codebase_status")
 
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
@@ -97,6 +111,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Superpowers remains agent-side and is not installed as a daemon.")
             _print_json({"profile": args.profile, "installed": installed})
             print("Installation does not imply native qualification or activation.")
+            return 0
+        if args.handler == "codebase_index":
+            receipt = index_workspace(
+                project_root,
+                args.workspace,
+                mode=args.mode,
+                coverage_paths=tuple(args.coverage_path),
+            )
+            _print_json({"status": "indexed", "receipt": receipt})
+            return 0
+        if args.handler == "codebase_status":
+            if args.require_fresh and not args.coverage_path:
+                print("mcp-lab: --require-fresh needs at least one --coverage-path", file=sys.stderr)
+                return 2
+            result = index_status(
+                project_root,
+                args.workspace,
+                coverage_paths=tuple(args.coverage_path),
+            )
+            _print_json(result)
+            if args.require_fresh and not result["fresh"]:
+                return 2
             return 0
         if args.handler == "server_run":
             create_server().run(transport="stdio")

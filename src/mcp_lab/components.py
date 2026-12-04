@@ -22,7 +22,9 @@ def default_manifest_path() -> Path:
 
     root_override = os.environ.get("MCP_LAB_ROOT")
     if root_override:
-        return Path(root_override).expanduser().resolve() / "versions" / "components.lock.json"
+        root_manifest = Path(root_override).expanduser().resolve() / "versions" / "components.lock.json"
+        if root_manifest.is_file():
+            return root_manifest
 
     source_root = Path(__file__).resolve().parents[2]
     source_manifest = source_root / "versions" / "components.lock.json"

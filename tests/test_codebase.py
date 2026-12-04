@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp_lab.codebase import CodebaseMemoryError, index_status, index_workspace
+
+HEAD = "a" * 40
+STATUS_SHA = hashlib.sha256(b"").hexdigest()
+ARTIFACT_SHA = "1" * 64
+BINARY_SHA = "2" * 64
+
+
+class CodebaseReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        base = Path(self.temporary.name)
+        self.product = base / "mcp-lab"
+        self.workspace = base / "workspace"
+        self.product.mkdir()
+        source = self.workspace / "src" / "mcp_lab"
+        source.mkdir(parents=True)
+        (source / "components.py").write_text("def component_summaries(): pass\n", encoding="utf-8")
+        self.binary = self.product / "fake-codebase-memory"
+        self.binary.write_bytes(b"fixture")
+        self.snapshot = {
+            "head_sha": HEAD,
+            "clean": True,
+            "status_sha256": STATUS_SHA,
+            "status_preview": "",
+        }
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def identity(self):
+        return self.binary, "0.12.1", ARTIFACT_SHA, BINARY_SHA
+
+    def fake_call(self, binary, workspace, env, tool, arguments, timeout=90):
+        if tool == "index_repository":
+            return json.dumps({"project": arguments["name"], "status": "indexed"})
+        if tool == "index_status":
+            return f"{arguments['project']} {workspace} head_sha {HEAD}"
+        if tool == "check_index_coverage":
+            return f"{arguments['paths'][0]} metadata_match"
+        raise AssertionError(f"unexpected Codebase Memory operation: {tool}")
+
+    def index_once(self):
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, self.snapshot]),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            return index_workspace(
+                self.product,
+                self.workspace,
+                mode="fast",
+                coverage_paths=("src/mcp_lab/components.py",),
+            )
+
+    def receipt_path(self, workspace=None):
+        workspace = workspace or self.workspace
+        project_id = "mcp-lab-" + hashlib.sha256(str(workspace.resolve()).encode()).hexdigest()[:16]
+        return (
+            self.product / ".state" / "codebase-memory" / "receipts"
+            / f"{project_id}.json"
+        )
+
+    def test_index_writes_private_receipt_outside_workspace(self):
+        receipt = self.index_once()
+        self.assertEqual(receipt["git_head_sha"], HEAD)
+        self.assertEqual(receipt["codebase_memory_version"], "0.12.1")
+        self.assertEqual(receipt["coverage"], {"src/mcp_lab/components.py": "metadata_match"})
+        path = self.receipt_path()
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.workspace / ".state").exists())
+
+    def test_current_git_binary_and_coverage_are_fresh(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", return_value="src/mcp_lab/components.py metadata_match") as cbm,
+        ):
+            result = index_status(
+                self.product, self.workspace,
+                coverage_paths=("src/mcp_lab/components.py",),
+            )
+        self.assertTrue(result["fresh"])
+        self.assertEqual(result["status"], "fresh")
+        cbm.assert_called_once()
+
+    def test_changed_head_rejects_graph_evidence_without_query(self):
+        self.index_once()
+        changed = dict(self.snapshot, head_sha="b" * 40)
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=changed),
+            patch("mcp_lab.codebase._cbm", side_effect=AssertionError("stale graph must not be queried")),
+        ):
+            result = index_status(
+                self.product, self.workspace,
+                coverage_paths=("src/mcp_lab/components.py",),
+            )
+        self.assertFalse(result["fresh"])
+        self.assertIn("git_revision_mismatch", result["reasons"])
+
+    def test_dirty_workspace_is_rejected_before_index(self):
+        dirty = dict(self.snapshot, clean=False, status_preview=" M src/mcp_lab/components.py")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=dirty),
+            patch("mcp_lab.codebase._cbm", side_effect=AssertionError("dirty tree must not be indexed")),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "dirty Git working tree"):
+                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+        self.assertFalse(self.receipt_path().exists())
+
+    def test_git_change_during_index_prevents_receipt_publication(self):
+        changed = dict(self.snapshot, head_sha="b" * 40)
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, changed]),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "Git changed during indexing"):
+                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+        self.assertFalse(self.receipt_path().exists())
+
+    def test_failed_reindex_preserves_last_good_receipt(self):
+        self.index_once()
+        path = self.receipt_path()
+        previous = path.read_bytes()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._run", return_value="0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=CodebaseMemoryError("upstream index failed")),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "upstream index failed"):
+                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+        self.assertEqual(path.read_bytes(), previous)
+
+    def test_failed_upstream_index_result_is_not_recorded(self):
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._run", return_value="0.12.1"),
+            patch("mcp_lab.codebase._cbm", return_value='{"status":"failed"}'),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "completed index"):
+                index_workspace(self.product, self.workspace, coverage_paths=("src/mcp_lab/components.py",))
+        self.assertFalse(self.receipt_path().exists())
+
+    def test_missing_receipt_status_does_not_create_state(self):
+        result = index_status(self.product, self.workspace)
+        self.assertEqual(result, {
+            "status": "missing", "fresh": False, "reasons": ["no_index_receipt"],
+        })
+        self.assertFalse((self.product / ".state").exists())
+
+    def test_unrecorded_coverage_path_is_stale(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", side_effect=AssertionError("unrecorded path must not query graph")),
+        ):
+            result = index_status(
+                self.product, self.workspace,
+                coverage_paths=("src/mcp_lab",),
+            )
+        self.assertFalse(result["fresh"])
+        self.assertIn("coverage_not_recorded:src/mcp_lab", result["reasons"])
+
+    def test_receipt_is_scoped_to_workspace(self):
+        self.index_once()
+        other = self.workspace.parent / "other-workspace"
+        other.mkdir()
+        result = index_status(self.product, other)
+        self.assertEqual(result["status"], "missing")
+
+    def test_unsafe_coverage_path_is_rejected(self):
+        with patch("mcp_lab.codebase._installed_binary", return_value=self.identity()):
+            with self.assertRaisesRegex(CodebaseMemoryError, "unsafe coverage path"):
+                index_workspace(self.product, self.workspace, coverage_paths=("../../outside",))
+
+    def test_symlinked_product_state_is_rejected(self):
+        with tempfile.TemporaryDirectory() as outside:
+            (self.product / ".state").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(CodebaseMemoryError, "symlinked MCP Lab state"):
+                index_status(self.product, self.workspace)
+
+
+if __name__ == "__main__":
+    unittest.main()

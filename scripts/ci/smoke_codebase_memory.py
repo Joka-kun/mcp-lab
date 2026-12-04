@@ -3,9 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +82,7 @@ def result_text(result: dict[str, Any]) -> str:
 
 
 async def verify_scout_mcp(
-    binary: Path, repo: Path, env: dict[str, str], expected_head_sha: str
+    binary: Path, repo: Path, env: dict[str, str], expected_head_sha: str, project_id: str
 ) -> None:
     params = StdioServerParameters(
         command=str(binary),
@@ -124,7 +122,7 @@ async def verify_scout_mcp(
         status = await asyncio.wait_for(
             client.call_tool(
                 "index_status",
-                {"project": "mcp-lab-ci", "verbose": True, "format": "json"},
+                {"project": project_id, "verbose": True, "format": "json"},
             ),
             timeout=90,
         )
@@ -133,7 +131,7 @@ async def verify_scout_mcp(
         status_text = "\n".join(
             block.text for block in status.content if hasattr(block, "text")
         )
-        if "mcp-lab-ci" not in status_text:
+        if project_id not in status_text:
             raise RuntimeError(f"MCP index_status did not resolve the indexed project: {status_text[:2000]}")
         if str(repo) not in status_text or expected_head_sha not in status_text or "head_sha" not in status_text:
             raise RuntimeError(
@@ -145,7 +143,7 @@ async def verify_scout_mcp(
             client.call_tool(
                 "check_index_coverage",
                 {
-                    "project": "mcp-lab-ci",
+                    "project": project_id,
                     "paths": ["src/mcp_lab/components.py"],
                     "format": "json",
                 },
@@ -171,7 +169,7 @@ async def verify_scout_mcp(
             client.call_tool(
                 "search_graph",
                 {
-                    "project": "mcp-lab-ci",
+                    "project": project_id,
                     "query": "component_summaries",
                     "limit": 5,
                     "format": "json",
@@ -193,7 +191,7 @@ async def verify_scout_mcp(
             client.call_tool(
                 "trace_path",
                 {
-                    "project": "mcp-lab-ci",
+                    "project": project_id,
                     "function_name": "component_summaries",
                     "direction": "inbound",
                     "depth": 3,
@@ -216,13 +214,11 @@ async def verify_scout_mcp(
 def main() -> int:
     binary_value = os.environ.get("CBM_BIN")
     workspace_value = os.environ.get("GITHUB_WORKSPACE")
-    runner_temp_value = os.environ.get("RUNNER_TEMP")
-    if not binary_value or not workspace_value or not runner_temp_value:
-        raise SystemExit("CBM_BIN, GITHUB_WORKSPACE and RUNNER_TEMP are required")
+    if not binary_value or not workspace_value:
+        raise SystemExit("CBM_BIN and GITHUB_WORKSPACE are required")
 
     binary = Path(binary_value).resolve()
     repo = Path(workspace_value).resolve()
-    runner_temp = Path(runner_temp_value).resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise SystemExit("CBM_BIN is not an executable file")
 
@@ -230,12 +226,14 @@ def main() -> int:
     if "0.12.1" not in version:
         raise RuntimeError(f"portable binary version does not match pinned 0.12.1: {version}")
 
-    home = runner_temp / "cbm-home"
-    cache = runner_temp / "cbm-cache"
-    runtime = Path(tempfile.mkdtemp(prefix="cbm-ci-", dir="/tmp"))
-    home.mkdir(parents=True, exist_ok=True)
-    cache.mkdir(parents=True, exist_ok=True)
-    runtime.chmod(0o700)
+    state = repo / ".state" / "codebase-memory"
+    home = state / "home"
+    cache = state / "cache"
+    runtime = state / "runtime"
+    for directory in (home, cache, runtime):
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o700)
+    project_id = "mcp-lab-" + __import__("hashlib").sha256(os.fsencode(str(repo))).hexdigest()[:16]
 
     env = os.environ.copy()
     env.update(
@@ -244,6 +242,7 @@ def main() -> int:
             "CBM_CACHE_DIR": str(cache),
             "CBM_RUNTIME_DIR": str(runtime),
             "CBM_ALLOWED_ROOT": str(repo),
+            "TMPDIR": str(runtime),
             "CBM_LOG_LEVEL": "warn",
         }
     )
@@ -266,31 +265,34 @@ def main() -> int:
                 f"Codebase Memory must index a clean checkout, found: {git_status_before}"
             )
 
-        # v0.12.1 reports the live Git context, not a persisted indexed-head receipt.
-        # A synchronous index bracketed by this exact HEAD and clean-tree check is
-        # therefore the evidence for which revision was actually indexed.
-        # Keep the disposable daemon inert; indexing below is an explicit one-shot operation.
-        for key in ("watcher_enabled", "auto_watch", "auto_index"):
-            run([str(binary), "config", "set", key, "false"], cwd=repo, env=env)
-
-        indexed = cli_tool(
-            binary,
+        # MCP Lab owns the revision receipt; Codebase Memory remains the graph authority.
+        run(
+            [
+                "mcp-lab", "--root", str(repo), "codebase", "index",
+                "--workspace", str(repo), "--mode", "fast",
+                "--coverage-path", "src/mcp_lab/components.py",
+            ],
             cwd=repo,
             env=env,
-            name="index_repository",
-            arguments={
-                "repo_path": str(repo),
-                "name": "mcp-lab-ci",
-                "mode": "fast",
-                "persistence": False,
-            },
+            timeout=900,
         )
+        receipt_status = json.loads(run(
+            [
+                "mcp-lab", "--root", str(repo), "codebase", "status",
+                "--workspace", str(repo), "--coverage-path", "src/mcp_lab/components.py",
+                "--require-fresh",
+            ],
+            cwd=repo,
+            env=env,
+        ))
+        if not receipt_status.get("fresh"):
+            raise RuntimeError(f"MCP Lab did not confirm a fresh index receipt: {receipt_status}")
         status = cli_tool(
             binary,
             cwd=repo,
             env=env,
             name="index_status",
-            arguments={"project": "mcp-lab-ci", "verbose": True, "format": "json"},
+            arguments={"project": project_id, "verbose": True, "format": "json"},
         )
         search = cli_tool(
             binary,
@@ -298,7 +300,7 @@ def main() -> int:
             env=env,
             name="search_graph",
             arguments={
-                "project": "mcp-lab-ci",
+                "project": project_id,
                 "query": "component_summaries",
                 "limit": 5,
                 "format": "json",
@@ -310,14 +312,14 @@ def main() -> int:
             env=env,
             name="check_index_coverage",
             arguments={
-                "project": "mcp-lab-ci",
+                "project": project_id,
                 "paths": ["src/mcp_lab/components.py"],
                 "format": "json",
             },
         )
 
         status_text = result_text(status)
-        if "mcp-lab-ci" not in status_text:
+        if project_id not in status_text:
             raise RuntimeError("one-shot index_status did not find mcp-lab-ci")
         if str(repo) not in status_text or git_head_before not in status_text or "head_sha" not in status_text:
             raise RuntimeError(
@@ -351,11 +353,10 @@ def main() -> int:
             )
 
         print(
-            "Codebase Memory 0.12.1: checksum-pinned binary, exact clean Git revision, "
-            "fast index, status, graph search, trace, fresh coverage and read-only scout MCP profile: PASS"
+            "Codebase Memory 0.12.1: MCP Lab-owned exact-revision receipt, clean Git workspace, "
+            "fast index, graph search, trace, fresh coverage and read-only scout MCP profile: PASS"
         )
-        print(f"Indexed project: mcp-lab-ci; Git SHA: {git_head_before}")
-        print(f"One-shot index response bytes: {len(json.dumps(indexed))}")
+        print(f"Indexed project: {project_id}; Git SHA: {git_head_before}")
         return 0
     finally:
         subprocess.run(
@@ -367,7 +368,6 @@ def main() -> int:
             timeout=30,
             check=False,
         )
-        shutil.rmtree(runtime, ignore_errors=True)
 
 
 if __name__ == "__main__":
