@@ -100,14 +100,22 @@ jobs:
           from pathlib import Path
           
           status = json.loads(Path(sys.argv[1]).read_text())
-          assert status["installed_developer_component_count"] == 3, status
-          assert status["agent_side_developer_component_count"] == 1, status
+          assert status["product"] == "MCP Lab", status
+          assert status["core_status"] == "ready", status
+          assert status["developer_component_count"] == 4, status
+          assert status["state_status"] == "ready", status
+          assert status["registered_workspace_count"] == 0, status
           PY
           {
             echo "OPENSPEC_BIN=$OPENSPEC_BIN"
             echo "BEADS_BIN=$BEADS_BIN"
             echo "CBM_BIN=$CBM_BIN"
           } >> "$GITHUB_ENV"
+      - name: Smoke-test the canonical MCP STDIO endpoint after bootstrap
+        env:
+          MCP_LAB_ROOT: ${{ github.workspace }}
+          MCP_LAB_STATE_DIR: ${{ runner.temp }}/mcp-lab-state
+        run: python scripts/ci/smoke_mcp_inventory.py
       - name: Validate OpenSpec change
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
