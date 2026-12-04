@@ -1,45 +1,107 @@
 # Roadmap
 
-## Phase 1 — Foundation
+**Last updated:** 2026-12-04  
+**Update rule:** this file is the canonical project status. Every meaningful engineering request updates current status, the next concrete actions and the append-only request log before work is handed back.
 
-- [x] Create the private repository.
-- [x] Define product principles and initial module boundaries.
-- [x] Establish version and compatibility manifests.
-- [x] Enable CI manifest validation and unit tests.
-- [x] Enable pinned Gitleaks secret scanning.
-- [x] Record the dual-transport runtime baseline and source-admission policy.
+## Product completion criteria
+
+MCP Lab is considered ready for its first stable release only when all of the following are true:
+
+- One-time tunnel onboarding accepts the existing Tunnel ID and Runtime API Key without placing secrets in Git or ChatGPT connector settings.
+- ChatGPT connects through one stable tunnel and one stable MCP Lab gateway.
+- The gateway exposes stable public tool IDs, schemas and permissions independent of backend implementation.
+- A backend can be replaced by changing its target behind the same backend ID, then validating and promoting a new registry snapshot.
+- Local MCP agents use the same tool catalogue over stdio and Streamable HTTP, with per-agent principals and default-deny permissions.
+- Setup, diagnostics, health, backup, restore and rollback are documented and tested.
+- The existing production runtime remains untouched until a separate migration passes all acceptance gates.
+
+## Phase 0 — Repository and safety foundation
+
+- [x] Create the private MCP Lab repository.
+- [x] Define one product identity and modular-monolith direction.
+- [x] Add pinned CI and secret scanning.
+- [x] Add dependency/version and compatibility manifests.
+- [x] Record the current production runtime and source-admission constraints.
 - [ ] Complete read-only source/runtime inventory and exact admission manifest.
 
-## Phase 2 — Core contracts
+## Phase 1 — SDK-independent contracts
 
-- [ ] Define platform configuration schema.
-- [x] Implement immutable tool metadata, a deterministic registry and startup freeze.
-- [x] Implement exact-match, default-deny permission checks.
-- [ ] Define full MCP server, transport and audit-event contracts.
-- [ ] Add full JSON Schema argument validation at the dispatch boundary.
-- [ ] Define health, readiness and telemetry conventions.
-- [ ] Select the first minimal read-only vertical slice.
+- [x] Immutable public ToolContract metadata.
+- [x] Deterministic ToolRegistry with duplicate rejection and startup freeze.
+- [x] Exact-match, default-deny PermissionPolicy.
+- [x] Stable BackendSpec with stdio argv and Streamable HTTP target validation.
+- [x] ToolRoute mapping public contract IDs to backend IDs and upstream tool names.
+- [x] BackendRegistry with duplicate protection, route validation, frozen snapshots and backend replacement without changing public contracts.
+- [x] Reject non-loopback plain HTTP, embedded URL credentials and secret-shaped environment forwarding.
+- [x] Versioned MCP Lab configuration schema and secret-free example.
+- [ ] Full JSON Schema invocation validation at the gateway dispatch boundary.
+- [ ] Versioned audit-event and health/readiness contracts.
 
-## Phase 3 — First integrated runtime
+## Phase 2 — Control plane and onboarding
 
-- [ ] Implement the gateway-to-tool execution path.
-- [ ] Add authentication and deny-by-default policy.
-- [ ] Expose the same contract through stdio and Streamable HTTP adapters.
-- [ ] Add structured logs, traces and audit events.
-- [ ] Pass contract and failure-mode tests.
+- [ ] Runtime configuration loader with strict schema validation and immutable snapshots.
+- [ ] Secure setup wizard: Tunnel ID + hidden Runtime API Key prompt or existing env/file reference.
+- [ ] Secret file creation with owner-only permissions and atomic replacement.
+- [ ] Generate a native tunnel-client profile with a secret reference, never a literal key.
+- [ ] Run tunnel-client doctor and a read-only MCP handshake before reporting setup success.
+- [ ] CLI commands for status, doctor, profile rendering, backend list/validate/switch and safe reload.
+- [ ] Separate operator actions from generic local-agent capabilities.
 
-## Phase 4 — Context and agents
+## Phase 3 — Replaceable MCP gateway
 
-- [ ] Integrate memory through a versioned adapter.
-- [ ] Add bounded agent orchestration and task lifecycle.
-- [ ] Add cancellation, timeouts and resource budgets.
-- [ ] Test stale-context and partial-failure behavior.
+- [ ] Implement stdio backend client with bounded startup/request timeouts and clean child lifecycle.
+- [ ] Implement Streamable HTTP backend client with session and disconnect handling.
+- [ ] Discover upstream tools and reconcile them against explicit public contracts.
+- [ ] Implement stable route dispatch, schema validation, permission checks and output limits.
+- [ ] Ensure backend processes receive only explicitly allowed non-secret environment variables.
+- [ ] Implement build-validate-swap configuration reload; preserve last known-good snapshot on failure.
+- [ ] Expose the same gateway over stdio and loopback-only Streamable HTTP.
+- [ ] Test backend crash, restart, timeout, cancellation, duplicate request and partial-response behavior.
 
-## Phase 5 — Operations and release
+## Phase 4 — Local agent interoperability
 
-- [ ] Add reproducible deployment definitions.
-- [ ] Add read-only inventory and diagnostics.
-- [ ] Test backup restoration and rollback.
-- [ ] Produce the first qualified release.
+- [ ] Ship the local-agent MCP server and generic stdio configuration.
+- [ ] Ship the authenticated loopback HTTP endpoint.
+- [ ] Add per-agent principals and explicit capability profiles.
+- [ ] Add generic CLI/JSON automation for non-MCP clients without duplicating business logic.
+- [ ] Verify the same public tool catalogue and authorization decisions across ChatGPT and local agents.
+- [ ] Add onboarding examples for different client configuration styles without vendor-specific server code.
 
-No phase automatically authorizes changes to live infrastructure.
+## Phase 5 — Source consolidation and feature integration
+
+- [ ] Complete non-destructive source inventory, provenance and license review.
+- [ ] Admit the first read-only vertical slice from the existing runtime.
+- [ ] Map every imported tool to a public contract, permission and owner.
+- [ ] Remove duplicate implementations only after parity tests and rollback evidence.
+- [ ] Integrate memory/context and bounded agent orchestration through versioned adapters.
+- [ ] Preserve privileged operations as a separate authorization domain.
+
+## Phase 6 — Operations and release qualification
+
+- [ ] Reproducible build and deployment manifests.
+- [ ] Health, readiness, structured logs, audit and metrics.
+- [ ] Backup and isolated restore rehearsal for every stateful component.
+- [ ] Performance baseline at 1, 2, 4 and 8 concurrent clients.
+- [ ] End-to-end tests for tunnel, ChatGPT connector, local agents and backend replacement.
+- [ ] Tested rollback to the last known-good gateway, backend and configuration snapshot.
+- [ ] First qualified release; production promotion remains a separate explicit action.
+
+## Acceptance gates
+
+A feature is not marked complete because its documentation or interface exists. It requires:
+
+1. unit tests for valid and invalid inputs;
+2. contract tests against the real protocol boundary;
+3. security negative tests, including secret isolation and default-deny behavior;
+4. integration tests against an isolated backend;
+5. evidence bound to the exact commit and dependency lock;
+6. recovery/rollback evidence where state or live services are involved.
+
+## Per-request engineering log
+
+| Date | Request / increment | Result | Production impact |
+|---|---|---|---|
+| 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and SDK-independent tool/policy core | None |
+| 2026-12-04 | Replaceable server and local-agent architecture | Added backend identity, public route contracts, backend registry, transport/security validation, config schema, ADRs and setup/agent documentation | None; active tunnel and MCP runtime unchanged |
+
+For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched. Keep this roadmap synchronized with actual repository state; do not mark a gate complete without evidence.
