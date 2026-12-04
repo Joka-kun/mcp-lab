@@ -39,3 +39,5 @@ Do not use broad staging, reset, clean, force-push or history rewriting. The run
 ## SDK integration test
 
 CI runs a real stdio MCP session with SDK 1.30.0 in a disposable virtual environment on the CI runner only. The synthetic server exercises two pages, opaque cursors, annotations/output schema and environment redaction; it rejects all tool calls. The SDK's `list_tools(params=PaginatedRequestParams(...))` API was checked against tag v1.30.0. No new product dependency or host virtual environment is introduced. Test-only transitive dependencies are resolved by pip, not the admitted production lock; this is protocol compatibility evidence, not release qualification. The verifier uses one total timeout for process/session/discovery and always redacts CONTROL_PLANE_API_KEY. See https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/src/mcp/client/session.py.
+
+The Dockerfile and CI workflow explicitly pin their Python versions. The redundant root `.python-version` host-tool hint is removed; no local pyenv/uv environment is required.

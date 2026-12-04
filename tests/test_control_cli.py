@@ -155,6 +155,19 @@ class CommandTests(unittest.TestCase):
             with patch.dict(os.environ,{},clear=True):
                 with patch("mcp_lab_control.cli.ROOT",root):
                     with self.assertRaises(ConfigError):_agent_config(args)
+    def test_remote_agent_generation_does_not_read_local_runtime_or_config(self):
+        args=argparse.Namespace(config=Path("/not-present/config.json"),
+            ssh_target="operator@server.example",remote_root="/srv/mcp-lab")
+        with patch("mcp_lab_control.cli._load_server_config") as local,contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(_agent_config(args),0)
+            local.assert_not_called()
+        entry=json.loads(output.getvalue())["mcpServers"]["mcp-lab"]
+        self.assertEqual(entry["args"][-1],"exec /srv/mcp-lab/bin/mcp-lab server run")
+    def test_remote_root_without_ssh_target_is_rejected(self):
+        args=argparse.Namespace(config=None,ssh_target=None,remote_root="/srv/mcp-lab")
+        with patch("mcp_lab_control.cli._load_server_config") as local,self.assertRaisesRegex(ConfigError,"requires --ssh-target"):
+            _agent_config(args)
+        local.assert_not_called()
     def test_remote_agent_uses_ssh_stdio_without_tunnel_key(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"runtime").mkdir()

@@ -51,8 +51,8 @@ class DockerContractTests(unittest.TestCase):
             "cli":{"./.state","./.secrets"},
             "tunnel":{"./.state","./.secrets"},
             "agent":{"./.state","./.secrets/server"},
-            "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"'},
-            "stager":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"',"./.migration"},
+            "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"','"${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"'},
+            "stager":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"','"${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"',"./.migration"},
         }
         services=compose.split("\nservices:\n",1)[1]
         import re
@@ -67,15 +67,12 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn('docker image inspect "mcp-lab:$PROJECT_NAME"',launcher)
         self.assertIn("compose run --rm -T --no-deps agent server run",launcher)
         self.assertNotIn("compose run --rm -T --build --no-deps agent server run",launcher)
-    def test_server_set_runs_in_agent_not_tunnel_credential_container(self):
-        launcher=(ROOT/"bin/mcp-lab").read_text()
-        branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
-        self.assertIn('compose run --rm -T --no-deps agent "$@"',branch)
-        self.assertNotIn(" cli ",branch)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
         migrator=compose.split("\n  migrator:",1)[1].split("\n  stager:",1)[0]
         self.assertIn("MCP_LAB_SOURCE_ROOT: /source",migrator)
+        self.assertIn("MCP_LAB_DEPLOYED_ROOT: /deployed",migrator)
+        self.assertIn("network_mode: none",migrator)
         self.assertIn("read_only: true",migrator)
         self.assertNotIn("source: ./.state",migrator)
         self.assertNotIn("source: ./runtime",migrator)
@@ -116,6 +113,10 @@ class DockerContractTests(unittest.TestCase):
             env={**os.environ,"PATH":str(fake)+os.pathsep+os.environ["PATH"],
                  "MCP_LAB_TEST_DOCKER_LOG":str(log)}
             env.pop("MCP_LAB_SOURCE_ROOT",None)
+            env.pop("MCP_LAB_DEPLOYED_ROOT",None)
+            deployed=Path(tmp)/"deployed"
+            deployed.mkdir()
+            env["MCP_LAB_DEPLOYED_ROOT"]=str(deployed)
             def run(args):
                 log.write_text("")
                 result=subprocess.run(["sh",str(root/"bin/mcp-lab"),"migrate-runtime",*args],
@@ -126,6 +127,7 @@ class DockerContractTests(unittest.TestCase):
                 ["--stgae"], ["--apply"], ["--install"], ["--publish"],
                 ["--source-root",str(source),"--source-root="+str(source)],
                 ["--source-root"], ["--source-root="], ["--source-root","--stage"],
+                ["--deployed-root="], ["--deployed-root",str(deployed),"--deployed-root="+str(deployed)],
             ):
                 with self.subTest(args=args):
                     # Only append a valid path when the invalid case does not specify one.
@@ -138,22 +140,17 @@ class DockerContractTests(unittest.TestCase):
             for args,expected in (
                 (["--source-root",str(source)],"migrator migrate-runtime --check"),
                 (["--check","--source-root="+str(source)],"migrator migrate-runtime --check"),
-                (["--stage","--source-root",str(source)],"stager migrate-runtime --stage"),
+                (["--stage","--source-root",str(source),"--deployed-root",str(deployed)],"stager migrate-runtime --stage"),
             ):
                 with self.subTest(args=args):
                     result,calls=run(args)
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertIn(expected,calls)
-    def test_build_context_defaults_to_deny(self):
-        rules=(ROOT/".dockerignore").read_text().splitlines()
-        rules=[line for line in rules if line and not line.startswith("#")]
-        self.assertEqual(rules[0],"**")
-        self.assertEqual(set(rules[1:]),{
-            "!Dockerfile","!pyproject.toml",
-            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/*.py",
-            "!runtime/*.py","!runtime/requirements.lock",
-            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
-        })
+    def test_server_set_runs_in_agent_not_tunnel_credential_container(self):
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
+        self.assertIn('compose run --rm -T --no-deps agent "$@"',branch)
+        self.assertNotIn(" cli ",branch)
     def test_tunnel_uses_native_bounded_logging(self):
         compose=(ROOT/"compose.yaml").read_text()
         tunnel=compose.split("\n  tunnel:",1)[1].split("\n  agent:",1)[0]
@@ -164,6 +161,9 @@ class DockerContractTests(unittest.TestCase):
         cli=(ROOT/"apps/control-plane/src/mcp_lab_control/cli.py").read_text()
         self.assertNotIn("subprocess.Popen",cli)
         self.assertNotIn("tunnel.log",cli)
+    def test_no_unused_host_package_metadata_in_product(self):
+        self.assertFalse((ROOT/"pyproject.toml").exists())
+        self.assertNotIn("pyproject.toml",(ROOT/"Dockerfile").read_text())
     def test_single_explicit_build_and_no_implicit_pulls(self):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         compose=(ROOT/"compose.yaml").read_text()
@@ -185,6 +185,16 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("--network none",verify)
         self.assertIn("--read-only",verify)
         self.assertNotIn("--mount",verify)
+    def test_build_context_defaults_to_deny(self):
+        rules=(ROOT/".dockerignore").read_text().splitlines()
+        rules=[line for line in rules if line and not line.startswith("#")]
+        self.assertEqual(rules[0],"**")
+        self.assertEqual(set(rules[1:]),{
+            "!Dockerfile",
+            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/*.py",
+            "!runtime/*.py","!runtime/requirements.lock",
+            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
+        })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",dockerfile)

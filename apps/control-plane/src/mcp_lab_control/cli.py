@@ -126,7 +126,6 @@ def _server_set(args):
     return 0
 
 def _agent_config(args):
-    config=_load_server_config(args)
     if args.ssh_target:
         target=args.ssh_target
         unsafe=set("'\"$;&|<>/\\\x00\r\n")|{chr(96)}
@@ -142,7 +141,9 @@ def _agent_config(args):
         command="ssh"
         arguments=["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",target,remote_command]
     else:
-        resolve_executable(config.server_command)
+        if args.remote_root:
+            raise ConfigError("--remote-root requires --ssh-target")
+        resolve_executable(_load_server_config(args).server_command)
         host_root=os.environ.get("MCP_LAB_HOST_PROJECT_ROOT")
         project_name=os.environ.get("MCP_LAB_PROJECT_NAME")
         if not host_root or not project_name:

@@ -49,7 +49,6 @@ COPY --from=downloads /out/gitleaks /usr/local/bin/gitleaks
 WORKDIR /workspace
 COPY apps/control-plane/src /workspace/apps/control-plane/src
 COPY scripts /workspace/scripts
-COPY pyproject.toml /workspace/pyproject.toml
 
 RUN mkdir -p /workspace/.state/home /workspace/.state/config /workspace/.state/data /workspace/.state/state /workspace/.state/logs /run/secrets \
     && chown -R 65532:65532 /workspace/.state /run/secrets
