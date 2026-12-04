@@ -161,7 +161,7 @@ def _agent_config(args):
 def _migrate(args):
     if args.apply or args.install or args.publish:
         raise ConfigError("migration apply/install/publish are blocked until the two-phase Docker migration pipeline is implemented")
-    script=ROOT/"scripts"/"migrate_home_lab_runtime.py"
+    script=ROOT/"scripts"/"migrate_runtime.py"
     mode="--stage" if getattr(args,"stage",False) else "--check"
     command=[sys.executable,str(script),mode,"--source-root",os.environ.get("MCP_LAB_SOURCE_ROOT","/source")]
     return subprocess.run(command,cwd=ROOT,check=False).returncode
@@ -218,7 +218,7 @@ def _parser():
     agent_sub=agent.add_subparsers(dest="agent_action",required=True)
     agent_config=agent_sub.add_parser("config");agent_config.add_argument("--ssh-target");agent_config.add_argument("--remote-root")
     agent_config.set_defaults(handler=_agent_config)
-    migrate=sub.add_parser("migrate-home-lab",help="run read-only source qualification in the migration container")
+    migrate=sub.add_parser("migrate-runtime",help="run read-only source qualification in the migration container")
     migrate.add_argument("--source-root")
     mode=migrate.add_mutually_exclusive_group()
     mode.add_argument("--check",action="store_true")
