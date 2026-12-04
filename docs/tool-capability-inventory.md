@@ -309,3 +309,39 @@ Read-only review of `homelab_ai_dev.py`, its two stage modules and the shared re
 - The historical `SOURCE_MANIFEST.active_server_import_order` still mentions it, but the deployment script explicitly marks that inventory entry stale. The active deployment selector and actual import graph take precedence.
 - **Disposition:** keep the source copy for provenance until the source owner archives it; keep it excluded from the MCP Lab candidate/runtime and the 41/42-tool catalogue. No source deletion is needed. This is the one confirmed unshipped/unused runtime file; other unregistered Python files are entrypoints or helper modules with import edges and are not deletion candidates on filename alone.
 
+
+
+## Focused review: hardware, MIDI, project runners and VPN cleanup (2026-12-04)
+
+Read-only review of the remaining owner-specific hardware, audio, project-runner and VPN cleanup modules. No tool was executed; no Home Lab source, service, router or project state was changed.
+
+| Module | Observed identity | Surface / boundary |
+|---|---|---|
+| homelab_tyan_airi.py | 18,896 bytes / 280 lines; SHA-256 f3a08759704d1bed93d1adb28e79ca8f1bd7c0028e30960c57fcd10586a98dda | Tyan AIRI build/deploy/smoke and native-browser fixture actions. |
+| homelab_llmd_v107.py | 2,865 bytes / 50 lines; SHA-256 fe6beb72a87ea9305f8f8019ac244e9093288c55f8fc7a7a8467478ff6431220 | Owner-enrolled remote LLM Discovery job runner. |
+| homelab_vpn_project_cleanup.py | 4,212 bytes / 48 lines; SHA-256 ccd38b202069b73d1d05d6d627c469a74f1c0bb49fa8e9afed4f3f5f80a001fa | VPN-only archival and backup-relocation wrapper. |
+| homelab_midi_workflow_v3.py | 5,977 bytes / 131 lines; SHA-256 5f6eb1a91ee504b72992d7132cde4740f3f99b883e026c975d88e4a8b02eb655 | Fixed GigaAM canary install/inspect/rollback and ARMHF build. |
+| homelab_midi_offline_workbench.py | 4,372 bytes / 86 lines; SHA-256 38496edcfb83a1ff0de402a480637d2f141ccd813f2a5386bb9eb4fe8f9ee927 | SHA-pinned remote MIDI script runner with mandatory bubblewrap isolation. |
+| homelab_midi_dev_v2.py | 3,492 bytes / 69 lines; SHA-256 fd8403b21ca8f6e5287b8faac1f7a1b56b48376a39bd5f50722255e194aa4209 | Fixed MIDI development actions; local credential-broker request and pinned remote offline script. |
+| homelab_midi_password_broker.py | 1,269 bytes / 25 lines; SHA-256 b4d58d6448ab1060b96cc94f7653481c8165a4d7001c9af2ea12fd6f0ee383b0 | Thin UNIX-socket client for a separately installed local credential broker. |
+| homelab_myjustice_v66.py | 2,960 bytes / 61 lines; SHA-256 f1462a709a48f9eaa6ec0f7421c5bf694f1d3b1654ac30f99bb3c9068c1e4262 | Fixed versioned My Justice staging runner. |
+| homelab_myjustice_v67.py | 2,970 bytes / 61 lines; SHA-256 75af820dfc0435cd4fd6b7bcdab87b679a9dfafcce29e3ca22cd3d6b9a2675b5 | Fixed versioned My Justice staging runner. |
+| homelab_myjustice_v68.py | 2,986 bytes / 61 lines; SHA-256 a1411535346ed9791f646485514c2e5c6c062159a3e0aee54edfe320d0e56502 | Fixed versioned My Justice post-restart staging runner. |
+
+### Portability and privilege boundaries
+
+- Tyan AIRI is not a generic Docker tool. It assumes the /olympus Compose project, a fixed source/staging tree, a fixed service/image and a mini-PC HTTP endpoint. build_start and deploy require exact confirmations; deploy recreates only the named service with docker compose up -d --no-deps --no-build --force-recreate. It also uses homelab_resources_v1.heavy_job for the native-browser fixture. Keep it as an optional hardware/AI pack with per-install paths, endpoint and service allowlists; do not grant the default MCP container Docker access.
+- LLMD is explicitly not a sandbox: the remote helper runs as desktop admin with Docker access. It has an owner-enrollment marker, a fixed remote script directory, SHA-256 checks, one-job-at-a-time behavior and a 900-second timeout, but an already running job is not cancelled when enrollment is revoked. This is a separate high-privilege maintainer pack, not a friend-facing default capability.
+- The VPN cleanup wrapper accepts only fixed inspect/apply operations and exact confirmation strings. It pins two helpers in the private state tree, including a separate backup-relocation worker. That worker implementation is outside the reviewed runtime source; the wrapper's docstring says an external verified archive precedes removal, but the worker's behavior has not been independently reviewed here. Keep the pack disabled until both helper files, their hashes, archive verification and recovery behavior are admitted and tested.
+- MIDI workflow actions are fixed enums, not arbitrary shell or SSH. Install/rollback changes a canary installation; ARMHF build uses a fixed remote operation. Keep this as an optional hardware/audio pack with explicit per-install enrollment and a documented rollback.
+- The MIDI offline workbench requires bubblewrap and fails closed if it is unavailable; its remote runner is SHA-pinned and its execution profile hides network, home and devices. This is a useful isolation pattern to reuse for future user-supplied offline checks, not a reason to add another generic execution service.
+- The MIDI development adapter talks to a local UNIX credential broker; the MCP tool receives status rather than credential material. Keep the broker separately installed and permissioned; do not move its secrets into Compose environment or the MCP process.
+- The three My Justice adapters are structurally the same 61-line flow: fixed SSH target, fixed per-version bridge path, SHA-256 pin, strict action enum and version-specific confirmation. Keep three public names and independent bridge digests, but factor the repeated internal pinned-SSH invocation into one helper after exact source admission. This reduces duplicated transport code without changing the 41/42-tool public contract.
+- The v6.8 tool description says RUN MY JUSTICE V68 STAGING, but its actual VALID["run"] value is RUN MY JUSTICE V68 POSTRESTART. The implementation accepts only the latter. Correct the description or add a contract test before importing; never broaden the accepted confirmation string to hide the mismatch.
+
+### Product disposition and cleanup
+
+- Keep Tyan AIRI, LLMD, VPN cleanup, MIDI and My Justice out of the default portable core. They depend on hardware, owner-specific projects, remote hosts, elevated privileges or external helper files. Model them as separately enrolled optional packs with validated per-install configuration and readiness checks.
+- No additional deletion candidate was established. These modules are registered or have explicit dependency edges; their versioned paths, hashes and confirmation strings are part of the current behavior. Consolidate only the repeated My Justice transport helper after the source snapshot and tool catalogue are admitted.
+- Preserve the retired FCC temporary runner exclusion already recorded above. It remains the only confirmed unshipped/unused runtime module in this review; retain its source for provenance rather than deleting it from the Home Lab checkout.
+- The default product should expose no arbitrary remote Python, general SSH, router root, Docker daemon or host-admin capability. Optional packs must not be imported merely because their source files exist; disabled packs should report NEEDS_CONFIG or NEEDS_HOST_HELPER without preventing core startup.
