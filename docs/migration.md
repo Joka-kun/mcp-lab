@@ -19,14 +19,15 @@ The source and deployed runtime paths must be absolute and exist. Omission of th
 
 ## What the current check verifies
 
-1. Pinned selector, exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
-2. Pinned selector and source hashes.
-3. The selected runtime/candidate module set and exclusion rules.
-4. Python 3.12 toolchain availability inside the image.
-5. Python syntax compilation and static validation of the 38 literal `REGISTRATIONS` entries against local module files and top-level definitions, without importing them, in a temporary directory.
-6. Gitleaks scanning in the temporary directory.
+1. Pinned selector, server and dependency lock hashes; exact selected runtime/candidate module set and exclusions.
+2. Exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
+3. Python 3.12 toolchain availability inside the image.
+4. Python syntax compilation and static validation of the 38 literal `REGISTRATIONS` entries against local module files and top-level definitions, without importing them, in a temporary directory.
+5. Gitleaks scanning in the temporary directory.
 
 A successful check means only that the selected source snapshot is internally consistent and passes these preflight checks. It does not mean the runtime has been imported or that the MCP protocol is accepted.
+
+**Current HOLD:** all 56 deployed files match their manifest; the prior selected-source audit matches 55/56, with only the Compose adapter differing. See [runtime baseline](architecture/current-runtime-baseline.md) for evidence and the recovery/qualification decision. Do not stage a mismatched snapshot, relax the gate, or replace production files to make the check pass.
 
 ## Exact selection
 

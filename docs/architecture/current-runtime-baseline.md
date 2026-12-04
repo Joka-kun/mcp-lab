@@ -1,7 +1,7 @@
 # Current runtime baseline
 
 Snapshot date: 2026-12-04
-Status: source inputs identified; repository import pending.
+Status: deployed file integrity verified; source/deployment divergence HOLD; repository import pending.
 
 ## Runtime identity
 
@@ -24,6 +24,13 @@ Status: source inputs identified; repository import pending.
 - Runtime dependency lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
 - Source server.py and deployed server.py were independently read and had the same SHA-256.
 - The selector includes 50 runtime Python modules after one explicit exclusion and six candidate-only modules. The scoped-router collision is resolved in favor of the runtime copy.
+
+## Actual deployment integrity evidence (2026-12-04)
+
+- All 56 deployed Python file SHA-256 values were independently read through the Home Lab read-only connector and matched the deployed manifest. The exact deployed Python basename set matches all 56 manifest entries; no extra or missing Python modules. Repeated manifest reads across batches returned the same SHA-256 `6cd383f0ad6b8205ce18d10ff7f6c989c3d55df8c684248e9be1a6797672517e`. This was a non-atomic read-only audit, not a simultaneous filesystem snapshot.
+- Manifest version stamps: Python 3.12.3, MCP 1.30.0, Pydantic 2.14.3. No fresh interpreter or MCP discovery was executed.
+- Combined with the preceding 55/56 selected-source audit, the sole known divergence is the Compose adapter. Its deployed bytes are consistent with the manifest; the separately re-read desktop source is 434 lines and has SHA-256 `28a6b9ca9b7767a710fd59eabdf71ff788d8e536e171c6367ff15faa42f234df`, versus the deployed 149-line `62daa7828187e905fecae0c01a052f3522fb3cd671e61a1a7b938f2ad97999aa`. The current desktop source passes read-only Python syntax validation. Syntax alone does not establish behavioral or security parity.
+- Keep the strict source/deployed gate. Recover a provenance-reviewed exact deployed baseline in an independent snapshot if available; retain the hardened source adapter as a separate candidate and qualify its four public handlers and negative authorization cases before adoption. Never overwrite either original or change a manifest merely to obtain PASS. Mini-PC canonical source access is outside the connector's approved roots; desktop source history inspection via git status timed out. No arbitrary commands, source copy, Gitleaks run, discovery or deployment was performed.
 
 ## Known portability constraints
 
@@ -71,8 +78,8 @@ A first-pass static review of all 38 registrar modules and the complete server.p
 Observed examples:
 
 - server.py hardcodes the test server/desktop identity and desktop SSH username/address. Artifact quarantine uses an absolute state directory under the developer's fixed state directory.
-- project workflow modules reference fixed fixed project staging, consolidation and lock paths.
-- accelerator/hardware modules reference fixed fixed test-input and working directories.
+- project workflow modules reference fixed project staging, consolidation and lock paths.
+- accelerator/hardware modules reference fixed test-input and working directories.
 - VPN/router modules contain the owner's router address and direct network/API calls.
 - Desktop, VPS and SSHFS tools contain host addresses/users and SSH or privileged-operation assumptions.
 - the developer-operations module is a large control-plane module (3,113 lines in the current snapshot) and directly invokes Docker through /var/run/docker.sock. It cannot be placed in the non-root core container with unrestricted host access.
@@ -100,7 +107,7 @@ The server.py entrypoint itself documents stdio-only operation. The baseline sep
 
 A targeted read of the helper-backed modules confirmed several distinct privilege models:
 
-- the admin adapter invokes sudo -n against a root-owned a root-owned allowlisted helper allowlisted helper.
+- the admin adapter invokes sudo -n against a root-owned allowlisted helper.
 - the hardware inventory adapter invokes a fixed sudo TPM inventory helper.
 - the host script runner explicitly describes itself as a host script runner with Docker access, "not a sandbox"; it runs as the core user from a fixed staging/state path and is owner-enrolled.
 - the network cleanup adapter uses an owner-enrolled fixed state tree and pinned worker/backup scripts.
