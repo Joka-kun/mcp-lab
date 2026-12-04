@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
  load_config,load_optional_config,save_config,validate_api_key_ref,validate_secret_available,validate_tunnel_id,write_secret,server_environment)
-from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_resolve_tunnel_client,
+from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_parser,_resolve_tunnel_client,
  _server_set,_setup,_tunnel_argv,_tunnel_run,_server_run,main)
 
 class ConfigTests(unittest.TestCase):
