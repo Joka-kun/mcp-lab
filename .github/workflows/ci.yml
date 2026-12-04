@@ -46,8 +46,12 @@ jobs:
           test -n "$wheel"
           "$venv/bin/python" -m pip install --disable-pip-version-check --no-deps "$wheel"
           test -f "$venv/share/mcp-lab/versions/components.lock.json"
-          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" status > "$RUNNER_TEMP/wheel-status.json"
-          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" components list > "$RUNNER_TEMP/wheel-components.json"
+          (
+            cd "$RUNNER_TEMP"
+            env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/python" -c 'from mcp_lab.server import lab_status_snapshot; assert lab_status_snapshot().developer_component_count == 4'
+          )
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/wheel-status.json"
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" components list > "$RUNNER_TEMP/wheel-components.json"
           python -m json.tool "$RUNNER_TEMP/wheel-status.json" > /dev/null
           python -m json.tool "$RUNNER_TEMP/wheel-components.json" > /dev/null
       - name: Validate component pins
