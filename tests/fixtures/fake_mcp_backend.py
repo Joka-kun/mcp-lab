@@ -38,7 +38,7 @@ for line in sys.stdin:
             "id": request_id,
             "result": {
                 "tools": [
-                    {"name": "health", "description": "Health", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+                    {"name": "health", "description": "Health", "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
                     {"name": "echo", "description": "Echo", "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}, "required": ["message"], "additionalProperties": False}},
                     {"name": "inspect_env", "description": "Inspect safe environment forwarding", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
                 ]
@@ -56,6 +56,10 @@ for line in sys.stdin:
                 "runtime_key_present": "CONTROL_PLANE_API_KEY" in os.environ,
                 "safe_value": os.environ.get("MCP_LAB_TEST_SAFE_VALUE", "")
             })
+        elif name == "slow":
+            import time
+            time.sleep(2)
+            value = "late"
         else:
             send({
                 "jsonrpc": "2.0",
