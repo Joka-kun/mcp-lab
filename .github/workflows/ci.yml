@@ -1,0 +1,36 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mcp-lab-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    name: Validate manifests and repository contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+          cache: false
+      - name: Validate version and compatibility manifests
+        run: python scripts/validate_manifests.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Compile Python tooling
+        run: python -m compileall -q scripts tests
+      - name: Validate workflow YAML syntax
+        run: ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.{yml,yaml}").each { |path| YAML.parse_file(path); puts "PASS #{path}" }'
+      - name: Check whitespace errors
+        run: git diff --check
