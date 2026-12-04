@@ -27,7 +27,7 @@ The MCP tools are lab_status, developer_components, workspace_list and workspace
 
 The CLI also provides codebase index/status commands. Indexing requires an explicitly selected clean Git workspace and at least one coverage path; status can fail closed when the current revision, binary identity or requested coverage no longer matches the MCP Lab-owned receipt. The Core does not yet proxy every agent-facing graph call, so this receipt check remains an explicit prerequisite for using the separate scout profile.
 
-The greenfield Core plus workspace-registry revision `f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0` passes GitHub CI and secret scanning. All 52 unit, CLI, workspace-state, artifact-safety and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
+The greenfield Core plus workspace-registry revision `317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70` passes GitHub CI and secret scanning. All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
 ## Local state and workspaces
 

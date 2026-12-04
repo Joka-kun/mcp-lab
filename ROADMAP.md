@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0  
+**Latest verified implementation commit:** 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70  
 **Current working branch:** feat/standalone-workspace-registry  
 **Draft PR:** #23 — MCP Lab-owned workspace registry
 
@@ -29,9 +29,10 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Latest verification findings
 
-- Pull-request CI run 47446810129 and secret-scan run 47446810111 passed on workspace-registry commit f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0.
-- All 52 unit, CLI, workspace-state, artifact-safety and MCP integration tests passed in 0.883s.
-- Separate bootstrap-hardening PR #24 passed CI run 47446151028 and secret scan 47446150894; all 40 tests passed, including redirect and archive-expansion rejection.
+- Pull-request CI run 47448720104 and secret-scan run 47448719953 passed on workspace-registry commit 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70.
+- All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed in 1.019s.
+- Separate bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
+- Performance baseline PR #28 passed CI run 47448600295 and secret scan 47448600286; 55 tests passed, and the benchmark recorded CLI status 729.7 ms median and MCP lab_status 8.0 ms median on the hosted runner.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -64,9 +65,10 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Parallel review branches
 
-- PR #23 — workspace registry: rebased onto the current Core; CI and secret scan pass, 52 tests pass.
-- PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 40 tests pass.
-- PR #28 — performance baseline: separate branch; benchmark harness and CI smoke run are under validation. No latency thresholds are asserted yet.
+- PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
+- PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
+- PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
+- PR #29 — lazy MCP server imports: separate optimization branch; CI is validating the compatibility wrapper and before/after benchmark.
 
 ## P0 — Reliable CI and security signal
 
@@ -94,7 +96,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
-- [ ] Verify Codebase Memory signed checksum and ARM64; implement MCP Lab-owned index receipt and stale-evidence rejection, then test source-change invalidation, rebuild and recovery.
+- [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
+- [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and enforce the freshness gate on every agent-facing graph call through the Core-level adapter/proxy.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
