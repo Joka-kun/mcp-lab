@@ -12,6 +12,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - CI #75 and #76 passed on snapshot 93f4949: 21/21 unit tests, manifest validation, Python compileall, workflow YAML and diff check. Secret scans #178 and #180 passed.
 - PR #1 remains Draft as a historical custom-gateway prototype; it is not the selected architecture and must not be merged as the product runtime.
 - The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
+- Native tunnel-client flags used by the CLI were checked against the exact upstream v0.0.20 tag (commit c2144b0904980bcbae2636cdca4f4167e9818e0b, matching the installed build); actual local doctor execution remains pending.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
 - Current source tree contains 51 top-level runtime Python files; one FCC temporary module is explicitly excluded.
 - Seven candidate names are in the active selector; one is a reviewed basename collision where the runtime copy wins. Six candidate-only modules are added, yielding 56 Python files.
@@ -62,7 +63,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Implement generic MCP stdio config and optional SSH stdio config.
 - [x] Separate server-only config from optional OpenAI tunnel credentials; local agents can launch without a Tunnel ID or Runtime API Key.
 - [x] Implement optional user systemd service generation with a single-instance guard.
-- [ ] Test the CLI against the installed tunnel-client v0.0.20.
+- [x] Verify native flag names and secret-reference support against the exact official tunnel-client v0.0.20 source.
+- [ ] Run mcp-lab tunnel doctor against the installed mini-PC binary and confirm its live config resolution.
 - [ ] Qualify v0.0.22 separately; do not upgrade the active service automatically.
 - [ ] Configure the ChatGPT connector once and verify discovery after cutover.
 
@@ -109,5 +111,6 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 | 2026-12-04 | CLI and migration hardening | Added optional tunnel configuration so local MCP agents do not need OpenAI credentials; added SSH stdio tests, pinned Gitleaks 8.30.1 preflight and idempotent publish behavior. CI #66 passed 18/18 tests, manifest validation, compileall, YAML and diff-check; Secret scan #160 passed. Product PR #2 remains Draft. | None |
 | 2026-12-04 | Final documentation validation | Updated the permanent roadmap and migration status. CI #68 passed on 7f666e0 with 18/18 tests, manifest validation, compileall, workflow YAML and diff-check; Secret scan #164 passed. | None |
 | 2026-12-04 | Read-only MCP runtime verifier | Added mcp-lab verify using the pinned MCP SDK client. It launches the selected server over stdio, performs initialize and tools/list, validates unique names and object input schemas, and prints a deterministic catalogue digest without calling tools. CI #75/#76 passed 21/21 tests; Secret scans #178/#180 passed on snapshot 93f4949. Actual imported runtime verification remains pending. | None |
+| 2026-12-04 | tunnel-client v0.0.20 compatibility review | Verified that the exact installed upstream tag/commit supports the CLI's native Tunnel ID, API-key reference and MCP command flags for both doctor and run. The mini-PC binary has not yet been executed through the new wrapper; that live check remains pending. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
