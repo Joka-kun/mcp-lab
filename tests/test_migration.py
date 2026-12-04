@@ -300,7 +300,7 @@ class MigrationPreflightTests(unittest.TestCase):
             root=Path(temporary)
             files={"server.py":b"pass\\n","requirements.lock":b"locked\\n"}
             original=_read_regular_file_at
-            with patch("migrate_runtime._open_directory",wraps=_open_directory) as opened, \\
+            with patch("migrate_runtime._open_directory",wraps=_open_directory) as opened, \
                  patch("migrate_runtime._read_regular_file_at",wraps=original) as reads:
                 target=stage_snapshot(root,files,{"schema_version":1})
             opened.assert_called_once_with(target)
