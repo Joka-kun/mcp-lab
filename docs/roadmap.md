@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Architecture cleanup: one explicit Docker runtime build and no implicit Compose build/pull; removed duplicated Compose build defaults and three stale subdirectory README files, consolidated useful content into development/versioning docs. Fixed regression where stager invoked --check rather than --stage; updated regression tests. No runtime promotion or host operations. CI for this change pending.
+
 - Merged PR #9 into the lean branch (`ae2c5c3d`), preserving parallel documentation. PR #9 CI passed 53 tests and actual Compose isolation. Added bounded complete tools/list pagination, catalogue export via CLI and installed-image agent-only verification. New tests and CI pending; independent baseline and real candidate still not captured.
 
 - PR #9 candidate implementation `7d4d6ce9` passed CI (47353681851) and Secret scan (47353681819); actual synthetic Compose isolation step passed. Integrated code with the current lean branch, preserving concurrent documentation. Lean branch CI failure at `80241fd9` was one stale test expecting the old migration command (48/49 passed). Candidate patch corrects it. Integrated commit CI remains pending.
@@ -249,3 +251,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Implemented complete paginated discovery with repeat/page/tool limits and CLI full-catalogue export using installed image, agent secret boundary and no implicit build. Added pagination and CLI regression tests. No real runtime, tunnel, or host service changed.
 
 | 2026-12-04 | Canonical runtime contract decision | Recorded ADR 0007: no parallel executable tool registry or disconnected policy package; capture actual tools/list as the compatibility catalogue and enforce privileged boundaries in the real execution path. | None |
+
+## 2026-12-04 — simplify build ownership and remove stale documentation
+
+- Consolidated build ownership in Dockerfile and explicit install; normal services reuse one local image. Removed stale CLI/tests/version READMEs and folded nonredundant guidance into current docs. Corrected misleading source-admission instructions and stager mode. Tests added/updated; qualification pending. No source/runtime/tunnel/router or host service mutation.

@@ -13,13 +13,7 @@ x-common-env: &common-env
 
 x-common: &common
   image: "mcp-lab:${MCP_LAB_PROJECT_NAME:-local}"
-  build:
-    context: .
-    dockerfile: Dockerfile
-    args:
-      PYTHON_BASE_IMAGE: python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
-      TUNNEL_CLIENT_VERSION: "0.0.20"
-      GITLEAKS_VERSION: "8.30.1"
+  pull_policy: never
   working_dir: /workspace
   entrypoint: ["python","-m","mcp_lab_control.cli"]
   user: "${MCP_LAB_UID:-65532}:${MCP_LAB_GID:-65532}"

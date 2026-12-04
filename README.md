@@ -18,7 +18,7 @@ The image pins a Python 3.12.16 base candidate by digest, official tunnel-client
 
 MCP Lab is intended for independent operators: the owner and friends each clone the repository onto their own server, use their own project directory and credentials, and run their own Compose instance. No installation depends on the developer's private infrastructure, IP, hostname, SSH keys, Tunnel ID or API keys.
 
-The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the pinned image only. The runtime import, full tool acceptance and guided onboarding remain release gates.
+The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the single pinned project image only; ordinary commands never implicitly build or pull it. The runtime import, full tool acceptance and guided onboarding remain release gates.
 
 See [product vision](docs/product-vision.md) and [ready-made component review](docs/research/ready-made-components.md).
 

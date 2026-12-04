@@ -32,3 +32,7 @@ Each component has separate values for latest stable, installed, candidate, qual
 The Docker image pins Python 3.12.16 slim Bookworm by multi-architecture manifest digest as a candidate. This does not promote the production runtime: the production-qualified Python remains 3.12.3 until the imported runtime passes the exact MCP initialize/tools/list contract.
 
 The image pins official tunnel-client v0.0.20 and Gitleaks 8.30.1 release archives by per-architecture SHA-256. CI has built and smoke-tested linux/amd64. The arm64 checksums are recorded, but an arm64 image build is still pending. See [stack.lock.json](../versions/stack.lock.json).
+
+## Manifest ownership
+
+`versions/stack.lock.json` records required product components, `versions/compatibility.json` records tested constraints and open gates, and `versions/actions.lock.json` records immutable CI action pins. Run `python scripts/validate_manifests.py` after edits. Do not record an unverified checksum or unrelated host tool.

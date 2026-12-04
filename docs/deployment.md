@@ -50,10 +50,12 @@ All paths are relative to the selected checkout. No `/root`, host HOME, host `~/
 
 | Service | Writable project mounts | Read-only mounts / restrictions |
 |---|---|---|
-| `cli` | `.state`, `.secrets` | Checkout read-only; non-root; no Docker socket |
-| `tunnel` | `.state` | Checkout read-only; `.secrets` read-only; no published health/MCP port |
-| `agent` | `.state` | Checkout read-only; `server.env` injected and `.secrets/server/` read-only; no OpenAI Runtime API Key; stdio only |
+| `cli` | `.state`, `.secrets` | Image code read-only; non-root; no Docker socket |
+| `tunnel` | `.state` | Image code read-only; `.secrets` read-only; no published health/MCP port |
+| `agent` | `.state` | Image code read-only; `server.env` injected and `.secrets/server/` read-only; no OpenAI Runtime API Key; stdio only |
 | `migrator` | None | Source read-only; root filesystem read-only; temporary checks use tmpfs `/tmp` |
+
+`install` builds one project-tagged runtime image. Compose uses that installed image with pull_policy: never; normal commands do not build or pull it. A candidate is built separately.
 
 Every service uses a read-only root filesystem, dropped Linux capabilities and `no-new-privileges`. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The internal tunnel health listener binds only to container loopback.
 
@@ -62,7 +64,7 @@ The host wrapper checks Compose labels and scans visible host process arguments 
 ## Commands
 
 ~~~sh
-# Build all service images; no containers are started.
+# Build one shared runtime image; no containers are started.
 ./bin/mcp-lab install
 
 # Read current project-local status.

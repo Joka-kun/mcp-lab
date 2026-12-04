@@ -31,3 +31,7 @@ After runtime import:
 7. Keep production changes separate from repository changes.
 
 Do not use broad staging, reset, clean, force-push or history rewriting. The runtime migration script stages only exact imported paths.
+
+## Test ownership
+
+`test_control_cli.py` covers config, CLI and agent bindings; `test_docker_contract.py` covers image/mount/launcher contracts; `test_migration.py` covers exact selection and inactive staging; `test_candidate.py` covers snapshot integrity and catalogue parity; `test_runtime_verifier.py` covers MCP discovery; `test_validate_manifests.py` covers version pins. CI also runs real Compose mount isolation. Tests never constitute live runtime acceptance by themselves.

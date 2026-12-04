@@ -81,10 +81,19 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("source: ./runtime",stager)
         launcher=(ROOT/"bin"/"mcp-lab").read_text()
         self.assertIn('export MCP_LAB_SOURCE_ROOT="$source_root"',launcher)
-        for job in ("migrator","stager"):
-            self.assertIn(f"compose run --rm --no-deps {job} migrate-runtime --check",launcher)
+        for job,mode in (("migrator","--check"),("stager","--stage")):
+            self.assertIn(f"compose run --rm --no-deps {job} migrate-runtime {mode}",launcher)
             self.assertNotIn(f"compose run --rm --no-deps {job} migrate-runtime \"$@\"",launcher)
             self.assertNotIn(f"compose run --rm --build --no-deps {job}",launcher)
+    def test_single_explicit_build_and_no_implicit_pulls(self):
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        compose=(ROOT/"compose.yaml").read_text()
+        self.assertIn('docker build --pull --target runtime --tag "mcp-lab:$PROJECT_NAME" "$ROOT"',launcher)
+        self.assertNotIn("compose build",launcher)
+        self.assertNotIn("compose run --rm --build",launcher)
+        self.assertNotIn("compose up -d --build",launcher)
+        self.assertNotIn("  build:",compose)
+        self.assertIn("pull_policy: never",compose)
     def test_candidate_uses_separate_image_and_no_secret_mounts(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         launcher=(ROOT/"bin/mcp-lab").read_text()

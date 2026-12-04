@@ -36,17 +36,18 @@ The migration script refuses to proceed if the selector, server or dependency lo
 
 ## Migration behavior
 
-The one-command migration:
+The maintainer-only staged migration:
 
 1. verifies the exact selector, server and lock hashes;
 2. runs the selector's read-only --check;
 3. selects the exact 56 Python modules;
-4. copies only those files and the pinned dependency lock;
-5. generates runtime/SOURCE-MANIFEST.json with per-file SHA-256;
-6. compiles every Python file without executing it;
-7. runs Gitleaks on the staged snapshot;
-8. optionally creates .venv and installs the exact runtime dependency lock;
-9. stages only the imported runtime files, and optionally commits/pushes the migration branch.
+4. compiles every Python file and scans the temporary snapshot with Gitleaks;
+5. only in explicit --stage mode writes the exact selected files, lock and SOURCE-MANIFEST.json into a new inactive .migration/candidate-* directory;
+6. checks the manifest and all bytes before and inside a separate candidate image;
+7. installs hash-pinned dependencies only in the candidate image;
+8. compares offline MCP discovery with an independent reference catalogue.
+
+No host virtual environment, Git publication or active runtime promotion is performed by these commands.
 
 The original source tree is never modified. The script does not use git add . or git add -A.
 

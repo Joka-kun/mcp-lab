@@ -124,3 +124,7 @@ The current migration command is read-only preflight. It checks selector parity,
 ### Inactive staging boundary
 
 The optional stager writes only a new `.migration/candidate-*` directory, excluded from Git and normal image builds. It runs with source read-only and network disabled; it never replaces `runtime/`. The selected server and dependency lock must match their pinned bytes. Candidate image acceptance and promotion remain separate unimplemented gates.
+
+### One explicit image build
+
+The Dockerfile is the executable source for build defaults; Compose describes runtime service boundaries only and never pulls the project image. `install` builds one shared runtime image; diagnostics, stdio and tunnel lifecycle reuse it. Candidate build remains separate. No extra build service or repeated per-service build configuration is needed.

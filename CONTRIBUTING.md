@@ -3,7 +3,7 @@
 MCP Lab is one product with explicit module boundaries. Changes should strengthen the shared architecture rather than introduce hidden coupling.
 
 ## Before changing code
-1. Read the relevant architecture and module README.
+1. Read [architecture](docs/architecture.md) and [development](docs/development.md).
 2. Check the version and compatibility manifests.
 3. Confirm the change does not expose secrets or runtime data.
 4. Define expected behavior and tests before implementation.
@@ -21,7 +21,7 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 ~~~bash
 python scripts/validate_manifests.py
 python -m unittest discover -s tests -v
-python -m compileall -q scripts tests packages
+python -m compileall -q scripts tests apps/control-plane/src
 git diff --check
 ~~~
 

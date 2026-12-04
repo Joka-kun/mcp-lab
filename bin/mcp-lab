@@ -51,6 +51,13 @@ compose() {
   docker compose --project-directory "$ROOT" --project-name "$PROJECT_NAME" -f "$ROOT/compose.yaml" "$@"
 }
 
+require_image() {
+  docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || {
+    echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
+    exit 2
+  }
+}
+
 check_duplicate_tunnel() {
   tunnel_id=$1
   for container in $(docker ps --filter "label=com.mcp-lab.managed=true" --filter "label=com.mcp-lab.tunnel-id=$tunnel_id" -q); do
@@ -87,10 +94,11 @@ check_duplicate_tunnel() {
 }
 
 start_tunnel() {
-  tunnel_id=$(compose run --rm --build --no-deps cli config tunnel-id)
+  require_image
+  tunnel_id=$(compose run --rm --no-deps cli config tunnel-id)
   export MCP_LAB_TUNNEL_ID="$tunnel_id"
   check_duplicate_tunnel "$tunnel_id"
-  compose up -d --build tunnel
+  compose up -d --no-build tunnel
 }
 
 if [ "$#" -eq 0 ]; then
@@ -101,7 +109,7 @@ case "$1" in
   install)
     shift
     [ "$#" -eq 0 ] || { echo "mcp-lab: install takes no arguments." >&2; exit 2; }
-    compose build --pull cli tunnel agent migrator
+    docker build --pull --target runtime --tag "mcp-lab:$PROJECT_NAME" "$ROOT"
     ;;
   tunnel)
     shift
@@ -113,11 +121,12 @@ case "$1" in
         start_tunnel
         ;;
       restart)
+        require_image
         [ "$#" -eq 0 ] || { echo "mcp-lab: tunnel restart takes no arguments." >&2; exit 2; }
-        tunnel_id=$(compose run --rm --build --no-deps cli config tunnel-id)
+        tunnel_id=$(compose run --rm --no-deps cli config tunnel-id)
         export MCP_LAB_TUNNEL_ID="$tunnel_id"
         check_duplicate_tunnel "$tunnel_id"
-        compose up -d --build --force-recreate tunnel
+        compose up -d --no-build --force-recreate tunnel
         ;;
       stop)
         compose stop tunnel
@@ -129,7 +138,8 @@ case "$1" in
         compose logs -f --tail=100 tunnel
         ;;
       doctor)
-        compose run --rm --build --no-deps cli tunnel doctor
+        require_image
+        compose run --rm --no-deps cli tunnel doctor
         ;;
       *)
         echo "Usage: ./bin/mcp-lab tunnel {start|stop|restart|status|logs|doctor}" >&2
@@ -141,17 +151,15 @@ case "$1" in
     if [ "${2:-}" = "run" ]; then
       shift 2
       [ "$#" -eq 0 ] || { echo "mcp-lab: server run takes no arguments." >&2; exit 2; }
-      if ! docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1; then
-        echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
-        exit 2
-      fi
+      require_image
       compose run --rm -T --no-deps agent server run
     else
-      compose run --rm --build --no-deps cli "$@"
+      require_image
+      compose run --rm --no-deps cli "$@"
     fi
     ;;
   verify)
-    docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || { echo "Build the project image first" >&2; exit 2; }
+    require_image
     compose run --rm -T --no-deps agent "$@"
     ;;
   candidate-build|candidate-verify)
@@ -173,7 +181,7 @@ case "$1" in
     if [ "$action" = candidate-build ]; then
       path="$ROOT/.migration/$name"
       [ ! -L "$ROOT/.migration" ] && [ ! -L "$path" ] && [ -d "$path" ] || { echo "Candidate directory is missing or symlinked" >&2; exit 2; }
-      docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || { echo "Build the project image first" >&2; exit 2; }
+      require_image
       docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$MCP_LAB_UID:$MCP_LAB_GID" --mount "type=bind,src=$path,dst=/candidate,readonly" --entrypoint python "mcp-lab:$PROJECT_NAME" /workspace/scripts/qualify_candidate.py check /candidate "$digest"
       docker buildx build --load --target candidate --build-context "admitted_runtime=$path" --build-arg "SOURCE_MANIFEST_SHA256=$digest" --tag "$candidate_tag" "$ROOT"
       docker image inspect --format '{{.Id}}' "$candidate_tag"
@@ -209,15 +217,12 @@ case "$1" in
     [ -d "$source_root" ] || { echo "mcp-lab: source root does not exist: $source_root" >&2; exit 2; }
     source_root=$(CDPATH= cd -- "$source_root" && pwd -P)
     export MCP_LAB_SOURCE_ROOT="$source_root"
-    if ! docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1; then
-      echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
-      exit 2
-    fi
+    require_image
     if [ "$mode" = stage ]; then
       [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
       (umask 077; mkdir -p "$ROOT/.migration")
       chmod 700 "$ROOT/.migration"
-      compose run --rm --no-deps stager migrate-runtime --check
+      compose run --rm --no-deps stager migrate-runtime --stage
     else
       compose run --rm --no-deps migrator migrate-runtime --check
     fi
@@ -227,6 +232,7 @@ case "$1" in
     exit 2
     ;;
   *)
-    compose run --rm --build --no-deps cli "$@"
+    require_image
+    compose run --rm --no-deps cli "$@"
     ;;
 esac
