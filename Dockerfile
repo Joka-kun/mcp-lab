@@ -41,7 +41,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_STATE_HOME=/workspace/.state/state
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client

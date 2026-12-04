@@ -110,3 +110,5 @@ Build context is default-deny: only explicitly admitted application/runtime inpu
 Tunnel and local stdio processes replace the Python dispatcher with `exec`, preserving the existing Compose init boundary and avoiding a custom stdout relay. Tunnel output uses Docker's native local driver with 10m × 3 rotation. Engine-managed logs are not part of project-local application state or backup. No Docker daemon configuration is changed.
 
 The offline `migrator` and `stager` share one Compose definition and the same two read-only source mounts. The stager alone adds the writable inactive `.migration` directory; neither job receives server or tunnel credentials. CI verifies the resolved native Compose JSON model, including exact mount targets, read-only flags and network isolation, rather than relying solely on source text.
+
+The common runtime image installs only CA certificates from the OS package manager; it does not install Bash. Container commands use the base image's POSIX `/bin/sh` for Dockerfile build steps and invoke Python or the pinned native binaries directly. This keeps the runtime package surface smaller; host `bin/mcp-lab` is independently POSIX sh.

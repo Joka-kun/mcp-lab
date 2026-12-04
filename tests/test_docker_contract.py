@@ -245,6 +245,7 @@ class DockerContractTests(unittest.TestCase):
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("USER 65532:65532",dockerfile)
+        self.assertNotIn("apt-get install -y --no-install-recommends bash",dockerfile)
         self.assertNotIn("MCP_LAB_SECRET_PATH",dockerfile)
 
 class ResolvedComposeTests(unittest.TestCase):
