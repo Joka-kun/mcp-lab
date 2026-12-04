@@ -6,6 +6,22 @@ The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2
 
 The image has not yet been installed on the mini-PC. A read-only Docker inventory showed existing Home Lab containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
+## Friend-ready first-run target
+
+The final user journey is clone, enter the project folder and run one guided command:
+
+~~~sh
+git clone https://github.com/Joka-kun/mcp-lab.git
+cd mcp-lab
+./bin/mcp-lab install --interactive
+~~~
+
+This command is a target, not current behavior. Today, `./bin/mcp-lab install` only builds the pinned image. The guided flow must not be declared ready until it creates local config/secrets, optionally configures the operator's own tunnel, starts the Compose project, verifies MCP discovery and prints client instructions.
+
+Every installation uses its operator's own credentials. The OpenAI tunnel is optional; local agents must work without the Runtime API Key. See [product vision](product-vision.md).
+
+
+
 ## Host prerequisites
 
 - Docker Engine.
