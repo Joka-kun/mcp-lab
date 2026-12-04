@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import subprocess
 import sys
+import threading
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -144,27 +146,61 @@ async def _serve_stdio() -> None:
 
 
 def _stdio_exchange(requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    payload = "".join(json.dumps(request) + "\n" for request in requests)
-    process = subprocess.run(
+    process = subprocess.Popen(
         [sys.executable, __file__, "--stdio-server"],
-        input=payload,
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=15,
-        check=False,
+        bufsize=1,
     )
-    if process.returncode != 0:
-        raise AssertionError(
-            f"stdio server exited {process.returncode}: {process.stderr}"
-        )
+    assert process.stdin is not None
+    assert process.stdout is not None
+    frames: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
-    frames = []
-    for line in process.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("{"):
-            frames.append(json.loads(line))
-    return frames
+    def read_frames() -> None:
+        for line in process.stdout:
+            line = line.strip()
+            if line.startswith("{"):
+                frames.put(json.loads(line))
+        frames.put(None)
 
+    reader = threading.Thread(target=read_frames, daemon=True)
+    reader.start()
+    responses: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    try:
+        for request in requests:
+            process.stdin.write(json.dumps(request) + "\\n")
+            process.stdin.flush()
+            if "id" not in request:
+                continue
+            expected_id = request["id"]
+            while True:
+                frame = frames.get(timeout=10)
+                if frame is None:
+                    raise AssertionError(
+                        f"stdio stream ended before response to {request['method']}; "
+                        f"received={responses + pending!r}"
+                    )
+                if frame.get("id") == expected_id:
+                    responses.append(frame)
+                    break
+                pending.append(frame)
+
+        process.stdin.close()
+        process.wait(timeout=15)
+        reader.join(timeout=5)
+        stderr = process.stderr.read() if process.stderr is not None else ""
+        if process.returncode != 0:
+            raise AssertionError(
+                f"stdio server exited {process.returncode}: {stderr}"
+            )
+        return responses + pending
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
 
 def _stdio_request(request: dict[str, Any]) -> dict[str, Any]:
     frames = _stdio_exchange([request])
