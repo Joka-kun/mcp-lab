@@ -98,6 +98,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 - The installed OpenAI tunnel-client v0.0.20 remains the initial container baseline; v0.0.22 remains a candidate pending isolated qualification.
 - Pin container base images and downloaded binaries by immutable digest/SHA-256 for each supported architecture.
 - Gitleaks remains pinned at 8.30.1 for source admission and is included only in the separate maintenance image. The default runtime image contains neither Gitleaks nor migration-only scripts.
+- The selected 51-module runtime source has no `pip`, `pip install` or `ensurepip` use (read-only scan, 2026-12-04). The final runtime target installs the admitted hash lock and runs `pip check` during image build, then removes `pip` and `ensurepip`; maintenance/candidate targets retain them for qualification. Runtime package installation is not an allowed product capability.
 
 ## Migration boundary
 
