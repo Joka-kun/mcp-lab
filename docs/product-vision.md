@@ -6,6 +6,8 @@ MCP Lab is a self-hosted AI developer and infrastructure platform. It gives supp
 
 MCP Lab owns product integration: setup, configuration, access boundaries, diagnostics, component lifecycle, audit and recovery. It does not reimplement upstream domain logic.
 
+MCP Lab is a standalone replacement platform, not a plugin or child service of an installed Home Lab. Its own installer, runtime, project/workspace registry, state, policy, component manager and recovery path are authoritative. It must bootstrap and operate when no other home-lab control plane exists. Existing Home Lab services, APIs, project registries and AI-dev integrations are explicitly outside the product dependency graph.
+
 ## Two first-class domains
 
 ### Developer Ecosystem

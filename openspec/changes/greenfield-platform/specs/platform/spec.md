@@ -2,6 +2,27 @@
 
 ## ADDED Requirements
 
+### Requirement: Self-hosted control-plane independence
+
+MCP Lab MUST install, configure, operate, update, back up and recover as a standalone product. No preinstalled Home Lab, external project registry, AI-dev service, connector or host-management daemon may be required as a bootstrap prerequisite, runtime dependency or source of truth.
+
+#### Scenario: Clean-host bootstrap
+
+- **WHEN** an operator installs MCP Lab on a host with no other home-lab control plane
+- **THEN** MCP Lab can initialize its own configuration, workspace metadata and required developer-tool bootstrap
+- **AND** readiness is determined only from MCP Lab's own state and verified upstream component evidence
+
+#### Scenario: External Home Lab is unavailable
+
+- **WHEN** an installed Home Lab or its AI-dev/project-registry services are absent, disabled or unreachable
+- **THEN** MCP Lab installation, project operations, developer workflows and recovery continue without attempting to call those services
+
+#### Scenario: Optional migration from an existing installation
+
+- **WHEN** an operator explicitly requests migration of selected data from another host-management system
+- **THEN** MCP Lab performs a separately scoped and reviewable import
+- **AND** the imported data does not become an implicit runtime dependency
+
 ### Requirement: Unified self-hosted product
 
 MCP Lab MUST provide one coherent self-hosted product for AI-assisted software development and controlled infrastructure operations.

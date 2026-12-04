@@ -10,11 +10,12 @@ The first product increment must establish a coherent Core without turning logic
 - One canonical MCP server and a minimal first-party tool surface.
 - Native upstream ownership for the four mandatory Developer Ecosystem components.
 - Reproducible, architecture-specific component pins and explicit qualification.
+- A self-contained installation and control plane that bootstraps and operates without an existing Home Lab or external project registry.
 - Read-only infrastructure first, with privileged operations isolated and confirmed.
 
 **Non-Goals**
 - Reimplementing Beads, OpenSpec, Codebase Memory or Superpowers.
-- Importing the old Home Lab runtime or its legacy tool catalogue.
+- Importing or depending on the old Home Lab runtime, project registry, AI-dev service, APIs or legacy tool catalogue.
 - A generic MCP gateway, service mesh, broker, central task database or code graph.
 - Arbitrary shell execution, unrestricted root, raw Docker socket access or automatic host registration.
 
@@ -28,6 +29,7 @@ The first product increment must establish a coherent Core without turning logic
 - Validate OpenSpec changes with the pinned standalone CLI in CI.
 - Tie Codebase Memory indexes to exact Git revisions and coverage checks.
 - Use official tunnel-client for ChatGPT connectivity after isolated qualification.
+- Keep project registration, workspace selection, configuration, component lifecycle, health, audit and recovery inside MCP Lab. Existing host-management systems are neither bootstrap prerequisites nor runtime authorities.
 
 ## Security
 

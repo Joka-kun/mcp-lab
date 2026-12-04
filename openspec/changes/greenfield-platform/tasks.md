@@ -29,3 +29,11 @@
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
 - [ ] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed freshness gate before graph-based answers.
+
+## 4. Self-hosted product ownership
+
+- [x] 4.1 Record the standalone control-plane boundary and prohibit installed Home Lab runtime/registry dependencies.
+- [ ] 4.2 Add and pass a source-level regression guard against imports from external Home Lab control-plane modules.
+- [ ] 4.3 Implement project-owned bootstrap for the pinned Beads, OpenSpec and Codebase Memory binaries with checksum/signature verification.
+- [ ] 4.4 Implement MCP Lab-owned workspace selection, profile/configuration and component lifecycle without an external project registry.
+- [ ] 4.5 Validate install, developer workflows, update and recovery on a clean host with no Home Lab installed or reachable.

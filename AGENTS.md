@@ -7,16 +7,17 @@
 - **Codebase Memory** owns its derived code index. Its results are trusted only after a successful index for the exact Git revision and coverage verification.
 - **Superpowers** supplies the selected agent's engineering skills and methodology.
 - **Git** is authoritative source history; GitHub owns PR collaboration and CI.
-- **MCP Lab** owns integration, access control, lifecycle, diagnostics and acceptance evidence.
+- **MCP Lab** owns the self-hosted control plane: installation, workspace selection, profiles, access control, integration lifecycle, diagnostics, audit, backup and recovery.
+- **Standalone product boundary:** MCP Lab must not depend on a preinstalled Home Lab or any external host-management control plane for project registration, task tracking, source access, deployment or recovery. Never query or register with an installed Home Lab AI-dev service, project registry, API or connector. Existing installations are not a source of truth.
 
 ## Before implementation
 
-1. Run bd prime, inspect bd ready, show and claim the selected task. If Beads is not initialized or available, report the blocker; do not invent task IDs or substitute a Markdown backlog.
-2. When bootstrapping Beads in this repository, use bd init --skip-agents so the upstream installer does not overwrite or regenerate this project's AGENTS.md. Do not use stealth mode for the canonical project workspace.
-3. For significant changes, create/update an OpenSpec change and run native validation before implementation. Keep it open until implementation and verification are complete.
-4. Do not run openspec init or openspec update as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Use the pinned standalone CLI for validation; make agent-harness setup a separately reviewed action.
+1. Check whether the project-local Beads executable and workspace are available. If they are, run `bd prime`, inspect `bd ready`, show and claim the selected task.
+2. If Beads is not yet bootstrapped, do not create a circular blocker: install only the exact pinned artifact from `versions/components.lock.json`, verify its checksum, and initialize the project workspace with `bd init --skip-agents`. Until that bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not invent Beads IDs or claim that Beads is active. Do not use stealth mode for the canonical project workspace.
+3. For significant changes, create/update an OpenSpec change and run native validation before implementation. If OpenSpec is not yet installed, bootstrap its pinned standalone binary and validate; keep the change open until implementation and verification are complete.
+4. Do not run `openspec init` or `openspec update` as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Make agent-harness setup a separately reviewed action.
 5. Inspect the smallest relevant source surface. Use Codebase Memory only with a fresh index tied to the exact Git SHA; otherwise read source and tests directly.
-6. Use the relevant Superpowers skills: brainstorming/design when choices remain, TDD for code, systematic debugging for failures, and verification-before-completion before reporting success.
+6. Use Superpowers skills when they are installed in the selected agent harness. If they are unavailable, follow the corresponding engineering practice directly and never claim that a skill was invoked.
 
 ## Safe implementation
 
