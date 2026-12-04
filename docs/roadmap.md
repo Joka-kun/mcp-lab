@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: dependency-lock review at parent head `ce363383`. The canonical source input `runtime-requirements.lock.txt` (SHA-256 `5ec9bc6a…54fd11`) has 30 exact-version entries but no `--hash` entries; `scripts/migrate_runtime.py` copies it unchanged into `requirements.lock`, while both candidate and final runtime Docker targets already use pip `--require-hashes`. This is a genuine post-admission build blocker. Re-read confirms no Dockerfile change is needed for hash enforcement; keep the existing checks. Prefer build-only, pinned `pip-tools` with `pip-compile --generate-hashes`; separate `pip==24.0` as installer/tooling rather than application dependency unless the image toolchain explicitly requires it. Candidate stage runs `pip check`; final runtime target does not yet. Source admission remains HOLD on the independently unrecovered historical Compose blob. No runtime source or production system changed. New roadmap commit pending CI.
+
 - 2026-12-04: code commit `9294b05c` passed CI 47369566529 and Secret scan 47369566537. Regression coverage now proves `env:OPENAI_API_KEY` is removed from local server launch and SDK discovery when selected as the tunnel credential, while an unselected value remains available to the server as a provider credential. Updated `docs/secrets.md` with the exact tunnel-only environment contract and upstream v0.0.20 fallback reference. No new files/dependencies/services; no runtime import or production changes.
 
 - 2026-12-04: documentation follow-up commit `0aae4542` passed CI #211 (47369032597) and Secret scan #497 (47369032662). The baseline recovery snippet uses a unique temporary file only after an exact historical SHA-256 match. No runtime, source, service or production changes.
@@ -487,3 +489,12 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Validate unique temporary baseline export documentation | CI #211 and Secret scan #497 PASS; source baseline recovery still HOLD pending the authorized checkout. | No production change |
 
 | 2026-12-04 | Qualify OpenAI fallback-key environment boundary | Verify selected `env:OPENAI_API_KEY` is removed from local server launch and SDK discovery, while an unselected value is preserved for server credentials. Document reserved tunnel variables and official fallback. No new files/dependencies/services; production untouched. | None |
+
+## 2026-12-04 — reconcile runtime dependency lock with hash-checking
+
+- Read the canonical source dependency file directly: 30 exact-version entries, 549 bytes, SHA-256 `5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11`, and no `--hash` entries. The pinned migration path copies these bytes unchanged to `requirements.lock`; the candidate and final runtime image targets both enforce pip `--require-hashes`. The imported runtime cannot build until the source input is converted into a complete hash-locked requirements file. Do not remove hash enforcement to make it pass.
+- The source input includes `pip==24.0`. Treat pip as installer/build tooling; retain a separate pin only if the image toolchain explicitly requires it. Do not silently include it as an application dependency.
+- Prefer the established build-only `pip-tools` generator (`pip-compile --generate-hashes`) with its own pinned, hash-verified toolchain; do not ship pip-tools in the product runtime. Qualify output for Python 3.12 and both amd64/arm64 before candidate build. Research and upstream references recorded in `docs/research/ready-made-components.md`.
+- Re-read confirmed both Dockerfile targets already require hashes; no code change was necessary. Candidate qualification runs `pip check`; the final runtime target does not yet, so assess adding the same consistency check when the generated lock is introduced.
+- Existing runtime-source admission remains HOLD until the exact historical deployed Compose blob is independently recovered and hashed. No runtime source, host configuration, service or production system changed.
+- Next: generate the complete hash lock from the admitted dependency input, separate build-tool pins, verify architecture coverage, then rerun candidate build and offline MCP catalogue acceptance.
