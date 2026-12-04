@@ -164,6 +164,7 @@ def _migrate(args):
     if not script.is_file():
         raise ConfigError("migration tooling is available only in the maintainer image; run ./bin/mcp-lab install --maintenance first")
     mode="--stage" if getattr(args,"stage",False) else "--check"
+    # The host launcher bind-mounts the selected source at /source; never accept a host path here.
     command=[sys.executable,str(script),mode,"--source-root",os.environ.get("MCP_LAB_SOURCE_ROOT","/source")]
     return subprocess.run(command,cwd=ROOT,check=False).returncode
 
@@ -222,7 +223,6 @@ def _parser():
     agent_config=agent_sub.add_parser("config");agent_config.add_argument("--ssh-target");agent_config.add_argument("--remote-root")
     agent_config.set_defaults(handler=_agent_config)
     migrate=sub.add_parser("migrate-runtime",help="run read-only source qualification in the migration container")
-    migrate.add_argument("--source-root")
     mode=migrate.add_mutually_exclusive_group()
     mode.add_argument("--check",action="store_true")
     mode.add_argument("--stage",action="store_true")

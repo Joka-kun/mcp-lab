@@ -20,6 +20,12 @@ class ConfigTests(unittest.TestCase):
         args=_parser().parse_args(["migrate-runtime","--check"])
         self.assertEqual(args.command,"migrate-runtime")
 
+    def test_migration_cli_rejects_host_source_path_override(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                _parser().parse_args(["migrate-runtime","--source-root","/host/source"])
+        self.assertEqual(error.exception.code,2)
+
     def test_project_local_default_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -287,7 +293,7 @@ class CommandTests(unittest.TestCase):
             with patch.dict(os.environ,{"MCP_LAB_TUNNEL_CLIENT":str(binary)}):
                 self.assertEqual(_resolve_tunnel_client(),str(binary.resolve()))
     def test_migration_apply_is_blocked_until_container_orchestrator_exists(self):
-        args=argparse.Namespace(apply=True,install=True,publish=True,source_root=None)
+        args=argparse.Namespace(apply=True,install=True,publish=True)
         with self.assertRaisesRegex(ConfigError,"two-phase Docker migration pipeline"):_migrate(args)
     def test_runtime_image_explains_maintenance_only_migration_command(self):
         with tempfile.TemporaryDirectory() as temporary:
