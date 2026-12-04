@@ -8,15 +8,15 @@ The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`
 
 - Baseline CI #106 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
 - Secret scan #240 passed.
-- The Docker image was built in CI, not installed on the mini-PC. A read-only Home Lab Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
+- The Docker image was built in CI, not installed on the mini-PC. A read-only existing host Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
 - No runtime files have been imported. The migration command supports read-only preflight and an explicit inactive staging candidate under `.migration/`. Apply, install and publish migration modes are blocked; candidate acceptance is not implemented.
-- No production tunnel, Home Lab source, router or production service was changed.
+- No production tunnel, existing runtime source, router or production service was changed.
 
 The image pins a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
 
 ## Independent self-hosted installs
 
-MCP Lab is intended for independent operators: the owner and friends each clone the repository onto their own server, use their own project directory and credentials, and run their own Compose instance. No installation depends on the developer's Home Lab, IP, hostname, SSH keys, Tunnel ID or API keys.
+MCP Lab is intended for independent operators: the owner and friends each clone the repository onto their own server, use their own project directory and credentials, and run their own Compose instance. No installation depends on the developer's private infrastructure, IP, hostname, SSH keys, Tunnel ID or API keys.
 
 The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the pinned image only. The runtime import, full tool acceptance and guided onboarding remain release gates.
 
@@ -60,7 +60,7 @@ Run these from any working directory; the launcher resolves the repository path 
 ./bin/mcp-lab status
 
 # Read-only source qualification in the migrator container.
-./bin/mcp-lab migrate-home-lab --check --source-root /absolute/path/to/Home_Lab/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
 ~~~
 
 The source root must be an absolute existing directory. The migrator mounts it read-only. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
