@@ -1,43 +1,66 @@
 # Local MCP agents
 
-A local agent is an MCP client. It launches the same canonical MCP server used by the OpenAI tunnel-client. MCP Lab does not create an agent-specific server, gateway or tool registry.
+A local agent is an MCP client. It launches the same canonical MCP server used by the official OpenAI tunnel-client. MCP Lab does not create an agent-specific server, gateway or duplicate tool registry.
 
-## Status
+## Current Core status
 
-The Docker-first Compose job and config generator are implemented. The canonical runtime has not yet been imported, so the generated stdio command is not yet ready for an end-to-end handshake. Complete the two-phase runtime migration and 41/42-tool acceptance first.
+The current product Core uses MCP Python SDK 2.3.0 and exposes exactly two read-only tools: `health` and `capabilities`. CI has verified real STDIO initialize/tools/list discovery against the built image and a separate compatibility session using MCP SDK 1.30.0.
+
+This is a qualified Core slice, not full product acceptance. A clean-host install, live local-agent handshake on a clean host, ChatGPT tunnel end-to-end test and complete Developer/Infrastructure workflows remain release gates.
 
 ## Local agent configuration
 
-After runtime acceptance, run:
+Build the project-scoped Core image and generate a standard client configuration:
 
-~~~sh
+```sh
+./bin/mcp-lab install
 ./bin/mcp-lab agent config
-~~~
+```
 
-The generated standard MCP client entry uses the absolute project launcher path `bin/mcp-lab` with arguments `server run`. The launcher sets the same project identity, UID/GID and image tag as install, checks that the image exists, and invokes Compose without an explicit build during the stdio session. It launches an ephemeral non-root container with stdin/stdout attached. It does not require the OpenAI Runtime API Key and does not expose an HTTP port.
+The generated MCP client entry uses the absolute project launcher path `bin/mcp-lab` with arguments `server run`. The launcher derives the same project identity, UID/GID and image tag used by installation. It checks that the image exists and invokes Compose without building during the STDIO session.
 
-The agent container runs code from the built image and sees project-local state plus its explicitly mounted server credentials. The checkout itself is not mounted. After changing code, rebuild with `./bin/mcp-lab install` before launching an agent. Compose injects only server-specific variables from `.secrets/server.env` and mounts `.secrets/server/` read-only at `/run/secrets/server`. The OpenAI Runtime API Key at `.secrets/runtime-api-key` is not mounted into the agent. There is no Docker socket, host network or privileged mode. It starts the canonical server command from `.state/config.json`.
+To run the server directly for a manual STDIO check:
 
-## Remote agent over SSH stdio
+```sh
+./bin/mcp-lab server run
+```
 
-For a local agent on another machine, the generated config can use the project's host launcher over SSH:
+The agent service runs as the project owner with a read-only container root, dropped capabilities and no Docker socket, host networking or published port. It mounts project-local `.state` and only the server-specific credential directory. It receives variables from `.secrets/server.env` and a read-only mount of `.secrets/server/`; it never receives the OpenAI Runtime API Key at `.secrets/runtime-api-key`.
 
-~~~sh
+The checkout is not mounted into the current agent service. Server code comes from the built image. After changing Core code, rebuild with `./bin/mcp-lab install` before starting an agent. The configured server command is read from `.state/config.json`; only a genuinely absent config permits the canonical default.
+
+## Verification
+
+Run the read-only protocol verifier:
+
+```sh
+./bin/mcp-lab verify
+```
+
+It performs MCP initialize and tools/list discovery without invoking any tool. An optional `--expected-count N` accepts an exact count from 0 to 4096. Do not hard-code a legacy tool count: the current Core contract is defined by MCP Lab's own OpenSpec requirements and tests.
+
+Discovery does not prove that a tool's underlying operation is functionally ready. A successful CI STDIO handshake also does not replace a clean-host acceptance test.
+
+## Selecting an alternative server
+
+```sh
+./bin/mcp-lab server set --command 'python /absolute/path/to/server.py'
+```
+
+The CLI verifies the candidate using initialize/tools/list before updating the project-local binding. On failure, the existing binding remains unchanged and the tunnel is not restarted automatically.
+
+Only select trusted code. Verification starts the candidate process; it is not a sandbox. The candidate runs in the agent service with its configured server-specific environment and read-only credential mount. Do not use this command to launch untrusted third-party code.
+
+## Remote agent over SSH STDIO
+
+For an agent running on another machine, generate an SSH-based client configuration:
+
+```sh
 ./bin/mcp-lab agent config --ssh-target operator@server.example --remote-root /srv/mcp-lab
-~~~
+```
 
-The remote project must already be installed and accepted at the exact remote root. The command uses SSH stdio with BatchMode and strict host-key checking. It does not open a port or require the remote agent to know the OpenAI Runtime API Key.
+The remote MCP Lab checkout must already be installed at that exact absolute path. The generated command uses SSH STDIO with BatchMode and strict host-key checking. It does not publish an MCP port and does not provide the remote agent with the OpenAI Runtime API Key.
 
-Do not register the config until the runtime import and protocol acceptance have passed. A successful config-generation test is not a substitute for a live MCP initialize/tools/list handshake.
+The generator only constructs the remote command. A live remote handshake remains a separate acceptance test.
 
 See [the secrets model](secrets.md) for the separation between server credentials and the OpenAI tunnel key.
-
-For an installed, qualified runtime, `./bin/mcp-lab verify` discovers the actual catalogue without assuming a fixed number of tools. An optional `--expected-count N` accepts any exact count from 0 to 4096. The 41/42-tool restriction belongs only to the maintainer migration qualification, not ordinary installations. Discovery does not execute tools or prove their functional readiness.
-
-`./bin/mcp-lab server set --command '…'` runs the discovery check in the existing agent container, not the credential-bearing operator CLI. It can initialize a server-only binding even when the canonical runtime has not been imported, provided the alternative executable and its dependencies are installed in the image. Only trusted candidate code should be selected: discovery starts a process, with access to agent state and server-specific credentials; it is not an execution sandbox. Existing bindings remain unchanged on verification failure. No tunnel is restarted automatically.
-
-Server launch and discovery verification share the same strict configuration loader. Only a genuinely absent config permits the canonical runtime fallback; malformed, inaccessible, symlinked or non-regular configuration files fail instead of silently checking a different server. Verification resolves the configured executable exactly as local stdio launch does.
-
-SSH config generation only constructs the remote launcher command; it no longer reads or requires a local runtime or local configuration. The remote installation still must be qualified. `--remote-root` without `--ssh-target` is rejected.
-
-The host launcher uses explicit command dispatch and one project-local configuration. Global `--config` overrides are internal-only, not a supported launcher option; unknown commands/options are rejected rather than forwarded to the credential-bearing CLI. Local `server run`, `server set` and `verify` also refuse the tunnel-secret container context. The stdio child and SDK discovery share one environment filter that removes the configured `env:` tunnel key and default tunnel-only variables while preserving server-specific credentials. This is defense in depth, not a sandbox or isolation of a server started inside the official tunnel-client container.
