@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "tunnel": {
+    "profile": "mcp-lab",
+    "tunnel_id": "tunnel_0123456789abcdef0123456789abcdef",
+    "runtime_api_key_ref": "file:/run/secrets/mcp-lab-runtime-api-key"
+  },
+  "gateway": {
+    "backends": [
+      {
+        "id": "primary",
+        "transport": "stdio",
+        "command": ["/usr/bin/python3", "/opt/mcp-backend/server.py"],
+        "env_allowlist": ["PATH"],
+        "startup_timeout_seconds": 15,
+        "request_timeout_seconds": 30
+      }
+    ],
+    "routes": [
+      {
+        "contract": {
+          "name": "health",
+          "description": "Read-only gateway health status",
+          "permission": "platform:health:read",
+          "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "timeout_seconds": 10,
+          "max_output_bytes": 65536
+        },
+        "backend_id": "primary",
+        "upstream_name": "health"
+      }
+    ],
+    "startup_timeout_seconds": 15,
+    "request_timeout_seconds": 30
+  },
+  "agents": {
+    "default_policy": "deny",
+    "transports": ["stdio", "streamable-http"],
+    "http": {
+      "enabled": false,
+      "host": "127.0.0.1",
+      "port": 8765
+    }
+  }
+}
