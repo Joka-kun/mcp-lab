@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse, asyncio, json, re, sys
 from pathlib import Path
 from migrate_runtime import (
-    EXPECTED_SELECTOR_SHA256, EXPECTED_SERVER_SHA256, EXPECTED_LOCK_SHA256,
+    EXPECTED_SELECTOR_SHA256, EXPECTED_SERVER_SHA256, EXPECTED_PRODUCT_LOCK_SHA256,
     EXPECTED_IMPORTED_PYTHON_FILES, CANDIDATES, EXCLUDED, MigrationError, read_regular_file,
     sha256_bytes, compile_sources, validate_registrations, read_json_object, MANIFEST_NAME,
 )
@@ -20,7 +20,7 @@ def check_candidate(root:Path,digest:str):
     if sha256_bytes(raw)!=digest:raise MigrationError("manifest digest mismatch")
     manifest=read_json_object(raw)
     expected={"schema_version":1,"selector_sha256":EXPECTED_SELECTOR_SHA256,
-        "server_sha256":EXPECTED_SERVER_SHA256,"runtime_requirements_sha256":EXPECTED_LOCK_SHA256,
+        "server_sha256":EXPECTED_SERVER_SHA256,"runtime_requirements_sha256":EXPECTED_PRODUCT_LOCK_SHA256,
         "imported_python_file_count":EXPECTED_IMPORTED_PYTHON_FILES}
     if any(type(manifest.get(k)) is not type(v) or manifest[k]!=v for k,v in expected.items()):
         raise MigrationError("source checkpoint mismatch")
@@ -30,7 +30,7 @@ def check_candidate(root:Path,digest:str):
     files=manifest.get("files")
     if not isinstance(files,dict) or len(files)!=EXPECTED_IMPORTED_PYTHON_FILES+1:
         raise MigrationError("unexpected source inventory size")
-    if files.get("server.py")!=EXPECTED_SERVER_SHA256 or files.get("requirements.lock")!=EXPECTED_LOCK_SHA256:
+    if files.get("server.py")!=EXPECTED_SERVER_SHA256 or files.get("requirements.lock")!=EXPECTED_PRODUCT_LOCK_SHA256:
         raise MigrationError("server or lock digest mismatch")
     if set(files)&EXCLUDED:raise MigrationError("excluded source file")
     if not set(CANDIDATES)<=set(files):raise MigrationError("missing selector-required candidate module")
