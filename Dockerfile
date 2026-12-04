@@ -69,7 +69,7 @@ ARG SOURCE_MANIFEST_SHA256
 COPY --from=admitted_runtime . /workspace/runtime
 RUN python /workspace/scripts/qualify_candidate.py check /workspace/runtime "$SOURCE_MANIFEST_SHA256" \
     && gitleaks dir --redact --no-banner /workspace/runtime \
-    && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock \
+    && python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock \
     && python -m pip check
 LABEL com.mcp-lab.source-manifest-sha256=$SOURCE_MANIFEST_SHA256
 USER 65532:65532
@@ -77,9 +77,12 @@ USER 65532:65532
 FROM common AS runtime
 COPY runtime /workspace/runtime
 RUN if [ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]; then \
-      python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock; \
+      python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock; \
     fi \
-    && python -m pip check
+    && python -m pip check \
+    && python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip \
+    && python -c 'import importlib.util; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None'
 COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY apps/control-plane/src /workspace/apps/control-plane/src
 COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
