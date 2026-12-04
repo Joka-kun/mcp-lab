@@ -94,7 +94,7 @@
       "package": "mcp==2.3.0",
       "protocol_revision": "2026-07-28",
       "status": "candidate",
-      "qualification": {"status": "pending", "evidence": ["pinned in pyproject.toml", "MCPServer implementation and stdio tests authored"], "required": ["run exact SDK-backed integration tests in GitHub CI", "verify initialize/tools/list/tool-call over in-process and stdio"]}
+      "qualification": {"status": "partial", "evidence": ["GitHub CI #443 installed mcp==2.3.0 and passed seven tests including in-process and real stdio initialize/tools/list/tool-call"], "required": ["clean-room amd64/arm64 container qualification", "full tunnel and upstream adapter integration"]}
     },
     {
       "id": "openai-tunnel-client",

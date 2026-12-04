@@ -10,6 +10,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 - Repository: Joka-kun/mcp-lab.
 - Working branch: feat/greenfield-core, created from main commit 76a7d572dda37220073c794112bbfc07b1a9a5cbc7cfc7d29ab9fcbd8a96fdad.
+- Current implementation commit: 1789eedb0410ef1d89745c926ed2f093dcfb3597ca6104e10dccf324cc5004ad.
 - The branch intentionally starts from main, not from the legacy migration branch or stacked Draft PR #21.
 - Four mandatory upstream components are pinned as candidates with exact Linux amd64/arm64 artifact digests where applicable.
 - The first-party MCP Core exposes lab_status and developer_components over stdio.
@@ -24,15 +25,18 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - Added pinned candidate artifacts for Beads 1.3.4, OpenSpec 2.3.0, Codebase Memory 0.12.1 portable builds, Superpowers 7.0.2, and tunnel-client 0.0.22.
 - Removed the old multi-service/package skeleton, unused generic tool registry and unused permission package from the clean product branch.
 - Added in-process and real stdio MCP tests.
+- Opened Draft PR #22 against main so the greenfield product diff does not inherit migration history.
 
 ## Verification state
 
-- Manifest unit tests: 5 passed in the local working container.
-- Python compile check: passed.
-- JSON parse and component-manifest validation: passed.
-- MCP SDK integration tests: authored, but not executed locally because the working container cannot resolve PyPI and mcp==2.3.0 is not installed there. GitHub CI must provide the real SDK execution result.
-- A generated uv.lock is not committed: dependency resolution could not run without network access. The exact direct SDK dependency is pinned in pyproject.toml.
+- Five manifest unit tests passed in the local working container.
+- GitHub CI run #443 (push) and run #444 (pull request) passed on the initial Core implementation commit.
+- GitHub CI executed all 7 tests in 0.965 seconds: five manifest tests, one in-process MCP initialize/list/call test and one real stdio initialize/list/call test.
+- Python compile, JSON parse and component-manifest validation passed.
+- GitHub Secret scan run #795 (push) passed.
+- Secret scan run #796 (pull request) failed because the workflow token lacked pull-requests:read permission when Gitleaks queried the PR commit list. The workflow permission is being corrected; this is a CI permission failure, not a detected secret.
 - OpenSpec CLI validation, Beads initialization, Codebase Memory indexing and Superpowers skill discovery are pending; the available Home Lab project registry does not contain this GitHub repository.
+- No uv.lock is committed yet; the exact direct SDK and build dependencies are pinned in pyproject.toml. A hash-locked transitive dependency set remains an explicit packaging task.
 
 ## Priority roadmap
 
@@ -49,8 +53,9 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Implement read-only lab_status and developer_components tools.
 - [x] Add manifest validation and candidate-only state enforcement.
 - [x] Add in-process and stdio initialize/tools/list/tool-call tests.
-- [ ] Obtain fresh GitHub CI results for the exact implementation head.
+- [x] Obtain fresh GitHub CI results for the exact initial implementation commit.
 - [ ] Add a minimal, reproducible self-hosted container and tunnel-client launch path.
+- [ ] Generate and verify a hash-locked transitive dependency lock for supported platforms.
 
 ### P2 — Bootstrap the native Developer Ecosystem
 

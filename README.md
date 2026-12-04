@@ -16,7 +16,7 @@ The greenfield branch contains a minimal first-party MCP Core using the official
 - **lab_status** — reports Core readiness and the actual Developer profile qualification state.
 - **developer_components** — reports the four upstream candidates and their qualification state.
 
-The Core implementation and in-process/stdio integration tests are in place. The SDK-backed tests still require a fresh CI run on this branch. The four upstream tools remain candidates until their binaries/plugins are installed, checksum-verified and exercised through native workflows. The OpenAI tunnel, Docker packaging, component installers, workspace operations and infrastructure tools are not yet implemented.
+The Core and its seven manifest/MCP tests passed GitHub Actions CI on the initial implementation commit (runs #443 and #444). The four upstream tools remain candidates until their binaries/plugins are installed, checksum-verified and exercised through native workflows. The OpenAI tunnel, Docker packaging, component installers, workspace operations and infrastructure tools are not yet implemented.
 
 Do not treat this branch as a production-ready full MCP Lab installation yet.
 
