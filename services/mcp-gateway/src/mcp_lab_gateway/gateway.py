@@ -26,6 +26,8 @@ class GatewayOutputLimitError(GatewayError):
 
 
 class BackendInvoker(Protocol):
+    tools: tuple[dict[str, Any], ...]
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
 
 
@@ -99,6 +101,38 @@ class MCPGateway:
         missing = sorted(required - set(backends))
         if missing:
             raise ValueError(f"missing backend clients: {', '.join(missing)}")
+        # Reconcile every public route with the discovered upstream catalogue
+        # before accepting requests. Exact schema equality is deliberately
+        # conservative: a backend upgrade cannot silently widen or narrow the
+        # public contract.
+        for route in registry.routes():
+            client = backends[route.backend_id]
+            discovered = getattr(client, "tools", None)
+            if not isinstance(discovered, (tuple, list)):
+                raise GatewayError(f"backend {route.backend_id} has no discovered tool catalogue")
+            upstream_by_name: dict[str, dict[str, Any]] = {}
+            for item in discovered:
+                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                    raise GatewayError(f"backend {route.backend_id} returned an invalid tool catalogue")
+                if item["name"] in upstream_by_name:
+                    raise GatewayError(f"backend {route.backend_id} returned duplicate tool names")
+                upstream_by_name[item["name"]] = item
+            upstream = upstream_by_name.get(route.upstream_name)
+            if upstream is None:
+                raise GatewayError(
+                    f"backend {route.backend_id} does not provide upstream tool {route.upstream_name}"
+                )
+            public_schema = route.contract.to_dict()["input_schema"]
+            upstream_schema = upstream.get("inputSchema")
+            try:
+                public_json = json.dumps(public_schema, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                upstream_json = json.dumps(upstream_schema, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise GatewayError("tool schema is not valid JSON") from exc
+            if public_json != upstream_json:
+                raise GatewayError(
+                    f"backend {route.backend_id} schema mismatch for public tool {route.contract.name}"
+                )
         self.registry = registry
         self.backends = dict(backends)
 
