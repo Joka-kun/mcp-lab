@@ -52,7 +52,7 @@ class StdioBackendClientTests(unittest.TestCase):
         )
         with StdioBackendClient(spec) as client:
             self.assertEqual(client.backend_server_info["name"], "fake-backend")
-            self.assertEqual({tool["name"] for tool in client.tools}, {"health", "echo", "inspect_env"})
+            self.assertEqual({tool["name"] for tool in client.tools}, {"health", "echo", "inspect_env", "slow"})
             result = client.call_tool("health", {})
             self.assertEqual(result["content"][0]["text"], "ok")
 
