@@ -116,7 +116,8 @@ def validate_manifest(data: Any) -> None:
         "mcp-python-sdk", "openai-tunnel-client"
     }:
         raise ValueError("platform manifest must contain the MCP SDK and OpenAI tunnel-client")
-    for component_id, component in platform_by_id.items():
+    for component in platform:
+        component_id = component["id"]
         if component.get("status") != "candidate":
             raise ValueError(f"{component_id}: platform runtime must remain a candidate until qualified")
 
