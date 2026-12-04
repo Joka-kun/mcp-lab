@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unittest
@@ -32,6 +33,48 @@ class RuntimeDependencyLockTests(unittest.TestCase):
         self.assertEqual(parsed["cryptography"], "50.0.2")
         self.assertEqual(parsed["pydantic-core"], "2.50.4")
         self.assertEqual(parsed["uvicorn"], "0.54.0")
+
+    def test_committed_universal_hash_lock_is_exact_and_complete(self) -> None:
+        path = ROOT / "runtime" / "requirements.lock"
+        raw = path.read_bytes()
+        self.assertEqual(
+            hashlib.sha256(raw).hexdigest(),
+            "6d560355f7599322d8417e713e334ee261af33bef86a13191f49c2ab47610cfa",
+        )
+        lock = raw.decode("utf-8")
+        blocks = [
+            block for block in re.split(r"(?m)(?=^[A-Za-z0-9_.-]+==)", lock)
+            if re.match(r"^[A-Za-z0-9_.-]+==", block)
+        ]
+        packages = {}
+        for block in blocks:
+            first = block.splitlines()[0].strip().removesuffix("\\\\").strip()
+            match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\\s*;\\s*(.+))?", first)
+            self.assertIsNotNone(match, first)
+            name, version, marker = match.groups()
+            normalized = re.sub(r"[-_.]+", "-", name).lower()
+            self.assertNotIn(normalized, packages)
+            hashes = re.findall(r"(?m)^\\s*--hash=sha256:[0-9a-f]{64}\\s*\\\\?$", block)
+            self.assertGreaterEqual(len(hashes), 1, name)
+            packages[normalized] = (version, marker)
+
+        self.assertEqual(len(packages), 30)
+        self.assertNotIn("pip", packages)
+        self.assertEqual(packages["pywin32"], ("312", "sys_platform == 'win32'"))
+        input_path = ROOT / "runtime" / "requirements.in"
+        for entry in input_path.read_text(encoding="utf-8").splitlines():
+            value = entry.strip()
+            if not value or value.startswith("#"):
+                continue
+            match = PIN.fullmatch(value)
+            self.assertIsNotNone(match, value)
+            name, version = match.groups()
+            normalized = re.sub(r"[-_.]+", "-", name).lower()
+            self.assertEqual(packages[normalized][0], version)
+
+    def test_ci_rebuilds_and_compares_the_committed_lock(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn('cmp runtime/requirements.lock "$RUNNER_TEMP/runtime-requirements.lock"', workflow)
 
     def test_generator_pins_verified_uv_and_universal_wheel_only_resolution(self) -> None:
         script = ROOT / "scripts" / "compile_runtime_lock.sh"
