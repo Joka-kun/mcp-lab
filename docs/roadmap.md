@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: CI #208 (47368135783) caught one CLI edge case in the new host-native help path: `--help server run` returned success instead of rejecting trailing arguments. Tightened the POSIX launcher to accept `--help`/`-h` only as a single argument; no-argument help remains side-effect-free. Added deterministic, read-only historical blob recovery instructions to `docs/migration.md`; synthetic Git test confirms exact SHA matching before writing a temporary reference file. Integrated CI pending; actual Home Lab baseline remains HOLD. No new files/dependencies/services; no source or production changes.
+
 - 2026-12-04: confirmed `29228180` CI 47367755781 and Secret scan 47367755892 PASS. Added host-native `--help`/no-argument usage before Docker checks and project-state creation; users can inspect commands before installing Docker/image. Added regression tests asserting no Docker invocation and no `.state`/`.secrets` side effects. New CI pending; no runtime or production changes.
 
 - 2026-12-04: confirmed `292259b4` CI 47366914338 and Secret scan 47366914464 PASS. Clarified source provenance: Home Lab's `SOURCE_MANIFEST.json` is explicitly a historical capture inventory, not current source authority; its old Compose entry `cc70fb…` (4,843 B) is distinct from the current source mirror `28a6b9…` (17,028 B) and deployed file `62daa…` (7,294 B). Updated migration/baseline docs; deployed integrity remains 56/56, source/deployed parity HOLD until the exact historical deployed Git blob is independently retrieved and hashed. No runtime or production changes.
@@ -464,3 +466,8 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — make first-run help independent
 
 - Print the POSIX host command reference before Docker preflight or state initialization. No-argument invocation now displays the same help; no image, Docker daemon or secret file is needed to discover usage. Test all three paths with a fake Docker executable and assert zero side effects.
+
+## 2026-12-04 — make help strict and historical baseline recovery reproducible
+
+- Fix `--help` parsing so help is accepted only with no trailing arguments; preserve no-Docker/no-state behavior. CI #208 exposed the case and the next integrated CI will validate the fix.
+- Added a no-write-to-source recovery snippet to `docs/migration.md`: search reachable Git history for the exact deployed Compose SHA-256 across both repository-root layouts; only write a temporary reference after a byte-for-byte hash match. Synthetic Git test passed. The Home Lab source checkout has not yet been queried for the blob; admission remains HOLD.

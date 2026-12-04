@@ -152,3 +152,50 @@ For the second snapshot, preserve the stronger path/authorization rules and qual
 The Home Lab source mirror's `source/README.md` explicitly describes `SOURCE_MANIFEST.json` and `RUNTIME_INVENTORY_20261130.json` as historical capture inventories, not current source authority. The old `SOURCE_MANIFEST.json` entry for `runtime/homelab_compose.py` records `cc70fb5051058f3b7cff4959df9dedfbf1b632ebe7039741f647b9b64ac57288` (4,843 bytes); it is neither the current source nor the deployed file. The current reviewed source mirror is `28a6b9ca9b7767a710fd59eabdf71ff788d8e536e171c6367ff15faa42f234df` (17,028 bytes), and the actual deployed file is `62daa7828187e905fecae0c01a052f3522fb3cd671e61a1a7b938f2ad97999aa` (7,294 bytes). Do not use the historical `cc70fb` entry as a fourth candidate baseline or overwrite either current copy to make a manifest pass.
 
 The recorded origin `/home/core/homelab-mcp` is explicitly reported as not being a Git repository; the desktop `Home_Lab` mirror is a separate Git checkout with current source commit `1542f75f802a88d3bfcbe46461569c5d9b55d671` and a dirty documentation/candidate worktree. Its accepted task receipts qualify the hardened source change, but they do not prove deployed equivalence. Continue to require independent retrieval of the historical deployed Git blob and SHA-256 equality to `62daa...`; if the blob cannot be recovered, remain HOLD. Do not stage from the dirty mirror or follow the symlinked origin path through an unapproved read route.
+
+### Deterministic recovery of the historical Compose blob
+
+Run this from a complete, authorized Home Lab source Git checkout (not the deployed runtime directory). It checks both possible repository-relative paths and every reachable commit, hashes the bytes returned by Git, and writes a temporary file only after an exact match. It does not stage, commit, rewrite history or modify the source tree.
+
+```sh
+python3 - <<'PY'
+import hashlib, subprocess, sys
+from pathlib import Path
+
+expected = "62daa7828187e905fecae0c01a052f3522fb3cd671e61a1a7b938f2ad97999aa"
+paths = ("runtime/homelab_compose.py", "source/runtime/homelab_compose.py")
+matches = []
+for path in paths:
+    try:
+        commits = subprocess.check_output(
+            ["git", "log", "--all", "--format=%H", "--", path],
+            text=True, stderr=subprocess.DEVNULL,
+        ).splitlines()
+    except subprocess.CalledProcessError:
+        continue
+    for commit in commits:
+        try:
+            data = subprocess.check_output(
+                ["git", "show", f"{commit}:{path}"], stderr=subprocess.DEVNULL
+            )
+        except subprocess.CalledProcessError:
+            continue
+        if hashlib.sha256(data).hexdigest() == expected:
+            matches.append((commit, path, data))
+if not matches:
+    print("HOLD: no reachable historical blob matches the deployed baseline", file=sys.stderr)
+    raise SystemExit(1)
+
+# Multiple commits may contain the same exact blob; all matches are hashed.
+commit, path, data = matches[0]
+out = Path("/tmp/mcp-lab-homelab_compose.baseline.py")
+out.write_bytes(data)
+print(f"MATCHES={len(matches)}")
+print(f"COMMIT={commit}")
+print(f"PATH={path}")
+print(f"SHA256={hashlib.sha256(data).hexdigest()}")
+print(f"OUTPUT={out}")
+PY
+```
+
+If the script prints `HOLD`, stop: the checkout is shallow, incomplete or does not contain the deployed baseline. Do not fall back to copying the deployed file. If it prints `MATCH`, attach the temporary output file for independent re-hashing and review before any inactive reference snapshot is built. The snippet was syntax/behavior-tested against a synthetic Git repository; it has not yet been run against the Home Lab repository.

@@ -41,7 +41,12 @@ for operational commands. Help does not require Docker or create project state.
 EOF
 }
 
-if [ "$#" -eq 0 ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+if [ "$#" -eq 0 ]; then
+  usage
+  exit 0
+fi
+if [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+  [ "$#" -eq 1 ] || { echo "mcp-lab: help takes no arguments." >&2; exit 2; }
   usage
   exit 0
 fi
