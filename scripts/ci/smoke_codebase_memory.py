@@ -214,6 +214,8 @@ def main() -> int:
     )
 
     try:
+        git_status_before = run(["git", "status", "--porcelain"], cwd=repo, env=env)
+
         # Keep the disposable daemon inert; indexing below is an explicit one-shot operation.
         for key in ("watcher_enabled", "auto_watch", "auto_index"):
             run([str(binary), "config", "set", key, "false"], cwd=repo, env=env)
@@ -270,10 +272,14 @@ def main() -> int:
 
         asyncio.run(verify_scout_mcp(binary, repo, env))
 
-        # Ensure derived index state stayed outside the Git working tree.
-        git_status = run(["git", "status", "--porcelain"], cwd=repo, env=env)
-        if git_status:
-            raise RuntimeError(f"Codebase Memory modified the repository working tree: {git_status}")
+        # Compare with the pre-index baseline: pip editable installs may already have
+        # created src/mcp_lab.egg-info, which is unrelated to Codebase Memory.
+        git_status_after = run(["git", "status", "--porcelain"], cwd=repo, env=env)
+        if git_status_after != git_status_before:
+            raise RuntimeError(
+                "Codebase Memory changed the repository working tree: "
+                f"before={git_status_before!r}, after={git_status_after!r}"
+            )
 
         print(
             "Codebase Memory 0.12.1: checksum-pinned binary, fast index, status, "
