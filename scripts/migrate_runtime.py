@@ -194,7 +194,7 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     collision_allow:dict[str,tuple[str,str]]|None=None,
     expected_imported_count:int=EXPECTED_IMPORTED_PYTHON_FILES):
     source_root=Path(source_root)
-    if not source_root.is_absolute():source_root=Path.cwd()/source_root
+    if not source_root.is_absolute():raise MigrationError("source root must be absolute")
     if ".." in source_root.parts or not source_root.name:raise MigrationError("invalid source root")
     parent_fd=_open_directory(source_root.parent)
     root_fd=None;deployment_fd=None;runtime_fd=None;candidates_fd=None

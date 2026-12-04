@@ -30,6 +30,10 @@ class MigrationSelectionTests(unittest.TestCase):
                 with patch("migrate_runtime.EXPECTED_SERVER_SHA256",sha256_bytes(server)):
                     return collect_sources(root,**kwargs)
 
+    def test_relative_source_root_is_rejected(self):
+        with self.assertRaisesRegex(MigrationError,"source root must be absolute"):
+            collect_sources(Path("relative-source"))
+
     def test_selector_hash_and_module_markers_are_required(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);self._fixture(root)
