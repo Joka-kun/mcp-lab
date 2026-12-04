@@ -15,11 +15,11 @@ The mini-PC already has a working Docker Engine and Docker Compose environment. 
 2. The host-side bin/mcp-lab becomes a thin dispatcher. It resolves the repository root from its own path and invokes Compose with an explicit project directory and deterministic project identity. It does not run Python, MCP server or tunnel-client on the host.
 3. One pinned container image contains the MCP Lab CLI, Python base, official tunnel-client v0.0.20 and Gitleaks 8.30.1. The canonical MCP runtime and its pinned SDK lock enter the image only after the separate copy-only migration stage and acceptance gates.
 4. Compose provides one-shot CLI and read-only migrator jobs, one long-running tunnel service and an ephemeral stdio agent job. The tunnel-client starts the canonical MCP server over stdio; no custom gateway or extra HTTP listener is introduced.
-5. All application-owned mutable files live under the checkout: .state/ for config/state/logs and .secrets/ for mode-0600 secret files. Container HOME and XDG paths also resolve under .state/.
-6. The Runtime API Key is mounted read-only into the tunnel container at a fixed path and referenced by file path in config. It is never copied into the image, Git or command-line literals.
+5. All application-owned mutable files live under the checkout: .state/ for config/state/logs and .secrets/ for credentials. Container HOME and XDG paths also resolve under .state/. The OpenAI Runtime API Key, server environment file and server file credentials are separate.
+6. The OpenAI Runtime API Key is mounted read-only into the tunnel container at a fixed path and referenced by file path in config. Server-only variables from .secrets/server.env are injected into CLI/tunnel/agent; file credentials from .secrets/server/ are mounted read-only for tunnel and agent. The local agent never receives the OpenAI Runtime API Key.
 7. Containers run as the invoking non-root UID/GID with a read-only root filesystem where practical, dropped capabilities and no-new-privileges. No privileged mode, host networking, Docker socket mount, host-home mount or published MCP port is allowed.
-8. The Home Lab source root is mounted read-only only for the migration job. The selected checkout is the only writable migration destination.
-9. Local agents use an ephemeral Compose stdio job. Remote agents use SSH stdio to invoke the same project-local launcher on the mini-PC.
+8. The current migrator is a read-only preflight: source read-only, no writable project mounts and no secret mounts. A future stager may write only the project runtime/ destination after preflight.
+9. Local agents use an ephemeral Compose stdio job with server-only env/file secrets. They never receive the OpenAI Runtime API Key. Remote agents use SSH stdio to invoke the same project-local launcher on the mini-PC.
 10. The host launcher checks Compose Tunnel ID labels and visible host process arguments before start/restart. Unknown or duplicate Tunnel IDs cause a fail-closed refusal; the launcher never kills or stops another project's process.
 11. Docker Compose commands, project name and image tag are scoped to the resolved checkout path. No fixed container names, global Compose operations, volume deletion or broad Docker cleanup are allowed.
 
@@ -48,6 +48,8 @@ The mini-PC already has a working Docker Engine and Docker Compose environment. 
 
 - Dockerfile pins the Python 3.12.16 candidate base by digest and verifies official tunnel-client v0.0.20 and Gitleaks 8.30.1 release assets by SHA-256 for amd64/arm64.
 - Compose defines project-scoped CLI, tunnel, agent and read-only migrator jobs. The image tag is unique per checkout.
-- The host launcher is shell-only, rejects root/sudo execution and keeps config, secrets, state and logs under the selected project folder.
-- CI #103 passed 41 tests, Compose validation and linux/amd64 image build/smoke checks; Secret scan #234 passed.
+- The host launcher is shell-only, rejects root/sudo execution and keeps config, OpenAI key, server env/file secrets, state and logs under the selected project folder.
+- CI #106 passed 41 tests, Compose validation and linux/amd64 image build/smoke checks; Secret scan #240 passed.
 - Not yet qualified: mini-PC image install, arm64 build, runtime import, exact MCP acceptance, live tunnel doctor/start and production cutover.
+
+See [the detailed secrets model](../secrets.md).

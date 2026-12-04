@@ -4,10 +4,10 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 ## Current status
 
-The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The latest implementation snapshot is `c356ddc`.
+The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The latest implementation snapshot is `686323c`.
 
-- CI #103 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
-- Secret scan #234 passed.
+- CI #106 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
+- Secret scan #240 passed.
 - The Docker image was built in CI, not installed on the mini-PC. A read-only Home Lab Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
 - No runtime files have been imported. The current migration command is read-only preflight only. Apply, install and publish migration modes are blocked.
 - No production tunnel, Home Lab source, router or production service was changed.
@@ -24,7 +24,7 @@ Selected project folder
 ├── Dockerfile              pinned Python + tunnel-client + Gitleaks image
 ├── compose.yaml             project-scoped cli/tunnel/agent/migrator jobs
 ├── .state/                  config, HOME/XDG data and logs
-├── .secrets/                Runtime API Key file (0600)
+├── .secrets/                Runtime API Key + server-only env/file secrets
 ├── apps/control-plane/      small operator CLI
 ├── runtime/                 future imported canonical MCP runtime
 └── docs/                    architecture, ADR, deployment and roadmap
@@ -35,7 +35,7 @@ Selected project folder
 - The host launcher refuses root/sudo execution. It does not run host Python, MCP server or tunnel-client.
 - All application processes run in containers. Containers use a non-root UID, read-only root filesystem, dropped capabilities and no-new-privileges.
 - No Docker socket, host network, privileged mode, host-home mount or published MCP port.
-- The tunnel service mounts the Runtime API Key read-only. Only the one-shot setup CLI has write access to `.secrets`.
+- The one-shot CLI service has write access to `.secrets`; the tunnel service mounts it read-only. Local agents receive only `.secrets/server.env` and `.secrets/server/`, never the OpenAI Runtime API Key.
 - Tunnel logs are written to `.state/logs/tunnel.log` and remain available through scoped Compose logs.
 - The migrator preflight mounts the source read-only and has no writable project mount; temporary syntax and Gitleaks checks use container `/tmp`.
 
@@ -71,6 +71,7 @@ The runtime and its pinned MCP SDK lock are added to the image only after source
 - [Deployment](docs/deployment.md)
 - [Runtime migration](docs/migration.md)
 - [Tunnel setup](docs/tunnel-setup.md)
+- [Secrets model](docs/secrets.md)
 - [Local agents](docs/local-agents.md)
 - [Recovery and rollback](docs/recovery-and-rollback.md)
 - [Versioning](docs/versioning.md)

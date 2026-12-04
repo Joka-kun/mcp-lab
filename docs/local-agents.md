@@ -16,7 +16,7 @@ After runtime acceptance, run:
 
 The generated standard MCP client entry uses `docker compose run --rm -T --no-deps agent server run`, with an explicit project directory and project identity. It launches an ephemeral non-root container with stdin/stdout attached. It does not require the OpenAI Runtime API Key and does not expose an HTTP port.
 
-The agent container sees the project checkout read-only and project-local state only. It has no secret mount, Docker socket, host network or privileged mode. It starts the canonical server command from `.state/config.json`.
+The agent container sees the project checkout read-only and project-local state. Compose injects only server-specific variables from `.secrets/server.env` and mounts `.secrets/server/` read-only at `/run/secrets/server`. The OpenAI Runtime API Key at `.secrets/runtime-api-key` is not mounted into the agent. There is no Docker socket, host network or privileged mode. It starts the canonical server command from `.state/config.json`.
 
 ## Remote agent over SSH stdio
 
@@ -29,3 +29,5 @@ For a local agent on another machine, the generated config can use the project's
 The remote project must already be installed and accepted at the exact remote root. The command uses SSH stdio with BatchMode and strict host-key checking. It does not open a port or require the remote agent to know the OpenAI Runtime API Key.
 
 Do not register the config until the runtime import and protocol acceptance have passed. A successful config-generation test is not a substitute for a live MCP initialize/tools/list handshake.
+
+See [the secrets model](secrets.md) for the separation between server credentials and the OpenAI tunnel key.

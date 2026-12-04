@@ -2,7 +2,7 @@
 
 ## Status
 
-The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2 (Draft). CI #103 passed 41 unit tests, Compose validation, a Linux/amd64 image build and smoke checks for the non-root image user, tunnel-client and Gitleaks. Secret scan #234 passed.
+The Docker-first baseline is implemented on `feat/lean-runtime-migration`, PR #2 (Draft). CI #106 passed 41 unit tests, Compose validation, a Linux/amd64 image build and smoke checks for the non-root image user, tunnel-client and Gitleaks. Secret scan #240 passed.
 
 The image has not yet been installed on the mini-PC. A read-only Docker inventory showed existing Home Lab containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
@@ -24,7 +24,9 @@ The launcher derives the checkout root from its own location, creates local stat
 | `.state/home/` | Container HOME |
 | `.state/config/`, `.state/data/`, `.state/state/` | XDG configuration and application state |
 | `.state/logs/tunnel.log` | Tunnel-client stdout/stderr |
-| `.secrets/runtime-api-key` | Runtime API Key file; directory mode 0700, file mode 0600 |
+| `.secrets/runtime-api-key` | OpenAI Runtime API Key; file mode 0600, available only to CLI and tunnel containers |
+| `.secrets/server.env` | Server-only environment variables; file mode 0600, injected into CLI/tunnel/agent containers |
+| `.secrets/server/` | Server-only file credentials; directory mode 0700, mounted read-only into tunnel and agent containers |
 
 All paths are relative to the selected checkout. No `/root`, host HOME, host `~/.config`, host virtual environment or host systemd unit is used.
 

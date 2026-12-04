@@ -104,15 +104,15 @@ The Docker-first baseline is implemented on PR #2. The host launcher is shell-on
 
 The image currently contains the operator CLI, Python 3.12.16 candidate base, official tunnel-client v0.0.20 and Gitleaks 8.30.1. The canonical MCP runtime and its pinned dependency lock are not yet imported; the Dockerfile installs runtime dependencies only after the approved runtime lock exists. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract.
 
-CI #103 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #234 passed. The image has not yet been deployed to the mini-PC; existing Home Lab containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md) and [deployment](deployment.md).
+CI #106 passed 41 unit tests, manifest/repository checks, Compose config, linux/amd64 image build, non-root UID smoke test and tunnel-client/Gitleaks checks. Secret scan #240 passed. The image has not yet been deployed to the mini-PC; existing Home Lab containers and production remain untouched. See [ADR 0006](adr/0006-project-local-docker-deployment.md), [deployment](deployment.md) and [the secrets model](secrets.md).
 
 ## Compose service boundaries
 
 | Service | Mounts and permissions |
 |---|---|
-| CLI | Checkout read-only; project .state and .secrets writable for one-shot setup/config operations |
-| Tunnel | Checkout read-only; .state writable for logs; .secrets read-only |
-| Agent | Checkout read-only; .state writable; no secret mount; stdio only |
+| CLI | Checkout read-only; .state and full .secrets writable; server.env injected |
+| Tunnel | Checkout read-only; .state writable; full .secrets read-only; server.env injected |
+| Agent | Checkout read-only; .state writable; server.env injected; only .secrets/server read-only; no OpenAI key |
 | Migrator | Source read-only; no writable project mount or secret mount; temporary checks use tmpfs /tmp |
 
 All services run non-root with a read-only root filesystem, dropped capabilities and no-new-privileges. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The tunnel health listener binds only to container loopback.

@@ -8,8 +8,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Repository: private Joka-kun/mcp-lab.
 - Main remains unchanged at 76a7d57.
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
-- Product PR #2 remains Draft on feat/lean-runtime-migration; implementation snapshot c356ddc adds the Docker-first runtime baseline. PR #1 remains Draft as the historical Gateway prototype. Temporary validation PRs #3–#7 are closed.
-- CI #103 passed on c356ddc: 41/41 unit tests, manifest/repository validation, Python compileall, Compose config, linux/amd64 Docker build, non-root UID smoke test, tunnel-client/Gitleaks checks and whitespace validation. Secret scan #234 passed. CI #98–#102 failures in intermediate drafts were corrected before #103.
+- Product PR #2 remains Draft on feat/lean-runtime-migration; implementation snapshot 686323c adds the Docker-first runtime baseline and server-secret isolation. PR #1 remains Draft as the historical Gateway prototype. Temporary validation PRs #3–#7 are closed.
+- CI #106 passed on 686323c: 41/41 unit tests, manifest/repository validation, Python compileall, Compose config, linux/amd64 Docker build, non-root UID smoke test, tunnel-client/Gitleaks checks and whitespace validation. Secret scan #240 passed. CI #98–#102 failures in intermediate drafts were corrected before #103.
 - The product topology remains one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access, but deployment is now Docker-first and project-local. The host launcher is Compose-only; all application processes run in containers.
 - Native tunnel-client flags used by the CLI were checked against the exact upstream v0.0.20 tag (commit c2144b0904980bcbae2636cdca4f4167e9818e0b, matching the installed build); actual local doctor execution remains pending.
 - Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
@@ -18,7 +18,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
 - The old host-oriented apply/install/publish path has been removed. The current migrator is read-only and runs inside Docker; it validates selector parity, pinned hashes, toolchain, syntax and Gitleaks in temporary storage. It does not copy runtime files, create .venv, install dependencies, write manifests or publish Git commits.
-- If protocol acceptance fails, only files created by that migration attempt are removed; the source tree and production remain untouched, and the isolated venv is retained for troubleshooting.
+- The current migration has no apply path and creates no runtime files. The future copy-only stager must roll back only files created by that staging attempt; no host or project venv will be retained.
 - The explicit --check preflight runs in the pinned migrator container. The source mount is read-only; the migrator has no writable project mount, no secret mount and uses only tmpfs /tmp for temporary checks.
 - Local-agent configs now launch a stable `mcp-lab server run` wrapper; changing server.command does not require regenerating agent configuration.
 - Server replacement verifies the candidate before saving the new command. SSH stdio requires an explicit remote root, BatchMode and strict host-key checking.
@@ -26,7 +26,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - Product version inventory was narrowed to MCP Lab runtime and required build/security tooling; unrelated host tools were removed from the product manifest.
 - Git publication is intentionally separate from migration. The migrator container has no Git push path; publish only through an explicit GitHub commit/PR action after runtime acceptance.
 - This iteration did not re-read the live Home Lab source tree or run migration. The pinned hashes are the last verified source baseline; live selector parity and hash checks remain mandatory at execution time.
-- mcp-lab verify performs independent MCP initialize/tools/list over stdio, validates unique names and object input schemas, and prints a deterministic catalogue SHA-256 without calling tools. It runs with the pinned venv SDK and does not require OpenAI tunnel credentials.
+- mcp-lab verify performs independent MCP initialize/tools/list over stdio, validates unique names and object input schemas, and prints a deterministic catalogue SHA-256 without calling tools. It runs inside the pinned Docker image after runtime/requirements.lock is admitted; no host venv is used.
 - No runtime files have been imported. Docker-first code is implemented and CI-built, but mini-PC qualification and the two-phase copy/acceptance orchestrator are not complete. Migration apply remains blocked; production, tunnel profiles and router remain untouched.
 - CI built and smoke-tested linux/amd64. Remaining: qualify the image on the mini-PC without starting a service, then implement the two-phase migration, exact 41/42-tool acceptance and local/SSH stdio handshakes before any tunnel start.
 - Project indexes and registries are intentionally not migrated; the user approved re-registering projects after the runtime move.
@@ -59,6 +59,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Add a pinned Dockerfile: Python 3.12.16 candidate base digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 release checksums for amd64/arm64.
 - [x] Add project-root-aware Compose jobs for CLI, tunnel, stdio agent and read-only migrator; use a unique project identity and image tag per checkout.
 - [x] Move config, secret, HOME, XDG state and tunnel logs under the selected project folder.
+- [x] Separate the OpenAI Runtime API Key from server-only env/file credentials; local agents receive server secrets only and never the OpenAI key.
 - [x] Run application containers as non-root with read-only root filesystems, dropped capabilities and no-new-privileges; no Docker socket, host network, privileged mode, host-home mount or published MCP port.
 - [x] Add a read-only source mount and containerized preflight with no writable project mounts.
 - [x] Replace host systemd lifecycle with project-scoped Compose and a host-side duplicate Tunnel ID guard.
@@ -85,6 +86,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - [x] Implement official tunnel-client doctor/run wrappers inside the container.
 - [x] Remove host-side systemd lifecycle; Compose owns the project tunnel service.
 - [x] Store the Runtime API Key in the project-local .secrets directory; mount it read-only into the tunnel service.
+- [x] Inject .secrets/server.env into CLI/tunnel/agent and mount only .secrets/server read-only into local agents.
 - [x] Add a host-side Docker metadata and host-process guard for duplicate or unknown Tunnel IDs.
 - [x] Scope Compose operations and image tags to the selected checkout.
 - [ ] Qualify Compose lifecycle, permissions, logs and duplicate guard on the mini-PC without disturbing existing projects.
@@ -126,6 +128,8 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 
 ## Per-request engineering log
 
+Historical rows below describe intermediate prototypes. The host apply/publish path and earlier runtime-catalogue staging prototype were subsequently removed; the current preflight-only status above is authoritative.
+
 | Date | Request / increment | Result | Production impact |
 |---|---|---|---|
 | 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and modular-monolith direction | None |
@@ -139,12 +143,12 @@ PR #1 is retained as a Draft research prototype. It contains a custom stdio gate
 | 2026-12-04 | tunnel-client v0.0.20 compatibility review | Verified that the exact installed upstream tag/commit supports the CLI's native Tunnel ID, API-key reference and MCP command flags for both doctor and run. The mini-PC binary has not yet been executed through the new wrapper; that live check remains pending. | None |
 | 2026-12-04 | PR #2 audit and migration publisher hardening | Audited the live PR/CI state, fixed the commit-created/push-failed retry gap, and added a local bare-remote regression test. CI #80 and Secret scan #188 passed. Systemd environment, complete single-instance detection, verify-before-switch, live source recheck and runtime import remain open. | None |
 | 2026-12-04 | Second architecture review before migration | Reworked stable local-agent wrapper, verify-before-switch, SSH validation and host-key policy, systemd absolute executable paths and file-key policy, process-level duplicate-tunnel guard, and MCP 41/42 initialize/tools/list gate before publish with rollback of newly created files on failure. Removed unrelated host developer tools from the product version inventory. Branch/PR: feat/lean-runtime-migration / PR #2; code commit 6f72cc8, docs commit 3283e5f. CI #85 passed 34/34 tests, CI #86 passed, Secret scans #197–#200 passed. Live migration and production cutover were not run. | None |
-| 2026-12-04 | Runtime tool-catalogue acceptance snapshot | Added full server identity, tool names, descriptions and input schemas to runtime/TOOL-CATALOGUE.json after read-only initialize/tools/list; bound the snapshot to SOURCE-MANIFEST.json by SHA-256, scanned it with Gitleaks, and staged it with the runtime only after acceptance. Branch/PR: feat/lean-runtime-migration / PR #2; commit ba62182. CI #88 passed 34/34 tests; Secret scans #203/#204 passed. Live migration and production cutover were not run. | None |
-| 2026-12-04 | Final migration rollback hardening | Extended migration rollback to cover filesystem errors while writing the acceptance snapshot, preserving only pre-existing files and leaving the source/production untouched. Branch/PR: feat/lean-runtime-migration / PR #2; commit fe4f2f2. CI #89 passed 34/34 tests; Secret scans #205/#206 passed. Migration command remains unexecuted. | None |
+| 2026-12-04 | Runtime tool-catalogue acceptance prototype (superseded) | An earlier prototype generated a catalogue snapshot and staged it with the runtime. That apply path and its generated artifacts were later removed during the Docker-first reset; the current tree contains no imported server.py, SOURCE-MANIFEST or TOOL-CATALOGUE. Reimplementation belongs in the separate two-phase container pipeline. | None |
+| 2026-12-04 | Earlier migration rollback prototype (superseded) | Added rollback for a prior host-oriented apply path. That path was removed; the current migrator is read-only and has no apply entrypoint. A new rollback contract is required for the future copy-only Docker stager. | None |
 | 2026-12-04 | Non-mutating migration preflight | Expanded the no-flag migration command to check selector parity, selected module set, Python/uv availability, syntax and Gitleaks in a temporary directory; no runtime files, venv, services or Git commits are created. Branch/PR: feat/lean-runtime-migration / PR #2; commit 87c1f24. CI #91 passed 35/35 tests; Secret scans #209/#210 passed. Production untouched. | None |
 
 | 2026-12-04 | Docker-first deployment requirement and architecture gate | Accepted project-local Compose deployment; audited host-based CLI/systemd/venv mismatch; confirmed mini-PC Docker/Compose read-only health; documented ADR 0006 and blocked migration apply until containerized implementation. Branch feat/lean-runtime-migration / PR #2; docs commit 607e0dcd; Roadmap sync a775e8a0; CI #94 and Secret scans #215/#216 passed. Beads task hl7565c2b-oef created as a hard prerequisite for runtime migration. | None |
 
 For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
 
-| 2026-12-04 | Docker-first container baseline | Added pinned Dockerfile and checksummed tunnel-client/Gitleaks assets; project-scoped Compose services and image tag; shell-only root-aware launcher; project-local state/secrets/logs; non-root/read-only service boundaries; host duplicate Tunnel ID guard; read-only migration preflight with no writable project mount. CI #103 passed 41/41 tests and linux/amd64 image build/smoke; Secret scan #234 passed. Beads Docker task hl7565c2b-oef is in progress; two-phase migration task hl7565c2b-eew blocks apply. Mini-PC deployment and production cutover not run. | None |
+| 2026-12-04 | Docker-first container baseline and secret isolation | Added pinned Dockerfile and checksummed tunnel-client/Gitleaks assets; project-scoped Compose services/image tag; shell-only launcher; project-local state and split OpenAI/server secrets; non-root/read-only boundaries; host duplicate Tunnel ID guard; read-only migrator with no writable project mount. CI #106 passed 41/41 tests and linux/amd64 image build/smoke; Secret scan #240 passed. Beads Docker task hl7565c2b-oef is in progress; two-phase migration task hl7565c2b-eew blocks apply. Mini-PC deployment and production cutover not run. | None |

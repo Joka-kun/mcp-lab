@@ -25,7 +25,7 @@ Safe preparation commands:
 ./bin/mcp-lab tunnel logs
 ~~~
 
-The setup command prompts for the Runtime API Key without echoing it. It writes the key to `.secrets/runtime-api-key` with mode 0600 and stores only the file reference in `.state/config.json`. The `.secrets` directory is mode 0700. The CLI setup job can write the secret; the long-running tunnel service mounts the same directory read-only.
+The setup command prompts for the OpenAI Runtime API Key without echoing it. It writes the key to `.secrets/runtime-api-key` with mode 0600 and stores only the file reference in `.state/config.json`. The `.secrets` directory is mode 0700. The CLI service can write the secret; the long-running tunnel service mounts `.secrets` read-only. Server-specific environment variables live separately in `.secrets/server.env`; file-based server credentials live in `.secrets/server/`. Both are project-local and excluded from Git.
 
 The default canonical server command is the container's Python executable plus `/workspace/runtime/server.py`. There is no host `.venv`, host `~/.config` path or user systemd unit.
 
@@ -38,6 +38,8 @@ The default canonical server command is the container's Python executable plus `
 - `./bin/mcp-lab tunnel doctor` runs the official tunnel-client doctor inside the CLI container.
 
 Before start/restart, the host launcher checks Compose Tunnel ID labels and visible host processes. If an external container or legacy host process has the same or an unknown Tunnel ID, startup is refused. It never stops or kills another project. The internal health listener binds only to container loopback; no MCP or health port is published.
+
+The local agent receives only the server-specific env/file secrets and never receives `.secrets/runtime-api-key`. See [the secrets model](secrets.md).
 
 The initial container baseline remains official tunnel-client v0.0.20. Version 0.0.22 is a candidate and is not promoted without isolated qualification. Existing `homelab` and `homelab2` profiles and the current production tunnel remain untouched.
 
