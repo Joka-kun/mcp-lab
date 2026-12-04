@@ -229,19 +229,21 @@
       },
       "status": "candidate",
       "qualification": {
-        "status": "pending",
+        "status": "partial",
         "evidence": [
           "Official GitHub release metadata identifies v0.13.13 as the latest stable release on 2026-12-04 and provides SHA-256 digests for Linux x86_64 and aarch64 archives.",
           "Official uv documentation supports pip-compatible compilation with --generate-hashes, --no-build, --python-version and --universal.",
           "Official repository license files confirm MIT OR Apache-2.0.",
-          "Committed runtime/requirements.in and scripts/compile_runtime_lock.sh; CI bootstrap successfully generated the universal hash lock; the first wheel probe exposed pip's exact --platform behavior: the manylinux2014 cp312 cffi wheels were not in the explicit tag list; the full compatible manylinux tag set is now being tested."
+          "CI #292 (run 47386537055) generated the committed 42,908-byte universal Python 3.12.16 hash lock with uv 0.13.13; SHA-256 6d560355f7599322d8417e713e334ee261af33bef86a13191f49c2ab47610cfa; 30 resolved packages including Windows-only pywin32.",
+          "CI #292 verified 29 applicable wheel packages for each Linux target (amd64 and arm64) with pip --require-hashes --only-binary=:all:; no source builds were allowed.",
+          "CI #305 (run 47389304280) regenerated the lock and byte-compared it with runtime/requirements.lock; 132 unit tests and 16 pinned MCP SDK stdio tests passed.",
+          "Migration stager compares the 29 application pins with the deployed 30-entry source freeze after excluding pip==24.0, verifies the product lock SHA-256, and stages the product hash lock. Candidate verifier binds the manifest and requirements.lock to the product-lock digest."
         ],
         "open_gates": [
-          "Generate and review the pip-compatible universal hash lock; verify wheel/hash coverage for both Linux amd64 and arm64.",
-          "Update migration staging to verify source freeze parity and copy the generated lock offline.",
-          "Prove uv is absent from runtime and maintenance images."
+          "Run a real candidate image build from the exact admitted 56-file snapshot; the source/deployed Compose adapter mismatch still blocks admission.",
+          "Verify dependency installation in the candidate image and the runtime image after canonical server.py is admitted."
         ],
-        "notes": "Build-only lock compiler candidate. Never install or copy uv into product runtime images or require it on operator hosts."
+        "notes": "Build-only lock compiler. uv is downloaded only by the CI lock-generation script and is not installed or copied into runtime or maintenance images or required on operator hosts. The lock pipeline is qualified; real candidate admission remains blocked by source provenance."
       },
       "artifact": {
         "asset": "uv-x86_64-unknown-linux-gnu.tar.gz",
