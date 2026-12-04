@@ -5,6 +5,10 @@
 - [x] Define Core, Developer, Infrastructure and Full profiles.
 - [x] Define ownership for the four mandatory upstream projects.
 - [ ] Implement the new MCP Core using the official MCP SDK v2.
+  - [ ] Add RED contract tests for the two read-only Core tools and real STDIO discovery.
+  - [ ] Implement the minimal MCPServer factory and STDIO entrypoint.
+  - [ ] Promote the SDK 2.3.0 runtime hash lock after real protocol verification.
+  - [ ] Build and smoke-test the runtime image with the new Core.
 - [ ] Remove migration-only code after usage and dependency verification.
 
 ## 2. Developer Ecosystem
