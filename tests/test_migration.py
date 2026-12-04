@@ -196,7 +196,7 @@ class RegistrarTests(unittest.TestCase):
                 patch("migrate_runtime.EXPECTED_REGISTRATIONS",1),
                 patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read,
             ):
-                sources={name:read_regular_file(root/name) for name in ("server.py","worker.py")}
+                sources={name:read(root/name) for name in ("server.py","worker.py")}
                 parsed=compile_source_bytes(sources)
                 self.assertEqual(validate_registrations(parsed),1)
                 self.assertEqual(read.call_count,2)
