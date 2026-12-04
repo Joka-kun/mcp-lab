@@ -43,6 +43,19 @@ Required investigation:
 
 Do not treat an SDK major upgrade as an automatic fix for transport or session failures.
 
+## MCP Lab target architecture
+
+The existing runtime remains the verified production source during the migration. MCP Lab is being built as a stable gateway in front of replaceable MCP backends.
+
+- OpenAI tunnel-client will bind its main channel to one MCP Lab gateway process.
+- Local agents will use the same public gateway over stdio or loopback-only Streamable HTTP.
+- The gateway will own public tool names, schemas, permissions and audit policy.
+- A stable backend ID maps those public tools to the selected upstream server and its private tool names.
+- Backend replacement changes the implementation target, not the Tunnel ID, Runtime API Key reference or ChatGPT connector.
+- The gateway must not forward the tunnel runtime key or other secret-bearing parent environment variables into a backend process.
+
+The SDK-independent backend and route contracts are implemented. The runtime adapters, gateway server, configuration loader and live acceptance suite are not yet implemented. This distinction is intentional: documentation and contracts are not evidence of a working gateway.
+
 ## Version and compatibility boundary
 
 - Production MCP SDK remains v1.30.0.
