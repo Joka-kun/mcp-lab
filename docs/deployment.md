@@ -4,7 +4,7 @@
 
 The canonical CI/security status, verified test evidence and remaining release gates are maintained in the [roadmap](roadmap.md). Runtime import and production cutover remain blocked until source provenance, dependency reproducibility, capability portability and full MCP parity are independently qualified.
 
-The runtime and maintenance download stages are independent: the default runtime downloads only the pinned tunnel-client, while the maintenance image downloads only Gitleaks. The migration/candidate images do not contain tunnel-client; the default runtime contains no Gitleaks or migration-only scripts. The host launcher creates project-local state, so no state-directory/chown layer is baked into the common image.
+The artifact-download stages remain independent: the default runtime downloads only the pinned tunnel-client, while the maintenance image downloads only Gitleaks. Both reuse one build-only downloader layer; curl and archive extraction stay out of the final images. Migration/candidate images do not contain tunnel-client; the default runtime contains no Gitleaks or migration-only scripts. The host launcher creates project-local state, so no state-directory/chown layer is baked into the common image.
 
 The image has not yet been installed on the test server. A read-only Docker inventory showed existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
 
@@ -120,6 +120,6 @@ The common stage no longer explicitly requests Bash as an additional OS package;
 
 ## Shared OS base
 
-A single pinned Python base stage installs CA certificates once. The runtime build downloads only tunnel-client; curl/unzip remain in an intermediate stage and do not enter the final image. The separate maintenance build downloads only Gitleaks; curl/tar remain in its intermediate stage, and the maintenance image does not contain tunnel-client. The default runtime contains only `verify_runtime.py` from the scripts directory; the migration selector, candidate qualifier and Gitleaks are excluded. Project state directories are created by the host launcher and bind-mounted, not baked into the image. This avoids unnecessary downloads, image layers and mutable-state ownership work during ordinary installs.
+A single pinned Python base stage installs CA certificates once. A shared build-only downloader stage installs only curl; separate artifact stages fetch the pinned tunnel-client or Gitleaks and use Python's standard-library `zipfile`/`tarfile` readers (with the tar `data` extraction filter). Neither curl nor archive utilities enter the final images. The default runtime contains only `verify_runtime.py` from the scripts directory; the maintenance image alone contains the migration selector, candidate qualifier and Gitleaks. Project state directories are created by the host launcher and bind-mounted, not baked into the image. This reduces repeated apt metadata/package installation and avoids unnecessary final-image tools and mutable-state ownership work.
 
 The host launcher handles `./bin/mcp-lab --help` (and no arguments) before checking Docker or creating `.state`/`.secrets`. First-run discovery is therefore available before the image is built. Operational commands still require Docker Engine and Compose v2.
