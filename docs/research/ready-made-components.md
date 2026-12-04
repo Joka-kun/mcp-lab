@@ -105,6 +105,8 @@ Use **pip-tools as a build-only lock generator**:
 
 This reuses the established pip requirements format rather than introducing a second runtime package manager or a custom lock parser.
 
+Version compatibility: the current PyPA stable docs are for pip-tools 7.7.0. Its changelog states that 7.7.0 drops support for pip versions older than 26.2.2. Before pinning the generator, inspect the pip version bundled in the pinned Python base image. If it is older, use a compatible pinned 7.6.x toolchain in the isolated lock-generation environment or upgrade only that tooling environment; do not silently upgrade the product runtime. References: [pip-tools 7.7.0 changelog](https://pip-tools.pypa.io/en/stable/changelog/) and [pip-compile hash generation](https://pip-tools.pypa.io/en/stable/#using-hashes).
+
 Upstream references:
 - pip-tools hash generation: https://pip-tools.pypa.io/en/stable/#using-hashes
 - pip hash-checking mode and all-requirements/all-dependencies rules: https://pip.pypa.io/en/stable/topics/secure-installs/
