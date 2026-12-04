@@ -4,6 +4,19 @@
 
 ## Status: read-only preflight and inactive staging implemented; apply remains blocked
 
+## Source admission gate (before selecting a snapshot)
+
+Treat source admission as immutable evidence collection, not as a file-copy operation.
+
+1. Record the owner-approved source root and scope, expected Git commit (or explicit no-Git state), branch, and tracked/staged/modified/untracked status. Identify nested repositories and submodules before selecting files.
+2. Inventory exact relative paths, file types/modes, sizes and SHA-256 values. Inspect symlinks and ancestor symlinks explicitly; never follow them during admission. The current selector enforces a 2 MiB maximum per source file and a fixed 56-file imported Python inventory.
+3. Review source ownership/licensing, dependencies, existing test commands, secret-scan results and ignored/excluded files. Bind the immutable snapshot and every test receipt to the exact source commit/snapshot and test-recipe digest.
+4. Any unknown source root, unexplained dirty state, missing ownership/license evidence, unexpected path, symlink, nested repository or digest mismatch is a HOLD—not permission to infer or repair the source.
+
+Non-destructive rules: never use broad staging (`git add .` or `git add -A`), reset, clean, force-checkout, force-push or rewrite existing history. Never commit pre-existing dirty changes. Never copy `.git` metadata or silently include submodules. Stage only explicitly reviewed paths and verify the resulting tree digest. Exclude credentials, private keys, environment files, certificates, user/customer data, databases, caches, logs, backups, model weights, generated artifacts and build outputs.
+
+Candidate runtime qualification runs network-disabled after build-time dependency installation and without host-home, Docker-socket or secret-store mounts. Use pinned test images, bounded test inputs and negative controls for path traversal, symlinks, permission escalation and stale-source behavior. Repository admission never authorizes production cutover; that requires a separately approved target, backup, health criteria and rollback plan.
+
 The old host-oriented apply/install/publish path has been removed. The migration tool provides read-only qualification and a separate copy-only staging job inside the pinned Docker image. Neither installs dependencies, modifies the active runtime, creates a virtual environment or publishes Git commits. Staging implementation has not yet been qualified against the live source.
 
 Run the image build and preflight explicitly:
