@@ -75,15 +75,17 @@
       "qualification": {
         "status": "partial",
         "evidence": [
-          "Production runtime baseline is mcp 1.30.0 and Pydantic 2.14.3",
-          "Isolated MCP SDK 2.3.0 synthetic health/echo POC passed in-process, stdio and Streamable HTTP"
+          "Production runtime baseline remains mcp 1.30.0",
+          "CI-only scripts/probe_mcp_sdk_v2.py runs in an isolated environment with mcp==2.3.0; CI #259 passed the two-server grouped facade, sync/async dispatch, original schema validation, direct-call rejection, grouped CallToolResult passthrough, modern server/discover over stdio and Streamable HTTP, bare openai-mcp-discover probe followed by legacy initialize/notifications/initialized/tools/list on the same stdio stream, and HTTP Host allowlist checks",
+          "Point-in-time CI dependency resolution: 29 distributions for mcp 1.30.0 versus 28 for mcp 2.3.0; v2 core wheels are larger (368 kB mcp plus 69 kB mcp-types versus 234 kB mcp v1), so no dependency-size reduction is claimed"
         ],
         "open_gates": [
-          "Import the exact 56-file runtime snapshot",
-          "Pass the existing 41/42-tool MCP initialize/tools/list contract",
-          "Review SDK v2 migration changes before production promotion"
+          "Import and test the exact admitted 38-registrar runtime snapshot; compare the canonical 41/42-tool catalogue and representative calls",
+          "Verify context propagation, structured outputs and error semantics against real runtime tools",
+          "Generate a hash-locked SDK v2 candidate input; measure installed footprint, startup, memory and latency against v1",
+          "Approve a separate runtime migration, compatibility and rollback plan"
         ],
-        "notes": "Production remains on SDK v1.30.0 until a separate migration is approved."
+        "notes": "Synthetic API/transport compatibility only. The POC does not import the Home Lab runtime. Dependency counts are point-in-time resolver observations, not a locked comparison. Production remains on SDK v1.30.0; no version promotion is approved."
       },
       "artifact": null,
       "license": {
