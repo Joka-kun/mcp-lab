@@ -22,7 +22,7 @@ The source and deployed runtime paths must be absolute and exist. Omission of th
 1. Pinned selector, canonical server and deployed source-freeze hashes; the product 29-pin input must exactly match the source freeze after removing installer-only `pip==24.0`, and the committed universal hash lock must match its reviewed SHA-256 with hashes for every package; exact selected runtime/candidate module set and exclusions.
 2. Exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
 3. Python 3.12 toolchain availability inside the image.
-4. Python syntax compilation and static validation of the 38 literal `REGISTRATIONS` entries against local module files and top-level definitions, without importing them, in a temporary directory.
+4. Parse each staged Python module once, compile the resulting AST without executing it, then reuse the cached ASTs to validate the 38 literal `REGISTRATIONS` entries against local module files and top-level definitions. This avoids rereading and reparsing `server.py` and the 38 registrar modules; no imports are executed.
 5. Gitleaks scanning in the temporary directory.
 
 A successful check means only that the selected source snapshot is internally consistent and passes these preflight checks. It does not mean the runtime has been imported or that the MCP protocol is accepted.
