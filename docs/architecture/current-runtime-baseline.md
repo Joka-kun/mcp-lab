@@ -94,3 +94,15 @@ This is a preliminary source review, not a complete per-tool security audit. Lar
 server.py uses FastMCP 1.30.0 private internals (FastMCP._tool_manager and FastMCP._mcp_server) for grouped tools and guarded stdio. Keep the production SDK pinned at 1.30.0 during source admission. A synthetic SDK v2 health/echo POC is not evidence that the actual grouped 41/42-tool runtime works on v2. Any SDK migration must follow actual runtime import and full contract tests.
 
 The server.py entrypoint itself documents stdio-only operation. The baseline separately records a legacy loopback Streamable HTTP transport; v1 remains stdio-first, and the HTTP consumer inventory must be completed before deciding whether an optional HTTP adapter is needed.
+
+
+### Additional privileged-operation review
+
+A targeted read of the helper-backed modules confirmed several distinct privilege models:
+
+- homelab_admin.py invokes sudo -n against a root-owned /usr/local/libexec/homelab-admin allowlisted helper.
+- homelab_olympus_tpm_read.py invokes a fixed sudo TPM inventory helper.
+- homelab_olympus_host_access.py explicitly describes itself as a host script runner with Docker access, "not a sandbox"; it runs as the core user from a fixed staging/state path and is owner-enrolled.
+- homelab_vpn_project_cleanup.py uses an owner-enrolled fixed state tree and pinned worker/backup scripts.
+
+These are not equivalent to ordinary MCP tool calls and must not be silently translated into container shell access. For MCP Lab, each such capability must either be backed by a separately installed, minimal host helper with a strict operation allowlist and independent audit/authorization, or remain disabled/unsupported in the default deployment. A privileged helper must not accept arbitrary command, path or script execution.
