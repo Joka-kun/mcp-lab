@@ -164,9 +164,9 @@ This supports removing the custom filter in a future v2 migration, but not from 
 
 ### Grouped-tool design
 
-Prototype two in-process `MCPServer` instances. Register all 38 source modules on an internal registry server that is never run or exposed as a transport. Build group descriptions from its public `list_tools()` result; each public grouped wrapper dispatches through the internal server's public `call_tool(original_name, arguments, context=...)`. The external server registers only grouped wrappers and is the only server passed to `run_stdio_async()`.
+Prototype two in-process `MCPServer` instances. Register all 38 source modules on an internal registry server that is never run or exposed as a transport. Build group descriptions from its public `list_tools()` result; each public grouped wrapper dispatches through the internal server's public `call_tool(original_name, arguments)`. The external server registers only grouped wrappers and is the only server passed to `run_stdio_async()`. A read-only scan of all 51 selected runtime files found no MCP SDK `Context`-annotated tool functions, so the exact current source does not require context forwarding.
 
-The SDK v2 `call_tool()` returns `CallToolResult`, and its result converter preserves a returned `CallToolResult` unchanged ([call implementation](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/server.py), [result conversion](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/utilities/func_metadata.py)). This avoids private tool objects and prevents direct-call bypass: original names do not exist on the public server. It adds one in-process registry object, not another process or service. Keep the current no-context-tools restriction until context propagation is explicitly tested.
+The SDK v2 `call_tool()` returns `CallToolResult`, and its result converter preserves a returned `CallToolResult` unchanged ([call implementation](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/server.py), [result conversion](https://github.com/modelcontextprotocol/python-sdk/blob/v2.3.0/src/mcp/server/mcpserver/utilities/func_metadata.py)). This avoids private tool objects and prevents direct-call bypass: original names do not exist on the public server. It adds one in-process registry object, not another process or service. `Context` occurrences in the source are project-defined `SupercedeContext` and `EngineContext`, not MCP SDK context injection. Any future optional pack that uses SDK `Context` must define and test a separate context bridge.
 
 ### Dependency footprint
 
@@ -176,10 +176,10 @@ One clean CI resolution on 2026-12-04 installed 29 distributions for `mcp==1.30.
 
 Keep the current production baseline at MCP SDK 1.30.0. The CI-only [synthetic probe](https://github.com/Joka-kun/mcp-lab/blob/feat/lean-runtime-migration/scripts/probe_mcp_sdk_v2.py) passed on CI #259. It covers sync/async dispatch, original-tool argument validation, no direct-call bypass, grouped `CallToolResult` passthrough, modern discovery over stdio and Streamable HTTP, the bare control-plane probe followed by legacy initialize/notifications/tools-list on the same stdio stream, and HTTP Host security.
 
-This remains a compatibility POC, not runtime qualification. It does not import the real 38 registrars or prove context injection, structured-output parity, per-tool semantics or the complete 41/42-tool catalogue. Before migration:
+This remains a compatibility POC, not runtime qualification. It does not import the real 38 registrars or prove structured-output parity, per-tool semantics or the complete 41/42-tool catalogue. MCP SDK context injection is not used by the selected 51-file source runtime; a read-only scan found only project-specific `SupercedeContext`/`EngineContext` types. Before migration:
 
 1. Admit the exact 56-file runtime snapshot and compare the complete 41/42-tool catalogue digest and representative behavior across all 38 modules.
-2. Verify context propagation, structured outputs and error semantics against real runtime tools.
+2. Verify structured outputs and error semantics against real runtime tools. Context propagation is outside the current source parity contract; add a separate bridge test only if an optional capability pack introduces MCP SDK `Context`.
 3. Generate a hash-locked SDK v2 candidate input; compare transitive dependency footprint, startup, memory and latency against v1.
 4. Approve a separate runtime migration, compatibility and rollback plan.
 
