@@ -29,7 +29,7 @@ Each component has separate values for latest stable, installed, candidate, qual
 
 ## Container base qualification
 
-The Docker image pins Python 3.12.16 slim Bookworm by multi-architecture manifest digest as a candidate. This does not promote the production runtime: the production-qualified Python remains 3.12.3 until the imported runtime passes the exact MCP initialize/tools/list contract.
+The greenfield Core image pins Python 3.12.16 slim Bookworm by multi-architecture manifest digest. This is the candidate product runtime; production promotion remains separate and requires clean-install, Core STDIO, Developer Ecosystem, security, recovery and performance acceptance. The former Python 3.12.3 / SDK 1.30.0 runtime is retained only as an external legacy baseline, not an import target.
 
 The image pins official tunnel-client v0.0.20 and Gitleaks 8.30.1 release archives by per-architecture SHA-256. CI has built and smoke-tested linux/amd64. The arm64 checksums are recorded, but an arm64 image build is still pending. See [stack.lock.json](../versions/stack.lock.json).
 

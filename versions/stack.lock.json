@@ -75,16 +75,18 @@
       "qualification": {
         "status": "partial",
         "evidence": [
-          "Production runtime baseline remains MCP Python SDK 1.30.0 and Pydantic 2.14.3",
-          "CI #254/#258/#259 pass a checked-in SDK 2.3.0 public-API probe: two-server grouped facade, sync/async dispatch, original-tool argument validation, no direct-call bypass, server/discover and legacy initialize over stdio, Streamable HTTP and default Host rejection",
-          "A separate control-plane test verifies server/discover before legacy initialize, initialized notification and tools/list on the same stdio connection"
+          "Isolated MCP SDK 2.3.0 public API probe passed for grouped dispatch, schema validation and STDIO discovery",
+          "Greenfield Core source exposes only two read-only tools: health and capabilities",
+          "uv 0.13.13 generated a universal Python 3.12.16 SHA-256 lock from one direct dependency",
+          "CI downloaded hash-verified Linux amd64 and arm64 wheels for the generated lock"
         ],
         "open_gates": [
-          "Import and test the exact 56-file runtime snapshot and all 38 registrar modules",
-          "Pass the complete 41/42-tool MCP catalogue, schemas, context propagation and structured/unstructured result contract",
-          "Review SDK v2 migration changes and prove representative per-tool behavior before promotion"
+          "Pass byte-for-byte CI comparison against the committed runtime lock",
+          "Pass real STDIO discovery inside the built runtime image",
+          "Complete supported local-agent and ChatGPT tunnel connectivity checks",
+          "Complete security, performance and rollback acceptance before production promotion"
         ],
-        "notes": "Production remains on SDK v1.30.0. SDK v2.3.0 is a synthetic public-API compatibility candidate only; the two-server pattern is not yet qualified against the real Home Lab runtime."
+        "notes": "MCP Lab greenfield Core targets SDK 2.3.0. The external legacy runtime remains on SDK 1.30.0; no production cutover is authorized."
       },
       "artifact": null,
       "license": {

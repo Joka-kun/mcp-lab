@@ -6,7 +6,7 @@
 
 ## Current verified state
 
-- 2026-12-05: Core first slice exists at `runtime/server.py` with two read-only tools and dedicated tests. The lock input now targets MCP SDK 2.3.0, but `runtime/requirements.lock` still contains 1.30.0. CI #442 (`47429859869`) failed on this mismatch; no Core image qualification is claimed yet.
+- 2026-12-05: Core first slice exists at `runtime/server.py` with two read-only tools. CI #461 (`47431144642`) regenerated the universal 30-package SDK 2.3.0 lock and successfully downloaded hash-verified Linux amd64/arm64 wheels. It stopped only because the committed lock still contained SDK 1.30.0; the generated lock is now being promoted into the repository. No image qualification is claimed until the next CI passes.
 - 2026-12-04: CI #434 (`47426885077`) and Secret scan #785 (`47426885167`) passed on commit `5f8aba5`: 176 unit tests, Developer Ecosystem manifest validation, OpenSpec v2.3.0 standalone validation, 16 real MCP SDK 1.30.0 stdio tests, isolated SDK 2.3.0 compatibility probe, dependency-lock regeneration, Docker builds and Compose credential/mount isolation. The SDK 2.3.0 result is a synthetic compatibility probe, not yet the new product Core.
 
 - [x] Reassessed the repository and product mission from first principles.
@@ -31,7 +31,8 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 - [x] Run CI for the new manifest validator and OpenSpec change; CI #433 and Secret scan #784 passed.
 - [x] Audit current migration-specific files and references. The migration/candidate pipeline is still coupled across the host launcher, control-plane CLI, Dockerfile stages, Compose services, CI and contract tests; remove it as one coherent change rather than deleting individual scripts. Keep the generic MCP discovery verifier and checksum-pinned artifact fetcher unless their remaining callers are replaced.
 - [ ] Replace migration-first install/CLI commands with profile-based product lifecycle.
-- [ ] Regenerate and commit the universal hash lock for MCP SDK 2.3.0; keep only `mcp==2.3.0` as a direct runtime dependency.
+- [x] Regenerate the universal hash lock for MCP SDK 2.3.0 from one direct dependency; verify amd64/arm64 wheel downloads.
+- [ ] Commit the generated lock and pass CI's byte-for-byte comparison.
 - [ ] Pass the Core's real STDIO discovery test inside the built runtime image.
 - [ ] Extend the canonical MCP Core only after the two-tool first slice is qualified; keep STDIO as the only default transport.
 
@@ -75,12 +76,12 @@ No production host, tunnel, router, Home Lab service or user credential was chan
 - The migration-only implementation is not dead code yet: it remains referenced by the host launcher, Python CLI, Docker build targets, Compose migrator/stager services, CI and dedicated tests. Remove or archive it as a complete dependency slice; partial deletion would break the build and test contract.
 - scripts/verify_runtime.py also backs the generic MCP server-set and verify path, so retain or rename and update it rather than deleting it with migration code.
 - scripts/fetch_pinned_artifact.py is still required by the tunnel-client image build and must remain.
-- runtime/requirements.lock was derived from the previous runtime baseline and still contains MCP SDK 1.30.0; it must be regenerated from the minimal direct dependency input before the new Core image is qualified.
+- runtime/requirements.lock now comes from the greenfield SDK 2.3.0 dependency graph; the CI byte-for-byte comparison and runtime-image STDIO check remain the acceptance gates.
 - Draft PR #21 (feat/greenfield-product) is stacked on PR #2 and repeats architecture, manifest and OpenSpec work already present in PR #2. Continue from PR #2's current head; do not merge the duplicate stack without reconciliation.
 
 ## Next concrete action
 
-Regenerate and commit the minimal SDK 2.3.0 hash lock, restore the CI byte-for-byte lock comparison, and pass the actual Core STDIO verifier inside the runtime image. Then remove the migration/candidate pipeline as one reviewed change, preserving only generic verification and artifact-download utilities still used by the greenfield product.
+Commit the generated minimal SDK 2.3.0 hash lock, pass the CI byte-for-byte comparison and actual Core STDIO verifier inside the runtime image. Then remove the migration/candidate pipeline as one reviewed change, preserving only generic verification and artifact-download utilities still used by the greenfield product.
 
 ## Release gates
 

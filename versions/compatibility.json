@@ -3,6 +3,37 @@
   "verified_at": "2026-12-04",
   "environments": [
     {
+      "id": "greenfield-mcp-core",
+      "name": "MCP Lab greenfield Core candidate",
+      "components": {
+        "python": "3.12.16",
+        "mcp-python-sdk": "2.3.0"
+      },
+      "status": "partial",
+      "observations": [
+        {
+          "check": "Canonical Core source exposes health and capabilities only",
+          "result": "implemented"
+        },
+        {
+          "check": "Universal SHA-256 lock generated from one direct application dependency",
+          "result": "pass"
+        },
+        {
+          "check": "Hash-verified Linux amd64 wheel download",
+          "result": "pass"
+        },
+        {
+          "check": "Hash-verified Linux arm64 wheel download",
+          "result": "pass"
+        },
+        {
+          "check": "Committed lock comparison and runtime-image STDIO",
+          "result": "pending"
+        }
+      ]
+    },
+    {
       "id": "mcp-sdk-poc",
       "name": "Isolated MCP SDK qualification target",
       "components": {
@@ -55,32 +86,27 @@
     {
       "id": "mcp-sdk-v2-isolation",
       "component": "mcp-python-sdk",
-      "requirement": "SDK 2.3.0 must pass isolated Python 3.12.16 dependency/import checks and public-API grouped dispatch; the actual 41/42-tool runtime and representative behavior must pass before adoption.",
+      "requirement": "The greenfield MCP Lab Core uses SDK 2.3.0 and must pass the two-tool read-only contract over real STDIO and inside the runtime image. Legacy 41/42-tool parity is not a greenfield product requirement.",
       "observations": [
         {
-          "check": "synthetic public two-server grouped facade",
+          "check": "Synthetic SDK 2.3.0 public API grouped facade, validation and transport probe",
           "result": "pass"
         },
         {
-          "check": "sync/async dispatch, schema validation and no direct-call bypass",
+          "check": "Greenfield Core source with health and capabilities",
+          "result": "implemented"
+        },
+        {
+          "check": "Universal hash lock generated from minimal direct dependency input",
           "result": "pass"
         },
         {
-          "check": "server/discover and legacy stdio initialize/tools/list",
+          "check": "Linux amd64 and arm64 wheel download",
           "result": "pass"
         },
         {
-          "check": "Streamable HTTP and SDK-default Host rejection",
-          "result": "pass"
-        },
-        {
-          "check": "actual 41/42-tool runtime parity",
+          "check": "Runtime image STDIO discovery",
           "result": "pending"
-        },
-        {
-          "check": "production SDK",
-          "result": "unchanged",
-          "version": "1.30.0"
         }
       ],
       "status": "partial"
@@ -133,15 +159,23 @@
       "requirement": "MCP Lab must initialize and expose the accepted 41/42-tool catalogue over stdio before the runtime is published",
       "observations": [
         {
-          "check": "read-only MCP verifier implementation",
+          "check": "Read-only MCP verifier implementation",
           "result": "pass"
         },
         {
-          "check": "imported runtime initialize/tools/list",
+          "check": "Greenfield Core exposes health and capabilities in source",
+          "result": "implemented"
+        },
+        {
+          "check": "Real SDK 2.3.0 STDIO test in isolated environment",
           "result": "pending"
         },
         {
-          "check": "local-agent stdio interoperability",
+          "check": "Runtime image tools/list discovery",
+          "result": "pending"
+        },
+        {
+          "check": "Local-agent interoperability",
           "result": "pending"
         }
       ],
