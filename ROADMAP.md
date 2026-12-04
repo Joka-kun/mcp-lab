@@ -10,17 +10,18 @@
 - The installed legacy Home Lab is not an architectural, runtime, registry, inventory or qualification authority. No project enrollment or global host installation is a prerequisite for MCP Lab development.
 - Beads, OpenSpec, Codebase Memory and Superpowers are components of MCP Lab's own Developer profile. MCP Lab installs and manages them from pinned upstream artifacts; it does not borrow globally installed copies.
 - Never claim an upstream workflow is qualified until MCP Lab's own clean-profile integration tests exercise it.
+- Do not use the installed legacy system as a runtime test target or acceptance oracle. Clean-room MCP Lab behavior is the acceptance target.
 
 ## Latest verified baseline
 
-- Commit `0a79cd3`: CI #581 ([run 47443951847](https://github.com/Joka-kun/mcp-lab/actions/runs/47443951847)) and Secret Scan #934 ([run 47443951920](https://github.com/Joka-kun/mcp-lab/actions/runs/47443951920)) both passed. The run validates the explicit standalone-replacement OpenSpec contract as well as the existing runtime gates.
-- CI completed in 54 seconds: 118 unit tests (115 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, manifest/lock checks, dual-architecture wheel checks, runtime-image build, real STDIO discovery and Docker/Compose credential isolation.
-- Runtime image: 68,579,388 bytes. Runtime Docker build context: 87.65 kB. All 14 image-contract checks passed; synthetic build-context probes admitted: zero.
-- Compared with the immediately preceding green baseline `312193b7`, CI wall time decreased from 69 to 54 seconds (15 seconds, 21.7%) after removal of the synthetic SDK grouped-facade/transport probe. Runtime image decreased by 40 bytes; build context remained 87.65 kB. This is an observed CI improvement; wall time can still vary between hosted runners.
-- Compared with the earlier green baseline `573d89c`, 59 migration/candidate-specific unit tests were retired and runtime image size decreased by 145 bytes.
+- Commit `1a80af0`: CI #585 ([run 47444265239](https://github.com/Joka-kun/mcp-lab/actions/runs/47444265239)) and Secret Scan #940 ([run 47444265275](https://github.com/Joka-kun/mcp-lab/actions/runs/47444265275)) both passed.
+- CI completed in 63 seconds: 118 unit tests (115 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, manifest/lock checks, dual-architecture wheel checks, OpenSpec validation, runtime-image build, real STDIO discovery and Docker/Compose credential isolation.
+- Runtime image: 68,579,408 bytes. Runtime Docker build context: 87.65 kB. All 14 image-contract checks passed; synthetic build-context probes admitted: zero.
+- Removing the synthetic SDK grouped-facade/transport probe previously reduced observed CI wall time from 69 to 54 seconds between green runs. This is a measurement of those two runs, not a guaranteed CI duration; hosted-runner variance remains.
 - Core uses official MCP Python SDK 2.3.0 and exposes exactly two read-only tools: `health` and `capabilities`.
 - Runtime image pins OpenAI tunnel-client 0.0.20. Version 0.0.22 remains a candidate until isolated installation, doctor, STDIO and rollback checks pass.
 - The Developer profile installer and end-to-end Beads/OpenSpec/Codebase Memory/Superpowers workflows remain incomplete.
+- The active branch has follow-up documentation corrections and a documentation regression test after the latest verified baseline. These follow-up commits must receive a fresh CI and Secret Scan before being considered verified.
 
 ## P0 — Finish the greenfield foundation
 
@@ -39,9 +40,12 @@
 - [x] Remove machine-specific legacy runtime/migration audit documents from the active product tree.
 - [x] Establish this repository and its own OpenSpec/CI/upstream evidence as the source of truth.
 - [x] Remove the synthetic SDK grouped-facade probe; retain real MCP Lab Core contract tests.
-- [x] Pass fresh CI and Secret Scan after the documentation/probe cleanup (CI #564 / Secret Scan #916 on code commit 2109e66d).
-- [x] Pass fresh CI and Secret Scan after formalizing standalone replacement independence in OpenSpec (CI #581 / Secret Scan #934 on commit 0a79cd3).
-- [x] Measure the CI-time effect of removing the synthetic SDK probe.
+- [x] Pass CI #564 / Secret Scan #916 after the probe cleanup.
+- [x] Pass CI #581 / Secret Scan #934 after formalizing standalone replacement independence.
+- [x] Pass CI #585 / Secret Scan #940 after updating the independent replacement contract.
+- [x] Replace stale migration-era instructions in the active development, local-agent, tunnel, secrets and recovery guides.
+- [x] Add documentation contract tests to prevent retired migration workflows from returning.
+- [ ] Pass fresh CI and Secret Scan on the documentation-cleanup commits.
 - [ ] Add profile-based install/config/doctor lifecycle to the operator CLI, bootstrapping from MCP Lab-owned manifests only.
 - [ ] Prove the Core installer works on a clean Linux host with no previous MCP/Home Lab runtime, registry, tunnel or global Developer toolchain.
 - [ ] Complete clean-room Core installation and ChatGPT tunnel acceptance.
