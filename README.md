@@ -14,6 +14,14 @@ The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`
 
 The image pins a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
 
+## Independent self-hosted installs
+
+MCP Lab is intended for independent operators: the owner and friends each clone the repository onto their own server, use their own project directory and credentials, and run their own Compose instance. No installation depends on the developer's Home Lab, IP, hostname, SSH keys, Tunnel ID or API keys.
+
+The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the pinned image only. The runtime import, full tool acceptance and guided onboarding remain release gates.
+
+See [product vision](docs/product-vision.md) and [ready-made component review](docs/research/ready-made-components.md).
+
 See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [deployment](docs/deployment.md), [migration](docs/migration.md) and the [roadmap](docs/roadmap.md).
 
 ## Architecture
