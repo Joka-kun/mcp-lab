@@ -87,12 +87,12 @@ def verify_beads(binary):
         if parent not in ready_before or child in ready_before:
             raise RuntimeError("Beads did not enforce the parent/child blocker.")
         run([binary, "update", parent, "--claim"], cwd=root, env=env)
-        run([binary, "close", parent, "CI smoke complete"], cwd=root, env=env)
+        run([binary, "close", parent], cwd=root, env=env)
         ready_after = run([binary, "ready", "--json"], env=env)
         if child not in ready_after:
             raise RuntimeError("Closing the Beads blocker did not make the child task ready.")
         run([binary, "update", child, "--claim"], cwd=root, env=env)
-        run([binary, "close", child, "CI smoke complete"], cwd=root, env=env)
+        run([binary, "close", child], cwd=root, env=env)
         doctor = run([binary, "doctor"], cwd=root, env=env, timeout=120)
     return {"version": version, "parent_task": parent, "child_task": child,
             "doctor": doctor[-500:], "result": "pass"}
