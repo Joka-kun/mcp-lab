@@ -1,80 +1,105 @@
 # MCP Lab
 
-**A unified, self-hosted platform for MCP services, AI agents, memory, automation and infrastructure operations.**
+**One canonical MCP server, one small operator CLI, the official OpenAI tunnel-client, and standard MCP access for local agents.**
 
-MCP Lab is one coherent product with shared contracts, a common configuration model, reproducible builds and a single release process.
+MCP Lab is deliberately simple. It does not reimplement MCP, JSON-RPC or the OpenAI tunnel protocol.
 
-![CI](https://github.com/Joka-kun/mcp-lab/actions/workflows/ci.yml/badge.svg)
-![Secret scan](https://github.com/Joka-kun/mcp-lab/actions/workflows/secrets.yml/badge.svg)
-
-> **Current phase:** foundation and architecture are published; CI and secret scanning pass. The first SDK-independent core is implemented. Application source integration is not yet complete and remains incremental, reviewed and non-destructive.
-
-## Product principles
-
-- **One product, one repository:** platform capabilities live here as internal modules, not as a directory of unrelated projects.
-- **Modular, not fragmented:** begin with a modular monolith; introduce separate processes only when isolation, scaling or fault containment justifies them.
-- **Secure by default:** least privilege, explicit tool permissions, no secrets or mutable runtime data in Git.
-- **Reproducible:** exact dependency pins, provenance, artifact hashes, compatibility checks and documented rollback.
-- **Safe operations:** diagnostics and candidate tests precede changes to live services. Production promotion is explicit and reversible.
-- **Observable:** structured logs, health checks, audit events and actionable diagnostics.
-
-## Target architecture
-
-| Area | Responsibility |
-|---|---|
-| Control plane | Configuration, lifecycle, policy and operator management |
-| MCP gateway | Server registration, tool discovery, sessions, transports and access policy |
-| Agent runtime | Agent lifecycle, orchestration, task execution and handoffs |
-| Memory and context | Indexing, retrieval, context adapters and freshness checks |
-| Tool execution | Permissioned invocation, timeouts, isolation and audit events |
-| Integrations | Optional adapters built against stable platform contracts |
-| Shared packages | Configuration, API contracts, auth primitives and observability |
-| Operations | Bootstrap, inventory, diagnostics, backup and recovery |
-
-See [Architecture](docs/architecture.md), [Current runtime baseline](docs/architecture/current-runtime-baseline.md), [Source admission](docs/source-admission.md) and [Development](docs/development.md).
-
-## Repository layout
+## Architecture
 
 ~~~text
-apps/           Operator-facing applications
-services/       Deployable platform services
-packages/       Shared contracts and libraries
-integrations/   Optional capability adapters
-deploy/         Container and environment definitions
-ops/            Bootstrap, diagnostics, backup and recovery
-tests/          Unit, contract, integration and acceptance tests
-versions/       Toolchain, dependency and compatibility locks
-docs/           Architecture, decisions and runbooks
+ChatGPT connector
+       |
+OpenAI Secure MCP Tunnel
+       |
+official tunnel-client
+       | stdio
+       v
+one MCP Lab server and its tool modules
+       ^
+       |
+local MCP agents (stdio; SSH stdio for another host)
+
+mcp-lab CLI -> setup, doctor, server selection, agent config, service and migration
 ~~~
 
-The initial skeleton is intentionally small. Directories gain implementation only when their boundaries and contracts are clear.
+- MCP server: owns tools, schemas and application logic.
+- OpenAI tunnel-client: owns Tunnel ID authentication, polling, response delivery and ChatGPT transport.
+- mcp-lab CLI: stores a small local config and wraps the official CLI.
+- Local agents: connect directly to the same MCP server using standard MCP stdio.
+- Optional systemd user service: supervises the tunnel-client process.
 
-## Version and release policy
+There is no custom gateway, agent runtime, database, Redis, message broker or second tool registry in the initial architecture.
 
-A version being the latest upstream release does **not** make it safe for production. We track these states independently: latest stable, installed, candidate, qualified and production active. All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md) and [the component lock](versions/stack.lock.json).
+## Quick start
 
-## Security
+After the runtime has been imported:
 
-Never commit credentials, API keys, tunnel keys, private certificates, personal data, databases, caches, logs, model weights, build output or mutable service state.
+~~~bash
+./bin/mcp-lab install
+./bin/mcp-lab setup --tunnel-id tunnel_0123456789abcdef0123456789abcdef
+./bin/mcp-lab tunnel doctor
+./bin/mcp-lab service install
+~~~
 
-Use environment variables or an approved secret manager. Every change is subject to secret scanning and dependency/provenance checks. See [Security](SECURITY.md).
+The setup command asks for the Runtime API Key through a hidden prompt. It stores the key locally with mode 0600; the JSON config stores only a file reference. The Tunnel ID is entered once. The ChatGPT connector is configured once in ChatGPT settings using that same Tunnel ID.
 
-## Development status
+Before enabling a new tunnel process, stop the old process for the same Tunnel ID. Stdio supports one active tunnel-client instance per Tunnel ID.
 
-- [x] Private repository created.
-- [x] Initial product direction and module boundaries defined.
-- [x] Version and compatibility manifests added.
-- [x] CI manifest validation and unit tests passing.
-- [x] Gitleaks secret scan passing.
-- [x] Immutable tool contracts, deterministic registry and default-deny permission core implemented.
-- [ ] Read-only source/runtime inventory complete.
-- [ ] First integrated runtime slice and end-to-end acceptance suite.
-- [ ] First reproducible candidate release.
+## One-command runtime migration
 
-## Contributing
+Run this on the mini-PC, where the canonical source tree is available. The private repository requires GitHub authentication.
 
-Changes should be small, reviewable and covered by tests. See [Contributing](CONTRIBUTING.md) and [Development](docs/development.md). Security issues should be reported privately; do not open public issues containing secrets or exploit details.
+~~~bash
+git clone --branch feat/lean-runtime-migration https://github.com/Joka-kun/mcp-lab.git ~/mcp-lab && cd ~/mcp-lab && ./bin/mcp-lab migrate-home-lab --apply --install --publish
+~~~
 
----
+The migration runs the existing deployment selector's read-only --check, verifies the reviewed selector/server/dependency hashes and collision rule, copies only the 56 active Python modules, scans the staged snapshot with Gitleaks, compiles every module, creates an isolated .venv, syncs pinned dependencies, commits only runtime files and pushes the migration branch.
 
-MCP Lab is an evolving platform. This README describes the intended architecture, not a claim that every target module is already implemented.
+It does not stop or replace the current server, modify tunnel profiles, change systemd services, delete source files, or migrate project indexes/state. Those projects will be registered again after the new runtime is accepted.
+
+## Replace the MCP server later
+
+Change only the local server argv:
+
+~~~bash
+./bin/mcp-lab server set --command "/opt/another-mcp/.venv/bin/python /opt/another-mcp/server.py"
+./bin/mcp-lab tunnel doctor
+systemctl --user restart mcp-lab-tunnel.service
+~~~
+
+The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged. The new server may expose a different tool catalogue; the new server must pass its own MCP checks before switching.
+
+## Local agents
+
+Generate a standard MCP stdio configuration:
+
+~~~bash
+./bin/mcp-lab agent config
+~~~
+
+For an agent running on the desktop, generate an SSH stdio configuration:
+
+~~~bash
+./bin/mcp-lab agent config --ssh-target core@192.168.2.100 --remote-root /home/core/mcp-lab
+~~~
+
+Any MCP-compatible client can launch the server over stdio. The agent does not need the OpenAI tunnel or its API key. The SSH option lets a desktop client launch the same server on the mini-PC without opening an HTTP port.
+
+## Safety
+
+- Runtime API keys are never stored in Git, config JSON or command-line literals.
+- Existing tunnel profiles are not overwritten by MCP Lab.
+- The migration is copy-only and requires source/deployment parity.
+- No production service or router changes are made by repository development.
+- The old custom gateway prototype remains in PR #1 for history and is not the target architecture.
+
+## Documentation
+
+- Roadmap: docs/roadmap.md
+- Architecture: docs/architecture.md
+- Current runtime baseline: docs/architecture/current-runtime-baseline.md
+- Tunnel setup: docs/tunnel-setup.md
+- Local agents: docs/local-agents.md
+- Migration and source admission: docs/source-admission.md
+- Deployment: docs/deployment.md
+- Recovery and rollback: docs/recovery-and-rollback.md

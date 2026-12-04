@@ -1,22 +1,27 @@
 # Recovery and rollback
 
-A backup is not proven until it has been restored. A previous binary is not a valid rollback if the new version has irreversibly changed persistent data.
+A migration is not a production cutover. The copy-only import must preserve the original source until the new runtime is accepted.
 
-## Before a stateful change
-- Record current component versions and configuration fingerprints.
-- Identify persistent data and service dependencies.
-- Create a consistent application-supported backup.
-- Verify backup integrity and restore it in isolation.
-- Record restore duration and validation results.
-- Define rollback triggers and the point after which data restoration is required.
+## Repository migration rollback
 
-## Rollback sequence
-1. Stop promotion and prevent further writes where required.
-2. Restore the last known-good component version.
-3. Restore compatible data if schema or state changed.
-4. Start services in dependency order.
-5. Verify health, authentication, MCP tool discovery and critical workflows.
-6. Compare runtime versions against the lock manifest.
-7. Quarantine the failed candidate and record the incident.
+- The migration script never modifies the original source tree.
+- It never copies or deletes project indexes, databases, secrets, tunnel profiles or service state.
+- The imported runtime is committed on a feature branch; if rejected, close the PR and leave the original source/service untouched.
+- The generated runtime/SOURCE-MANIFEST.json records every imported file hash.
 
-Diagnostics are read-only by default. Update scripts must create backups before writes, use explicit targets, verify preconditions and stop on ambiguity.
+## Tunnel/server rollback
+
+Before switching the active tunnel:
+
+1. Record the current server command and profile identity.
+2. Stop the single active tunnel-client process for the Tunnel ID.
+3. Change only the local server command to the last known-good argv.
+4. Run mcp-lab tunnel doctor.
+5. Start one tunnel-client process.
+6. Verify readiness, MCP discovery and a read-only tool call.
+
+Never run old and new tunnel-client processes concurrently with the same Tunnel ID. The CLI refuses to enable the new user service while the known legacy system service is active.
+
+## Stateful changes
+
+Project indexes and registries are intentionally rebuilt after migration. If any later tool migration changes persistent state, use an application-supported backup and restore rehearsal before promotion.

@@ -1,45 +1,105 @@
 # Roadmap
 
-## Phase 1 — Foundation
+Last updated: 2026-12-04 (UTC+03:00)  
+Update rule: this is the canonical project status. Every meaningful engineering request updates current status, next actions and the append-only request log.
 
-- [x] Create the private repository.
-- [x] Define product principles and initial module boundaries.
-- [x] Establish version and compatibility manifests.
-- [x] Enable CI manifest validation and unit tests.
-- [x] Enable pinned Gitleaks secret scanning.
-- [x] Record the dual-transport runtime baseline and source-admission policy.
-- [ ] Complete read-only source/runtime inventory and exact admission manifest.
+## Current status
 
-## Phase 2 — Core contracts
+- Repository: private Joka-kun/mcp-lab.
+- Main remains unchanged at 76a7d57.
+- New implementation branch: feat/lean-runtime-migration, created directly from main.
+- PR #1 remains Draft as a historical custom-gateway prototype; it is not the selected architecture and must not be merged as the product runtime.
+- The clean-sheet target is one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access.
+- Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
+- Current source tree contains 51 top-level runtime Python files; one FCC temporary module is explicitly excluded.
+- Seven candidate names are in the active selector; one is a reviewed basename collision where the runtime copy wins. Six candidate-only modules are added, yielding 56 Python files.
+- server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
+- Runtime lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
+- The migration script runs the selector's read-only --check before copying, scans the staging tree with Gitleaks, syntax-checks all modules, installs an isolated venv, and stages only the imported runtime files.
+- No runtime files have been imported yet. No tunnel profile, service, port, firewall or router has been changed.
+- Project indexes and registries are intentionally not migrated; the user approved re-registering projects after the runtime move.
 
-- [ ] Define platform configuration schema.
-- [x] Implement immutable tool metadata, a deterministic registry and startup freeze.
-- [x] Implement exact-match, default-deny permission checks.
-- [ ] Define full MCP server, transport and audit-event contracts.
-- [ ] Add full JSON Schema argument validation at the dispatch boundary.
-- [ ] Define health, readiness and telemetry conventions.
-- [ ] Select the first minimal read-only vertical slice.
+## Product completion criteria
 
-## Phase 3 — First integrated runtime
+1. One repository owns the canonical MCP server, tool modules, tests, dependency lock, CLI and deployment runbook.
+2. Initial setup requires a Tunnel ID and Runtime API Key; the key remains local and is referenced as file: or env:.
+3. ChatGPT connects through the official tunnel-client and its existing connector.
+4. Replacing the MCP server changes only the local server command; Tunnel ID, key reference and connector remain stable.
+5. Any MCP-compatible local agent can connect directly over stdio; remote desktop clients can use SSH stdio.
+6. The current 41/42-tool surface is verified against the imported runtime before production cutover.
+7. Production changes have a separate backup, rollback and explicit cutover.
 
-- [ ] Implement the gateway-to-tool execution path.
-- [ ] Add authentication and deny-by-default policy.
-- [ ] Expose the same contract through stdio and Streamable HTTP adapters.
-- [ ] Add structured logs, traces and audit events.
-- [ ] Pass contract and failure-mode tests.
+## Phase 0 — Architecture and repository simplification
 
-## Phase 4 — Context and agents
+- [x] Re-check the current main branch, PR #1 and source deployment selector.
+- [x] Create a clean implementation branch from main instead of inheriting the gateway prototype.
+- [x] Select direct binding to the official tunnel-client as the default.
+- [x] Define stdio-first local-agent integration and SSH stdio for another LAN host.
+- [ ] Pass CI for the new minimal CLI and migration tooling.
+- [ ] Review and merge the lean implementation PR separately from PR #1.
 
-- [ ] Integrate memory through a versioned adapter.
-- [ ] Add bounded agent orchestration and task lifecycle.
-- [ ] Add cancellation, timeouts and resource budgets.
-- [ ] Test stale-context and partial-failure behavior.
+## Phase 1 — Runtime migration
 
-## Phase 5 — Operations and release
+- [x] Pin the exact deployment selector, runtime server and dependency-lock hashes.
+- [x] Identify the 50 active runtime modules, six candidate-only modules, one exclusion and one collision rule.
+- [x] Build a copy-only migration script with source/deployment parity, secret-scan and syntax gates.
+- [ ] Run the one-command migration on the mini-PC.
+- [ ] Review the generated 56-file SHA-256 source manifest and Gitleaks result.
+- [ ] Confirm the imported runtime's dependency versions and import behavior.
+- [ ] Run an independent MCP initialize/tools/list smoke test.
+- [ ] Capture the exact tool names and schemas for 41-tool default and 42-tool configured profiles.
 
-- [ ] Add reproducible deployment definitions.
-- [ ] Add read-only inventory and diagnostics.
-- [ ] Test backup restoration and rollback.
-- [ ] Produce the first qualified release.
+## Phase 2 — Operator workflow
 
-No phase automatically authorizes changes to live infrastructure.
+- [x] Implement the local config shape: Tunnel ID, Runtime API Key reference and server argv.
+- [x] Implement hidden key entry and mode-0600 secret storage.
+- [x] Implement official tunnel-client doctor/run wrappers.
+- [x] Implement server binding replacement without changing tunnel identity.
+- [x] Implement generic MCP stdio config and optional SSH stdio config.
+- [x] Implement optional user systemd service generation with a single-instance guard.
+- [ ] Test the CLI against the installed tunnel-client v0.0.20.
+- [ ] Qualify v0.0.22 separately; do not upgrade the active service automatically.
+- [ ] Configure the ChatGPT connector once and verify discovery after cutover.
+
+## Phase 3 — Runtime portability and local agents
+
+- [ ] Audit absolute paths, host IPs, environment variables and state roots in the imported modules.
+- [ ] Move host-specific values into one local config file without changing tool schemas.
+- [ ] Preserve default-deny behavior for privileged operations.
+- [ ] Test MCP stdio with two independent local clients.
+- [ ] Test SSH stdio from the desktop to the mini-PC.
+- [ ] Verify tools/list parity and read-only calls.
+- [ ] Re-register project identities and rebuild indexes after the move, as requested.
+
+## Phase 4 — Production cutover
+
+- [ ] Prepare a separate cutover plan for the new server command and tunnel-client process.
+- [ ] Confirm the old tunnel-client process is stopped before starting the same Tunnel ID from MCP Lab.
+- [ ] Verify doctor, readiness, MCP discovery and read-only tool calls.
+- [ ] Rehearse rollback to the previous server command and profile.
+- [ ] Only then promote the new service; do not change router configuration as part of this migration.
+
+## Explicit non-goals
+
+- No custom MCP Gateway by default.
+- No second MCP tool registry.
+- No new database, Redis, broker, web UI or agent orchestration service.
+- No migration of old indexes, project registries, Beads databases, caches, logs, backups or secrets.
+- No automatic tunnel-client or MCP SDK major-version upgrade.
+- No deletion of the original source tree.
+
+## Historical PR #1
+
+PR #1 is retained as a Draft research prototype. It contains a custom stdio gateway, backend contracts and tests, but it does not implement the selected direct tunnel-client binding and is not production-qualified. Do not merge it into main as the product runtime.
+
+## Per-request engineering log
+
+| Date | Request / increment | Result | Production impact |
+|---|---|---|---|
+| 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and modular-monolith direction | None |
+| 2026-12-04 | Gateway prototype and hardening | Custom gateway, route registry, stdio transport, 75 unit tests and CI history; retained in PR #1 for reference | None |
+| 2026-12-04 | Clean-sheet architecture review | Selected direct binding to the official tunnel-client and one canonical MCP server; gateway is conditional, not default | None |
+| 2026-12-04 | Source/deployment review | Located exact selector; verified server and lock hashes; found 50 active runtime modules plus six candidate-only modules, one exclusion and one collision rule | None |
+| 2026-12-04 | Lean migration implementation | Created feat/lean-runtime-migration from main; added minimal operator CLI, copy-only migration tooling, source parity/Gitleaks/syntax/dependency gates, local-agent config and updated docs. Runtime source not yet copied. | None |
+
+For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.

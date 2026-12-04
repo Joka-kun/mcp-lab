@@ -1,13 +1,31 @@
 # Deployment
 
-MCP Lab will use distinct development, qualification and production environments.
+MCP Lab deploys as a user-owned Python runtime plus the official tunnel-client.
 
-- **Development:** local implementation and disposable state.
-- **Qualification:** isolated candidates, representative integration contracts and recovery drills.
-- **Production:** explicitly promoted versions with backups, health checks and a tested rollback target.
+## Initial setup
 
-This repository is at the foundation stage. It does not yet contain a production deployment definition or an application service image.
+~~~bash
+./bin/mcp-lab install
+./bin/mcp-lab setup --tunnel-id <TUNNEL_ID>
+./bin/mcp-lab tunnel doctor
+./bin/mcp-lab service install
+~~~
 
-Before enabling deployment automation, define service and trust boundaries, secret injection, immutable base images, health checks, persistent-volume ownership, backups, restore tests and explicit production approval.
+mcp-lab service install writes a user systemd unit but does not start it. Stop any existing tunnel-client instance for the same Tunnel ID before enabling the new unit:
 
-CI is validation-only and must not deploy or mutate live services or network infrastructure.
+~~~bash
+./bin/mcp-lab service enable
+./bin/mcp-lab service status
+~~~
+
+## Replacement
+
+mcp-lab server set --command "python /path/to/server.py" changes only the local server argv. Restart the user service after the replacement server passes MCP checks.
+
+## Boundaries
+
+- No root install is required for the CLI or user service.
+- No inbound firewall rule is needed for the OpenAI tunnel.
+- Do not install a second tunnel-client for the same Tunnel ID.
+- Keep existing tunnel profiles untouched.
+- Production cutover and rollback are separate from repository migration.

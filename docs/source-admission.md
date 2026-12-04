@@ -1,65 +1,70 @@
-# Source admission and consolidation policy
+# Runtime source admission and migration policy
 
-This policy governs how existing implementation is reviewed and admitted into the MCP Lab monorepo. It is intentionally stricter than a normal file copy.
+## Scope
 
-## Admission prerequisites
+MCP Lab imports only the exact runtime inputs selected by the current deployment script. It does not migrate the surrounding project workspace or operational state.
 
-Every source admission must identify:
+The canonical source root on the mini-PC is:
 
-- canonical source root and owner-approved scope;
-- expected Git HEAD, or an explicit no-Git state;
-- exact relative paths, file modes, sizes and SHA-256 values;
-- tracked, staged, modified and untracked state;
-- nested repositories, submodules, symlinks and ancestor symlinks;
-- license and ownership status;
-- dependency inventory and existing test commands;
-- reviewed secret-scan result;
-- ignored/excluded files report;
-- immutable source snapshot or commit identity.
+/olympus/hermes-data/projects/Home_Lab/source
 
-If any prerequisite is missing or ambiguous, the source remains HOLD and is not imported.
+The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c). Its --check mode is read-only and verifies source/deployment parity, excluded modules, candidate collisions, dependency versions and deployment manifest integrity.
 
-## Non-destructive rules
+## Exact selection
 
-- Never use broad staging such as git add . or git add -A.
-- Never reset, clean, force-checkout, force-push or rewrite existing history as part of admission.
-- Never automatically commit pre-existing dirty changes.
-- Never copy .git metadata into a source snapshot.
-- Never follow symlinks during source admission.
-- Reject unreviewed nested or ancestor Git repositories and unapproved submodules.
-- Use an isolated clone or native Git worktree for candidate changes.
-- Preserve the original source tree and its working state until the imported module passes acceptance.
-- Stage only explicitly reviewed relative paths and verify the resulting tree digest before commit.
+- runtime/: 51 top-level Python files.
+- Excluded: homelab_fcc_temporary.py.
+- Included runtime modules: 50.
+- Active candidate list: seven names from the deployment selector.
+- homelab_scoped_router_candidate.py exists in both source roots with different bytes. The selector pins the two SHA-256 prefixes and explicitly chooses the runtime copy.
+- Six candidate-only modules are added.
+- Expected imported Python file count: 56.
 
-## Exclusions
+The migration script refuses to proceed if the selector, server or dependency lock hash changes, if the source/deployment parity check fails, if a selected file is missing, if an unexpected collision appears, or if the selected file count changes.
 
-Do not admit credentials, private keys, environment files, customer/user data, databases, caches, logs, backups, model weights, generated artifacts, build outputs or mutable runtime state.
+## Pinned source identities
 
-Default candidate limits are 10,000 files and 2 MiB per file. A larger source requires an explicit reviewed exception and a reason.
+| Input | SHA-256 |
+|---|---|
+| Deployment selector | 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c |
+| runtime/server.py | bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286 |
+| Runtime requirements lock | 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11 |
+| Runtime side of scoped-router collision | 1cf70937d65e |
+| Candidate side of scoped-router collision | 58eee02245e6 |
 
-## Security and test isolation
+## Migration behavior
 
-- Run a native secret scanner on the exact candidate snapshot.
-- Keep network disabled by default during tests.
-- Do not mount the host home directory, Docker socket or secret stores into candidate test containers.
-- Use a pinned runtime image and record its immutable digest.
-- Bind every test receipt to the exact source commit/snapshot and test-recipe digest.
-- Include negative controls for path traversal, symlinks, permission escalation and stale-source behavior.
-- Do not refresh or replace an accepted index when a candidate refresh fails; retain the prior receipt and mark the candidate stale.
+The one-command migration:
 
-## Integration sequence
+1. verifies the exact selector, server and lock hashes;
+2. runs the selector's read-only --check;
+3. selects the exact 56 Python modules;
+4. copies only those files and the pinned dependency lock;
+5. generates runtime/SOURCE-MANIFEST.json with per-file SHA-256;
+6. compiles every Python file without executing it;
+7. runs Gitleaks on the staged snapshot;
+8. optionally creates .venv and installs the exact runtime dependency lock;
+9. stages only the imported runtime files, and optionally commits/pushes the migration branch.
 
-1. Read-only inventory and source identity verification.
-2. Immutable snapshot creation.
-3. Secret, license, dependency and test review.
-4. Map the source's public behavior to a documented MCP Lab module contract.
-5. Extract the smallest useful vertical slice into an isolated branch.
-6. Add tests and compatibility adapters; do not copy unrelated files.
-7. Run module, contract, integration and security tests.
-8. Review the diff and source provenance.
-9. Merge only after acceptance; retain rollback references.
-10. Leave the original source unchanged until the new module is proven in its intended environment.
+The original source tree is never modified. The script does not use git add . or git add -A.
 
-## Production cutover
+## Deliberate exclusions
 
-Repository admission does not authorize deployment. A production cutover requires a separate plan with exact target, backup, runtime identity, health checks, owner approval, rollback trigger and post-cutover verification.
+The migration does not copy:
+
+- .git, .venv, __pycache__, build output or caches;
+- project indexes, project registry, project identities or Beads/OpenSpec state;
+- databases, logs, backups, customer/user data or model weights;
+- .env, API keys, private keys, certificates or tunnel profiles;
+- systemd units, sudoers files, root helpers, firewall rules or router configuration;
+- historical installers, deployment output or generated deployment_sha256.json.
+
+Project identities and indexes will be registered/rebuilt after the runtime move, as explicitly approved by the owner.
+
+## Admission status
+
+**Candidate snapshot — pending execution.**
+
+The selector, server.py, dependency lock and collision rule have been read and pinned. The migration script adds the remaining checks at execution time. No source files have been copied yet, no Gitleaks result has been claimed, and no production service has been changed.
+
+A successful copy is not by itself production acceptance. The imported server must still pass dependency/import checks, MCP initialize, tools/list, exact 41/42-tool surface checks, read-only tool calls and local-agent interoperability.

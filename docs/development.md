@@ -1,25 +1,32 @@
 # Development
 
-The verified baseline is recorded in versions/stack.lock.json. Use exact versions from the lock manifest rather than floating latest tags. Repository validation and the initial contract core use Python standard-library tooling only; no application framework has been selected prematurely.
+The default product path is intentionally small: canonical MCP runtime, thin CLI, official tunnel-client and standard MCP clients.
 
 ## Local checks
+
 ~~~bash
 python scripts/validate_manifests.py
 python -m unittest discover -s tests -v
-python -m compileall -q scripts tests packages
+python -m compileall -q scripts tests apps/control-plane/src
 git diff --check
 ~~~
 
+After runtime import:
+
+~~~bash
+./bin/mcp-lab install
+./bin/mcp-lab config validate
+./bin/mcp-lab tunnel doctor
+~~~
+
 ## Change workflow
+
 1. Create a focused branch.
-2. Read the architecture and relevant module contract.
-3. Write or update an OpenSpec change for non-trivial behavior.
-4. Implement the smallest vertical slice.
-5. Add unit and contract tests.
-6. Review the diff for secrets and generated files.
-7. Open a pull request with risks, test evidence and rollback notes.
-8. Merge only after required checks pass.
+2. Update docs/roadmap.md and the relevant architecture/runbook.
+3. Implement the smallest vertical slice.
+4. Add unit and contract tests.
+5. Run CI and secret scanning.
+6. Open a PR with risks, test evidence and rollback notes.
+7. Keep production changes separate from repository changes.
 
-Before importing existing implementation, inspect its working-tree state, ownership, license, dependencies and tests; scan proposed source for secrets; exclude runtime data; map public interfaces to platform contracts; preserve the original source snapshot until acceptance.
-
-Bulk copy, destructive sync and history rewriting are prohibited during initial consolidation.
+Do not use broad staging, reset, clean, force-push or history rewriting. The runtime migration script stages only exact imported paths.
