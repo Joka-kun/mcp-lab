@@ -6,6 +6,7 @@
 !scripts/qualify_candidate.py
 !scripts/verify_runtime.py
 !runtime/*.py
+!runtime/requirements.in
 !runtime/requirements.lock
 !runtime/SOURCE-MANIFEST.json
 !runtime/TOOL-CATALOGUE.json
