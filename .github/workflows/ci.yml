@@ -13,7 +13,7 @@ jobs:
   test:
     name: MCP Core and upstream contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,5 +77,27 @@ jobs:
         env:
           BD_DISABLE_METRICS: "1"
         run: bash scripts/ci/smoke_beads.sh
+      - name: Install pinned Codebase Memory portable binary
+        env:
+          CBM_SHA256: "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1"
+          CBM_SIZE_BYTES: "48920994"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cbm-linux-amd64.tar.gz"
+          directory="$RUNNER_TEMP/cbm"
+          curl --fail --silent --show-error --location \
+            "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
+            --output "$archive"
+          echo "$CBM_SHA256  $archive" | sha256sum --check
+          test "$(stat -c %s "$archive")" = "$CBM_SIZE_BYTES"
+          mkdir -p "$directory"
+          tar -xzf "$archive" -C "$directory"
+          binary="$(find "$directory" -maxdepth 4 -type f -name codebase-memory-mcp -print -quit)"
+          test -n "$binary"
+          chmod 0755 "$binary"
+          "$binary" --version
+          echo "CBM_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Exercise Codebase Memory index and scout MCP profile
+        run: python scripts/ci/smoke_codebase_memory.py
       - name: Check whitespace errors
         run: git diff --check
