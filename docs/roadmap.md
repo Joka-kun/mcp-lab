@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: Confirmed integrated 746c1c6 CI 47362017970 and Secret scan 47362017625 PASS. Working tree has 52 tracked files; removed obsolete pyproject.toml, docs/source-admission.md, versions/actions.lock.json and schemas/stack-lock.schema.json. Product manifest contains five components, no uv. Closed redundant PR #18 and #16 after confirming cleanup, registrar gate and tests are integrated; preserve source/deployed parity and exact SDK catalogue gate. Runtime still contains only its placeholder, source admission and independent baseline capture remain blocking. No production changes.
+
 - 2026-12-04: confirmed integrated `0a563a28` CI 47361297582 and Secret scan 47361297683 PASS, including actual SDK stdio integration. Removed redundant unused stack JSON Schema, moved structural checks into the existing stdlib validator, reject invalid metadata, duplicate JSON keys and inconsistent architecture checksums. Added regression tests; new CI pending. No new files/dependencies/services; runtime and production unchanged.
 
 - 2026-12-04: confirmed integrated cleanup/offline parity at 0a563a28: CI #183 (47361297582) and Secret scan #434 (47361297683) PASS. Reconciled tested PR #16 (CI #170, Secret scan #404) into the same tree: static validation of all 38 literal dynamic registrations during preflight and candidate check, using only Python AST; preserves full catalogue format 2, exact source/deployed hash comparison and shared snapshot writer. Added negative registrar tests and retained candidate tamper tests. No additional file/service/dependency; no source deletion based on direct imports alone. New combined CI pending. Actual source import and runtime qualification remain open.
@@ -359,3 +361,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — eliminate unused manifest schema
 
 - Removed `schemas/stack-lock.schema.json`; the previous validator only inspected its dialect header, not its constraints. Keep one executable manifest contract, preserve required metadata and add malformed-input regression tests. Next: CI and real source qualification. No production changes.
+
+| 2026-12-04 | Consolidate verified cleanup and registrar integrity | Confirmed integrated 746c1c6 CI 47362017970 and Secret scan 47362017625 PASS. Working tree has 52 tracked files; removed obsolete pyproject.toml, docs/source-admission.md, versions/actions.lock.json and schemas/stack-lock.schema.json. Product manifest contains five components, no uv. Closed redundant PR #18 and #16 after confirming cleanup, registrar gate and tests are integrated; preserve source/deployed parity and exact SDK catalogue gate. Runtime still contains only its placeholder, source admission and independent baseline capture remain blocking. No production changes. | None |
