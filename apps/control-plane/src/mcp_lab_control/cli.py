@@ -1,6 +1,6 @@
 """Minimal operator CLI: one MCP server, official tunnel-client, standard MCP agents."""
 from __future__ import annotations
-import argparse, getpass, json, os, shlex, shutil, subprocess, sys
+import argparse,getpass,json,os,shlex,shutil,subprocess,sys,tempfile
 from pathlib import Path
 from typing import Sequence
 from .config import (ConfigError,MCPConfig,default_config_path,default_secret_path,default_server_command,
@@ -10,34 +10,45 @@ from .config import (ConfigError,MCPConfig,default_config_path,default_secret_pa
 ROOT=Path(__file__).resolve().parents[4]
 SERVICE_NAME="mcp-lab-tunnel.service"
 
+def _load_server_config(args):
+    path=Path(args.config or default_config_path()).expanduser()
+    if path.is_file():return load_config(path)
+    return MCPConfig(None,None,default_server_command(ROOT))
+
 def _config(args):
-    config=load_config(args.config);validate_secret_available(config.api_key_ref);return config
+    config=load_config(args.config)
+    if not config.tunnel_id or not config.api_key_ref:
+        raise ConfigError("OpenAI tunnel is not configured; run mcp-lab setup --tunnel-id ...")
+    validate_secret_available(config.api_key_ref)
+    return config
 
 def _tunnel_argv(config,action,extra=()):
     binary=shutil.which("tunnel-client")
-    if not binary: raise ConfigError("tunnel-client is not installed or is not on PATH")
+    if not binary:raise ConfigError("tunnel-client is not installed or is not on PATH")
+    if not config.tunnel_id or not config.api_key_ref:raise ConfigError("Tunnel ID and Runtime API Key reference are required")
     return [binary,action,"--control-plane.tunnel-id",config.tunnel_id,
-            "--control-plane.api-key",config.api_key_ref,"--mcp.command",shlex.join(config.server_command),*extra]
+        "--control-plane.api-key",config.api_key_ref,"--mcp.command",shlex.join(config.server_command),*extra]
 
 def _write_text(path,content,mode=0o600):
     path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    if path.parent.is_symlink() or path.is_symlink(): raise ConfigError("refusing to write through a symlink")
-    temporary=path.with_name(path.name+".tmp")
-    fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|getattr(os,"O_NOFOLLOW",0),mode)
+    if path.parent.is_symlink() or path.is_symlink():raise ConfigError("refusing to write through a symlink")
+    fd,temporary=tempfile.mkstemp(prefix=".mcp-lab-unit-",dir=path.parent)
     try:
         os.fchmod(fd,mode)
         with os.fdopen(fd,"w",encoding="utf-8") as handle:
             handle.write(content);handle.flush();os.fsync(handle.fileno())
         os.replace(temporary,path);os.chmod(path,mode)
     except Exception:
-        try: temporary.unlink()
-        except FileNotFoundError: pass
+        try:os.unlink(temporary)
+        except FileNotFoundError:pass
         raise
 
 def _setup(args):
     tunnel_id=validate_tunnel_id(args.tunnel_id or input("Tunnel ID: ").strip())
     config_path=Path(args.config or default_config_path()).expanduser()
-    if config_path.exists() and not args.force: raise ConfigError(f"configuration already exists: {config_path}; use --force to replace it")
+    existing=load_config(config_path) if config_path.is_file() else None
+    if existing and existing.tunnel_id and not args.force:
+        raise ConfigError(f"tunnel config already exists: {config_path}; use --force to replace it")
     if args.api_key_ref:
         key_ref=validate_api_key_ref(args.api_key_ref);validate_secret_available(key_ref)
     elif os.environ.get("CONTROL_PLANE_API_KEY"):
@@ -49,41 +60,47 @@ def _setup(args):
         else:
             secret=getpass.getpass("Runtime API Key (hidden): ")
             confirm=getpass.getpass("Repeat Runtime API Key: ")
-            if secret!=confirm: raise ConfigError("API keys do not match")
+            if secret!=confirm:raise ConfigError("API keys do not match")
             write_secret(secret,secret_path,replace=args.replace_key);key_ref="file:"+str(secret_path)
-    server_command=validate_server_command(shlex.split(args.server_command)) if args.server_command else default_server_command(ROOT)
+    if args.server_command:server_command=validate_server_command(shlex.split(args.server_command))
+    elif existing:server_command=existing.server_command
+    else:server_command=default_server_command(ROOT)
     resolve_executable(server_command)
-    config=MCPConfig(tunnel_id,key_ref,server_command);saved=save_config(config,config_path)
+    saved=save_config(MCPConfig(tunnel_id,key_ref,server_command),config_path)
     print(f"CONFIG CREATED: {saved}")
-    print(f"Tunnel ID: {config.tunnel_id}")
-    print(f"Runtime API Key reference: {config.api_key_ref}")
+    print(f"Tunnel ID: {tunnel_id}")
+    print(f"Runtime API Key reference: {key_ref}")
     print("The key itself is stored locally and was not written to config or Git.")
-    print("Next: mcp-lab tunnel doctor")
-    return 0
+    print("Next: mcp-lab tunnel doctor");return 0
 
 def _config_show(args):
     print(json.dumps(load_config(args.config).as_dict(),indent=2,sort_keys=True));return 0
 
 def _config_validate(args):
-    config=_config(args);executable=resolve_executable(config.server_command)
-    print(f"CONFIG PASS tunnel_id={config.tunnel_id} server={executable} api_key_ref={config.api_key_ref}");return 0
+    config=_load_server_config(args);executable=resolve_executable(config.server_command)
+    if config.tunnel_id and config.api_key_ref:
+        validate_secret_available(config.api_key_ref)
+        print(f"CONFIG PASS tunnel_id={config.tunnel_id} server={executable} api_key_ref={config.api_key_ref}")
+    else:print(f"CONFIG PASS server_only=true server={executable}; OpenAI tunnel not configured")
+    return 0
 
 def _tunnel_doctor(args):
     return subprocess.run(_tunnel_argv(_config(args),"doctor",("--explain",)),cwd=ROOT,check=False).returncode
 
 def _tunnel_run(args):
     config=_config(args);extra=list(args.extra or ())
-    if extra and extra[0]=="--": extra=extra[1:]
+    if extra and extra[0]=="--":extra=extra[1:]
     return subprocess.run(_tunnel_argv(config,"run",extra),cwd=ROOT,check=False).returncode
 
 def _server_run(args):
-    config=load_config(args.config)
+    config=_load_server_config(args)
     return subprocess.run(list(config.server_command),cwd=ROOT,check=False).returncode
 
 def _server_set(args):
-    config=load_config(args.config);command=validate_server_command(shlex.split(args.command))
-    executable=resolve_executable(command);updated=MCPConfig(config.tunnel_id,config.api_key_ref,command)
-    saved=save_config(updated,args.config)
+    path=Path(args.config or default_config_path()).expanduser()
+    config=load_config(path) if path.is_file() else MCPConfig(None,None,default_server_command(ROOT))
+    command=validate_server_command(shlex.split(args.command));executable=resolve_executable(command)
+    saved=save_config(MCPConfig(config.tunnel_id,config.api_key_ref,command),path)
     print(f"SERVER BINDING UPDATED: {saved}")
     print(f"New server: {executable}")
     print("Tunnel ID and Runtime API Key reference are unchanged.")
@@ -91,25 +108,22 @@ def _server_set(args):
     return 0
 
 def _agent_config(args):
-    config=load_config(args.config)
+    config=_load_server_config(args)
     if args.ssh_target:
         remote_root=Path(args.remote_root or ROOT).as_posix()
         remote_command=shlex.join([f"{remote_root}/bin/mcp-lab","server","run"])
         command="ssh";arguments=["-T",args.ssh_target,"bash","-lc",remote_command]
-    else:
-        command=config.server_command[0];arguments=list(config.server_command[1:])
+    else:command=config.server_command[0];arguments=list(config.server_command[1:])
     print(json.dumps({"mcpServers":{"mcp-lab":{"command":command,"args":arguments}}},indent=2));return 0
 
 def _service_install(args):
-    _config(args);unit_path=Path.home()/".config"/"systemd"/"user"/SERVICE_NAME
-    executable=ROOT/"bin"/"mcp-lab"
-    if not executable.is_file(): raise ConfigError(f"MCP Lab launcher is missing: {executable}")
-    if " " in str(executable) or '"' in str(executable): raise ConfigError("repository path with spaces is not supported by the simple systemd unit")
+    _config(args);unit_path=Path.home()/".config"/"systemd"/"user"/SERVICE_NAME;executable=ROOT/"bin"/"mcp-lab"
+    if not executable.is_file():raise ConfigError(f"MCP Lab launcher is missing: {executable}")
+    if " " in str(executable) or '"' in str(executable):raise ConfigError("repository path with spaces is not supported by the simple systemd unit")
     unit=("[Unit]\nDescription=MCP Lab OpenAI Tunnel\nAfter=network-online.target\nWants=network-online.target\n\n"
-          "[Service]\nType=simple\n"
-          f"WorkingDirectory={ROOT}\nExecStart={executable} tunnel run\n"
-          "Restart=on-failure\nRestartSec=5\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\n\n"
-          "[Install]\nWantedBy=default.target\n")
+        "[Service]\nType=simple\n"+f"WorkingDirectory={ROOT}\nExecStart={executable} tunnel run\n"
+        "Restart=on-failure\nRestartSec=5\nNoNewPrivileges=yes\nPrivateTmp=yes\nUMask=0077\n\n"
+        "[Install]\nWantedBy=default.target\n")
     _write_text(unit_path,unit,0o644)
     print(f"SERVICE UNIT CREATED: {unit_path}")
     print("No service was started. Stop the old tunnel-client instance before enabling this one.")
@@ -126,6 +140,7 @@ def _legacy_tunnel_active():
 def _service_action(args):
     systemctl=shutil.which("systemctl")
     if not systemctl:raise ConfigError("systemctl is not available")
+    if args.action in ("enable","restart"):_config(args)
     if args.action=="enable":
         active=_legacy_tunnel_active()
         if active:raise ConfigError(f"{active} is active. Stop the existing instance first; one Tunnel ID must have one active tunnel-client.")
@@ -170,9 +185,10 @@ def _status(args):
     config_path=Path(args.config or default_config_path()).expanduser()
     if config_path.is_file():
         config=load_config(config_path)
-        print(f"Tunnel ID: {config.tunnel_id}")
         print(f"Server command: {shlex.join(config.server_command)}")
-        print(f"Runtime API Key reference: {config.api_key_ref}")
+        if config.tunnel_id:print(f"Tunnel ID: {config.tunnel_id}")
+        else:print("Tunnel: not configured")
+        if config.api_key_ref:print(f"Runtime API Key reference: {config.api_key_ref}")
     return 0
 
 def _parser():
@@ -212,7 +228,7 @@ def _parser():
     status=sub.add_parser("status",help="show local MCP Lab configuration and toolchain");status.set_defaults(handler=_status)
     return parser
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv:Sequence[str]|None=None)->int:
     args=_parser().parse_args(argv)
     try:return int(args.handler(args))
     except (ConfigError,OSError,subprocess.CalledProcessError,ValueError) as exc:
