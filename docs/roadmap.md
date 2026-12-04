@@ -85,6 +85,7 @@ The OpenAI tunnel is optional. Local agents use standard stdio and remote agents
 
 - Adopted for v1: Docker Engine/Compose, official OpenAI tunnel-client, official MCP SDK after runtime compatibility qualification, Gitleaks and a thin project-local CLI.
 - Custom MCP gateway: rejected as the default v1 design after the independent clean-sheet review in PR #1. Keep that branch as research, not a production dependency.
+- Parallel generic ToolRegistry/PermissionPolicy packages: removed from the selected branch because they were not wired into the canonical runtime. The real MCP server owns tools/list and schemas; a generated SHA-256-bound catalogue is the compatibility artifact. See [ADR 0007](adr/0007-canonical-runtime-owns-tool-contracts.md).
 - Docker MCP Gateway and ToolHive: evaluate only if MCP Lab needs multiple upstream servers or stronger per-server isolation than the current Compose boundaries provide. Do not add both or create a nested gateway.
 - IBM ContextForge and agentgateway: reference/future options for multi-user registry, federation or advanced edge policy; not v1 dependencies.
 - Full comparison and adoption gates: [ready-made components review](research/ready-made-components.md).
@@ -246,3 +247,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — reference catalogue export
 
 - Implemented complete paginated discovery with repeat/page/tool limits and CLI full-catalogue export using installed image, agent secret boundary and no implicit build. Added pagination and CLI regression tests. No real runtime, tunnel, or host service changed.
+
+| 2026-12-04 | Canonical runtime contract decision | Recorded ADR 0007: no parallel executable tool registry or disconnected policy package; capture actual tools/list as the compatibility catalogue and enforce privileged boundaries in the real execution path. | None |
