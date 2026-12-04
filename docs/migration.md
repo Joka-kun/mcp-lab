@@ -108,7 +108,7 @@ The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 - Use a dedicated stager Compose job; do not make the preflight container writable.
 - Mount the admitted source and deployed runtime read-only.
 - Mount only `.migration/` as the writable destination, not active `runtime/`; the stager has no network or secret mount.
-- Each attempt creates a unique candidate directory. The same canonical manifest and payload bytes used for syntax and Gitleaks checks are written during staging; the manifest is written last and every file is read back. The migration checks the running Python 3.12 interpreter, not an external uv executable. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
+- Each attempt creates a unique candidate directory. The writer opens that directory once with `O_DIRECTORY|O_NOFOLLOW`, creates each basename relative to the pinned descriptor with `O_CREAT|O_EXCL|O_NOFOLLOW`, writes the exact payload bytes, fsyncs each file, reads it back once through the same descriptor, writes the manifest last and fsyncs the directory. The bytes scanned in preflight are the bytes written during staging. The migration checks the running Python 3.12 interpreter, not an external uv executable. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
 - Copy the selector-approved runtime modules and committed product hash lock; keep the source freeze as an independently pinned parity input and record both digests in `SOURCE-MANIFEST.json`.
 - Generate `SOURCE-MANIFEST.json` from the exact copied bytes.
 - Preserve pre-existing project files and record the precise set created by this staging attempt.
@@ -116,6 +116,8 @@ The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 ### Phase B — isolated candidate build and offline discovery (implemented; qualification pending)
 
 First validate every candidate file and manifest digest, and build a separate candidate image from the reviewed snapshot. Never build over or switch the active image before acceptance.
+
+Candidate qualification opens the candidate root through pinned parent/root directory descriptors, rejects symlinked path components and rechecks the directory fingerprint. It reads the manifest and each payload file once through the pinned descriptor, verifies the recorded digest, compiles the exact captured Python bytes once, and passes the resulting AST map to a pure registrar validator. Registrar validation performs no filesystem reads and never imports candidate source modules.
 
 ~~~sh
 ./bin/mcp-lab candidate-build candidate-NAME MANIFEST_SHA256
