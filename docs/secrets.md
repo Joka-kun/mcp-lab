@@ -39,3 +39,5 @@ Place file-based server credentials under `.secrets/server/`. The canonical serv
 - `.secrets/` is excluded by both `.gitignore` and `.dockerignore`.
 
 For tunnel key rotation, rerun `./bin/mcp-lab setup --force --replace-key` after confirming the new key; the CLI writes the new file atomically. For server credential rotation, edit the project-local server env/file secret; new agent invocations pick up the change, while the tunnel service should be restarted with `./bin/mcp-lab tunnel restart`.
+
+Configuration and key writes share one private atomic file writer. Initial key creation cannot overwrite a concurrently created file; explicit rotation remains required for replacement. Setup validates the selected server executable before prompting for or changing a key. Config and key are individually atomic, not a two-file transaction: a later disk/config write failure after key rotation still requires operator recovery. Do not edit the project directory concurrently during setup.

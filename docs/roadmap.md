@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed `f24b114e` CI 47358669424 and Secret scan 47358669165 PASS. Consolidated duplicate config/key file writers, atomic create-only key publication, strict config validation before save, fail-closed optional config reads and nonblocking special-file rejection. Setup validates server executable before changing the key. Added regression tests; new CI pending. Config and key are not a cross-file transaction. No new files/dependencies/services; production untouched.
+
 - 2026-12-04: confirmed CI 47357694161 and Secret scan 47357694184 PASS at `0c05945a` including default-deny Docker context and rejected candidate-build probe. Simplified source admission to one manifest serializer and one snapshot writer for both scanned preflight and inactive staging. Removed the unused external uv/Python probe and duplicate per-file hash bookkeeping; bounded Gitleaks subprocesses and checked exact version. Regression tests assert identical scanned/staged bytes and refusal of changed manifests. New CI pending; no source import or production operations.
 
 - 2026-12-04: read-only canonical source audit completed for five registrar modules; pinned server registration verified. Three 61-line versioned environment adapters repeat SSH execution/validation; consolidate only after admission, retaining operation contracts. Found confirmation-description mismatch, 325-second run deadline, hash-check/reopen gap and privileged adapter output/request bounds. Documented concrete acceptance gates in tool-capability-inventory.md. PR #10/#12 independent CI/secret scans passed; PR #11 changed concurrently, so no overwrite or blind merge. No source/runtime/production mutations.
@@ -292,3 +294,7 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Integrate agent-bound server selection | PR #14 merged (45f4591) after CI 47358405785 and Secret scan 47358405731 passed. Candidate verification now reuses the agent service without the tunnel key mount; initial alternate server binding supported. Discovery is not an untrusted code sandbox or functional acceptance. PR #11 catalogue consolidation and PR #13 native logging require reconciliation; PR #15 source parity remains pending, no runtime admission or cutover. No production changes. | None |
 
 | 2026-12-04 | Reconcile full SDK wire catalogue with current runtime branch | Preserve PR #14 integration, source migration improvements and canonical history. Full SDK serialization is preferred to manual field duplication (PR #10). Retain general count range and exact legacy migration gate; require independently recaptured format-2 baseline. Integrated CI not yet verified; no runtime or production changes. | None |
+
+## 2026-12-04 — simplify private configuration persistence
+
+- One atomic writer for both config and key files; initial key creation uses a no-clobber hard link in the same directory. Reject invalid config before writing, broken symlinks, special files and non-integer schema versions. Validate server before secret side effects. Preserve current CLI and independent local-agent path. New CI pending; no runtime source or production changes.

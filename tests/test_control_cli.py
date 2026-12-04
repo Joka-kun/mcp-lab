@@ -4,7 +4,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
- load_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret)
+ load_config,load_optional_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret)
 from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
  _server_set,_setup,_tunnel_argv,main)
 
@@ -49,6 +49,49 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json";path.write_text('{"schema_version":1,"schema_version":1}')
             with self.assertRaises(ConfigError):load_config(path)
+
+    def test_create_only_secret_does_not_replace_concurrent_writer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"runtime-api-key"
+            real_link=os.link
+            def race(src,dst):
+                Path(dst).write_text("competing-key-fixture")
+                return real_link(src,dst)
+            with patch("mcp_lab_control.config.os.link",side_effect=race):
+                with self.assertRaisesRegex(ConfigError,"already exists"):
+                    write_secret("synthetic-key-fixture",path)
+            self.assertEqual(path.read_text(),"competing-key-fixture")
+            self.assertEqual(list(path.parent.iterdir()),[path])
+    def test_invalid_config_cannot_be_saved(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json"
+            original=MCPConfig(None,None,("/bin/sh",))
+            save_config(original,path)
+            with self.assertRaises(ConfigError):
+                save_config(MCPConfig(None,"file:/tmp/key",("/bin/sh",)),path)
+            self.assertEqual(load_config(path),original)
+    def test_optional_config_does_not_hide_dangling_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json"
+            self.assertIsNone(load_optional_config(path))
+            path.symlink_to(path.parent/"missing")
+            with self.assertRaises(ConfigError):load_optional_config(path)
+    @unittest.skipUnless(hasattr(os,"mkfifo"),"POSIX FIFO")
+    def test_config_fifo_is_rejected_without_waiting(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json";os.mkfifo(path)
+            with self.assertRaisesRegex(ConfigError,"regular file"):load_config(path)
+    def test_schema_version_must_be_integer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json"
+            path.write_text('{"schema_version":true,"tunnel":null,"server":{"command":["python"]}}')
+            with self.assertRaises(ConfigError):load_config(path)
+    def test_private_write_refuses_special_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json";path.mkdir()
+            with self.assertRaisesRegex(ConfigError,"regular"):
+                save_config(MCPConfig(None,None,("python",)),path)
+            self.assertTrue(path.is_dir())
 
 class CommandTests(unittest.TestCase):
     def test_tunnel_command_uses_secret_reference_and_container_health_listener(self):
@@ -160,6 +203,19 @@ class CommandTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):_server_set(args)
             verify.assert_called_once_with(("/usr/bin/python3","/new/server.py"),original.api_key_ref)
             self.assertEqual(load_config(path).server_command,("/usr/bin/python3","/new/server.py"))
+    def test_setup_checks_server_before_prompting_or_rotating_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);secret=root/"runtime-api-key"
+            write_secret("existing-test-key-material",secret)
+            args=argparse.Namespace(tunnel_id="tunnel_0123456789abcdef0123456789abcdef",
+                config=root/"config.json",api_key_ref=None,replace_key=True,server_command="missing-server",force=True)
+            with patch("mcp_lab_control.cli.resolve_executable",side_effect=ConfigError("server unavailable")), \
+                 patch("mcp_lab_control.cli.default_secret_path",return_value=secret), \
+                 patch("mcp_lab_control.cli.getpass.getpass") as prompt:
+                with self.assertRaisesRegex(ConfigError,"server unavailable"):_setup(args)
+                prompt.assert_not_called()
+            self.assertEqual(secret.read_text(),"existing-test-key-material")
+            self.assertFalse(args.config.exists())
     def test_setup_prefers_a_private_file_secret_even_when_env_key_exists(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"runtime").mkdir()

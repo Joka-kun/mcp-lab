@@ -68,7 +68,7 @@ def _unique_object(pairs:list[tuple[str,Any]])->dict[str,Any]:
     return result
 
 def _read_config(path:Path)->dict[str,Any]:
-    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)
+    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
     try:fd=os.open(path,flags)
     except OSError as exc:raise ConfigError(f"configuration is not accessible or is a symlink: {path}") from exc
     try:
@@ -86,9 +86,8 @@ def _read_config(path:Path)->dict[str,Any]:
     if not isinstance(value,dict):raise ConfigError("configuration root must be an object")
     return value
 
-def load_config(path:str|Path|None=None)->MCPConfig:
-    data=_read_config(Path(path or default_config_path()).expanduser())
-    if set(data)!={"schema_version","tunnel","server"} or data.get("schema_version")!=1:
+def _decode_config(data:dict[str,Any])->MCPConfig:
+    if set(data)!={"schema_version","tunnel","server"} or type(data.get("schema_version")) is not int or data["schema_version"]!=1:
         raise ConfigError("unsupported configuration shape or schema_version")
     tunnel=data.get("tunnel");server=data.get("server")
     if tunnel is None:
@@ -102,43 +101,53 @@ def load_config(path:str|Path|None=None)->MCPConfig:
         raise ConfigError("server must contain exactly command")
     return MCPConfig(tunnel_id,api_key_ref,validate_server_command(server["command"]))
 
-def save_config(config:MCPConfig,path:str|Path|None=None)->Path:
-    target=Path(path or default_config_path()).expanduser();parent=target.parent
+def load_config(path:str|Path|None=None)->MCPConfig:
+    return _decode_config(_read_config(Path(path or default_config_path()).expanduser()))
+
+def load_optional_config(path:str|Path|None=None)->MCPConfig|None:
+    target=Path(path or default_config_path()).expanduser()
+    try:target.lstat()
+    except FileNotFoundError:return None
+    return load_config(target)
+
+def _write_private_file(target:Path,payload:bytes,*,replace:bool)->Path:
+    """Atomic owner-only write; create-only never replaces a competing file."""
+    parent=target.parent
+    if parent.is_symlink():raise ConfigError("private file parent must not use symlinks")
     parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    if parent.is_symlink() or target.is_symlink():raise ConfigError("configuration path must not use symlinks")
+    try:info=target.lstat()
+    except FileNotFoundError:pass
+    else:
+        if not stat.S_ISREG(info.st_mode):
+            raise ConfigError("private file target must be a regular, non-symlink file")
+        if not replace:raise ConfigError("secret file already exists; use --replace-key to rotate it")
     os.chmod(parent,0o700)
-    payload=(json.dumps(config.as_dict(),indent=2,sort_keys=True)+"\n").encode()
-    fd,temp=tempfile.mkstemp(prefix=".mcp-lab-config-",dir=parent)
+    fd,temp=tempfile.mkstemp(prefix=".mcp-lab-private-",dir=parent)
     try:
-        os.fchmod(fd,0o600)
         with os.fdopen(fd,"wb") as handle:
+            os.fchmod(handle.fileno(),0o600)
             handle.write(payload);handle.flush();os.fsync(handle.fileno())
-        os.replace(temp,target)
-    except Exception:
+        if replace:os.replace(temp,target)
+        else:
+            try:os.link(temp,target)
+            except FileExistsError as exc:
+                raise ConfigError("secret file already exists; use --replace-key to rotate it") from exc
+    finally:
         try:os.unlink(temp)
         except FileNotFoundError:pass
-        raise
     return target
 
+def save_config(config:MCPConfig,path:str|Path|None=None)->Path:
+    data=config.as_dict()
+    _decode_config(data)
+    payload=(json.dumps(data,indent=2,sort_keys=True)+"\n").encode()
+    if len(payload)>_MAX_CONFIG_BYTES:raise ConfigError("configuration exceeds 64 KiB")
+    return _write_private_file(Path(path or default_config_path()).expanduser(),payload,replace=True)
+
 def write_secret(secret:str,path:str|Path|None=None,*,replace:bool=False)->Path:
-    if not isinstance(secret,str) or len(secret.strip())<16 or "\x00" in secret:
-        raise ConfigError("Runtime API Key is empty or implausibly short")
-    target=Path(path or default_secret_path()).expanduser();parent=target.parent
-    parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    if parent.is_symlink() or target.is_symlink():raise ConfigError("secret path must not use symlinks")
-    os.chmod(parent,0o700)
-    if target.exists() and not replace:raise ConfigError("secret file already exists; use --replace-key to rotate it")
-    fd,temp=tempfile.mkstemp(prefix=".mcp-lab-key-",dir=parent)
-    try:
-        os.fchmod(fd,0o600)
-        with os.fdopen(fd,"wb") as handle:
-            handle.write(secret.strip().encode());handle.flush();os.fsync(handle.fileno())
-        os.replace(temp,target);os.chmod(target,0o600)
-    except Exception:
-        try:os.unlink(temp)
-        except FileNotFoundError:pass
-        raise
-    return target
+    if not isinstance(secret,str) or len(secret.strip())<16 or any(ch.isspace() for ch in secret.strip()) or "\x00" in secret:
+        raise ConfigError("Runtime API Key is empty, implausibly short or contains whitespace")
+    return _write_private_file(Path(path or default_secret_path()).expanduser(),secret.strip().encode(),replace=replace)
 
 def validate_secret_available(api_key_ref:str)->None:
     ref=validate_api_key_ref(api_key_ref);env_match=_ENV_REF.fullmatch(ref)
