@@ -13,10 +13,11 @@
 
 ## Latest verified baseline
 
-- Commit `312193b7`: CI #547 ([run 47441682058](https://github.com/Joka-kun/mcp-lab/actions/runs/47441682058)) and Secret Scan #899 ([run 47441682162](https://github.com/Joka-kun/mcp-lab/actions/runs/47441682162)) both passed.
-- CI completed in 69 seconds: 118 unit tests, 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, manifest/lock checks, dual-architecture wheel checks, runtime-image build, real STDIO discovery and Docker/Compose credential isolation.
-- Runtime image: 68,579,461 bytes. Runtime Docker build context: 87.65 kB. Synthetic build-context probes admitted: zero.
-- Compared with the earlier green baseline `573d89c`: 59 migration/candidate-specific unit tests were retired; runtime image decreased by 105 bytes; build context decreased by 0.90 kB; CI wall time decreased from 71 to 69 seconds. The wall-time delta is small and within normal CI variance; it is not presented as a meaningful performance gain.
+- Commit `2109e66d`: CI #564 ([run 47442592726](https://github.com/Joka-kun/mcp-lab/actions/runs/47442592726)) and Secret Scan #916 ([run 47442593081](https://github.com/Joka-kun/mcp-lab/actions/runs/47442593081)) both passed.
+- CI completed in 54 seconds: 118 unit tests (115 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, manifest/lock checks, dual-architecture wheel checks, runtime-image build, real STDIO discovery and Docker/Compose credential isolation.
+- Runtime image: 68,579,421 bytes. Runtime Docker build context: 87.65 kB. Synthetic build-context probes admitted: zero.
+- Compared with the immediately preceding green baseline `312193b7`, CI wall time decreased from 69 to 54 seconds (15 seconds, 21.7%) after removal of the synthetic SDK grouped-facade/transport probe. Runtime image decreased by 40 bytes; build context remained 87.65 kB. This is an observed CI improvement; wall time can still vary between hosted runners.
+- Compared with the earlier green baseline `573d89c`, 59 migration/candidate-specific unit tests were retired and runtime image size decreased by 145 bytes.
 - Core uses official MCP Python SDK 2.3.0 and exposes exactly two read-only tools: `health` and `capabilities`.
 - Runtime image pins OpenAI tunnel-client 0.0.20. Version 0.0.22 remains a candidate until isolated installation, doctor, STDIO and rollback checks pass.
 - The Developer profile installer and end-to-end Beads/OpenSpec/Codebase Memory/Superpowers workflows remain incomplete.
@@ -37,9 +38,9 @@
 - [x] Verify zero synthetic CI probe files enter the image.
 - [x] Remove machine-specific legacy runtime/migration audit documents from the active product tree.
 - [x] Establish this repository and its own OpenSpec/CI/upstream evidence as the source of truth.
-- [ ] Remove the synthetic SDK grouped-facade probe; retain real MCP Lab Core contract tests.
+- [x] Remove the synthetic SDK grouped-facade probe; retain real MCP Lab Core contract tests.
 - [ ] Pass fresh CI and Secret Scan after the documentation/probe cleanup.
-- [ ] Measure the CI-time effect of removing the synthetic SDK probe.
+- [x] Measure the CI-time effect of removing the synthetic SDK probe.
 - [ ] Add profile-based install/config/doctor lifecycle to the operator CLI.
 - [ ] Complete clean-room Core installation and ChatGPT tunnel acceptance.
 
