@@ -10,7 +10,7 @@ PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)$")
 
 
 class RuntimeDependencyLockTests(unittest.TestCase):
-    def test_application_input_is_exactly_29_reviewed_pins(self) -> None:
+    def test_application_input_is_minimal_and_pinned(self) -> None:
         path = ROOT / "lock-input" / "requirements.in"
         entries = [
             line.strip()
@@ -26,12 +26,7 @@ class RuntimeDependencyLockTests(unittest.TestCase):
             self.assertNotIn(normalized, parsed, entry)
             parsed[normalized] = version
 
-        self.assertEqual(len(parsed), 1)
-        self.assertNotIn("pip", parsed)
-        self.assertEqual(parsed["mcp"], "2.3.0")
-        self.assertEqual(parsed["cryptography"], "50.0.2")
-        self.assertEqual(parsed["pydantic-core"], "2.50.4")
-        self.assertEqual(parsed["uvicorn"], "0.54.0")
+        self.assertEqual(parsed, {"mcp": "2.3.0"})
 
     def test_committed_universal_hash_lock_is_exact_and_complete(self) -> None:
         path = ROOT / "runtime" / "requirements.lock"
