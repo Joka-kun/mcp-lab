@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "product": "MCP Lab",
+  "profile": "developer",
+  "verified_at": "2026-12-04",
+  "status": "selected_pending_product_installation_and_end_to_end_qualification",
+  "supported_platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "policy": {
+    "pin_exact_versions": true,
+    "reject_floating_tags": true,
+    "verify_release_asset_sha256_before_extraction": true,
+    "install_scope": "developer-profile-only",
+    "never_install_upstream_tools_into_mcp_core_image": true
+  },
+  "components": [
+    {
+      "id": "beads",
+      "name": "Beads",
+      "version": "1.3.4",
+      "role": "authoritative_task_and_dependency_graph",
+      "upstream": {
+        "repository": "gastownhall/beads",
+        "tag": "v1.3.4",
+        "release_url": "https://github.com/gastownhall/beads/releases/tag/v1.3.4",
+        "tag_signature": "github_verified"
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "delivery": {
+        "kind": "native_binary",
+        "executable": "bd",
+        "install_scope": "developer-profile-image",
+        "verification_argv": [
+          "bd",
+          "--version"
+        ],
+        "storage_backend": "embedded-dolt",
+        "external_database_required": false,
+        "project_state": ".beads/",
+        "agent_bootstrap": "bd init --quiet --skip-agents",
+        "artifacts": {
+          "linux/amd64": {
+            "asset": "beads_1.3.4_linux_amd64.tar.gz",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz",
+            "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+            "size_bytes": 53448333
+          },
+          "linux/arm64": {
+            "asset": "beads_1.3.4_linux_arm64.tar.gz",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_arm64.tar.gz",
+            "sha256": "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5",
+            "size_bytes": 49521796
+          }
+        }
+      },
+      "qualification": {
+        "state": "selected_not_installed",
+        "notes": "Use stable 1.3.4. Do not adopt the 1.4.0 release candidates: their documented schema-v74 migration is one-way and requires a separately rehearsed backup/restore path."
+      }
+    },
+    {
+      "id": "openspec",
+      "name": "OpenSpec",
+      "version": "2.3.0",
+      "role": "authoritative_specification_and_change_lifecycle",
+      "upstream": {
+        "repository": "Fission-AI/OpenSpec",
+        "tag": "v2.3.0",
+        "release_url": "https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0",
+        "tag_signature": "github_verified"
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "delivery": {
+        "kind": "native_binary",
+        "executable": "openspec",
+        "install_scope": "developer-profile-image",
+        "verification_argv": [
+          "openspec",
+          "--version"
+        ],
+        "standalone_install": true,
+        "node_runtime_required": false,
+        "project_state": "openspec/",
+        "agent_skill_refresh": "openspec update",
+        "artifacts": {
+          "linux/amd64": {
+            "asset": "openspec-linux-x64.tar.gz",
+            "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz",
+            "sha256": "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59",
+            "size_bytes": 42641057
+          },
+          "linux/arm64": {
+            "asset": "openspec-linux-arm64.tar.gz",
+            "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-arm64.tar.gz",
+            "sha256": "350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551",
+            "size_bytes": 42432418
+          }
+        }
+      },
+      "qualification": {
+        "state": "selected_not_installed",
+        "notes": "Lifecycle Actions are agent instructions, not enforced CI gates. MCP Lab CI remains the independent acceptance authority."
+      }
+    },
+    {
+      "id": "codebase-memory-mcp",
+      "name": "Codebase Memory",
+      "version": "0.12.1",
+      "role": "authoritative_code_structure_index_and_change_impact",
+      "upstream": {
+        "repository": "DeusData/codebase-memory-mcp",
+        "tag": "v0.12.1",
+        "release_url": "https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1",
+        "tag_signature": "release_asset_checksums_and_bundle_available"
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "delivery": {
+        "kind": "native_binary",
+        "executable": "codebase-memory-mcp",
+        "install_scope": "developer-profile-image",
+        "verification_argv": [
+          "codebase-memory-mcp",
+          "--version"
+        ],
+        "implementation": "native-c",
+        "api_key_required_for_local_indexing": false,
+        "project_state": ".state/codebase-memory/",
+        "allowed_root_required": true,
+        "watcher_enabled_by_default": false,
+        "ui_enabled_by_default": false,
+        "index_policy": "index_clean_committed_git_revision_and_record_head_sha",
+        "cli_tools": [
+          "index_repository",
+          "index_status",
+          "check_index_coverage",
+          "detect_changes",
+          "compare_graphs",
+          "search_graph",
+          "trace_path"
+        ],
+        "artifacts": {
+          "linux/amd64": {
+            "asset": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+            "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz",
+            "sha256": "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1",
+            "size_bytes": 48920994
+          },
+          "linux/arm64": {
+            "asset": "codebase-memory-mcp-linux-arm64-portable.tar.gz",
+            "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-arm64-portable.tar.gz",
+            "sha256": "ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533",
+            "size_bytes": 48466763
+          }
+        }
+      },
+      "qualification": {
+        "state": "selected_not_installed",
+        "notes": "Use native CLI/MCP capabilities. Do not implement a competing indexer. Keep the upstream watcher disabled until measured resource use and index-freshness behavior are qualified."
+      }
+    },
+    {
+      "id": "superpowers",
+      "name": "Superpowers",
+      "version": "7.0.2",
+      "role": "agent_side_engineering_methodology_and_skills",
+      "upstream": {
+        "repository": "obra/superpowers",
+        "tag": "v7.0.2",
+        "tag_object_sha": "c62ffea8267a70de07583e153544d355b6748a56",
+        "commit_sha": "22f0b463e7a5e579904dd6211a520321035526f7",
+        "release_url": "https://github.com/obra/superpowers/releases/tag/v7.0.2",
+        "tag_signature": "unsigned_exact_commit_pinned"
+      },
+      "license": {
+        "spdx_id": "MIT",
+        "review_status": "reviewed"
+      },
+      "delivery": {
+        "kind": "agent_plugin",
+        "install_scope": "agent_native_plugin_manager",
+        "skills_root": "skills/",
+        "codex_plugin_manifest": ".codex-plugin/plugin.json",
+        "background_service": false,
+        "supported_install_surfaces": [
+          "Codex App",
+          "Codex CLI",
+          "Claude Code",
+          "Cursor",
+          "OpenCode",
+          "other upstream-supported agents"
+        ],
+        "install_policy": "use_upstream_agent_marketplace_or_documented_native_installer"
+      },
+      "qualification": {
+        "state": "selected_not_installed",
+        "notes": "Pin the exact upstream commit. Do not fork, copy or turn skills into a background service. Agent installation and discovery are per supported harness."
+      }
+    }
+  ]
+}

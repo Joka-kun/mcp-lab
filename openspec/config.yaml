@@ -1,0 +1,6 @@
+schema: spec-driven
+context: |
+  MCP Lab is a greenfield self-hosted AI infrastructure and developer platform.
+  Beads owns tasks, OpenSpec owns specifications, Codebase Memory owns code intelligence,
+  Superpowers owns agent engineering methodology, and Git owns source history.
+  Do not recreate upstream functionality or treat legacy migration artifacts as requirements.

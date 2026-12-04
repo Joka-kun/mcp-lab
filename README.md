@@ -1,93 +1,80 @@
 # MCP Lab
 
-One canonical MCP server, the official OpenAI tunnel-client, a small operator CLI, and standard MCP access for local agents — deployed from one project folder with Docker Compose.
+**A self-hosted AI infrastructure and software development platform, built around one small MCP Core and mature upstream engineering tools.**
 
-## Current status
+MCP Lab brings two domains into one product:
 
-The Docker-first migration scaffold is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). It is not yet a friend-ready MCP installation: the canonical runtime has not been imported, and full 41/42-tool acceptance and guided onboarding remain release gates. The Docker image has been built in CI, not installed on the test server. Canonical CI evidence and release gates live in the [roadmap](docs/roadmap.md).
+- **AI Infrastructure:** Linux hosts, Docker, SSH, networking, files, storage, hardware, local AI compute and controlled operations.
+- **AI Developer Platform:** task/dependency management, specification-driven development, codebase intelligence, agent engineering skills, Git/GitHub, testing and multi-agent workflows.
 
-The images pin a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. The default runtime downloads only tunnel-client and excludes Gitleaks/migration scripts; the separate maintenance image downloads Gitleaks and excludes tunnel-client. The committed universal dependency lock is regenerated and compared in CI; binary-only wheel coverage is verified on Linux amd64 and arm64. Runtime dependencies install only when the canonical server.py is admitted, so the current placeholder image remains lean. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The Docker image build currently qualifies linux/amd64; the arm64 image build remains pending.
+The four mandatory Developer Ecosystem components are Beads, OpenSpec, Codebase Memory and Superpowers. MCP Lab integrates and manages their lifecycle; it does not replace their native functionality.
 
-## Independent self-hosted installs
+## Current implementation status
 
-MCP Lab is intended for independent operators: the owner and friends each clone the repository onto their own server, use their own project directory and credentials, and run their own Compose instance. No installation depends on the developer's private infrastructure, IP, hostname, SSH keys, Tunnel ID or API keys.
+The repository is undergoing a greenfield product pivot. The first-principles architecture, upstream component selection, version pins, OpenSpec change record and Developer Ecosystem manifest validator are being established first. The production MCP Core, Developer profile installer and end-to-end workflows are **not yet complete**. The previous migration-oriented scaffold is reference material only and is not the product architecture.
 
-The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the runtime image only; maintainers can additionally run `./bin/mcp-lab install --maintenance` to build the separate offline migration image. Ordinary commands never implicitly build or pull either image. The runtime import, full tool acceptance and guided onboarding remain release gates.
+No production service, tunnel, router, host configuration or existing Home Lab project has been modified as part of this reassessment.
 
-See [product vision](docs/product-vision.md) and [ready-made component review](docs/research/ready-made-components.md).
-
-See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [ADR 0007](docs/adr/0007-canonical-runtime-owns-tool-contracts.md), [deployment](docs/deployment.md), [migration](docs/migration.md) and the [roadmap](docs/roadmap.md).
-
-## Architecture
+## Target architecture
 
 ~~~text
-Selected project folder
-├── bin/mcp-lab             shell-only Docker Compose dispatcher
-├── Dockerfile              pinned runtime + isolated maintenance image
-├── compose.yaml             project-scoped cli/tunnel/agent/migrator/stager jobs
-├── .state/                  config, HOME/XDG data and logs
-├── .secrets/                Runtime API Key + server-only env/file secrets
-├── .migration/              inactive source candidates (ignored by Git/build)
-├── apps/control-plane/      small operator CLI
-├── runtime/                 future imported canonical MCP runtime
-└── docs/                    architecture, ADR, deployment and roadmap
+MCP Lab
+├── MCP Core                  one canonical MCP server + operator CLI
+├── Developer Ecosystem       Beads + OpenSpec + Codebase Memory + Superpowers
+├── Infrastructure            narrow, authorized host/Docker/SSH capabilities
+├── External Connectors       GitHub and other replaceable integrations
+├── Execution Boundaries      scoped subprocesses and optional host helper
+└── Lifecycle                 install, config, doctor, update, backup, rollback
+
+AI clients
+  ├── ChatGPT                 official OpenAI tunnel-client
+  ├── Local agents             MCP STDIO
+  └── Other clients            supported MCP transports
 ~~~
 
-- The host launcher resolves its own checkout root and invokes Docker Compose with a deterministic project identity derived from that root.
-- Each checkout gets its own Compose project and image tag; there are no fixed container names or global Compose operations.
-- The host launcher refuses root/sudo execution. It does not run host Python, MCP server or tunnel-client.
-- All application processes run in containers. Containers use a non-root UID, read-only root filesystem, dropped capabilities and no-new-privileges.
-- No Docker socket, host network, privileged mode, host-home mount or published MCP port.
-- The one-shot CLI service has write access to `.secrets`; the tunnel service mounts it read-only. Local agents receive only `.secrets/server.env` and `.secrets/server/`, never the OpenAI Runtime API Key.
-- Tunnel stdout/stderr use Docker's local rotating log driver (10 MB × 3 files); access through scoped Compose logs. Application-owned state remains in the project folder. Export logs explicitly into `.state/logs/` if needed; Docker's internal log storage is engine-managed.
-- The migrator preflight mounts the source read-only and has no writable project mount; temporary syntax and Gitleaks checks use container `/tmp`.
+No custom MCP gateway, task database, specification engine, code indexer or agent methodology is planned.
 
-## Safe commands available now
+## Mandatory Developer Ecosystem
 
-Run these from any working directory; the launcher resolves the repository path itself.
+| Component | Owns | MCP Lab responsibility |
+|---|---|---|
+| Beads | Tasks, dependencies, blockers and readiness | Pinned installation, project initialization, diagnostics and safe integration |
+| OpenSpec | Requirements, changes, specifications and archival | Pinned installation, validation and lifecycle integration |
+| Codebase Memory | Repository index, symbols, graph and impact analysis | Scoped installation, index lifecycle and Git-revision freshness checks |
+| Superpowers | Agent-side engineering skills and methodology | Version pin, native agent installation guidance and availability checks |
 
-~~~sh
-# Show commands before Docker or image setup is required.
-./bin/mcp-lab --help
+See the [Developer Ecosystem guide](docs/developer-ecosystem.md) and [pinned component manifest](versions/developer-ecosystem.lock.json).
 
-# Build the small runtime image only; does not start a service.
-./bin/mcp-lab install
+## Product profiles
 
-# Maintainers only: also build the separate offline migration image.
-./bin/mcp-lab install --maintenance
+- **Core:** the MCP server, operator CLI, official tunnel-client and secure configuration.
+- **Developer:** Core plus all four mandatory Developer Ecosystem components.
+- **Infrastructure:** Core plus explicitly enabled host and infrastructure helpers.
+- **Full:** the union of Core, Developer and Infrastructure capabilities.
 
-# Inspect the project-local deployment/configuration state.
-./bin/mcp-lab status
+Profiles are installation/configuration boundaries, not separate products or a reason to create microservices. The Developer profile is a first-class product profile, not an experiment.
 
-# Read-only source qualification in the migrator container.
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
-~~~
+## Security principles
 
-The migration command is maintainer-only and is not needed by friends or normal operators. Both source and deployed runtime roots must be absolute existing directories. The migrator mounts both read-only and has no network. It compares actual deployed Python bytes and deployment manifest with the selected source, without executing the legacy deployment script. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
+- Least privilege and default-deny capability policy.
+- No unrestricted shell, root access or unrestricted Docker socket in MCP Core.
+- Read-only operations are separate from mutating operations.
+- Destructive operations require explicit confirmation.
+- Fixed argv, bounded subprocesses, timeouts and output limits.
+- Scoped filesystem roots with symlink/path-traversal protection.
+- SSH host-key verification and secret isolation.
+- Audit evidence for privileged operations.
+- No public MCP listener by default; ChatGPT uses the official tunnel-client.
 
-An explicit `--stage` option copies the qualified snapshot into a new inactive `.migration/candidate-*` directory. Both modes require a previously built image and do not request a rebuild. The live source has not yet been qualified in the new stager.
+## Documentation
 
-Do not run `setup`, `tunnel start` or local-agent registration until the two-phase runtime migration and exact MCP acceptance gates are complete. See [migration status](docs/migration.md).
-
-## Runtime and local agents
-
-The official tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT transport. It launches the canonical MCP server over stdio. Local agents use the same server through standard MCP stdio; remote agents use SSH stdio. No second tool registry or custom gateway is required.
-
-The product hash lock is committed and CI-qualified. The runtime image carries the lock but installs application dependencies only when canonical server.py is admitted. After installation and `pip check`, the final runtime image removes `pip` and `ensurepip`. The final maintenance image also removes `pip`/`ensurepip` but retains Gitleaks for source admission; the final candidate removes `pip`/`ensurepip` and Gitleaks after source scanning, hash-locked installation and `pip check`. Only the intermediate `migration-build`/candidate build steps retain package tooling. The maintenance image reads lock inputs from `/workspace/lock-input`; the stager verifies source-freeze parity and the product-lock digest, then places only `requirements.lock` in the candidate runtime inventory. Replacing the canonical server remains a configuration change; it must not change the Tunnel ID, Runtime API Key reference or ChatGPT connector.
-
-## Project records
-
+- [Product vision](docs/product-vision.md)
 - [Architecture](docs/architecture.md)
-- [ADR 0006 — project-local Docker deployment](docs/adr/0006-project-local-docker-deployment.md)
-- [Deployment](docs/deployment.md)
-- [Runtime migration](docs/migration.md)
-- [Preliminary tool capability inventory](docs/tool-capability-inventory.md)
-- [Tunnel setup](docs/tunnel-setup.md)
-- [Secrets model](docs/secrets.md)
-- [Local agents](docs/local-agents.md)
-- [Recovery and rollback](docs/recovery-and-rollback.md)
-- [Versioning](docs/versioning.md)
-- [Roadmap](docs/roadmap.md)
-- [Pinned stack manifest](versions/stack.lock.json)
+- [Developer Ecosystem](docs/developer-ecosystem.md)
+- [Ready-made component research](docs/research/ready-made-components.md)
+- [Architecture decisions](docs/adr/)
+- [OpenSpec change](openspec/changes/greenfield-mcp-lab/)
+- [Root roadmap](ROADMAP.md)
+- [Pinned Developer Ecosystem versions](versions/developer-ecosystem.lock.json)
 
-Candidate build and discovery verification: see [migration](docs/migration.md). Neither command promotes the candidate.
+The root ROADMAP.md is the canonical current roadmap. Historical implementation notes remain separate and must not be mistaken for the current product state.
