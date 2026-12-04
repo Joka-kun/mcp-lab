@@ -99,9 +99,9 @@ These tunnel commands are implemented but must not be used until the canonical r
 
 - Python 3.12.16 slim Bookworm is pinned by a multi-architecture manifest digest as a candidate. The production runtime remains on Python 3.12.3 until imported-runtime acceptance.
 - Official OpenAI tunnel-client v0.0.20 release archives are pinned by SHA-256 for amd64 and arm64.
-- Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64, but are downloaded only for the separate maintenance image.
+- Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64. The maintenance and candidate-build stages use the pinned scanner; the default runtime and final candidate image do not ship it.
 - CI currently builds and smoke-tests linux/amd64. An arm64 build remains a separate qualification gate.
-- Runtime dependencies are installed and checked during image build from `runtime/requirements.lock` once the approved migration stage creates that file. The final runtime image removes `pip` and `ensurepip` after `pip check`; the maintenance/candidate image retains them for qualification. No host or runtime package-manager operation is part of deployment.
+- Runtime dependencies are installed and checked during image build from `runtime/requirements.lock` once the approved migration stage creates that file. The final runtime, maintenance and candidate images all remove `pip` and `ensurepip`; only the intermediate `migration-build`/candidate build steps retain pip for qualification. The final maintenance image retains Gitleaks for source scans, while the final candidate removes Gitleaks after scanning and dependency installation. No host or final-image package-manager operation is part of deployment.
 
 ## Current hold points
 
@@ -122,6 +122,6 @@ The common stage no longer explicitly requests Bash as an additional OS package;
 
 ## Shared OS base
 
-A single pinned Python base stage installs CA certificates once. Independent build-only artifact stages invoke `fetch_pinned_artifact.py`, which streams official HTTPS archives, verifies SHA-256 before archive inspection, and copies only the requested regular executable member to `/out` without path extraction. No curl, tar or unzip package is installed. The helper is copied only into intermediate download stages; the default runtime contains only `verify_runtime.py` from the scripts directory, while the maintenance image alone contains the migration selector, candidate qualifier and Gitleaks. Project state directories are created by the host launcher and bind-mounted, not baked into the image.
+A single pinned Python base stage installs CA certificates once. Independent build-only artifact stages invoke `fetch_pinned_artifact.py`, which streams official HTTPS archives, verifies SHA-256 before archive inspection, and copies only the requested regular executable member to `/out` without path extraction. No curl, tar or unzip package is installed. The helper is copied only into intermediate download stages; the default runtime contains only `verify_runtime.py` from the scripts directory. The final maintenance image contains the migration selector, candidate qualifier and Gitleaks but no pip/ensurepip. The final candidate retains the verification scripts and admitted runtime dependencies, but removes pip/ensurepip and Gitleaks before it is used for offline MCP discovery. Project state directories are created by the host launcher and bind-mounted, not baked into the image.
 
 The host launcher handles `./bin/mcp-lab --help` (and no arguments) before checking Docker or creating `.state`/`.secrets`. First-run discovery is therefore available before the image is built. Operational commands still require Docker Engine and Compose v2.
