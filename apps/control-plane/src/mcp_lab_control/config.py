@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import stat
 from dataclasses import dataclass
@@ -75,16 +76,23 @@ def _string(value: Any, path: str, *, non_empty: bool = True) -> str:
 
 
 def _load_json(path: Path) -> dict[str, Any]:
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        info = path.lstat()
+        fd = os.open(path, flags)
     except OSError as exc:
-        raise ConfigError(f"configuration file is not accessible: {path}") from exc
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise ConfigError("configuration path must be a regular non-symlink file")
-    if info.st_size > _MAX_CONFIG_BYTES:
-        raise ConfigError("configuration file exceeds 1 MiB")
+        raise ConfigError(f"configuration file is not accessible or is a symlink: {path}") from exc
     try:
-        raw = path.read_text(encoding="utf-8")
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ConfigError("configuration path must be a regular file")
+        if info.st_size > _MAX_CONFIG_BYTES:
+            raise ConfigError("configuration file exceeds 1 MiB")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw_bytes = handle.read(_MAX_CONFIG_BYTES + 1)
+        if len(raw_bytes) > _MAX_CONFIG_BYTES:
+            raise ConfigError("configuration file exceeds 1 MiB")
+        raw = raw_bytes.decode("utf-8")
         value = json.loads(
             raw,
             object_pairs_hook=_unique_object,
@@ -92,6 +100,9 @@ def _load_json(path: Path) -> dict[str, Any]:
         )
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ConfigError("configuration file is not valid UTF-8 JSON") from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
     if not isinstance(value, dict):
         raise ConfigError("configuration root must be an object")
     return value
@@ -132,6 +143,11 @@ def load_platform_config(path: str | Path) -> PlatformConfig:
         raise ConfigError("gateway.backends must be a non-empty array")
     if not isinstance(routes_data, list):
         raise ConfigError("gateway.routes must be an array")
+    default_startup = gateway_data.get("startup_timeout_seconds", 15)
+    default_request = gateway_data.get("request_timeout_seconds", 30)
+    for name, value in (("startup_timeout_seconds", default_startup), ("request_timeout_seconds", default_request)):
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 300:
+            raise ConfigError(f"gateway.{name} must be between 1 and 300")
 
     registry = BackendRegistry()
     for index, raw_backend in enumerate(backends_data):
@@ -143,6 +159,8 @@ def load_platform_config(path: str | Path) -> PlatformConfig:
             {"command", "url", "env_allowlist", "startup_timeout_seconds", "request_timeout_seconds"},
         )
         kwargs = dict(item)
+        kwargs.setdefault("startup_timeout_seconds", default_startup)
+        kwargs.setdefault("request_timeout_seconds", default_request)
         if "command" in kwargs:
             if not isinstance(kwargs["command"], list):
                 raise ConfigError(f"{location}.command must be an argv array")
@@ -191,10 +209,11 @@ def load_platform_config(path: str | Path) -> PlatformConfig:
     if (
         not isinstance(transports, list)
         or not transports
-        or any(item not in {"stdio", "streamable-http"} for item in transports)
-        or len(set(transports)) != len(transports)
+        or any(not isinstance(item, str) or item not in {"stdio", "streamable-http"} for item in transports)
     ):
         raise ConfigError("agents.transports must be a unique array of supported transports")
+    if len(set(transports)) != len(transports):
+        raise ConfigError("agents.transports must not contain duplicates")
 
     http = _object(agents["http"], "agents.http", {"enabled", "host", "port"})
     if not isinstance(http["enabled"], bool):
@@ -224,6 +243,9 @@ def load_platform_config(path: str | Path) -> PlatformConfig:
     for required_principal in ("openai-tunnel", "local-agent"):
         if required_principal not in principals:
             raise ConfigError(f"agents.principals must define {required_principal}")
+    for route in registry.routes():
+        if not any(route.contract.permission in principal.grants for principal in principals.values()):
+            raise ConfigError(f"public tool {route.contract.name} has no principal grant")
 
     return PlatformConfig(
         path=config_path.resolve(),
