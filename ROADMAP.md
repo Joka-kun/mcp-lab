@@ -10,7 +10,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 - Repository: Joka-kun/mcp-lab.
 - Working branch: feat/greenfield-core, created from main commit 76a7d57.
-- Current branch head before the Gitleaks baseline correction: 7895ac9.
+- Verified implementation and workflow head: f662d62.
 - Core implementation commit: 1789eed.
 - The branch intentionally starts from main, not from the legacy migration branch or stacked Draft PR #21.
 - Four mandatory upstream components are pinned as candidates with exact Linux amd64/arm64 artifact digests where applicable.
@@ -26,17 +26,19 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - Added pinned candidate artifacts for Beads 1.3.4, OpenSpec 2.3.0, Codebase Memory 0.12.1 portable builds, Superpowers 7.0.2, and tunnel-client 0.0.22.
 - Removed the old multi-service/package skeleton, unused generic tool registry and unused permission package from the clean product branch.
 - Added in-process and real stdio MCP tests.
-- Opened Draft PR #22 against main so the greenfield product diff does not inherit migration history.
+- Added a narrow Gitleaks fingerprint baseline for two verified false positives: Git commit identifiers in older ROADMAP.md revisions. No credential pattern or broad file/path exemption was added.
+- Opened Draft PR #22 against main so the greenfield product diff does not inherit migration history. The old stacked Draft PR #21 is closed as superseded.
 
 ## Verification state
 
 - Five manifest unit tests passed in the local working container.
 - GitHub CI run #443 (push) and run #444 (pull request) passed on the initial Core implementation commit.
 - GitHub CI executed all 7 tests in 0.965 seconds: five manifest tests, one in-process MCP initialize/list/call test and one real stdio initialize/list/call test.
-- The latest CI rerun passed on commit 7895ac9: Python setup, package install, manifest validation, all unit/MCP integration tests, compileall, JSON validation and whitespace checks.
-- Gitleaks CLI 8.30.1 installed from the official release asset with a verified SHA-256. Working-tree scans passed on push and pull-request events.
-- The branch-history report identified two false positives: 40-character Git commit IDs in ROADMAP.md matched the generic-api-key rule. Their exact fingerprints are recorded in .gitleaksignore; no secret values were printed and no credential was allowlisted by broad pattern.
-- The blocking history and working-tree scan is restored. The next run must confirm that the exact-fingerprint ignore works.
+- The latest push CI run #478 and PR CI run #479 passed on the verified implementation head.
+- Both CI paths installed the pinned MCP SDK, validated the manifest, ran all unit/MCP integration tests, compiled source/tests, validated JSON and checked whitespace.
+- Gitleaks CLI 8.30.1 passed both push and pull-request scans on the verified implementation head. It was installed from the official release asset with a verified SHA-256.
+- The history scan's two generic-api-key findings were verified as 40-character Git commit IDs in ROADMAP.md, not credentials. Their exact fingerprints are ignored; the working-tree scan remains active. Gitleaks push run #823 and PR run #824 passed.
+- The secret-scan workflow uses only read permissions and no licensed GitHub Action.
 - OpenSpec CLI validation, Beads initialization, Codebase Memory indexing and Superpowers skill discovery are pending; the available Home Lab project registry does not contain this GitHub repository.
 - No uv.lock is committed yet; the exact direct SDK and build dependencies are pinned in pyproject.toml. A hash-locked transitive dependency set remains an explicit packaging task.
 
@@ -55,9 +57,11 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Implement read-only lab_status and developer_components tools.
 - [x] Add manifest validation and candidate-only state enforcement.
 - [x] Add in-process and stdio initialize/tools/list/tool-call tests.
-- [x] Obtain fresh GitHub CI results for the exact initial implementation commit.
+- [x] Obtain passing GitHub CI results for push and pull request.
 - [x] Replace the licensed Gitleaks Action with the pinned upstream CLI.
-- [ ] Obtain a passing blocking history scan with the exact-fingerprint false-positive baseline.
+- [x] Verify blocking Gitleaks scans of branch history and working tree on push and pull request.
+- [ ] Add a minimal, reproducible self-hosted container and tunnel-client launch path.
+- [ ] Generate and verify a hash-locked transitive dependency lock for supported platforms.
 
 ### P2 — Bootstrap the native Developer Ecosystem
 
