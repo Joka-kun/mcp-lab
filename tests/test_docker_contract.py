@@ -394,6 +394,11 @@ class DockerContractTests(unittest.TestCase):
             "!lock-input/","!lock-input/requirements.in",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
+    def test_pinned_python_base_provides_ca_bundle_without_mutable_apt_step(self):
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        base=dockerfile.split("FROM ${PYTHON_BASE_IMAGE} AS base",1)[1].split("\nFROM base AS downloads",1)[0]
+        self.assertIn("ca-certificates",base)
+        self.assertNotIn("apt-get",base)
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("USER 65532:65532",dockerfile)
