@@ -5,16 +5,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-FROM base AS downloads
+FROM base AS download-tools
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM download-tools AS downloads
 ARG TARGETARCH
 ARG TUNNEL_CLIENT_VERSION=0.0.20
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl unzip \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /out /tmp/tunnel
-
 RUN set -eux; \
+    mkdir -p /out /tmp/tunnel; \
     case "$TARGETARCH" in \
       amd64) tc_arch=amd64; tc_sha=2f06ce5a17425c74a827e7038692936e973ae388e7eec728c40efee1fb5f139d ;; \
       arm64) tc_arch=arm64; tc_sha=2d89946c23111eb910f1bd4e7c5c4bfedfd73ac0dc9828aefc36294cfeae491f ;; \
@@ -22,21 +23,17 @@ RUN set -eux; \
     esac; \
     curl -fsSL --retry 3 "https://github.com/openai/tunnel-client/releases/download/v${TUNNEL_CLIENT_VERSION}/tunnel-client-v${TUNNEL_CLIENT_VERSION}-linux-${tc_arch}.zip" -o /tmp/tunnel-client.zip; \
     echo "$tc_sha  /tmp/tunnel-client.zip" | sha256sum -c -; \
-    unzip -q /tmp/tunnel-client.zip -d /tmp/tunnel; \
+    python -c 'import zipfile; zipfile.ZipFile("/tmp/tunnel-client.zip").extractall("/tmp/tunnel")'; \
     tc_bin="$(find /tmp/tunnel -type f -name tunnel-client -print -quit)"; \
     test -n "$tc_bin"; install -m 0755 "$tc_bin" /out/tunnel-client; \
     /out/tunnel-client --version
 
-FROM base AS security-downloads
+FROM download-tools AS security-downloads
 ARG TARGETARCH
 ARG GITLEAKS_VERSION=8.30.1
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl tar \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /out /tmp/gitleaks
-
 RUN set -eux; \
+    mkdir -p /out /tmp/gitleaks; \
     case "$TARGETARCH" in \
       amd64) gl_arch=x64; gl_sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;; \
       arm64) gl_arch=arm64; gl_sha=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;; \
@@ -44,7 +41,7 @@ RUN set -eux; \
     esac; \
     curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz" -o /tmp/gitleaks.tar.gz; \
     echo "$gl_sha  /tmp/gitleaks.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/gitleaks.tar.gz -C /tmp/gitleaks; \
+    python -c 'import tarfile; tarfile.open("/tmp/gitleaks.tar.gz", "r:gz").extractall("/tmp/gitleaks", filter="data")'; \
     gl_bin="$(find /tmp/gitleaks -type f -name gitleaks -print -quit)"; \
     test -n "$gl_bin"; install -m 0755 "$gl_bin" /out/gitleaks; \
     /out/gitleaks version

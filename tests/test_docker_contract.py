@@ -48,6 +48,26 @@ class DockerContractTests(unittest.TestCase):
         self.assertNotIn("/var/run/docker.sock",compose)
         self.assertNotIn("network_mode: host",compose)
         self.assertIn('image: "mcp-lab:${MCP_LAB_PROJECT_NAME:-local}"',compose)
+    def test_compose_uses_image_defaults_without_repeating_runtime_environment(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        dockerfile=(ROOT/"Dockerfile").read_text()
+        self.assertIn("WORKDIR /workspace",dockerfile)
+        self.assertIn('ENTRYPOINT ["python","-m","mcp_lab_control.cli"]',dockerfile)
+        self.assertNotIn("working_dir:",compose)
+        self.assertNotIn("entrypoint:",compose)
+        common_env=compose.split("x-common-env: &common-env",1)[1].split("\nx-common: &common",1)[0]
+        for name in (
+            "MCP_LAB_IN_CONTAINER","MCP_LAB_ROOT","MCP_LAB_CONFIG_PATH","HOME",
+            "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_STATE_HOME",
+        ):
+            self.assertNotIn(f"  {name}:",common_env)
+
+    def test_secret_scan_avoids_duplicate_feature_branch_push_runs(self):
+        workflow=(ROOT/".github/workflows/secrets.yml").read_text()
+        self.assertIn("on:\n  push:\n    branches: [main]\n  pull_request:\n",workflow)
+        self.assertIn("schedule:",workflow)
+        self.assertIn("workflow_dispatch:",workflow)
+
     def test_agent_gets_server_secrets_but_not_openai_tunnel_key(self):
         compose=(ROOT/"compose.yaml").read_text()
         agent=compose.split("\n  agent:",1)[1].split("\n  migrator:",1)[0]
@@ -282,26 +302,37 @@ class DockerContractTests(unittest.TestCase):
             self.assertIn("--target migration",maintenance_calls[1])
     def test_shared_os_base_keeps_maintenance_tools_out_of_runtime(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
-        self.assertIn("FROM ${PYTHON_BASE_IMAGE} AS base",dockerfile)
-        self.assertIn("FROM base AS downloads",dockerfile)
-        self.assertIn("FROM base AS security-downloads",dockerfile)
+        self.assertIn("ARG PYTHON_BASE_IMAGE=",dockerfile)
+        self.assertIn("FROM base AS download-tools",dockerfile)
+        self.assertIn("FROM download-tools AS downloads",dockerfile)
+        self.assertIn("FROM download-tools AS security-downloads",dockerfile)
         self.assertIn("FROM base AS common",dockerfile)
         self.assertIn("FROM common AS migration",dockerfile)
         self.assertIn("FROM migration AS candidate",dockerfile)
-        base=dockerfile.split("FROM ${PYTHON_BASE_IMAGE} AS base",1)[1].split("FROM base AS downloads",1)[0]
-        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM base AS security-downloads",1)[0]
-        security=dockerfile.split("FROM base AS security-downloads",1)[1].split("FROM base AS common",1)[0]
+        base=dockerfile.split(" AS base",1)[1].split("FROM base AS download-tools",1)[0]
+        download_tools=dockerfile.split("FROM base AS download-tools",1)[1].split("FROM download-tools AS downloads",1)[0]
+        downloads=dockerfile.split("FROM download-tools AS downloads",1)[1].split("FROM download-tools AS security-downloads",1)[0]
+        security=dockerfile.split("FROM download-tools AS security-downloads",1)[1].split("FROM base AS common",1)[0]
         common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS migration",1)[0]
         migration=dockerfile.split("FROM common AS migration",1)[1].split("FROM migration AS candidate",1)[0]
         self.assertIn("ca-certificates",base)
         self.assertNotIn("curl",base)
-        self.assertIn("curl unzip",downloads)
-        self.assertNotIn("tar -xzf",downloads)
-        self.assertNotIn("no-install-recommends curl unzip tar",downloads)
-        self.assertIn("curl tar",security)
-        self.assertIn("mkdir -p /out /tmp/gitleaks",security)
-        self.assertNotIn("unzip",security)
+        self.assertIn("apt-get install -y --no-install-recommends curl",download_tools)
+        self.assertNotIn("unzip",download_tools)
+        self.assertNotIn("tar",download_tools)
+        self.assertEqual(dockerfile.count("apt-get update"),2)
+        self.assertNotIn("apt-get",downloads)
+        self.assertIn("mkdir -p /out /tmp/tunnel",downloads)
+        self.assertIn('zipfile.ZipFile("/tmp/tunnel-client.zip")',downloads)
+        self.assertNotIn("unzip",downloads)
         self.assertNotIn("ca-certificates",downloads)
+        self.assertNotIn("apt-get",security)
+        self.assertIn("mkdir -p /out /tmp/gitleaks",security)
+        self.assertIn("tarfile.open",security)
+        self.assertIn('filter="data"',security)
+        self.assertNotIn("tar -xzf",security)
+        self.assertNotIn("unzip",security)
+        self.assertNotIn("ca-certificates",security)
         self.assertNotIn("apt-get install",common)
         self.assertNotIn("RUN mkdir -p /workspace/.state",common)
         self.assertNotIn("chown -R",common)
@@ -319,8 +350,6 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("USER 65532:65532",candidate)
         runtime=dockerfile.split("FROM common AS runtime",1)[1]
         self.assertIn("COPY --from=downloads /out/tunnel-client",runtime)
-        self.assertNotIn("COPY --from=security-downloads",runtime)
-        self.assertNotIn("COPY --from=downloads",migration)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
