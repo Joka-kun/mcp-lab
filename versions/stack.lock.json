@@ -75,17 +75,16 @@
       "qualification": {
         "status": "partial",
         "evidence": [
-          "Production runtime baseline remains mcp 1.30.0",
-          "CI-only scripts/probe_mcp_sdk_v2.py runs in an isolated environment with mcp==2.3.0; CI #259 passed the two-server grouped facade, sync/async dispatch, original schema validation, direct-call rejection, grouped CallToolResult passthrough, modern server/discover over stdio and Streamable HTTP, bare openai-mcp-discover probe followed by legacy initialize/notifications/initialized/tools/list on the same stdio stream, and HTTP Host allowlist checks",
-          "Point-in-time CI dependency resolution: 29 distributions for mcp 1.30.0 versus 28 for mcp 2.3.0; v2 core wheels are larger (368 kB mcp plus 69 kB mcp-types versus 234 kB mcp v1), so no dependency-size reduction is claimed"
+          "Production runtime baseline remains MCP Python SDK 1.30.0 and Pydantic 2.14.3",
+          "CI #254/#258/#259 pass a checked-in SDK 2.3.0 public-API probe: two-server grouped facade, sync/async dispatch, original-tool argument validation, no direct-call bypass, server/discover and legacy initialize over stdio, Streamable HTTP and default Host rejection",
+          "A separate control-plane test verifies server/discover before legacy initialize, initialized notification and tools/list on the same stdio connection"
         ],
         "open_gates": [
-          "Import and test the exact admitted 38-registrar runtime snapshot; compare the canonical 41/42-tool catalogue and representative calls",
-          "Verify context propagation, structured outputs and error semantics against real runtime tools",
-          "Generate a hash-locked SDK v2 candidate input; measure installed footprint, startup, memory and latency against v1",
-          "Approve a separate runtime migration, compatibility and rollback plan"
+          "Import and test the exact 56-file runtime snapshot and all 38 registrar modules",
+          "Pass the complete 41/42-tool MCP catalogue, schemas, context propagation and structured/unstructured result contract",
+          "Review SDK v2 migration changes and prove representative per-tool behavior before promotion"
         ],
-        "notes": "Synthetic API/transport compatibility only. The POC does not import the Home Lab runtime. Dependency counts are point-in-time resolver observations, not a locked comparison. Production remains on SDK v1.30.0; no version promotion is approved."
+        "notes": "Production remains on SDK v1.30.0. SDK v2.3.0 is a synthetic public-API compatibility candidate only; the two-server pattern is not yet qualified against the real Home Lab runtime."
       },
       "artifact": null,
       "license": {
