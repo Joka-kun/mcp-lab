@@ -5,7 +5,7 @@ import argparse, hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 from typing import Any
 
-BEADS_ID = re.compile(r"\bbd-[a-z0-9]+(?:\.[0-9]+)*\b", re.IGNORECASE)
+BEADS_ID = re.compile(r"\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\.[0-9]+)*\b", re.IGNORECASE)
 KNOWN_SOURCE = "apps/control-plane/src/mcp_lab_control/config.py"
 KNOWN_SYMBOL = "MCPConfig"
 SUPERPOWERS_COMMIT = "22f0b463e7a5e579904dd6211a520321035526f7"
