@@ -153,6 +153,9 @@ case "$1" in
       [ "$#" -eq 0 ] || { echo "mcp-lab: server run takes no arguments." >&2; exit 2; }
       require_image
       compose run --rm -T --no-deps agent server run
+    elif [ "${2:-}" = "set" ]; then
+      require_image
+      compose run --rm -T --no-deps agent "$@"
     else
       require_image
       compose run --rm --no-deps cli "$@"

@@ -67,6 +67,11 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn('docker image inspect "mcp-lab:$PROJECT_NAME"',launcher)
         self.assertIn("compose run --rm -T --no-deps agent server run",launcher)
         self.assertNotIn("compose run --rm -T --build --no-deps agent server run",launcher)
+    def test_server_set_runs_in_agent_not_tunnel_credential_container(self):
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        branch=launcher.split('elif [ "${2:-}" = "set" ]; then',1)[1].split("    else",1)[0]
+        self.assertIn('compose run --rm -T --no-deps agent "$@"',branch)
+        self.assertNotIn(" cli ",branch)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
         migrator=compose.split("\n  migrator:",1)[1].split("\n  stager:",1)[0]
@@ -139,6 +144,16 @@ class DockerContractTests(unittest.TestCase):
                     result,calls=run(args)
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertIn(expected,calls)
+    def test_build_context_defaults_to_deny(self):
+        rules=(ROOT/".dockerignore").read_text().splitlines()
+        rules=[line for line in rules if line and not line.startswith("#")]
+        self.assertEqual(rules[0],"**")
+        self.assertEqual(set(rules[1:]),{
+            "!Dockerfile","!pyproject.toml",
+            "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/*.py",
+            "!runtime/*.py","!runtime/requirements.lock",
+            "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
+        })
     def test_single_explicit_build_and_no_implicit_pulls(self):
         launcher=(ROOT/"bin/mcp-lab").read_text()
         compose=(ROOT/"compose.yaml").read_text()
