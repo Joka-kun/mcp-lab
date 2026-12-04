@@ -150,7 +150,7 @@ case "$1" in
       compose run --rm --build --no-deps cli "$@"
     fi
     ;;
-  migrate-home-lab)
+  migrate-runtime)
     source_root=${MCP_LAB_SOURCE_ROOT:-}
     need_source=0
     mode=check
@@ -185,9 +185,9 @@ case "$1" in
       [ ! -L "$ROOT/.migration" ] || { echo "mcp-lab: refusing symlinked .migration" >&2; exit 2; }
       (umask 077; mkdir -p "$ROOT/.migration")
       chmod 700 "$ROOT/.migration"
-      compose run --rm --no-deps stager migrate-home-lab "$@"
+      compose run --rm --no-deps stager migrate-runtime "$@"
     else
-      compose run --rm --no-deps migrator migrate-home-lab "$@"
+      compose run --rm --no-deps migrator migrate-runtime "$@"
     fi
     ;;
   service)
