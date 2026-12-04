@@ -118,14 +118,18 @@ class StdioBackendClient:
                 try:
                     line = self._responses.get(timeout=remaining)
                 except queue.Empty as exc:
+                    self.close()
                     raise BackendTimeoutError(f"stdio backend timed out during {method}") from exc
                 if line is None:
+                    self.close()
                     raise BackendUnavailableError("stdio backend closed its output stream")
                 try:
                     response = json.loads(line)
                 except json.JSONDecodeError as exc:
+                    self.close()
                     raise BackendProtocolError("stdio backend returned invalid JSON") from exc
                 if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
+                    self.close()
                     raise BackendProtocolError("stdio backend returned an invalid JSON-RPC message")
                 # MCP servers may emit notifications while a request is in
                 # flight. They do not complete the request and are ignored by
@@ -133,6 +137,7 @@ class StdioBackendClient:
                 if "id" not in response:
                     continue
                 if response.get("id") != request_id:
+                    self.close()
                     raise BackendProtocolError("stdio backend returned an unexpected response ID")
                 break
             if "error" in response:
