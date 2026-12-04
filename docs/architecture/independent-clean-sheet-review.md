@@ -137,7 +137,7 @@ The isolated POC under experiments/sdk-v2-poc passed its protocol checks in CI #
 
 This confirms that official MCP SDK 2.3.0 can replace the prototype's hand-written protocol client/server for these transport paths. It does **not** prove compatibility with the existing 42-tool runtime, the live OpenAI tunnel, authentication, performance under load or production deployment.
 
-CI #50 passed all 75 existing unit tests and the SDK POC. Its final repository diff check correctly failed on three trailing-whitespace lines in this report and the Roadmap. Those documentation lines are removed in the follow-up; CI must pass again before this increment is qualified.
+CI #50 passed all 75 existing unit tests and the SDK POC, then correctly failed the newly effective full-PR diff check on three trailing-whitespace lines in this report and the Roadmap. Those lines were removed. CI #52 subsequently passed all 75 tests, the SDK POC, pip dependency check, compilation, workflow YAML validation and the full-PR diff check. Secret scan #128 passed on commit 35fd0f2.
 
 ## 6. Recommended target architecture
 
