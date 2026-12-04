@@ -6,8 +6,8 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The current branch includes inactive source staging; see the roadmap and PR checks for the current qualification status.
 
-- Baseline CI #106 passed: **41 unit tests**, manifest/repository checks, Python compile, Compose validation, a pinned Linux/amd64 image build, non-root UID smoke test, and tunnel-client/Gitleaks version checks.
-- Secret scan #240 passed.
+- Latest PR #2 head `31f65b6`: CI #217 passed with **117 unit tests**, the pinned MCP SDK stdio integration, manifest/workflow-pin validation, Docker/Compose contracts, Compose mount and credential-isolation checks, a Linux/amd64 image build, and rejection of an unadmitted candidate build context.
+- Secret scan #509 passed.
 - The Docker image was built in CI, not installed on the test server. A read-only existing host Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
 - No runtime files have been imported. The migration command supports read-only preflight and an explicit inactive staging candidate under `.migration/`. Apply, install and publish migration modes are blocked; candidate build and offline catalogue comparison are implemented but not yet qualified.
 - No production tunnel, existing runtime source, router or production service was changed.
@@ -53,6 +53,9 @@ Selected project folder
 Run these from any working directory; the launcher resolves the repository path itself.
 
 ~~~sh
+# Show commands before Docker or image setup is required.
+./bin/mcp-lab --help
+
 # Build the pinned image only; does not start a service.
 ./bin/mcp-lab install
 
