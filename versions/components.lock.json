@@ -136,16 +136,19 @@
       "verification": {
         "status": "partial",
         "evidence": [
-          "CI verified the official Linux amd64 portable archive SHA-256, byte size and executable version 0.12.1.",
-          "CI performed a fast index with persistence disabled, then verified index_status, search_graph for component_summaries and check_index_coverage for src/mcp_lab/components.py.",
-          "CI started the native MCP STDIO server with --tool-profile=scout, verified the read-only tool allowlist and successfully called index_status, check_index_coverage and search_graph.",
-          "The scout profile did not expose index_repository, delete_project, manage_adr or ingest_traces.",
-          "The cache and runtime directories were isolated outside the Git working tree; watcher_enabled, auto_watch and auto_index were disabled."
+          "CI verified the official Linux amd64 v0.12.1 portable archive SHA-256, byte size and executable version.",
+          "CI confirmed git rev-parse HEAD matched GITHUB_SHA before the synchronous index; the HEAD remained unchanged and the worktree clean afterward.",
+          "Verbose index_status confirmed the canonical project root and matching live Git head; this is a checkout cross-check, not a persisted indexed-head receipt.",
+          "CI verified metadata_match for src/mcp_lab/components.py and graph search for component_summaries.",
+          "CI executed inbound trace_path for component_summaries over the native scout MCP STDIO profile.",
+          "The scout profile exposed the intended read-only tools and excluded index_repository, delete_project, manage_adr and ingest_traces.",
+          "The cache/runtime directories were isolated outside Git; watcher_enabled, auto_watch and auto_index were disabled."
         ],
         "required": [
           "verify the signed checksum bundle/signature in addition to the release asset digest",
           "verify and execute the Linux arm64 artifact",
-          "verify indexed Git SHA and stale-index detection after a source change",
+          "implement an MCP Lab-owned index receipt binding canonical root, indexed Git SHA, clean-tree state and Codebase Memory version; do not treat live index_status.git.head_sha as the indexed snapshot SHA",
+          "verify that a controlled source change invalidates the receipt and blocks graph-based answers until reindex succeeds",
           "exercise incremental reindex, full rebuild and recovery/rollback",
           "measure indexing duration, memory use and query latency",
           "integrate the restricted scout server through MCP Lab's managed lifecycle"
