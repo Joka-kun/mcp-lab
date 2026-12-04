@@ -44,7 +44,7 @@ Do not clone again: the publisher recognizes the already-imported files and retr
 ## What it does not do
 
 - It does not move or delete the original source.
-- It does not copy project indexes, registries, databases, Beads/OpenSpec state or caches.
+- It does not copy project indexes, registries, databases, workflow/task-tracking state or caches.
 - It does not copy API keys, tunnel profiles, environment files, logs or backups.
 - It does not install or start a systemd service.
 - It does not stop or replace the existing MCP server or tunnel-client.
