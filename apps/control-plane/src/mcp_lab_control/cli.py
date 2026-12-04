@@ -176,7 +176,9 @@ def _migrate(args):
 
 def _verify(args):
     script=ROOT/"scripts"/"verify_runtime.py"
-    command=[sys.executable,str(script),"--config",str(args.config)]
+    python=ROOT/".venv"/"bin"/"python"
+    if not python.is_file():raise ConfigError("run mcp-lab install before mcp-lab verify")
+    command=[str(python),str(script),"--config",str(args.config)]
     if args.expected_count is not None:command.extend(["--expected-count",str(args.expected_count)])
     command.extend(["--timeout",str(args.timeout)])
     return subprocess.run(command,cwd=ROOT,check=False).returncode
