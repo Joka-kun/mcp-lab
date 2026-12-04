@@ -6,7 +6,7 @@ MCP Lab is a complete, portable, self-hosted MCP environment that an individual 
 
 The owner must be able to replace the current MCP runtime with MCP Lab. After that, a friend should be able to receive the repository link, clone it onto their own Linux server or mini-PC, run one guided installation command, enter their own credentials and get an independent working instance.
 
-This is not a shared hosted MCP and not a copy of the developer's Home Lab. Each installation belongs to its operator.
+This is not a shared hosted MCP and not a copy of the developer's private infrastructure. Each installation belongs to its operator.
 
 ## Primary user journey
 
@@ -92,7 +92,7 @@ Provisional pack boundaries from the first source review:
 - **Core operations:** safe health, project-local files, Git and Compose workflows after their path/permission contracts are generalized.
 - **Infrastructure:** host, Docker, SSH, VPS, router and VPN operations; requires operator-defined targets and, where needed, a narrowly scoped host helper.
 - **Artifacts and projects:** artifact intake, project identities, file references and reservations; requires the operator's own project registry and storage root.
-- **Domain integrations:** MyJustice, MIDI/NPU, Tyan/Olympus and LLM-specific workflows; optional packs with explicit software, path and credential prerequisites.
+- **Domain integrations:** project workflow, audio/NPU, hardware and LLM-specific workflows; optional packs with explicit software, path and credential prerequisites.
 - **Developer workflow:** Beads, OpenSpec, Codebase Memory, GitHub and related tooling; enabled only when the operator chooses to install/configure those dependencies.
 
 These are provisional categories, not a final tool-to-pack mapping. The complete mapping must be produced from the exact admitted source and tested against the 41/42-tool catalogue.
