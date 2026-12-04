@@ -18,6 +18,7 @@
 - [x] Replace stale migration-era instructions in the active development, local-agent, tunnel, secrets and recovery guides.
 - [x] Add documentation contract tests to prevent retired workflows from returning.
 - [x] Pass CI #605 / Secret Scan #960 on commit f2813c8, including all five documentation contract tests.
+- [x] Pass CI #609 / Secret Scan #965 after recording the final documentation and OpenSpec status.
 - [ ] Prove clean-room installation on a host without any previous MCP/Home Lab system.
 
 ## 2. Developer Ecosystem

@@ -14,10 +14,10 @@
 
 ## Latest verified baseline
 
-- Commit `f2813c8`: CI #605 ([run 47445617775](https://github.com/Joka-kun/mcp-lab/actions/runs/47445617775)) and Secret Scan #960 ([run 47445617886](https://github.com/Joka-kun/mcp-lab/actions/runs/47445617886)) both passed.
-- CI completed in 66 seconds: 123 unit tests (120 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, manifest/lock checks, dual-architecture wheel checks, OpenSpec validation, runtime-image build, real STDIO discovery and Docker/Compose credential isolation.
-- Runtime image: 68,579,409 bytes. Runtime Docker build context: 87.65 kB. All 14 image-contract checks passed; synthetic build-context probes admitted: zero.
-- The documentation regression suite now verifies that active development, local-agent, tunnel, secrets and recovery guides do not resurrect retired migration workflows. All five documentation contract tests passed in CI.
+- Commit `3757df3`: CI #609 ([run 47446029602](https://github.com/Joka-kun/mcp-lab/actions/runs/47446029602)) and Secret Scan #965 ([run 47446029707](https://github.com/Joka-kun/mcp-lab/actions/runs/47446029707)) both passed.
+- CI completed in 63 seconds: 123 unit tests (120 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, manifest/lock checks, dual-architecture wheel checks, OpenSpec validation, runtime-image build, real STDIO discovery and Docker/Compose credential isolation.
+- Runtime image: 68,579,446 bytes. Runtime Docker build context: 87.65 kB. All 14 image-contract checks passed; synthetic build-context probes admitted: zero.
+- All five documentation contract tests passed, ensuring active development, local-agent, tunnel, secrets and recovery guides do not resurrect retired migration workflows.
 - Removing the synthetic SDK grouped-facade/transport probe previously reduced observed CI wall time from 69 to 54 seconds between green runs. This is a measurement of those two runs, not a guaranteed CI duration; hosted-runner variance remains.
 - Core uses official MCP Python SDK 2.3.0 and exposes exactly two read-only tools: `health` and `capabilities`.
 - Runtime image pins OpenAI tunnel-client 0.0.20. Version 0.0.22 remains a candidate until isolated installation, doctor, STDIO and rollback checks pass.
@@ -46,6 +46,7 @@
 - [x] Replace stale migration-era instructions in the active development, local-agent, tunnel, secrets and recovery guides.
 - [x] Add documentation contract tests to prevent retired workflows from returning.
 - [x] Pass CI #605 / Secret Scan #960 on the documentation cleanup and regression tests.
+- [x] Pass CI #609 / Secret Scan #965 after recording the final documentation and OpenSpec status.
 - [ ] Add profile-based install/config/doctor lifecycle to the operator CLI, bootstrapping from MCP Lab-owned manifests only.
 - [ ] Prove the Core installer works on a clean Linux host with no previous MCP/Home Lab runtime, registry, tunnel or global Developer toolchain.
 - [ ] Complete clean-room Core installation and ChatGPT tunnel acceptance.

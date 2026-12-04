@@ -10,7 +10,7 @@ The current repository contains a qualified first Core slice, not yet the comple
 - Core uses MCP Python SDK 2.3.0 and STDIO.
 - The runtime image contains the official OpenAI tunnel-client 0.0.20, pinned by architecture-specific SHA-256. Version 0.0.22 is a candidate, not the current image baseline.
 - The image runs unprivileged, removes pip/ensurepip from the final image and uses a default-deny exact-file Docker build context.
-- Latest verified baseline: CI #605 and Secret Scan #960 passed on commit `f2813c8`. CI verified 123 unit tests (120 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 SDK 2.3.0 Core contract tests, OpenSpec validation, real STDIO discovery, Docker build/smoke tests and Compose credential/mount isolation. The measured runtime image was 68,579,409 bytes and the build context 87.65 kB. All five documentation contract tests passed.
+- Latest verified baseline: CI #609 and Secret Scan #965 passed on commit `3757df3`. CI verified 123 unit tests (120 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 SDK 2.3.0 Core contract tests, OpenSpec validation, real STDIO discovery, Docker build/smoke tests and Compose credential/mount isolation. The measured runtime image was 68,579,446 bytes and the build context 87.65 kB. All five documentation contract tests passed.
 
 The Developer profile installer, Infrastructure capabilities, complete authorization/audit model, guided clean-room installation, independent update/backup/restore/rollback and full replacement acceptance remain incomplete. No production cutover is claimed.
 
