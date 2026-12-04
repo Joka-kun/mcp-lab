@@ -1,5 +1,13 @@
-# Control plane
+# MCP Lab operator CLI
 
-Owns platform configuration, lifecycle, policy evaluation, health aggregation and operator-facing management.
+The CLI is intentionally thin. It stores a Tunnel ID, a local Runtime API Key reference and one MCP server argv. It delegates tunnel authentication, protocol handling and transport to the official tunnel-client.
 
-This module is a boundary definition only. Do not add host mutation or deployment behavior until authorization, audit and rollback contracts are reviewed.
+Main commands:
+- mcp-lab setup --tunnel-id ... — hidden API-key prompt and local config creation.
+- mcp-lab tunnel doctor / mcp-lab tunnel run — official tunnel-client wrapper.
+- mcp-lab server set --command "python /path/to/server.py" — replace only the local server binding.
+- mcp-lab agent config — standard MCP stdio client configuration.
+- mcp-lab service install — create an optional user systemd unit; it does not start it.
+- mcp-lab migrate-home-lab --apply --install --publish — selector-gated runtime import.
+
+The CLI never stores a literal API key in JSON or passes it as a literal command argument. The key is held in a mode-0600 file or referenced through an environment variable.

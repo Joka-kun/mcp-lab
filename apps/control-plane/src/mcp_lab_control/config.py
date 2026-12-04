@@ -1,0 +1,160 @@
+"""Small, secret-safe MCP Lab operator configuration."""
+from __future__ import annotations
+import json, os, re, shutil, stat, sys, tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+_TUNNEL_ID = re.compile(r"^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$")
+_ENV_REF = re.compile(r"^env:([A-Z_][A-Z0-9_]*)$")
+_FILE_REF = re.compile(r"^file:(/[^\s\x00]+)$")
+_MAX_CONFIG_BYTES = 64 * 1024
+
+class ConfigError(ValueError):
+    """Raised when MCP Lab configuration is missing, unsafe or invalid."""
+
+@dataclass(frozen=True, slots=True)
+class MCPConfig:
+    tunnel_id: str
+    api_key_ref: str
+    server_command: tuple[str, ...]
+    def as_dict(self) -> dict[str, Any]:
+        return {"schema_version": 1, "tunnel": {"id": self.tunnel_id, "api_key_ref": self.api_key_ref},
+                "server": {"command": list(self.server_command)}}
+
+def default_config_path() -> Path:
+    return Path.home() / ".config" / "mcp-lab" / "config.json"
+
+def default_secret_path() -> Path:
+    return Path.home() / ".config" / "mcp-lab" / "runtime-api-key"
+
+def validate_tunnel_id(value: Any) -> str:
+    if not isinstance(value, str) or not _TUNNEL_ID.fullmatch(value):
+        raise ConfigError("Tunnel ID must be a full tunnel_ identifier")
+    return value
+
+def validate_api_key_ref(value: Any) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise ConfigError("Runtime API Key must be stored as env:NAME or file:/absolute/path")
+    if _ENV_REF.fullmatch(value) or _FILE_REF.fullmatch(value):
+        return value
+    raise ConfigError("Never put a literal API key in config; use env:NAME or file:/absolute/path")
+
+def validate_server_command(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)) or not 1 <= len(value) <= 64:
+        raise ConfigError("server.command must be an argv array with 1 to 64 items")
+    command=[]
+    for index,item in enumerate(value):
+        if not isinstance(item,str) or not item or "\x00" in item or len(item)>4096:
+            raise ConfigError(f"server.command[{index}] is invalid")
+        command.append(item)
+    return tuple(command)
+
+def _reject_constant(value: str) -> None:
+    raise ConfigError(f"non-standard JSON constant is forbidden: {value}")
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result={}
+    for key,value in pairs:
+        if key in result: raise ConfigError(f"duplicate JSON key: {key}")
+        result[key]=value
+    return result
+
+def _read_config(path: Path) -> dict[str, Any]:
+    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)
+    try: fd=os.open(path,flags)
+    except OSError as exc: raise ConfigError(f"configuration is not accessible or is a symlink: {path}") from exc
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode): raise ConfigError("configuration must be a regular file")
+        if info.st_size>_MAX_CONFIG_BYTES: raise ConfigError("configuration exceeds 64 KiB")
+        with os.fdopen(fd,"rb") as handle:
+            fd=-1; raw=handle.read(_MAX_CONFIG_BYTES+1)
+        if len(raw)>_MAX_CONFIG_BYTES: raise ConfigError("configuration exceeds 64 KiB")
+        value=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique_object,parse_constant=_reject_constant)
+    except (OSError,UnicodeError,json.JSONDecodeError) as exc:
+        raise ConfigError("configuration is not valid UTF-8 JSON") from exc
+    finally:
+        if fd>=0: os.close(fd)
+    if not isinstance(value,dict): raise ConfigError("configuration root must be an object")
+    return value
+
+def load_config(path: str | Path | None = None) -> MCPConfig:
+    data=_read_config(Path(path or default_config_path()).expanduser())
+    if set(data)!={"schema_version","tunnel","server"} or data.get("schema_version")!=1:
+        raise ConfigError("unsupported configuration shape or schema_version")
+    tunnel,server=data.get("tunnel"),data.get("server")
+    if not isinstance(tunnel,dict) or set(tunnel)!={"id","api_key_ref"}:
+        raise ConfigError("tunnel must contain exactly id and api_key_ref")
+    if not isinstance(server,dict) or set(server)!={"command"}:
+        raise ConfigError("server must contain exactly command")
+    return MCPConfig(validate_tunnel_id(tunnel["id"]),validate_api_key_ref(tunnel["api_key_ref"]),
+                     validate_server_command(server["command"]))
+
+def save_config(config: MCPConfig, path: str | Path | None = None) -> Path:
+    target=Path(path or default_config_path()).expanduser(); parent=target.parent
+    parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if parent.is_symlink() or target.is_symlink(): raise ConfigError("configuration path must not use symlinks")
+    os.chmod(parent,0o700)
+    payload=(json.dumps(config.as_dict(),indent=2,sort_keys=True)+"\n").encode()
+    fd,temp=tempfile.mkstemp(prefix=".mcp-lab-config-",dir=parent)
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,"wb") as handle:
+            handle.write(payload);handle.flush();os.fsync(handle.fileno())
+        os.replace(temp,target)
+    except Exception:
+        try: os.unlink(temp)
+        except FileNotFoundError: pass
+        raise
+    return target
+
+def write_secret(secret: str, path: str | Path | None = None, *, replace: bool = False) -> Path:
+    if not isinstance(secret,str) or len(secret.strip())<16 or "\x00" in secret:
+        raise ConfigError("Runtime API Key is empty or implausibly short")
+    target=Path(path or default_secret_path()).expanduser();parent=target.parent
+    parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if parent.is_symlink() or target.is_symlink(): raise ConfigError("secret path must not use symlinks")
+    os.chmod(parent,0o700)
+    if target.exists() and not replace: raise ConfigError("secret file already exists; use --replace-key to rotate it")
+    fd,temp=tempfile.mkstemp(prefix=".mcp-lab-key-",dir=parent)
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,"wb") as handle:
+            handle.write(secret.strip().encode());handle.flush();os.fsync(handle.fileno())
+        os.replace(temp,target);os.chmod(target,0o600)
+    except Exception:
+        try: os.unlink(temp)
+        except FileNotFoundError: pass
+        raise
+    return target
+
+def validate_secret_available(api_key_ref: str) -> None:
+    ref=validate_api_key_ref(api_key_ref);env_match=_ENV_REF.fullmatch(ref)
+    if env_match:
+        if not os.environ.get(env_match.group(1)): raise ConfigError(f"required environment variable is not set: {env_match.group(1)}")
+        return
+    match=_FILE_REF.fullmatch(ref);assert match is not None
+    path=Path(match.group(1))
+    try: info=path.lstat()
+    except OSError as exc: raise ConfigError(f"Runtime API Key file is not accessible: {path}") from exc
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode): raise ConfigError("Runtime API Key reference must point to a regular file")
+    if info.st_mode&0o077: raise ConfigError("Runtime API Key file permissions must be 0600 or stricter")
+    if info.st_size<16: raise ConfigError("Runtime API Key file is empty or implausibly short")
+
+def default_server_command(repository_root: str | Path) -> tuple[str,...]:
+    root=Path(repository_root).resolve();venv=root/".venv"/"bin"/"python"
+    python=str(venv) if venv.is_file() else sys.executable
+    server=root/"runtime"/"server.py"
+    if not server.is_file(): raise ConfigError(f"canonical MCP server is not installed yet: {server}")
+    return python,str(server)
+
+def resolve_executable(command: tuple[str,...]) -> str:
+    executable=command[0]
+    if os.path.sep in executable:
+        path=Path(executable).expanduser()
+        if not path.is_file() or not os.access(path,os.X_OK): raise ConfigError(f"server executable is missing or not executable: {path}")
+        return str(path.resolve())
+    resolved=shutil.which(executable)
+    if not resolved: raise ConfigError(f"server executable is not on PATH: {executable}")
+    return resolved

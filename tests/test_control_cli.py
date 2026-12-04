@@ -1,0 +1,45 @@
+import sys, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
+from mcp_lab_control.config import ConfigError,MCPConfig,load_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret
+from mcp_lab_control.cli import _tunnel_argv
+
+class ConfigTests(unittest.TestCase):
+    def test_tunnel_id_accepts_legacy_and_namespaced_forms(self):
+        self.assertEqual(validate_tunnel_id("tunnel_0123456789abcdef0123456789abcdef"),"tunnel_0123456789abcdef0123456789abcdef")
+        self.assertEqual(validate_tunnel_id("tunnel_abcd_0123456789abcdef0123456789abcdef"),"tunnel_abcd_0123456789abcdef0123456789abcdef")
+    def test_invalid_tunnel_id_is_rejected(self):
+        with self.assertRaises(ConfigError):validate_tunnel_id("tunnel_short")
+    def test_inline_api_key_is_rejected(self):
+        with self.assertRaises(ConfigError):validate_api_key_ref("sk-example-not-a-reference")
+    def test_config_round_trip_and_private_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);key=root/"runtime-api-key"
+            write_secret("runtime-key-material-that-is-long-enough",key)
+            config_path=root/"config.json"
+            config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:"+str(key),
+                ("/usr/bin/python3","/srv/mcp-lab/runtime/server.py"))
+            save_config(config,config_path);self.assertEqual(load_config(config_path),config)
+            self.assertEqual(config_path.stat().st_mode&0o777,0o600)
+            self.assertEqual(key.stat().st_mode&0o777,0o600)
+            self.assertNotIn("runtime-key-material",config_path.read_text())
+    def test_duplicate_json_keys_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/"config.json";path.write_text('{"schema_version":1,"schema_version":1}')
+            with self.assertRaises(ConfigError):load_config(path)
+
+class CommandTests(unittest.TestCase):
+    def test_tunnel_command_uses_secret_reference_not_secret(self):
+        config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:/home/core/.config/mcp-lab/runtime-api-key",
+            ("/home/core/mcp-lab/.venv/bin/python","/home/core/mcp-lab/runtime/server.py"))
+        with patch("mcp_lab_control.cli.shutil.which",return_value="/usr/bin/tunnel-client"):
+            command=_tunnel_argv(config,"run")
+        self.assertIn("--control-plane.tunnel-id",command)
+        self.assertIn("--control-plane.api-key",command)
+        self.assertIn(config.api_key_ref,command)
+        self.assertIn("--mcp.command",command)
+        self.assertNotIn("runtime-key-material"," ".join(command))
+
+if __name__=="__main__":unittest.main()
