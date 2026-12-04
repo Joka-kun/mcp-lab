@@ -187,20 +187,16 @@ class DeploymentParityTests(unittest.TestCase):
         self.assertNotIn('["bash",str(selector)',source)
 
 class RegistrarTests(unittest.TestCase):
-    def test_compile_and_registrar_validation_reuse_one_ast_per_source(self):
+    def test_registrar_validation_uses_precompiled_ast_without_file_io(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\n")
-            (root/"worker.py").write_text("def register(mcp): pass\n")
-            with (
-                patch("migrate_runtime.EXPECTED_REGISTRATIONS",1),
-                patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read,
-            ):
-                sources={name:read(root/name) for name in ("server.py","worker.py")}
-                parsed=compile_source_bytes(sources)
+            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\\n")
+            (root/"worker.py").write_text("def register(mcp): pass\\n")
+            sources={name:(root/name).read_bytes() for name in ("server.py","worker.py")}
+            parsed=compile_source_bytes(sources)
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \\
+                 patch("migrate_runtime.read_regular_file",side_effect=AssertionError("AST validation must not read files")):
                 self.assertEqual(validate_registrations(parsed),1)
-                self.assertEqual(read.call_count,2)
-                self.assertEqual({call.args[0].name for call in read.call_args_list},{"server.py","worker.py"})
 
     def test_compile_still_rejects_compile_time_syntax_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
