@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock
+from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
