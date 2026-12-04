@@ -13,9 +13,11 @@
 ## Phase 2 — Core contracts
 
 - [ ] Define platform configuration schema.
-- [ ] Define MCP server, tool, permission and audit contracts.
+- [x] Implement immutable tool metadata, a deterministic registry and startup freeze.
+- [x] Implement exact-match, default-deny permission checks.
+- [ ] Define full MCP server, transport and audit-event contracts.
+- [ ] Add full JSON Schema argument validation at the dispatch boundary.
 - [ ] Define health, readiness and telemetry conventions.
-- [ ] Implement a stable shared tool registry independent of transport/SDK internals.
 - [ ] Select the first minimal read-only vertical slice.
 
 ## Phase 3 — First integrated runtime
