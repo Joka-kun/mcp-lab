@@ -16,11 +16,11 @@ from .config import ConfigError, load_platform_config
 DEFAULT_CONFIG = Path.home() / ".config" / "mcp-lab" / "config.json"
 
 
-def _cli_path() -> str:
+def _cli_script_path() -> str:
     candidate = Path(__file__).resolve().parents[4] / "bin" / "mcp-lab"
     if candidate.is_file():
         return str(candidate)
-    return sys.argv[0]
+    return str(Path(sys.argv[0]).resolve())
 
 
 def _add_config_argument(parser: argparse.ArgumentParser) -> None:
@@ -100,8 +100,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "agent" and args.agent_action == "config":
             command = {
-                "command": _cli_path(),
+                "command": sys.executable,
                 "args": [
+                    _cli_script_path(),
                     "agent",
                     "serve",
                     "--transport",
