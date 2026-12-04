@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "services/mcp-gateway/src"))
 
 from mcp_lab_auth import Principal
 from mcp_lab_contracts import BackendRegistry, BackendSpec, ToolContract, ToolRoute
-from mcp_lab_gateway.backend_client import StdioBackendClient
+from mcp_lab_gateway.backend_client import BackendTimeoutError, StdioBackendClient
 from mcp_lab_gateway.gateway import (
     GatewayError,
     GatewayOutputLimitError,
@@ -64,7 +64,7 @@ class StdioBackendClientTests(unittest.TestCase):
             request_timeout_seconds=1,
         )
         client = StdioBackendClient(spec)
-        with self.assertRaises(Exception):
+        with self.assertRaises(BackendTimeoutError):
             client.call_tool("slow", {})
         self.assertIsNotNone(client._process.poll())
         client.close()
