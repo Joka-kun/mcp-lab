@@ -4,21 +4,21 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 ## Current status
 
-The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft). The current branch includes inactive source staging; see the roadmap and PR checks for the current qualification status.
+The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). Latest code/test commit `8052de3` passed CI #236 and Secret scan #552; subsequent commits only updated documentation and preserved roadmap history.
 
-- Latest PR #2 head `31f65b6`: CI #217 passed with **117 unit tests**, the pinned MCP SDK stdio integration, manifest/workflow-pin validation, Docker/Compose contracts, Compose mount and credential-isolation checks, a Linux/amd64 image build, and rejection of an unadmitted candidate build context.
-- Secret scan #509 passed.
-- The Docker image was built in CI, not installed on the test server. A read-only existing host Docker inventory confirmed the existing containers remain present; no MCP Lab container was started and no existing container was stopped.
+- CI #236 passed **120 unit tests** and **16 pinned MCP SDK stdio tests**, plus manifest/workflow-pin validation, Docker/Compose contracts, both image builds/smoke checks, Compose mount and credential-isolation checks, and rejection of an unadmitted candidate build context.
+- Secret scan #552 passed. The documentation-only follow-up also passed CI #242 and Secret scan #564.
+- The Docker image was built in CI, not installed on the test server. A read-only existing host Docker inventory confirmed existing containers remain present; no MCP Lab container was started and no existing container was stopped.
 - No runtime files have been imported. The migration command supports read-only preflight and an explicit inactive staging candidate under `.migration/`. Apply, install and publish migration modes are blocked; candidate build and offline catalogue comparison are implemented but not yet qualified.
 - No production tunnel, existing runtime source, router or production service was changed.
 
-The image pins a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
+The images pin a Python 3.12.16 base candidate by digest, official tunnel-client v0.0.20 and Gitleaks 8.30.1 by per-architecture SHA-256. The default runtime downloads only tunnel-client and excludes Gitleaks/migration scripts; the separate maintenance image downloads Gitleaks and excludes tunnel-client. Production remains on Python 3.12.3 until the imported runtime passes the exact 41/42-tool acceptance contract. The CI image build currently qualifies linux/amd64; arm64 assets are pinned but an arm64 build is still pending.
 
 ## Independent self-hosted installs
 
 MCP Lab is intended for independent operators: the owner and friends each clone the repository onto their own server, use their own project directory and credentials, and run their own Compose instance. No installation depends on the developer's private infrastructure, IP, hostname, SSH keys, Tunnel ID or API keys.
 
-The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the single pinned project image only; ordinary commands never implicitly build or pull it. The runtime import, full tool acceptance and guided onboarding remain release gates.
+The target guided first-run command is `./bin/mcp-lab install --interactive`; it is not implemented yet. Today, `./bin/mcp-lab install` builds the runtime image only; maintainers can additionally run `./bin/mcp-lab install --maintenance` to build the separate offline migration image. Ordinary commands never implicitly build or pull either image. The runtime import, full tool acceptance and guided onboarding remain release gates.
 
 See [product vision](docs/product-vision.md) and [ready-made component review](docs/research/ready-made-components.md).
 
@@ -29,7 +29,7 @@ See [ADR 0006](docs/adr/0006-project-local-docker-deployment.md), [ADR 0007](doc
 ~~~text
 Selected project folder
 ├── bin/mcp-lab             shell-only Docker Compose dispatcher
-├── Dockerfile              pinned Python + tunnel-client + Gitleaks image
+├── Dockerfile              pinned runtime + isolated maintenance image
 ├── compose.yaml             project-scoped cli/tunnel/agent/migrator/stager jobs
 ├── .state/                  config, HOME/XDG data and logs
 ├── .secrets/                Runtime API Key + server-only env/file secrets
@@ -56,8 +56,11 @@ Run these from any working directory; the launcher resolves the repository path 
 # Show commands before Docker or image setup is required.
 ./bin/mcp-lab --help
 
-# Build the pinned image only; does not start a service.
+# Build the small runtime image only; does not start a service.
 ./bin/mcp-lab install
+
+# Maintainers only: also build the separate offline migration image.
+./bin/mcp-lab install --maintenance
 
 # Inspect the project-local deployment/configuration state.
 ./bin/mcp-lab status
