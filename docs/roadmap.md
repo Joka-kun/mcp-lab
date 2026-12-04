@@ -5,7 +5,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- 2026-12-04: CI #231 reached the new image-stage contract test and found a test-only false positive: checking for substring `tar` also matched `TARGETARCH`/other identifiers in the tunnel download stage. Narrowed the assertion to the actual tar package-install and extraction commands; no Dockerfile/runtime defect was indicated. Fresh CI pending.
+- 2026-12-04: CI #231 reached the new image-stage contract test and found a test-only false positive: checking for substring `tar` also matched `TARGETARCH`/other identifiers in the tunnel download stage. Narrowed the assertion to the actual tar package-install and extraction commands; no Dockerfile/runtime defect was indicated. CI #236 and Secret Scan #552 PASS for the refined split-stage build.
 
 - 2026-12-04: CI #226 and Secret scan #529 passed for the first runtime/maintenance split: 120 unit tests, 16 pinned SDK stdio tests, native Compose mount boundary, runtime and maintenance image smoke, secret isolation and rejected candidate context. Follow-up refinement now decouples download stages fully: runtime target alone downloads tunnel-client; maintenance target alone downloads Gitleaks; migration/candidate images do not contain tunnel-client. Removed the common-image state-directory/chown layer because the host launcher creates project state and Compose bind-mounts it. Candidate build explicitly returns to root for dependency installation and then drops to UID 65532 in the final candidate image. Fresh CI pending.
 
@@ -509,7 +509,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Read the canonical source dependency file directly: 30 exact-version entries, 549 bytes, SHA-256 `5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11`, and no `--hash` entries. The pinned migration path copies these bytes unchanged to `requirements.lock`; the candidate and final runtime image targets both enforce pip `--require-hashes`. The imported runtime cannot build until the source input is converted into a complete hash-locked requirements file. Do not remove hash enforcement to make it pass.
 - The source input includes `pip==24.0`. Treat pip as installer/build tooling; retain a separate pin only if the image toolchain explicitly requires it. Do not silently include it as an application dependency.
 - Prefer the established build-only `pip-tools` generator (`pip-compile --generate-hashes`) with its own pinned, hash-verified toolchain; do not ship pip-tools in the product runtime. Qualify output for Python 3.12 and both amd64/arm64 before candidate build. Research and upstream references recorded in `docs/research/ready-made-components.md`.
-- Re-read confirmed both Dockerfile targets already require hashes; no code change was necessary. Candidate qualification runs `pip check`; the final runtime target does not yet, so assess adding the same consistency check when the generated lock is introduced.
+- Both Dockerfile targets require hashes. Candidate qualification and the final runtime target now both run `pip check` after dependency installation; `tests/test_docker_contract.py` asserts the consistency gate in both stages. The hashless source input remains the build blocker; do not weaken `--require-hashes`.
 - Existing runtime-source admission remains HOLD until the exact historical deployed Compose blob is independently recovered and hashed. No runtime source, host configuration, service or production system changed.
 - Next: generate the complete hash lock from the admitted dependency input, separate build-tool pins, verify architecture coverage, then rerun candidate build and offline MCP catalogue acceptance.
 
@@ -562,3 +562,12 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — make the build-tool exclusion test token-specific
 
 - CI #231 unit tests failed only because the maintenance-stage test searched for the generic substring `tar` in the tunnel download block; this also matches unrelated identifiers such as `TARGETARCH`. Replaced it with exact checks for tar extraction and the apt package list. Rerun full CI and secret scan.
+
+
+## 2026-12-04 — validate the refined runtime and maintenance image split
+
+- CI #236 PASS and Secret Scan #552 PASS on code head `8052de3c`. The build completed both runtime and maintenance targets; smoke checks passed; Compose mount/credential isolation passed; unadmitted named build contexts were rejected; whitespace checks passed.
+- CI #233 had exposed a missing `/out` directory in the isolated `security-downloads` stage after the common image state layer was removed. The stage now creates `/out` and its Gitleaks extraction directory locally. The fix preserves the intended stage isolation and adds no service or dependency.
+- Confirmed the final runtime stage now runs `pip check` after its optional hash-enforced dependency install, matching the candidate stage. The contract test asserts both. The hashless source requirements input still prevents candidate runtime qualification; hash enforcement remains enabled.
+- No source runtime was imported or modified. No tunnel, host service, router or production system was changed.
+
