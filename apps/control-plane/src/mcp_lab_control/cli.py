@@ -77,7 +77,8 @@ def _tunnel_run(args):
     return subprocess.run(_tunnel_argv(config,"run",extra),cwd=ROOT,check=False).returncode
 
 def _server_run(args):
-    return subprocess.run(list(_config(args).server_command),cwd=ROOT,check=False).returncode
+    config=load_config(args.config)
+    return subprocess.run(list(config.server_command),cwd=ROOT,check=False).returncode
 
 def _server_set(args):
     config=load_config(args.config);command=validate_server_command(shlex.split(args.command))

@@ -53,7 +53,7 @@ def verify_selector(source_root:Path):
     markers=[*CANDIDATES,*EXCLUDED,"homelab_scoped_router_candidate.py:1cf70937d65e:58eee02245e6"]
     missing=[marker for marker in markers if marker not in selector_text]
     if missing:raise MigrationError("selector contents do not match the reviewed module set: "+", ".join(missing))
-    result=subprocess.run(["bash",str(selector),"--check"],cwd=source_root.parent.parent,
+    result=subprocess.run(["bash",str(selector),"--check"],cwd=source_root.parent,
         capture_output=True,text=True,timeout=120,check=False)
     if result.stdout:print(result.stdout.rstrip())
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
@@ -62,7 +62,8 @@ def verify_selector(source_root:Path):
 
 def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTIME_PYTHON_FILES,
     candidates:Iterable[str]=CANDIDATES,excluded:frozenset[str]=EXCLUDED,
-    collision_allow:dict[str,tuple[str,str]]|None=None):
+    collision_allow:dict[str,tuple[str,str]]|None=None,
+    expected_imported_count:int=EXPECTED_IMPORTED_PYTHON_FILES):
     runtime_dir=source_root/"runtime";candidates_dir=source_root/"candidates"
     if runtime_dir.is_symlink() or candidates_dir.is_symlink():raise MigrationError("runtime and candidates roots must not be symlinks")
     if not runtime_dir.is_dir() or not candidates_dir.is_dir():raise MigrationError("runtime or candidates source directory is missing")
@@ -92,8 +93,8 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
         else:
             data=read_regular_file(candidate_path);selected[name]=data
             source_hashes[name]=sha256_bytes(data);candidate_sources.append(name)
-    if len(selected)!=EXPECTED_IMPORTED_PYTHON_FILES:
-        raise MigrationError(f"selected runtime size changed: expected {EXPECTED_IMPORTED_PYTHON_FILES}, found {len(selected)}")
+    if len(selected)!=expected_imported_count:
+        raise MigrationError(f"selected runtime size changed: expected {expected_imported_count}, found {len(selected)}")
     if set(selected)&set(excluded):raise MigrationError("an explicitly excluded module entered the migration set")
     metadata={"schema_version":1,"source_kind":"selector-defined canonical MCP runtime",
       "selector":"deployment/deploy_runtime_20261130.sh","selector_sha256":EXPECTED_SELECTOR_SHA256,
@@ -169,7 +170,8 @@ def prepare_publish(root:Path):
 
 def publish_runtime(root:Path,names:list[str]):
     paths=["runtime/requirements.lock","runtime/SOURCE-MANIFEST.json",*[f"runtime/{name}" for name in names]]
-    git_run(root,["add","--",*paths],capture=False)
+    added=git_run(root,["add","--",*paths],capture=False)
+    if added.returncode!=0:raise MigrationError("git add failed; no commit was created")
     result=subprocess.run(["gitleaks","git","--pre-commit","--staged","--redact","--no-banner",str(root)],
         capture_output=True,text=True,check=False)
     if result.stdout:print(result.stdout.rstrip())

@@ -19,7 +19,7 @@ class MigrationSelectionTests(unittest.TestCase):
             a=(root/"runtime"/"collision.py").read_bytes();b=(root/"candidates"/"collision.py").read_bytes()
             allow={"collision.py":(hashlib.sha256(a).hexdigest()[:12],hashlib.sha256(b).hexdigest()[:12])}
             selected,manifest=collect_sources(root,expected_runtime_count=4,candidates=("collision.py","candidate_only.py"),
-                excluded=frozenset({"excluded.py"}),collision_allow=allow)
+                excluded=frozenset({"excluded.py"}),collision_allow=allow,expected_imported_count=4)
             self.assertNotIn("excluded.py",selected);self.assertEqual(selected["collision.py"],a)
             self.assertIn("candidate_only.py",selected);self.assertEqual(manifest["imported_python_file_count"],4)
     def test_unreviewed_collision_is_rejected(self):
@@ -27,7 +27,7 @@ class MigrationSelectionTests(unittest.TestCase):
             root=Path(temporary);self._fixture(root)
             with self.assertRaises(MigrationError):
                 collect_sources(root,expected_runtime_count=4,candidates=("collision.py",),
-                    excluded=frozenset({"excluded.py"}),collision_allow={})
+                    excluded=frozenset({"excluded.py"}),collision_allow={},expected_imported_count=4)
     def test_missing_selected_candidate_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);self._fixture(root)
