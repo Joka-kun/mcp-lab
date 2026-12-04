@@ -72,11 +72,17 @@ class CoreServerTests(unittest.TestCase):
             create_server("root")
 
     def test_stdio_protocol_exposes_exactly_two_tools(self):
+        environment = os.environ.copy()
+        # The verifier canonicalizes absolute executable paths; use PATH so
+        # the child keeps this isolated SDK v2 virtual environment.
+        environment["PATH"] = (
+            str(Path(sys.executable).parent) + os.pathsep + environment.get("PATH", "")
+        )
         command = [
             sys.executable,
             str(ROOT / "scripts" / "verify_runtime.py"),
             "--command-json",
-            json.dumps([sys.executable, str(ROOT / "runtime" / "server.py")]),
+            json.dumps(["python", str(ROOT / "runtime" / "server.py")]),
             "--expected-count",
             "2",
             "--timeout",
@@ -85,6 +91,7 @@ class CoreServerTests(unittest.TestCase):
         result = subprocess.run(
             command,
             cwd=ROOT,
+            env=environment,
             capture_output=True,
             text=True,
             timeout=30,
