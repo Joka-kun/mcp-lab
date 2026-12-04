@@ -286,3 +286,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — unify migration snapshot contract
 
 - One payload/manifest contract and one snapshot writer; retain exact byte and source checkpoints, candidate isolation, scan and qualification gates. No new files, dependencies or services. Tests cover identical scanned/staged content, changed manifest rejection and interpreter validation. Next: CI and independent source/candidate qualification. Live source remains unqualified.
+
+| 2026-12-04 | Isolate server selection and unblock independent server-only setup | Reused the agent Compose job for server set; rejected candidate verification in the tunnel-credential CLI context; allowed initial alternative binding without an imported default server. Added three regression checks and documented trusted candidate requirements. No new services, dependencies or files. Base CI 47357694161 and secret scan 47357694184 passed; this change awaits CI. Live runtime import, catalogue parity, clean installation and promotion remain open. No production changes. | None |
