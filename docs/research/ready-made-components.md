@@ -92,7 +92,7 @@ These are existing source dependencies, not newly approved product dependencies.
 
 ## Dependency lock generation (2026-12-04)
 
-The selected Home Lab input source/runtime-requirements.lock.txt has 30 exact-version entries and no package hashes (SHA-256 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11). The migration selector currently copies it unchanged as requirements.lock, while candidate and final runtime image targets use pip hash-checking. This is a deterministic build blocker, not a reason to weaken --require-hashes.
+The Home Lab source freeze retains 30 exact-version entries and no package hashes (SHA-256 `5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11`); it is provenance input, not the product install lock. MCP Lab excludes installer-only `pip==24.0`, resolves the remaining 29 application pins into a universal SHA-256 lock with uv 0.13.13, and verifies 498 unique hashes plus binary-wheel coverage on Linux amd64 and arm64. The migration stager validates the source freeze and copies only the reviewed product lock. Keep `--require-hashes`; do not weaken integrity checks to accommodate the source freeze.
 
 **Selected build-only compiler: uv v0.13.13.**
 
@@ -107,7 +107,7 @@ The selected Home Lab input source/runtime-requirements.lock.txt has 30 exact-ve
 - The migration stager must remain offline: compare the source freeze (minus installer-only pip) to the committed input pins, verify the generated lock digest and copy the reviewed lock byte-for-byte. The lock-generation script may use the pinned uv binary in CI/developer tooling; it must not run inside the runtime image.
 - Keep pip install --require-hashes and pip check in candidate and final runtime targets. Add --only-binary=:all: after proving wheel availability on both supported architectures so no unpinned source-build dependency is fetched.
 
-The 29-pin runtime/requirements.in and checksum-verifying uv generator script are now committed. The generated hash lock, both-architecture wheel evidence and migration-stager integration remain to be completed and qualified.
+The 29-pin `lock-input/requirements.in` and 42,908-byte universal hash lock are committed and qualified: CI regenerates the lock byte-for-byte, verifies 29 applicable binary wheels for each Linux architecture, and the migration stager checks the source freeze and stages only the product lock. The lock compiler now fetches uv through the same checksum-pinned Python-standard-library artifact helper used by Docker build stages; its separate curl/tar/sha256sum path has been removed. CI #347 and Secret scan #698 passed on head `4cec386`. Runtime source admission remains blocked by the independently documented Compose adapter provenance mismatch.
 
 Upstream references:
 - uv pip compilation and hash generation: https://docs.astral.sh/uv/pip/compile/
