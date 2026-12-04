@@ -16,6 +16,9 @@ class ManifestValidationTests(unittest.TestCase):
     def test_current_stack_is_valid(self):
         self.assertEqual(validate_stack(self.stack), [])
 
+    def test_host_uv_is_not_a_product_component(self):
+        self.assertNotIn("uv",{item["id"] for item in self.stack["components"]})
+
     def test_duplicate_component_id_is_rejected(self):
         data = copy.deepcopy(self.stack)
         data["components"].append(copy.deepcopy(data["components"][0]))

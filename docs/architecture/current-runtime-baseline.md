@@ -19,7 +19,7 @@ Status: source inputs identified; repository import pending.
 
 - Canonical source root: operator-selected source directory (mounted read-only as /source).
 - Active deployment selector: deployment/deploy_runtime_20261130.sh.
-- Selector SHA-256: 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
+- Selector SHA-256: b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 (re-reviewed 2026-12-04; previous checkpoint 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c).
 - runtime/server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
 - Runtime dependency lock SHA-256: 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11.
 - Source server.py and deployed server.py were independently read and had the same SHA-256.
