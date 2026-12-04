@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed integrated `3f57a215` CI 47362581001 and Secret scan 47362580914 PASS; superseded `df5895a` CI cancelled, Secret scan passed. Consolidated duplicate migration Compose job/environment and read-only mounts through native YAML anchors; stager adds only the inactive writable directory. Replaced redundant config --quiet CI step with resolved Compose JSON boundary assertions, kept static launcher checks. Preserved parallel image allowlist and manifest-checksum cleanup. No new files/services/dependencies; combined CI pending. No runtime import or production changes.
+
 - 2026-12-04: confirmed `3f57a215` CI 47362581001 and Secret scan 47362580914 PASS. Excluded repo-only manifest validator from Docker context; explicit three runtime scripts remain. Replaced duplicate hardcoded checksum assertions with direct manifest/Dockerfile pin parity validation for base image and both architecture assets, with drift tests. No new files/dependencies/services; new CI pending; live source/runtime and production untouched.
 
 - 2026-12-04: confirmed `746c1c68` CI 47362017970 and Secret scan 47362017625 PASS. Consolidated strict JSON reader across migration and candidate admission; require deployed parity receipt and selector-required candidate module names. Validate independent catalogue report before launching candidate; verify both reports' status/count/format/digest. Added regression tests. New CI pending. Home Lab capability response confirms source outside ordinary read roots, no arbitrary execution; live preflight requires separately authorized operator action. No source/runtime/production changes.
@@ -383,3 +385,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — prune runtime image inputs and pin duplication
 
 - Keep repo-only checks in CI, not the product image. Compare executable build pins with version evidence instead of maintaining a third copy of SHA-256 values in tests. No change to admitted runtime selection or actual artifact pins. Next: CI and operator-authorized source/deployed qualification.
+
+| 2026-12-04 | Consolidate migration Compose jobs | One shared offline job, shared read-only mounts, explicit stager-only writable mount; native resolved Compose validation in CI. Previous integrated CI and secret scan PASS; new CI pending. | No production change |

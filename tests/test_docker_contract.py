@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -52,13 +53,13 @@ class DockerContractTests(unittest.TestCase):
             "tunnel":{"./.state","./.secrets"},
             "agent":{"./.state","./.secrets/server"},
             "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"','"${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"'},
-            "stager":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"','"${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"',"./.migration"},
+            "stager":{"./.migration"},  # read-only source mounts are aliases; CI checks resolved Compose model
         }
         services=compose.split("\nservices:\n",1)[1]
         import re
         for service,sources in expected.items():
             body=services.split("\n  "+service+":",1)[1] if not services.startswith("  "+service+":") else services.split("  "+service+":",1)[1]
-            body=re.split(r"\n  [a-z]+:\n",body,maxsplit=1)[0]
+            body=re.split(r"\n  [a-z]+:[^\n]*\n",body,maxsplit=1)[0]
             self.assertEqual(set(re.findall(r"^\s+source: (.+)$",body,re.M)),sources,service)
             self.assertNotIn("target: /workspace\n",body)
         self.assertIn("COPY runtime /workspace/runtime",(ROOT/"Dockerfile").read_text())
@@ -80,7 +81,9 @@ class DockerContractTests(unittest.TestCase):
     def test_stager_only_writes_inactive_migration_directory(self):
         compose=(ROOT/"compose.yaml").read_text()
         stager=compose.split("\n  stager:",1)[1]
-        self.assertIn("network_mode: none",stager)
+        self.assertIn("<<: *migration-job",stager)
+        self.assertIn("- *migration-source",stager)
+        self.assertIn("- *migration-deployed",stager)
         self.assertIn("target: /migration",stager)
         self.assertNotIn("source: ./.state",stager)
         self.assertNotIn("source: ./.secrets",stager)
@@ -243,5 +246,47 @@ class DockerContractTests(unittest.TestCase):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("USER 65532:65532",dockerfile)
         self.assertNotIn("MCP_LAB_SECRET_PATH",dockerfile)
+
+class ResolvedComposeTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("MCP_LAB_COMPOSE_INTEGRATION")=="1","native Compose integration job")
+    def test_exact_resolved_migration_boundary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            for name in ("source","deployed"):(root/name).mkdir()
+            env={**os.environ,"MCP_LAB_SOURCE_ROOT":str(root/"source"),"MCP_LAB_DEPLOYED_ROOT":str(root/"deployed")}
+            result=subprocess.run(["docker","compose","--project-directory",str(ROOT),
+                "--project-name","mcp-lab-ci","-f",str(ROOT/"compose.yaml"),"config","--format","json"],
+                env=env,capture_output=True,text=True,check=True,timeout=30)
+            services=json.loads(result.stdout)["services"]
+            expected={"/source":str(root/"source"),"/deployed":str(root/"deployed")}
+            for name in ("migrator","stager"):
+                with self.subTest(service=name):
+                    service=services[name]
+                    self.assertEqual(service["network_mode"],"none")
+                    self.assertTrue(service["read_only"])
+                    self.assertIn("ALL",service["cap_drop"])
+                    self.assertFalse(service.get("privileged",False))
+                    self.assertFalse(service.get("ports"))
+                    self.assertNotIn("MCP_LAB_SECRET_PATH",service["environment"])
+                    self.assertNotIn("CONTROL_PLANE_API_KEY",service["environment"])
+                    self.assertEqual(service["environment"]["HOME"],"/tmp")
+                    for key,path in (("MCP_LAB_SOURCE_ROOT","/source"),("MCP_LAB_DEPLOYED_ROOT","/deployed")):
+                        self.assertEqual(service["environment"][key],path)
+                    mounts=service["volumes"]
+                    targets={mount["target"]:mount for mount in mounts}
+                    self.assertEqual(len(targets),len(mounts))
+                    self.assertEqual(set(targets),set(expected)|({"/migration"} if name=="stager" else set()))
+                    for target,source in expected.items():
+                        mount=targets[target]
+                        self.assertEqual(mount["type"],"bind")
+                        self.assertEqual(mount["source"],source)
+                        self.assertTrue(mount["read_only"])
+                        self.assertIs(mount.get("bind",{}).get("create_host_path",False),False)
+                    if name=="stager":
+                        mount=targets["/migration"]
+                        self.assertEqual(mount["type"],"bind")
+                        self.assertEqual(mount["source"],str(ROOT/".migration"))
+                        self.assertFalse(mount.get("read_only",False))
+                        self.assertIs(mount.get("bind",{}).get("create_host_path",False),False)
 
 if __name__=="__main__":unittest.main()
