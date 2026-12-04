@@ -1,9 +1,9 @@
-import sys,unittest
+import asyncio,sys,unittest
 from pathlib import Path
 from types import SimpleNamespace
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from verify_runtime import VerificationError,catalogue_snapshot,command_from_json
+from verify_runtime import VerificationError,catalogue_snapshot,command_from_json,collect_tools
 
 class RuntimeCatalogueTests(unittest.TestCase):
     def test_catalogue_is_sorted_and_hashed_deterministically(self):
@@ -31,5 +31,36 @@ class RuntimeCatalogueTests(unittest.TestCase):
         for raw in ('{"command":"python"}','[""]','not-json'):
             with self.subTest(raw=raw):
                 with self.assertRaises(VerificationError):command_from_json(raw)
+
+class PaginationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_catalogue_preserves_cursor(self):
+        class Session:
+            def __init__(self):self.cursors=[]
+            async def list_tools(self,params=None):
+                cursor=None if params is None else params.cursor
+                self.cursors.append(cursor)
+                return SimpleNamespace(tools=[cursor],nextCursor="opaque-next" if cursor is None else None)
+        session=Session()
+        self.assertEqual(await collect_tools(session,SimpleNamespace),[None,"opaque-next"])
+        self.assertEqual(session.cursors,[None,"opaque-next"])
+    async def test_cursor_loop_fails(self):
+        class Session:
+            async def list_tools(self,params=None):
+                return SimpleNamespace(tools=[],nextCursor="repeat")
+        with self.assertRaisesRegex(VerificationError,"repeated"):
+            await collect_tools(Session(),SimpleNamespace)
+    async def test_page_limit_fails(self):
+        class Session:
+            async def list_tools(self,params=None):
+                return SimpleNamespace(tools=[],nextCursor=str(1 if params is None else int(params.cursor)+1))
+        with self.assertRaisesRegex(VerificationError,"128 pages"):
+            await collect_tools(Session(),SimpleNamespace)
+    async def test_duplicate_across_pages_fails_catalogue(self):
+        row={"name":"same","description":"","inputSchema":{"type":"object"}}
+        class Session:
+            async def list_tools(self,params=None):
+                return SimpleNamespace(tools=[row],nextCursor="more" if params is None else None)
+        with self.assertRaisesRegex(VerificationError,"duplicate"):
+            catalogue_snapshot(await collect_tools(Session(),SimpleNamespace))
 
 if __name__=="__main__":unittest.main()

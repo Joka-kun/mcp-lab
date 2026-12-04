@@ -44,10 +44,27 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
     canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
     return rows,hashlib.sha256(canonical).hexdigest()
 
+async def collect_tools(session,params_factory):
+    """Read the entire catalogue; fail closed on cursor loops or unbounded results."""
+    tools=[]
+    cursor=None
+    seen=set()
+    for _ in range(128):
+        result=await session.list_tools() if cursor is None else await session.list_tools(params=params_factory(cursor=cursor))
+        tools.extend(result.tools)
+        if len(tools)>4096:raise VerificationError("tools/list exceeds 4096 tools")
+        cursor=getattr(result,"nextCursor",None)
+        if cursor is None:return tools
+        if not isinstance(cursor,str) or cursor in seen:
+            raise VerificationError("invalid or repeated tools/list cursor")
+        seen.add(cursor)
+    raise VerificationError("tools/list exceeds 128 pages")
+
 async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,redacted_env:set[str]|None=None)->dict[str,Any]:
     try:
         from mcp import ClientSession,StdioServerParameters
         from mcp.client.stdio import stdio_client
+        from mcp.types import PaginatedRequestParams
     except ImportError as exc:
         raise VerificationError("MCP Python SDK is not installed; run ./bin/mcp-lab install") from exc
     child_env=os.environ.copy()
@@ -59,10 +76,7 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
     async with stdio_client(parameters) as (read_stream,write_stream):
         async with ClientSession(read_stream,write_stream) as session:
             initialized=await asyncio.wait_for(session.initialize(),timeout=timeout)
-            result=await asyncio.wait_for(session.list_tools(),timeout=timeout)
-            if getattr(result,"nextCursor",None) is not None:
-                raise VerificationError("paginated tools/list is not yet supported; refusing a partial catalogue")
-    tools=list(result.tools)
+            tools=await asyncio.wait_for(collect_tools(session,PaginatedRequestParams),timeout=timeout)
     rows,digest=catalogue_snapshot(tools)
     if expected_count is not None and len(rows)!=expected_count:
         raise VerificationError(f"expected {expected_count} tools, received {len(rows)}")

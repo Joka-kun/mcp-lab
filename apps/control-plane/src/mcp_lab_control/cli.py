@@ -171,6 +171,7 @@ def _verify(args):
     if not script.is_file():raise ConfigError("runtime verifier is missing from the container image")
     command=[sys.executable,str(script),"--config",str(args.config)]
     if args.expected_count is not None:command.extend(["--expected-count",str(args.expected_count)])
+    if args.include_catalogue:command.append("--include-catalogue")
     command.extend(["--timeout",str(args.timeout)])
     return subprocess.run(command,cwd=ROOT,check=False).returncode
 
@@ -227,6 +228,7 @@ def _parser():
     migrate.add_argument("--publish",action="store_true");migrate.set_defaults(handler=_migrate)
     verify=sub.add_parser("verify",help="run read-only MCP initialize/tools/list checks")
     verify.add_argument("--expected-count",type=int,choices=(41,42))
+    verify.add_argument("--include-catalogue",action="store_true")
     verify.add_argument("--timeout",type=float,default=30.0);verify.set_defaults(handler=_verify)
     status=sub.add_parser("status",help="show project-local MCP Lab configuration and toolchain")
     status.set_defaults(handler=_status)

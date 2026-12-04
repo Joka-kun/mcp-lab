@@ -181,4 +181,14 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(main(["status"]),2)
         self.assertIn("direct host execution is disabled",output.getvalue())
 
+class VerifyExportTests(unittest.TestCase):
+    def test_cli_exports_catalogue(self):
+        args=_parser().parse_args(["verify","--expected-count","41","--include-catalogue"])
+        with patch("mcp_lab_control.cli.subprocess.run") as run:
+            run.return_value.returncode=0
+            self.assertEqual(args.handler(args),0)
+            command=run.call_args.args[0]
+            self.assertIn("--include-catalogue",command)
+            self.assertIn("--expected-count",command)
+
 if __name__=="__main__":unittest.main()

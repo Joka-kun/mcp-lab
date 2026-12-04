@@ -150,6 +150,10 @@ case "$1" in
       compose run --rm --build --no-deps cli "$@"
     fi
     ;;
+  verify)
+    docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1 || { echo "Build the project image first" >&2; exit 2; }
+    compose run --rm -T --no-deps agent "$@"
+    ;;
   candidate-build|candidate-verify)
     action=$1
     shift

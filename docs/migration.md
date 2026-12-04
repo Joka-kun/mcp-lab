@@ -58,7 +58,7 @@ First validate every candidate file and manifest digest, and build a separate ca
 ./bin/mcp-lab candidate-verify MANIFEST_SHA256 < baseline.json
 ~~~
 
-Use the exact candidate basename and digest printed by staging. The baseline must be a separately captured successful discovery report from the reviewed existing runtime including the full 41/42-tool catalogue and its digest (not generated from the candidate itself). Candidate build uses a named BuildKit context, checks exact file hashes again inside the image, scans source and installs hash-pinned dependencies. Offline verification runs the image ID with no network, host mounts or real credentials and emits the source digest, image ID and catalogue. Matching counts alone cannot pass. Paginated catalogues fail closed pending full pagination support. If tools need environment configuration for discovery, the offline gate may HOLD; use reviewed synthetic configuration in a separate future test, never production secrets. This is not promotion, tool behavior verification or live cutover.
+Use the exact candidate basename and digest printed by staging. The baseline must be a separately captured successful discovery report from the reviewed existing runtime including the full 41/42-tool catalogue and its digest (not generated from the candidate itself). Candidate build uses a named BuildKit context, checks exact file hashes again inside the image, scans source and installs hash-pinned dependencies. Offline verification runs the image ID with no network, host mounts or real credentials and emits the source digest, image ID and catalogue. Matching counts alone cannot pass. The verifier follows opaque pagination cursors within a total timeout and fails closed on loops or catalogue limits. If tools need environment configuration for discovery, the offline gate may HOLD; use reviewed synthetic configuration in a separate future test, never production secrets. This is not promotion, tool behavior verification or live cutover.
 
 - Rebuild the pinned image; install dependencies only during the Docker image build from `runtime/requirements.lock`.
 - Run syntax, dependency and Gitleaks checks in the image.
@@ -75,3 +75,7 @@ If acceptance fails, roll back only files created by Phase A. Do not remove pre-
 The migration must not import project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests or systemd state.
 
 The canonical existing runtime source remains read-only throughout source admission. No production service or router change is part of migration.
+
+## Export a reference catalogue
+
+For an already installed, independently reviewed MCP Lab runtime, use `./bin/mcp-lab verify --expected-count 41 --include-catalogue > baseline.json` (42 for the enrolled profile). This command uses the installed image in the agent service without rebuilding or exposing the tunnel key. For migration from an existing external runtime, run the reviewed verifier with that runtime's own pinned SDK and command; do not generate the reference from the candidate. A catalogue is discovery evidence only, not a proof of tool behavior. Review it for private content before sharing or committing.

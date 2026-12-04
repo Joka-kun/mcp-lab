@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Merged PR #9 into the lean branch (`ae2c5c3d`), preserving parallel documentation. PR #9 CI passed 53 tests and actual Compose isolation. Added bounded complete tools/list pagination, catalogue export via CLI and installed-image agent-only verification. New tests and CI pending; independent baseline and real candidate still not captured.
+
 - PR #9 candidate implementation `7d4d6ce9` passed CI (47353681851) and Secret scan (47353681819); actual synthetic Compose isolation step passed. Integrated code with the current lean branch, preserving concurrent documentation. Lean branch CI failure at `80241fd9` was one stale test expecting the old migration command (48/49 passed). Candidate patch corrects it. Integrated commit CI remains pending.
 - Separate candidate-build and candidate-verify are implemented. Actual candidate-target build, real runtime import, independent 41/42 baseline capture and parity remain unverified. No production changes.
 
@@ -240,3 +242,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Verified PR #9 CI and secret scan; actual Compose synthetic isolation test passed. Reconciled the candidate implementation with concurrent lean branch documentation, corrected stale command regression and preserved both parent histories. Integrated CI and real candidate build remain pending. No runtime source, host services or production tunnel changed.
 
 | 2026-12-04 | CI-driven migration command correction | CI #141 caught one stale Docker contract assertion after the command rename. Updated the assertion and fixed the host launcher to consume the host source path, mount it read-only at /source, and pass only --check into the container. The host path is no longer forwarded as a container argv path. Re-run pending; no runtime/host services touched. | None |
+
+## 2026-12-04 — reference catalogue export
+
+- Implemented complete paginated discovery with repeat/page/tool limits and CLI full-catalogue export using installed image, agent secret boundary and no implicit build. Added pagination and CLI regression tests. No real runtime, tunnel, or host service changed.
