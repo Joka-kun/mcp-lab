@@ -69,6 +69,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     checkout_manifest = project_root / "versions" / "components.lock.json"
     manifest_path = checkout_manifest if checkout_manifest.is_file() else None
+    if args.handler in {"components_install", "bootstrap"} and configured_root is None and manifest_path is None:
+        print(
+            "mcp-lab: component installation requires an MCP Lab checkout or an explicit --root",
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         if args.handler == "status":

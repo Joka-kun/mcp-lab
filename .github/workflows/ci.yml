@@ -66,25 +66,48 @@ jobs:
         run: |
           set -euo pipefail
           mcp-lab --root "$GITHUB_WORKSPACE" bootstrap --profile developer
-          component_root="$GITHUB_WORKSPACE/.state/components"
-          OPENSPEC_BIN="$component_root/openspec/2.3.0/linux_amd64/bin/openspec"
-          BEADS_BIN="$component_root/beads/1.3.4/linux_amd64/bin/bd"
-          CBM_BIN="$component_root/codebase-memory/0.12.1/linux_amd64/bin/codebase-memory-mcp"
-          test -x "$OPENSPEC_BIN"
-          test -x "$BEADS_BIN"
-          test -x "$CBM_BIN"
+          components_json="$RUNNER_TEMP/mcp-lab-components-after-bootstrap.json"
+          mcp-lab --root "$GITHUB_WORKSPACE" components list > "$components_json"
+          mapfile -t component_bins < <(python - "$components_json" "$GITHUB_WORKSPACE" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+items = {item["id"]: item for item in json.loads(Path(sys.argv[1]).read_text())}
+root = Path(sys.argv[2]).resolve()
+for component_id in ("beads", "openspec", "codebase-memory"):
+    item = items.get(component_id)
+    if not item or not item["installed"] or not item["binary"]:
+        raise SystemExit(f"{component_id} was not installed by MCP Lab bootstrap")
+    binary = Path(item["binary"]).resolve()
+    if not binary.is_relative_to(root) or not binary.is_file() or not os.access(binary, os.X_OK):
+        raise SystemExit(f"{component_id} binary is outside the project or not executable")
+    print(binary)
+PY
+          )
+          test "${#component_bins[@]}" -eq 3
+          BEADS_BIN="${component_bins[0]}"
+          OPENSPEC_BIN="${component_bins[1]}"
+          CBM_BIN="${component_bins[2]}"
           "$OPENSPEC_BIN" --version
           "$BEADS_BIN" version
           "$CBM_BIN" --version
+          mcp-lab --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json"
+          python - "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+status = json.loads(Path(sys.argv[1]).read_text())
+assert status["installed_developer_component_count"] == 3, status
+assert status["agent_side_developer_component_count"] == 1, status
+PY
           {
             echo "OPENSPEC_BIN=$OPENSPEC_BIN"
             echo "BEADS_BIN=$BEADS_BIN"
             echo "CBM_BIN=$CBM_BIN"
           } >> "$GITHUB_ENV"
-      - name: Verify installed inventory through the canonical MCP endpoint
-        env:
-          MCP_LAB_ROOT: ${{ github.workspace }}
-        run: python scripts/ci/smoke_mcp_inventory.py
       - name: Validate OpenSpec change
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive

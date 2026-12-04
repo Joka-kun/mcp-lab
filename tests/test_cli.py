@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -53,6 +54,24 @@ class CLITests(unittest.TestCase):
             main(["--version"])
         self.assertEqual(raised.exception.code, 0)
         self.assertIn("0.1.0", output.getvalue())
+
+    def test_mutating_component_commands_require_a_project_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for arguments in (
+                ["components", "install", "beads"],
+                ["bootstrap", "--profile", "developer"],
+            ):
+                stderr = StringIO()
+                with (
+                    patch.dict(os.environ, {}, clear=True),
+                    patch("mcp_lab.cli.Path.cwd", return_value=root),
+                    redirect_stderr(stderr),
+                ):
+                    result = main(arguments)
+                self.assertEqual(result, 2)
+                self.assertIn("requires an MCP Lab checkout or an explicit --root", stderr.getvalue())
+                self.assertFalse((root / ".state").exists())
 
 
 if __name__ == "__main__":
