@@ -1,92 +1,73 @@
-# OpenAI Tunnel setup and backend replacement
+# OpenAI Tunnel setup and MCP server replacement
 
 ## Responsibility split
 
-The OpenAI tunnel client is a local edge process. It authenticates to the OpenAI control plane, receives MCP requests for one tunnel and forwards them to the configured local MCP binding.
+The official OpenAI tunnel-client owns tunnel authentication, polling, response delivery, channel routing and the local MCP transport binding. MCP Lab must not reimplement the tunnel protocol.
 
-Three values have different roles:
+The normal ChatGPT setup uses only:
 
-| Value | Where it belongs | Purpose |
-|---|---|---|
-| Tunnel ID | Local tunnel-client profile and ChatGPT connector selection | Identifies the tunnel |
-| Runtime API Key | Local secret store, referenced by the tunnel-client profile | Authenticates polling and response delivery |
-| Admin API Key | Optional operator-only secret | Tunnel CRUD; not needed by the long-running runtime |
+1. Tunnel ID — identifies the tunnel and is selected in the ChatGPT connector.
+2. Runtime API Key — authenticates the local tunnel-client while polling and posting responses.
 
-The runtime key is not a ChatGPT connector secret and must never be pasted into a tool description, agent prompt or repository file. The runtime principal needs Tunnels Read and Use for the selected tunnel. Admin permissions are separate.
+The Runtime API Key remains a local env/file secret reference. No Organization ID, Admin API Key or manually assembled HTTP headers are required for the normal stdio tunnel path.
 
-## Target one-time onboarding
+## Use the official CLI as the source of truth
 
-The planned MCP Lab setup wizard will ask for:
+For a new isolated profile, follow the current official CLI workflow:
 
-1. the existing Tunnel ID;
-2. the Runtime API Key, entered through a hidden prompt or supplied through an existing secret reference.
-
-It will then:
-
-- validate the tunnel ID format;
-- write the runtime key to a user-owned secret file with mode 0600, or retain a supplied env: / file: reference;
-- generate a native tunnel-client profile with the secret reference, never the literal key;
-- bind channel main to the stable MCP Lab gateway;
-- run tunnel-client doctor and a read-only MCP handshake;
-- print the ChatGPT connector settings location and the tunnel ID.
-
-The wizard is planned, not yet shipped. A strict structural config loader exists and validates the Tunnel ID and the shape of the `env:` / `file:` secret reference, but it does not resolve the key, create a secret file, render a native profile or run tunnel-client doctor. The stdio gateway command exists, but it is not yet qualified against the real tunnel client. The current repository does not authorize changing an active tunnel profile.
-
-## What is implemented today
-
-- `mcp-lab config validate` loads the versioned config, validates its structure and freezes the backend registry.
-- `mcp-lab gateway stdio` starts the tunnel-facing stdio server with the configured `openai-tunnel` principal.
-- `mcp-lab agent serve` starts the same stdio gateway for local agents, pinned to the shared least-privileged `local-agent` principal.
-- `mcp-lab agent config` emits a generic stdio MCP client configuration.
-
-These commands are test-covered against a deterministic fake backend. They do not prove a working connection to the live OpenAI tunnel or the current production MCP runtime.
-
-## Native profile shape
-
-The tunnel-client v0.0.20 configuration supports a runtime-key reference and a named main-channel binding. A stdio binding has this shape:
-
-~~~yaml
-config_version: 1
-control_plane:
-  tunnel_id: tunnel_0123456789abcdef0123456789abcdef
-  api_key: file:/run/secrets/mcp-lab-runtime-api-key
-mcp:
-  commands:
-    - channel: main
-      command: /usr/local/bin/mcp-lab gateway stdio
+~~~bash
+tunnel-client help quickstart
+tunnel-client profiles samples list
+tunnel-client init --sample sample_mcp_stdio_local \
+  --profile mcp-lab-candidate \
+  --tunnel-id <TUNNEL_ID> \
+  --mcp-command "<PATH_TO_MCP_SERVER>"
+tunnel-client doctor --profile mcp-lab-candidate --explain
+tunnel-client run --profile mcp-lab-candidate
 ~~~
 
-For a Streamable HTTP gateway, the main binding uses mcp.server_urls with channel main and the local MCP URL instead of mcp.commands.
+Provide CONTROL_PLANE_API_KEY through the local environment or an approved secret reference. Never paste the key into ChatGPT, a prompt, Git, an issue, a log or a tool description.
 
-This is a target profile example, not an instruction to install or activate an unfinished gateway. Keep the existing working tunnel profile untouched until the gateway passes its acceptance gates.
+Use init only to create an isolated candidate profile. Do not overwrite an active profile as part of repository development.
 
-## Replacing the MCP implementation
+## Existing account/profile safety
 
-After the gateway is qualified, backend replacement is intentionally independent from the OpenAI connection:
+- Preserve the current-account profile homelab2.
+- Leave the older homelab profile untouched.
+- Do not start a second stdio tunnel-client instance for the same Tunnel ID.
+- Do not overlap tunnel-client instances during a restart or server replacement.
+- Do not change ports, firewall rules, systemd services or router settings during repository-only development.
 
-1. register the new implementation under the existing logical backend ID;
-2. validate its transport, tool catalogue and compatibility with the public contracts;
-3. run read-only contract tests against the candidate backend;
-4. create and validate a new immutable registry snapshot;
-5. promote the snapshot through the gateway's controlled reload;
-6. verify the same public tool names and schemas through ChatGPT and local agents.
+## Replacing the MCP server
 
-The Tunnel ID, Runtime API Key reference, ChatGPT connector and public tool contracts remain unchanged. The gateway switches the backend behind the stable route table.
+The tunnel-client main binding targets either an MCP command (stdio) or an MCP server URL (Streamable HTTP). To replace the server while retaining the ChatGPT connector:
 
-## ChatGPT connector
+1. prepare and test the new MCP server independently;
+2. verify its tool catalogue and read-only calls with an independent MCP client;
+3. stop the one active tunnel-client instance for the selected Tunnel ID;
+4. change only the local MCP command or URL in the approved profile;
+5. run tunnel-client doctor and verify readiness;
+6. start the single tunnel-client instance;
+7. verify ChatGPT discovery and a read-only tool call;
+8. roll back to the recorded previous command/URL if any check fails.
 
-Once the local tunnel runtime is healthy, configure ChatGPT using the Tunnel connection and select or paste the existing Tunnel ID in connector settings. The Runtime API Key remains local to tunnel-client.
+The Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged. The exposed tool catalogue may change with the replacement server. A stable facade is an optional future feature, not a default requirement.
 
-Useful official references:
+## Transport and channel constraints
 
-- [Tunnel client configuration](https://github.com/openai/tunnel-client/blob/v0.0.20/docs/configuration.md)
-- [Connector request flow](https://github.com/openai/tunnel-client/blob/master/docs/connectors.md)
+- The main channel is required.
+- Additional channels can be configured, but they are not automatically one combined tool catalogue. Verify product routing before relying on them for aggregation.
+- Stdio supports one active tunnel-client instance per Tunnel ID.
+- The hosted tunnel request deadline is 120 seconds. Set tool deadlines below that limit with room for queue and transport overhead.
+- The hosted serialized request/response limit is 10 MiB. Keep tool outputs bounded and do not assume the full envelope is available to tool content.
+- Use Streamable HTTP only when the server is reachable from the tunnel-client host and its authentication path is explicitly tested. The existing shared HTTP endpoint requires a bearer token; do not silently add manual headers to the ChatGPT stdio path.
+
+## Current implementation status
+
+MCP Lab does not yet automate this workflow. The current prototype parses tunnel metadata but does not resolve the runtime key, generate a native tunnel-client profile or run doctor. The next implementation should be a thin wrapper around the official CLI, not a second tunnel manager.
+
+Official references:
+
+- [Tunnel client connector flow and limits](https://github.com/openai/tunnel-client/blob/master/docs/connectors.md)
+- [Tunnel client v0.0.22 release](https://github.com/openai/tunnel-client/releases/tag/v0.0.22)
 - [ChatGPT connector settings](https://chatgpt.com/#settings/Connectors)
-
-## Operational constraints
-
-- Do not create a new tunnel or key when an existing approved pair is intended.
-- Do not place an Admin API Key in the long-running runtime profile.
-- Do not commit profile files containing literal secrets.
-- Do not change the active tunnel, current MCP server, network rules or systemd units during repository-only development.
-- Every cutover requires a backup, exact profile/runtime hashes, doctor, MCP contract parity, health checks and a tested rollback.

@@ -1,59 +1,39 @@
 # Local agent integration
 
-MCP Lab is designed around the MCP protocol, not around one agent vendor. Any local agent that supports an MCP client transport can use the same gateway and public tool catalogue.
+## Principle
 
-## Supported transport direction
+A local agent is an MCP client. MCP Lab should expose one canonical MCP server; it should not implement a separate server or orchestration runtime for each agent vendor.
 
-| Transport | Intended use | Security default |
+## Supported transports
+
+| Transport | Use | Security boundary |
 |---|---|---|
-| stdio | Desktop agents and local coding agents that launch an MCP child process | No listening port; process inherits only explicitly approved configuration |
-| Streamable HTTP | Multiple local clients sharing one gateway process | Loopback bind only; authenticated session required before non-loopback exposure |
+| stdio | Preferred for a local agent that can launch an MCP server process | No listening port; process runs with its configured OS identity |
+| Streamable HTTP | Shared endpoint for multiple local clients | Loopback by default; bearer authentication required by the current shared endpoint |
 
-The two transports must expose the same tool contracts. They are adapters over one registry, not separate implementations.
+Both transports must expose the same server implementation and tool definitions. The tunnel-client is not required for local agents.
 
-## Generic stdio client configuration
+## Connection model
 
-The following shows the common shape used by MCP clients. Exact configuration-file location and key names vary by agent:
+- On the mini-PC, a local agent can use the server's stdio binding or the loopback HTTP endpoint.
+- A desktop agent can use a controlled SSH port-forward to the loopback HTTP endpoint where that deployment is already configured.
+- An agent-specific JSON snippet is connection configuration only; it must not contain business logic or a second tool registry.
+- The exact executable path and client config are generated only after the canonical server has been admitted and packaged.
 
-~~~json
-{
-  "mcpServers": {
-    "mcp-lab": {
-      "command": "/usr/local/bin/mcp-lab",
-      "args": ["agent", "serve", "--transport", "stdio"]
-    }
-  }
-}
-~~~
+## Identity and authorization
 
-The `agent serve` entrypoint and generic configuration generator now exist and are covered by unit tests. The generated command is intended for a source checkout or an installed CLI package; this repository does not yet publish a release package.
+The current shared HTTP bearer token is a shared access boundary, not per-agent identity. Do not describe it as per-agent isolation.
 
-**Identity limitation:** `agent serve` is pinned to the shared `local-agent` principal and does not accept a principal override. All local agents therefore share the same configured grants. This is safer than allowing a client to select a more privileged principal, but it is not per-agent authentication or isolation. Keep this principal read-only until trusted identity binding is implemented.
+If per-agent permissions become necessary, bind each authenticated identity to an explicit capability set. Never trust a principal name supplied by an unauthenticated client. Keep sensitive and mutating tools outside a shared generic agent profile until that boundary is implemented and tested.
 
-## Generic Streamable HTTP configuration
+## Current prototype limitation
 
-The target local endpoint is:
+The current PR #1 agent CLI starts the custom gateway over stdio and pins all local agents to one shared local-agent principal. It is not the target production path and does not provide per-agent authentication. Streamable HTTP is not implemented by that CLI.
 
-~~~text
-http://127.0.0.1:8765/mcp
-~~~
+## Acceptance
 
-It is disabled by default until the HTTP adapter, session handling, authentication and parity suite are implemented. Do not bind it to 0.0.0.0 as a convenience workaround. The current implementation does not start an HTTP listener.
-
-## Agent identity and capabilities
-
-**Target model:** each agent connection should map to a distinct principal with explicit grants, for example:
-
-- platform:health:read
-- backend:catalog:read
-- tunnel:diagnostics:read
-
-A grant is exact, not a prefix or wildcard. An agent must not gain access merely because another agent or ChatGPT has that capability.
-
-**Current implementation:** all local-agent processes use the shared `local-agent` principal. The CLI does not accept a principal override, but there is not yet a trusted per-agent authentication or identity-binding mechanism. Do not grant this shared principal sensitive or mutating capabilities.
-
-Initial rollout is read-only. Mutating tools will require a dedicated capability, exact target, confirmation phrase, audit record and rollback behavior. Generic shell execution, arbitrary path access and unrestricted service restarts are excluded.
-
-## Agents without MCP support
-
-The CLI is the fallback automation interface. A future constrained JSON/HTTP adapter may support non-MCP clients, but it will call the same application services and permission policy. It must not create a second tool implementation or a weaker authorization path.
+- Test with at least two independent MCP clients.
+- Verify initialize, discovery, tool call, error handling and disconnect.
+- Verify identical tool names and schemas over supported transports.
+- Verify authentication failure is denied before tool execution.
+- Verify no agent can obtain another agent's privileges by changing a config field.

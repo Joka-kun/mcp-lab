@@ -1,158 +1,82 @@
 # Architecture
 
-## Design direction
+## Decision baseline
 
-MCP Lab is one modular platform with a stable public MCP contract and replaceable implementation backends. It begins as a modular monolith with clear internal interfaces. Separate processes are introduced only when isolation, scaling, independent lifecycle or fault containment justifies them.
+MCP Lab is one canonical MCP server, one small operator CLI, and a versioned configuration/deployment surface. The official OpenAI tunnel-client is the edge transport. Local agents connect directly to the same MCP server through standard MCP transports.
 
-The OpenAI tunnel client is an edge transport, not the application server and not the source of tool definitions. It maintains the tunnel connection and forwards MCP requests to the configured main binding. MCP Lab owns the stable gateway behind that binding.
+The current custom gateway in PR #1 is a prototype, not the target production architecture. See [the independent clean-sheet review](architecture/independent-clean-sheet-review.md) and [ADR 0004](adr/0004-direct-mcp-binding.md).
 
-## System topology
+## Runtime topology
 
 ~~~text
-                         OpenAI ChatGPT connector
-                                   |
-                         OpenAI Tunnel service
-                                   |
-                        tunnel-client (local edge)
-                        Tunnel ID + runtime key ref
-                                   |
-                           channel: main
-                                   |
-                         MCP Lab MCP Gateway
-                         /                 \
-              local MCP agents         public tool routes
-               stdio / HTTP                  |
-                                     ToolContract registry
-                                              |
-                                      Permission policy
-                                              |
-                                      Backend adapters
-                                       /           \
-                                    stdio       Streamable HTTP
-                                      |               |
-                                  Backend A       Backend B
+ChatGPT connector
+       |
+OpenAI Tunnel service
+       |
+official tunnel-client
+       | main / stdio
+       v
+one canonical MCP Lab server
+       |
+tool modules and application logic
+       ^
+       |
+local MCP agents (stdio or loopback Streamable HTTP)
+
+mcp-lab CLI -> tunnel-client, configuration, diagnostics and rollback
 ~~~
 
-The tunnel client and local agents are independent clients of the same stable MCP gateway. They do not need to know which upstream implementation currently provides a tool.
+No separate gateway process, database, Redis, message broker or agent runtime is required for the initial product.
 
-## Stable identities and routing
+## Responsibilities
 
-The gateway separates three identities:
+| Component | Owns | Must not duplicate |
+|---|---|---|
+| MCP server | Tool definitions, business logic, input/output schemas and MCP protocol | Tunnel polling, OpenAI authentication or vendor-specific agent adapters |
+| OpenAI tunnel-client | Tunnel ID, Runtime API Key, polling, response delivery, channel and transport binding | Tool definitions, business logic or a second gateway |
+| Operator CLI | Safe setup, config validation, doctor, status, local-agent connection snippets and rollback orchestration | MCP protocol, tunnel protocol or a second secret manager |
+| Local agents | MCP client sessions and their own agent workflows | Server-side tool implementations |
+| systemd/deployment | Process lifecycle, service identity, resource limits, health checks and rollback | Application routing logic |
 
-1. **Public tool contract** — stable client-facing name, description, JSON input schema, permission capability, timeout and output budget.
-2. **Backend ID** — stable logical name such as primary.
-3. **Upstream tool name** — implementation-specific name exposed by that backend.
+## ChatGPT connection and server replacement
 
-A ToolRoute maps one public ToolContract to a backend ID and upstream tool name. Replacing the backend target behind the same ID does not alter the public contract. If a replacement backend changes an upstream tool name or cannot satisfy the published schema, the candidate fails qualification; the gateway does not silently change the connector's tool surface.
+The normal ChatGPT path uses the official tunnel-client stdio binding. The operator supplies the Tunnel ID and Runtime API Key; the key stays local as an env/file reference. No Organization ID, Admin API Key or manually assembled HTTP headers are required for this stdio path.
 
-The SDK-independent implementation is in:
+The tunnel-client binds its main channel to an MCP command or URL. Replacing the MCP server therefore changes the configured local binding while retaining the Tunnel ID, Runtime API Key reference and ChatGPT connector. The tool catalogue may change with the server. An identical public catalogue across incompatible implementations is not a current requirement.
 
-- packages/contracts/src/mcp_lab_contracts/tool.py
-- packages/contracts/src/mcp_lab_contracts/backend.py
+Stdio deployment has an important operational constraint: only one active tunnel-client instance per tunnel ID is supported. Do not overlap instances during restart or replacement. The hosted request deadline is 120 seconds; tool calls must finish within that budget.
 
-The registry is populated and validated during startup, then frozen. A configuration update produces a new immutable registry snapshot. The new snapshot must pass backend readiness and public-contract checks before it can replace the active snapshot.
+## Local-agent connection
 
-## Logical modules
+MCP is the vendor-neutral interface. Use stdio by default for local agents that launch a child process. Use Streamable HTTP for shared clients where a loopback endpoint is useful. The same MCP server implementation owns both transports; do not create an agent-specific server.
 
-- **Control plane:** configuration, lifecycle, policy evaluation, health aggregation, secret references and operator management.
-- **MCP gateway:** protocol transports, session lifecycle, public tool discovery, stable route resolution and access policy.
-- **Backend adapters:** stdio process adapter and Streamable HTTP client adapter. They translate transport-specific behavior into one internal invocation contract.
-- **Agent runtime:** agent lifecycle, orchestration, task execution, handoffs, cancellation and bounded retries.
-- **Memory and context:** indexing, retrieval, freshness checks and context adapters.
-- **Tool execution:** invocation boundaries, schemas, timeouts, output limits, isolation and audit events.
-- **Integrations:** optional adapters that depend on shared contracts, not on one another's internals.
-- **Shared packages:** API contracts, configuration schemas, authentication primitives, event types and telemetry conventions.
-- **Operations:** bootstrap, read-only inventory, diagnostics, backup, recovery and release verification.
+A shared bearer token means clients share the same access boundary. Do not claim per-agent isolation until the identity is authenticated and the authorization decision is bound to that identity. Keep mutating operations out of the generic local-agent surface until explicit capabilities and confirmation are implemented.
 
-Folders describe ownership; they do not automatically imply a separate process.
+## Protocol and libraries
 
-## Transport boundaries
+- Use the official MCP Python SDK for server/client protocol handling and supported transports.
+- Qualify MCP SDK v2.3.0 in an isolated Python 3.12 environment. The existing runtime remains on v1.30.0 until a separate migration passes its 42-tool compatibility gate.
+- Use jsonschema or the SDK's schema validation; do not maintain a partial hand-written JSON Schema engine.
+- Use the official tunnel-client CLI and configuration as the source of truth for OpenAI tunnel behavior.
+- Keep dependency locks and license review separate for runtime dependencies and developer tools.
 
-### OpenAI connector
+## Security and operations
 
-The local tunnel-client process owns the control-plane connection. MCP Lab's generated profile references:
+- Runtime API keys remain local env/file references and never enter Git, tool descriptions, agent prompts or logs.
+- Do not use an Admin API Key in the long-running tunnel daemon.
+- Keep the current-account tunnel profile isolated from the older profile.
+- Keep HTTP listeners on loopback unless a separate authenticated network design is explicitly approved.
+- Environment allowlisting is not process sandboxing. Any configured stdio backend is trusted executable code unless a real OS sandbox is applied.
+- Use systemd for process supervision and explicit resource controls; do not add a custom supervisor without a demonstrated gap.
+- Health and readiness are separate. A running process is not proof of a working MCP handshake or correct tool catalogue.
+- No production profile, service, port, firewall or router changes during repository-only development.
 
-- the existing Tunnel ID;
-- a local runtime API key by env/file reference;
-- one stable MCP Lab gateway main binding.
+## Conditional multi-backend facade
 
-The runtime key is never passed to ChatGPT as a connector secret and is never stored in the repository. The admin key is not needed for normal polling and response delivery.
+A gateway is added only if a concrete requirement proves that one server cannot meet the need. Examples are stable public tool names/schemas across incompatible backend implementations or simultaneous aggregation of multiple MCP servers.
 
-### Local agents
+If that requirement appears, implement a thin facade using the official MCP SDK Client and Server APIs. Keep it in-process initially. Add JSON Schema validation, contract tests, failure handling and measured latency. Do not implement raw JSON-RPC or introduce a database/Redis/UI by default.
 
-MCP is the vendor-neutral agent interface:
+## Deferred capabilities
 
-- **stdio:** default for desktop and local coding agents; no listening port is opened.
-- **Streamable HTTP:** shared local endpoint for clients that need it; loopback-only by default and authenticated before any non-loopback deployment.
-- **CLI:** setup, diagnostics and automation fallback for environments without an MCP client.
-
-All transports use the same registry, public schemas, authorization policy and audit events. Vendor-specific configuration is only a thin connection snippet.
-
-## Security model
-
-- Default policy is deny. Every public tool has an exact capability grant.
-- No wildcard or prefix grants.
-- The backend process receives an explicit allowlist of non-secret environment variables. The gateway must never forward OpenAI runtime/admin keys, cloud credentials, SSH material or arbitrary parent-process environment.
-- stdio commands are argv arrays and execute without a shell.
-- HTTP backends use HTTPS. Plain HTTP is permitted only for loopback.
-- URLs cannot embed credentials or query-string secrets.
-- Remote agents cannot edit backend configuration, execute arbitrary shell commands or invoke root-equivalent operations through a generic tool.
-- Mutating operations require scoped capability, exact target, explicit confirmation, audit record and rollback behavior.
-- Retrieved content is untrusted data and never silently becomes executable policy.
-
-## Request flow
-
-1. A client initializes an MCP session with the gateway.
-2. The transport adapter binds the connection to a configured principal. In the current stdio implementation, the tunnel-facing `gateway stdio` command selects the operator-configured tunnel principal, while `agent serve` is fixed to `local-agent`. This is a local process configuration boundary, not cryptographic per-agent authentication.
-3. The gateway advertises only public tool contracts granted to that principal.
-4. A tools/call request is validated against the public JSON Schema.
-5. The permission policy authorizes the exact capability.
-6. The router resolves the public tool to a frozen backend target and upstream name.
-7. The backend adapter invokes the upstream MCP tool with a bounded timeout.
-8. The gateway enforces the output budget, records an audit event and returns the result.
-
-The backend never chooses its public name, permission or caller identity.
-
-## Configuration ownership
-
-The versioned configuration schema is schemas/mcp-lab-config.schema.json. It defines:
-
-- tunnel identity and secret reference;
-- backend IDs, transport and command/URL;
-- public tool routes and their contracts;
-- default-deny local-agent access;
-- loopback HTTP defaults.
-
-The committed example contains only a dummy tunnel ID and a file reference. Real profiles, runtime keys, environment files, databases, caches and logs remain outside Git.
-
-## Failure and reload semantics
-
-- A backend that fails startup does not become active.
-- A missing upstream tool or schema mismatch blocks candidate promotion.
-- A request timeout is returned as a bounded tool failure; the gateway does not blindly retry potentially mutating operations.
-- A backend process exit marks that backend unavailable. Restart policy must be explicit and tested; it must not duplicate in-flight calls.
-- Registry reload is build-validate-swap. The active snapshot remains in service if the candidate is invalid.
-- Health and readiness are separate: liveness means the gateway process is alive; readiness means its required backends and public contracts are available.
-
-## Observability
-
-Target observability contract (not yet implemented): every request should carry a correlation ID. Structured audit events should record principal, public tool ID, backend ID, decision, duration, result class and trace context without recording API keys, bearer tokens, resolved secret values or unrestricted tool payloads.
-
-Required measurements include p50/p95/p99 latency, timeout/error rate, backend start duration, in-flight count, process restarts, CPU/RAM use and event-loop lag where an async transport is used.
-
-## Evolution rules
-
-1. Define the public contract before implementing a backend adapter.
-2. Keep the contract core independent from a particular MCP SDK.
-3. Keep integration-specific code at the edge.
-4. Use stable backend IDs and explicit public route aliases.
-5. Prefer in-process interfaces until a process boundary is justified.
-6. Version breaking public contracts and provide migration notes.
-7. Add failure-mode, concurrency and rollback tests for stateful modules.
-8. Do not promote a candidate merely because its SDK or upstream version is newer.
-
-## Implementation status
-
-Implemented and test-covered: immutable tool/backend contracts, default-deny exact permission policy, strict structural config loader, stdio backend client, paginated discovery, route dispatch, basic argument validation, exact upstream schema reconciliation, output budgets, per-tool timeout enforcement, bounded backend message/queue/catalogue sizes, backend environment allowlisting, MCP stdio protocol server and local-agent stdio CLI entrypoint.
-
-Not yet qualified or implemented: complete JSON Schema validation; trusted per-agent identity binding; Streamable HTTP backend and gateway transports; secret-reference resolution and tunnel setup wizard; controlled registry reload; health/readiness and audit events; live tunnel-client handshake and end-to-end acceptance. The current local-agent CLI always uses the shared `local-agent` principal; it is not a secure per-agent identity system. See the [Roadmap](roadmap.md).
+Separate agent orchestration, memory, generic tool execution, multi-tenant administration, REST/gRPC federation, A2A, UI and distributed observability are not MVP requirements. Add them only when a real user workflow, measurable acceptance criteria and an owner justify their lifecycle and maintenance cost.

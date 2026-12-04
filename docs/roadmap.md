@@ -1,125 +1,123 @@
 # Roadmap
 
 **Last updated:** 2026-12-04 (UTC+03:00)  
-**Update rule:** this file is the canonical project status. Every meaningful engineering request updates current status, the next concrete actions and the append-only request log before work is handed back.
+**Update rule:** this is the canonical project status. Every meaningful engineering request updates current status, next actions and the append-only request log before work is handed back.
 
 ## Current implementation snapshot
 
-- Active branch: `feat/replaceable-runtime-local-agents`; PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft.
-- The stdio runtime vertical slice, route timeout enforcement, upstream message bounds, backend stream cleanup and least-privilege local-agent CLI are implemented.
-- CI run #46 passed all 75 tests and repository checks; secret scan run #116 passed on code commit `c369d60`.
-- Local agents currently share the `local-agent` principal. This is a safe default, not per-agent identity authentication.
-- Production tunnel, tunnel-client profile, MCP server, systemd units and router configuration remain untouched.
+- Active branch: feat/replaceable-runtime-local-agents.
+- PR [#1](https://github.com/Joka-kun/mcp-lab/pull/1) remains Draft and is retained as a custom-gateway prototype.
+- The prototype has 75 passing unit tests. CI #47 and secret scan #118 passed on the pre-review documentation HEAD; the clean-sheet documentation commit is being requalified separately.
+- Independent review selected direct tunnel-client binding to one canonical MCP server as the default architecture.
+- No production tunnel, profile, MCP server, systemd unit, port or router was changed.
+- Source admission of the existing runtime remains HOLD pending an exact, exhaustive path/hash/license/test manifest.
 
 ## Product completion criteria
 
-MCP Lab is considered ready for its first stable release only when all of the following are true:
+- One unified MCP Lab repository owns the canonical MCP server, its tools, tests, configuration and operator CLI.
+- ChatGPT connects through the official tunnel-client using Tunnel ID and a local Runtime API Key reference.
+- Replacing the MCP server changes only the approved local command/URL binding; the Tunnel ID, Runtime API Key reference and ChatGPT connector remain unchanged.
+- Local MCP agents connect directly to the same server through standard stdio or loopback Streamable HTTP.
+- The current production tool catalogue is preserved and verified before migration.
+- Runtime dependencies, licenses, source provenance, health, rollback and recovery are documented and tested.
+- A separate gateway is introduced only if stable public contracts across incompatible backends or concurrent multi-server aggregation is demonstrated as a requirement.
 
-- One-time tunnel onboarding accepts the existing Tunnel ID and Runtime API Key without placing secrets in Git or ChatGPT connector settings.
-- ChatGPT connects through one stable tunnel and one stable MCP Lab gateway.
-- The gateway exposes stable public tool IDs, schemas and permissions independent of backend implementation.
-- A backend can be replaced by changing its target behind the same backend ID, then validating and promoting a new registry snapshot.
-- Local MCP agents use the same tool catalogue over stdio and Streamable HTTP, with per-agent principals and default-deny permissions.
-- Setup, diagnostics, health, backup, restore and rollback are documented and tested.
-- The existing production runtime remains untouched until a separate migration passes all acceptance gates.
+## Phase 0 — Independent baseline and safety
 
-## Phase 0 — Repository and safety foundation
+- [x] Inspect the MCP Lab Git tree, PR diff, code, tests, CI and dependency manifests.
+- [x] Inspect the existing runtime source and deployed server identity; source/deployed server.py SHA-256 matches.
+- [x] Confirm the existing runtime's 38 registrar entries and 42-tool smoke expectation.
+- [x] Review official tunnel-client transport, channel and request-limit behavior.
+- [x] Compare official MCP SDK, ContextForge, MCPJungle, Supergateway and mcp-proxy.
+- [x] Record the clean-sheet architecture decision and supersede the unproven gateway-first ADR.
+- [ ] Obtain a fresh read-only live service-state check before any runtime cutover.
+- [ ] Complete exhaustive source-root and file-level admission inventory.
 
-- [x] Create the private MCP Lab repository.
-- [x] Define one product identity and modular-monolith direction.
-- [x] Add pinned CI and secret scanning.
-- [x] Add dependency/version and compatibility manifests.
-- [x] Record the current production runtime and source-admission constraints.
-- [ ] Complete read-only source/runtime inventory and exact admission manifest.
+## Phase 1 — Source admission and runtime consolidation
 
-## Phase 1 — SDK-independent contracts
+- [ ] Establish the exact canonical source root and owner-approved import scope.
+- [ ] Record Git HEAD, modified/staged/untracked files, symlinks, file modes, sizes and SHA-256 values.
+- [ ] Review license, dependency, secret-scan and test evidence for every admitted path.
+- [ ] Import only the smallest complete, clean, tested runtime slice; leave the original source unchanged.
+- [ ] Preserve the current tool names, schemas, permissions and read-only behavior.
+- [ ] Remove duplicate code only after parity and rollback evidence; no bulk delete/move.
 
-- [x] Immutable public ToolContract metadata.
-- [x] Deterministic ToolRegistry with duplicate rejection and startup freeze.
-- [x] Exact-match, default-deny PermissionPolicy.
-- [x] Stable BackendSpec with stdio argv and Streamable HTTP target validation.
-- [x] ToolRoute mapping public contract IDs to backend IDs and upstream tool names.
-- [x] BackendRegistry with duplicate protection, route validation, frozen snapshots and backend replacement without changing public contracts.
-- [x] Reject non-loopback plain HTTP, embedded URL credentials and secret-shaped environment forwarding.
-- [x] Versioned MCP Lab configuration schema and secret-free example.
-- [ ] Full JSON Schema invocation validation at the gateway dispatch boundary.
-- [ ] Versioned audit-event and health/readiness contracts.
+## Phase 2 — Official MCP SDK qualification
 
-## Phase 2 — Control plane and onboarding
+- [ ] Build an isolated Python 3.12 candidate using official MCP SDK 2.3.0.
+- [ ] Compare it against the current production SDK 1.30.0 without upgrading production.
+- [ ] Verify initialize, modern discovery, tools/list, tools/call, cancellation and disconnect.
+- [ ] Use jsonschema for full JSON Schema validation; remove the partial custom validator from the target path.
+- [ ] Run the exact existing 42-tool read-only contract through the candidate.
+- [ ] Record dependency lock, license inventory and reproducible test recipe.
 
-- [x] Strict structural runtime configuration loader: duplicate JSON keys, symlink config files, unsupported fields and oversized files are rejected; the backend registry is frozen after load.
-- [x] Minimal CLI entrypoints: `config validate`, `gateway stdio`, `agent serve` and `agent config`.
-- [ ] Resolve `env:` and `file:` runtime-key references with owner/mode checks; the loader currently validates and retains the reference but does not read the secret.
-- [ ] Secure setup wizard: Tunnel ID + hidden Runtime API Key prompt or existing env/file reference.
-- [ ] Secret file creation with owner-only permissions and atomic replacement.
-- [ ] Generate a native tunnel-client profile with a secret reference, never a literal key.
-- [ ] Run tunnel-client doctor and a read-only MCP handshake before reporting setup success.
-- [ ] Operator CLI commands for status, doctor, profile rendering, backend list/validate/switch and safe reload.
-- [ ] Trusted principal binding for distinct local agents; do not treat a caller-supplied identity as authentication.
+## Phase 3 — Thin operator CLI and tunnel integration
 
-## Phase 3 — Replaceable MCP gateway
-
-- [x] Implement stdio backend client with initialize, paginated tools/list discovery, bounded request timeouts and clean child lifecycle.
-- [x] Reconcile configured public routes with discovered upstream tool names and exact input-schema compatibility.
-- [x] Implement SDK-independent route dispatch with exact permission checks, basic argument validation and output limits.
-- [x] Enforce each public tool's `timeout_seconds` at the backend call boundary.
-- [x] Bound upstream stdio messages to 4 MiB, the response queue to 32 messages and discovered catalogues to 10,000 tools; reject invalid JSON constants and unterminated/oversized messages.
-- [x] Pass only PATH and explicitly allowlisted non-secret variables to backend processes; terminate a backend after timeout or protocol violation.
-- [x] Implement and test the MCP stdio protocol-facing gateway server.
-- [ ] Complete JSON Schema validation; the current validator handles only a deliberately limited subset and must not silently accept unsupported constraints.
-- [ ] Implement Streamable HTTP backend client with session and disconnect handling.
-- [ ] Implement the authenticated MCP gateway endpoint over Streamable HTTP.
-- [ ] Implement build-validate-swap configuration reload; preserve last known-good snapshot on failure.
-- [ ] Test backend crash, restart, cancellation, duplicate request and partial-response behavior.
+- [ ] Use the official tunnel-client CLI as the source of truth.
+- [ ] Add a thin setup wrapper accepting only Tunnel ID and Runtime API Key; never collect Organization ID or Admin API Key for normal runtime.
+- [ ] Store the key through env/file reference with owner-only permissions; never store the literal key in Git.
+- [ ] Generate or validate a native tunnel-client profile without overwriting the active profile.
+- [ ] Run doctor, readiness and a read-only MCP handshake before reporting success.
+- [ ] Provide status, doctor, server-target selection, local-agent config and rollback commands.
+- [ ] Preserve the current-account homelab2 profile and leave the older homelab profile untouched.
 
 ## Phase 4 — Local agent interoperability
 
-- [x] Add a local-agent stdio entrypoint and generic MCP client configuration generator.
-- [x] Pin `agent serve` to the `local-agent` principal; local-agent CLI arguments cannot select another configured principal.
-- [ ] Implement trusted per-agent identity binding and distinct capability profiles. Current local agents share one principal; this is not multi-agent isolation.
-- [ ] Ship the authenticated loopback HTTP endpoint.
-- [ ] Verify the same public tool catalogue and authorization decisions across ChatGPT and local agents after trusted identity binding exists.
-- [ ] Add onboarding examples for different client configuration styles without vendor-specific server code.
-- [ ] Add generic CLI/JSON automation for non-MCP clients without duplicating business logic.
+- [ ] Connect at least two independent MCP clients directly to the canonical server.
+- [ ] Verify stdio and loopback Streamable HTTP behavior against the same tool catalogue.
+- [ ] Keep local-agent authorization claims honest: shared bearer credentials are not per-agent identity.
+- [ ] Implement distinct per-agent permissions only if the identity can be authenticated and bound to the session.
+- [ ] Do not add a separate agent-runtime service for simple MCP tool access.
 
-## Phase 5 — Source consolidation and feature integration
+## Phase 5 — Conditional gateway/facade
 
-- [ ] Complete non-destructive source inventory, provenance and license review.
-- [ ] Admit the first read-only vertical slice from the existing runtime.
-- [ ] Map every imported tool to a public contract, permission and owner.
-- [ ] Remove duplicate implementations only after parity tests and rollback evidence.
-- [ ] Integrate memory/context and bounded agent orchestration through versioned adapters.
-- [ ] Preserve privileged operations as a separate authorization domain.
+- [ ] Revisit only if the user requires stable public tool names/schemas across incompatible server implementations or simultaneous multi-server aggregation.
+- [ ] If justified, implement a thin in-process facade using official MCP SDK Client/Server APIs.
+- [ ] Use complete JSON Schema validation and contract tests.
+- [ ] Do not add a database, Redis, UI, container platform or custom JSON-RPC stack without a separate demonstrated requirement.
 
 ## Phase 6 — Operations and release qualification
 
-- [ ] Reproducible build and deployment manifests.
-- [ ] Health, readiness, structured logs, audit and metrics.
-- [ ] Backup and isolated restore rehearsal for every stateful component.
-- [ ] Performance baseline at 1, 2, 4 and 8 concurrent clients.
-- [ ] End-to-end tests for tunnel, ChatGPT connector, local agents and backend replacement.
-- [ ] Tested rollback to the last known-good gateway, backend and configuration snapshot.
-- [ ] First qualified release; production promotion remains a separate explicit action.
+- [ ] Health/readiness and structured, secret-safe logs.
+- [ ] Performance baseline at 1, 2, 4 and 8 concurrent clients: p50/p95/p99, errors, timeouts, CPU and RSS.
+- [ ] Failure injection: process exit, timeout, cancellation, reconnect and partial response.
+- [ ] Backup and rollback rehearsal for server, profile and configuration.
+- [ ] Exact tool-catalogue parity through tunnel and local agents.
+- [ ] Independent acceptance evidence bound to the exact commit and dependency lock.
+- [ ] Production promotion only through a separate approved migration.
+
+## Historical prototype — PR #1
+
+The following work exists and remains useful as a reference, but is not the selected production path:
+
+- SDK-independent tool/backend contracts and route registry.
+- Hand-written stdio MCP client/server.
+- Partial JSON Schema validation.
+- Static principal policy and local-agent stdio wrapper.
+- Bounded stdio message/queue/catalogue handling.
+- 75 unit tests and CI/secret-scan coverage.
+
+Do not mark these prototype components as production-qualified. Do not merge PR #1 until the new architecture and source-consolidation path are complete.
 
 ## Acceptance gates
 
-A feature is not marked complete because its documentation or interface exists. It requires:
+A task is complete only with:
 
 1. unit tests for valid and invalid inputs;
-2. contract tests against the real protocol boundary;
-3. security negative tests, including secret isolation and default-deny behavior;
-4. integration tests against an isolated backend;
-5. evidence bound to the exact commit and dependency lock;
-6. recovery/rollback evidence where state or live services are involved.
+2. real MCP protocol tests with an independent client;
+3. secret-isolation and default-deny negative tests;
+4. integration tests against an isolated candidate;
+5. exact source/dependency/commit provenance;
+6. performance and failure-recovery evidence where relevant;
+7. a tested rollback before any live service change.
 
 ## Per-request engineering log
 
 | Date | Request / increment | Result | Production impact |
 |---|---|---|---|
-| 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and SDK-independent tool/policy core | None |
-| 2026-12-04 | Replaceable server and local-agent architecture | Added backend identity, public route contracts, registry, transport/security validation, config schema, ADRs and setup/agent documentation | None |
-| 2026-12-04 | First gateway dispatch slice | Added stdio MCP client, paginated tool discovery, strict route/schema reconciliation, default-deny dispatch, output budgets and backend environment isolation. The suite ran 59 tests at commit 9dd8c172445d6f74e6b85ea84cb03e6b15a3d596bed26e94b74feffdfe90b956. | None |
-| 2026-12-04 | Runtime audit and hardening | Enforced per-tool timeouts; bounded upstream stdio messages (4 MiB), response queue (32) and tool catalogue (10,000); rejected non-standard JSON constants; pinned local-agent CLI to the least-privileged principal. Added timeout and oversized-message tests. CI #43 and secret scan #110 passed on code commit 670abf0. Documentation reconciled with the actual implementation; PR #1 remains Draft. | None |
-| 2026-12-04 | Backend stream lifecycle cleanup | Close child stdout after process shutdown and assert stdin/stdout handles are closed. CI #46 passed 75 tests, compileall, YAML and diff checks with no ResourceWarning; secret scan #116 passed on commit c369d60. | None |
+| 2026-12-04 | Initial repository foundation | Private repository, CI, secret scan, version manifests and modular-monolith direction | None |
+| 2026-12-04 | Gateway prototype | Added backend contracts, route registry, custom stdio client/server, CLI, configuration schema and local-agent prototype | None |
+| 2026-12-04 | Gateway hardening | Per-tool timeouts, 4 MiB upstream message bound, 32-message response queue, 10,000-tool catalogue limit, backend stream cleanup; CI #47 passed 75 tests and secret scan #118 passed on pre-review HEAD | None |
+| 2026-12-04 | Independent clean-sheet review | Inspected repository and PR, deployed runtime hash, tool-surface evidence, tunnel-client limits, official MCP SDK and gateway alternatives. Selected direct binding as default; custom gateway retained as prototype. Identified source-admission HOLD and HTTP-wrapper hardening findings. | None |
 
-For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched. Keep this roadmap synchronized with actual repository state; do not mark a gate complete without evidence.
+For every subsequent user request, append a dated row describing what changed, what was tested, the branch/PR or commit, and whether production was touched.
