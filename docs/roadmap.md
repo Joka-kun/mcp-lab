@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed integrated `0a563a28` CI 47361297582 and Secret scan 47361297683 PASS, including actual SDK stdio integration. Removed redundant unused stack JSON Schema, moved structural checks into the existing stdlib validator, reject invalid metadata, duplicate JSON keys and inconsistent architecture checksums. Added regression tests; new CI pending. No new files/dependencies/services; runtime and production unchanged.
+
 - 2026-12-04: confirmed integrated cleanup/offline parity at 0a563a28: CI #183 (47361297582) and Secret scan #434 (47361297683) PASS. Reconciled tested PR #16 (CI #170, Secret scan #404) into the same tree: static validation of all 38 literal dynamic registrations during preflight and candidate check, using only Python AST; preserves full catalogue format 2, exact source/deployed hash comparison and shared snapshot writer. Added negative registrar tests and retained candidate tamper tests. No additional file/service/dependency; no source deletion based on direct imports alone. New combined CI pending. Actual source import and runtime qualification remain open.
 
 - 2026-12-04: confirmed `9b28dbdc` CI 47360522629 and Secret scan 47360522472 PASS, including removal of duplicate CI lock. Verified SDK v1.30.0 list_tools signature at upstream tag. Added real two-page stdio integration in disposable CI-only SDK environment, single finite total timeout, always-redacted tunnel key and strict optional config loading. No new production files/dependencies/services; transitive test dependencies are not production locked. New CI pending; no live runtime or tunnel changes.
@@ -353,3 +355,7 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — validate dynamic registrar closure before source admission
 
 - One static validator reused by both migration and candidate build. Reject missing module, missing definition, duplicate entries and nonliteral/incorrect table without running legacy imports. Scope is the pinned legacy snapshot; do not constrain unrelated replacement MCP servers. Preserve deployed audit and prior cleanup. Next: verify combined CI, run real source/deployed byte comparison and capture independent discovery baseline; then remove dead code with indirect-consumer and behavior tests. Production untouched.
+
+## 2026-12-04 — eliminate unused manifest schema
+
+- Removed `schemas/stack-lock.schema.json`; the previous validator only inspected its dialect header, not its constraints. Keep one executable manifest contract, preserve required metadata and add malformed-input regression tests. Next: CI and real source qualification. No production changes.

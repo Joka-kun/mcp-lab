@@ -2,6 +2,7 @@
 """Validate MCP Lab's version and compatibility manifests using Python stdlib only."""
 from __future__ import annotations
 import json
+from datetime import date
 import re
 import sys
 from pathlib import Path
@@ -16,30 +17,65 @@ COMPATIBILITY = {"pass", "partial", "pending", "hold"}
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"{path}: duplicate JSON key {key}")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"{path}: invalid JSON constant {value}")
+
     with path.open(encoding="utf-8") as handle:
-        value = json.load(handle)
+        value = json.load(handle, object_pairs_hook=unique, parse_constant=reject_constant)
     if not isinstance(value, dict):
         raise ValueError(f"{path}: top-level JSON value must be an object")
     return value
 
 
+def valid_date(value: Any) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
 def validate_stack(data: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    if data.get("schema_version") != 1:
+    required_versions = {"latest_stable", "installed", "candidate", "qualified", "production_active"}
+    if set(data) != {"schema_version", "generated_at", "product", "version_states", "components"}:
+        errors.append("stack.lock.json: unexpected or missing top-level fields")
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         errors.append("stack.lock.json: schema_version must be 1")
-    product = data.get("product", {})
-    if product.get("name") != "MCP Lab" or product.get("repository") != "Joka-kun/mcp-lab":
+    if not valid_date(data.get("generated_at")):
+        errors.append("stack.lock.json: generated_at must be an ISO date")
+    states = data.get("version_states")
+    if not isinstance(states, list) or not all(isinstance(s, str) for s in states) or len(states) != len(required_versions) or set(states) != required_versions:
+        errors.append("stack.lock.json: invalid version_states")
+    product = data.get("product")
+    if not isinstance(product, dict) or set(product) != {"name", "repository", "stage"} or product.get("name") != "MCP Lab" or product.get("repository") != "Joka-kun/mcp-lab" or not isinstance(product.get("stage"), str):
         errors.append("stack.lock.json: product identity mismatch")
     components = data.get("components")
     if not isinstance(components, list) or not components:
         return errors + ["stack.lock.json: components must be a non-empty array"]
     seen: set[str] = set()
-    required_versions = {"latest_stable", "installed", "candidate", "qualified", "production_active"}
+    required_fields = {"id", "name", "category", "upstream", "versions", "status", "qualification", "license", "verified_at"}
     for index, item in enumerate(components):
         p = f"stack.lock.json: components[{index}]"
         if not isinstance(item, dict):
             errors.append(f"{p} must be an object")
             continue
+        if not required_fields <= set(item) <= required_fields | {"artifact"}:
+            errors.append(f"{p}: unexpected or missing component fields")
+        if not all(isinstance(item.get(k), str) and item[k] for k in ("name", "category")):
+            errors.append(f"{p}: name and category must be nonempty strings")
+        if not valid_date(item.get("verified_at")):
+            errors.append(f"{p}.verified_at must be an ISO date")
         cid = item.get("id")
         if not isinstance(cid, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", cid):
             errors.append(f"{p}.id is invalid")
@@ -48,8 +84,10 @@ def validate_stack(data: dict[str, Any]) -> list[str]:
         else:
             seen.add(cid)
         upstream = item.get("upstream", {})
-        if not isinstance(upstream, dict) or not str(upstream.get("repository", "")).startswith("https://"):
-            errors.append(f"{p}.upstream.repository must be HTTPS")
+        if (not isinstance(upstream, dict) or set(upstream) != {"repository", "tag", "release_url"}
+                or not isinstance(upstream.get("repository"), str) or not upstream["repository"].startswith("https://")
+                or any(upstream.get(k) is not None and not isinstance(upstream[k], str) for k in ("tag", "release_url"))):
+            errors.append(f"{p}.upstream must contain repository (HTTPS), tag and release_url")
         versions = item.get("versions", {})
         if not isinstance(versions, dict) or set(versions) != required_versions:
             errors.append(f"{p}.versions must contain exactly {sorted(required_versions)}")
@@ -57,27 +95,37 @@ def validate_stack(data: dict[str, Any]) -> list[str]:
             for key, value in versions.items():
                 if value is not None and (not isinstance(value, str) or not SEMVER.fullmatch(value)):
                     errors.append(f"{p}.versions.{key} must be a semantic version or null")
-        if item.get("status") not in COMPONENT_STATES:
+        if not isinstance(item.get("status"), str) or item["status"] not in COMPONENT_STATES:
             errors.append(f"{p}.status is invalid")
         q = item.get("qualification", {})
-        if not isinstance(q, dict) or q.get("status") not in QUALIFICATION:
+        if (not isinstance(q, dict) or not {"status", "evidence", "open_gates"} <= set(q) <= {"status", "evidence", "open_gates", "notes"}
+                or not isinstance(q.get("status"), str) or q["status"] not in QUALIFICATION
+                or ("notes" in q and not isinstance(q["notes"], str))):
             errors.append(f"{p}.qualification.status is invalid")
         elif not isinstance(q.get("evidence"), list) or not isinstance(q.get("open_gates"), list):
             errors.append(f"{p}.qualification evidence/open_gates must be arrays")
         lic = item.get("license", {})
-        if not isinstance(lic, dict) or lic.get("review_status") not in {"reviewed", "pending", "not_applicable"}:
+        if (not isinstance(lic, dict) or set(lic) != {"spdx_id", "review_status"}
+                or (lic.get("spdx_id") is not None and not isinstance(lic["spdx_id"], str))
+                or not isinstance(lic.get("review_status"), str) or lic["review_status"] not in {"reviewed", "pending", "not_applicable"}):
             errors.append(f"{p}.license.review_status is invalid")
         artifact = item.get("artifact")
         if artifact is not None and (not isinstance(artifact, dict) or not SHA256.fullmatch(str(artifact.get("sha256", "")))):
             errors.append(f"{p}.artifact.sha256 must be a 64-character lowercase SHA-256")
-        if item.get("status") == "excluded" and versions.get("production_active") is not None:
+        if isinstance(artifact, dict) and "sha256_by_arch" in artifact:
+            digests = artifact["sha256_by_arch"]
+            if not isinstance(digests, dict) or not digests or any(not isinstance(d, str) or not SHA256.fullmatch(d) for d in digests.values()):
+                errors.append(f"{p}.artifact.sha256_by_arch contains invalid SHA-256 values")
+            elif artifact.get("platform") in digests and digests[artifact["platform"]] != artifact.get("sha256"):
+                errors.append(f"{p}.artifact primary SHA-256 differs from architecture checksum")
+        if item.get("status") == "excluded" and isinstance(versions, dict) and versions.get("production_active") is not None:
             errors.append(f"{p}: excluded component cannot have a production_active version")
     return errors
 
 
 def validate_compatibility(data: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    if data.get("schema_version") != 1:
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         errors.append("compatibility.json: schema_version must be 1")
     rules = data.get("rules")
     if not isinstance(rules, list):
@@ -93,7 +141,7 @@ def validate_compatibility(data: dict[str, Any]) -> list[str]:
             errors.append(f"{p}.id is missing or duplicated")
         else:
             seen.add(rid)
-        if rule.get("status") not in COMPATIBILITY:
+        if not isinstance(rule.get("status"), str) or rule["status"] not in COMPATIBILITY:
             errors.append(f"{p}.status is invalid")
         if not isinstance(rule.get("observations"), list):
             errors.append(f"{p}.observations must be an array")
@@ -104,15 +152,9 @@ def validate_all(root: Path = ROOT) -> list[str]:
     try:
         stack = read_json(root / "versions/stack.lock.json")
         compat = read_json(root / "versions/compatibility.json")
-        schema = read_json(root / "schemas/stack-lock.schema.json")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         return [str(exc)]
-    errors = []
-    if not str(schema.get("$schema", "")).startswith("https://json-schema.org/"):
-        errors.append("stack-lock.schema.json: missing JSON Schema dialect")
-    errors.extend(validate_stack(stack))
-    errors.extend(validate_compatibility(compat))
-    return errors
+    return validate_stack(stack) + validate_compatibility(compat)
 
 
 def main() -> int:
