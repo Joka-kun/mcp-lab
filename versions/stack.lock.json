@@ -237,11 +237,12 @@
           "CI #292 (run 47386537055) generated the committed 42,908-byte universal Python 3.12.16 hash lock with uv 0.13.13; SHA-256 6d560355f7599322d8417e713e334ee261af33bef86a13191f49c2ab47610cfa; 30 resolved packages including Windows-only pywin32.",
           "CI #292 verified 29 applicable wheel packages for each Linux target (amd64 and arm64) with pip --require-hashes --only-binary=:all:; no source builds were allowed.",
           "CI #305 (run 47389304280) regenerated the lock and byte-compared it with runtime/requirements.lock; 132 unit tests and 16 pinned MCP SDK stdio tests passed.",
-          "Migration stager compares the 29 application pins with the deployed 30-entry source freeze after excluding pip==24.0, verifies the product lock SHA-256, and stages the product hash lock. Candidate verifier binds the manifest and requirements.lock to the product-lock digest."
+          "Migration stager compares the 29 application pins with the deployed 30-entry source freeze after excluding pip==24.0, verifies the product lock SHA-256, and stages the product hash lock. Candidate verifier binds the manifest and requirements.lock to the product-lock digest.",
+          "CI #307 passed 132 unit tests and 16 pinned MCP SDK stdio tests; the committed universal lock remained reproducible and both Linux wheel probes passed."
         ],
         "open_gates": [
-          "Run a real candidate image build from the exact admitted 56-file snapshot; the source/deployed Compose adapter mismatch still blocks admission.",
-          "Verify dependency installation in the candidate image and the runtime image after canonical server.py is admitted."
+          "Complete real candidate image build and hash-checked installation from the exact admitted 56-file snapshot; source/deployed Compose adapter mismatch currently blocks admission.",
+          "Keep dependency compiler inputs outside the candidate runtime file inventory."
         ],
         "notes": "Build-only lock compiler. uv is downloaded only by the CI lock-generation script and is not installed or copied into runtime or maintenance images or required on operator hosts. The lock pipeline is qualified; real candidate admission remains blocked by source provenance."
       },
