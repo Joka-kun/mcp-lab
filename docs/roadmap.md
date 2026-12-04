@@ -52,6 +52,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — CI #337 / Secret scan #688 passed after moving `requirements.in` to the build-only top-level `lock-input/` directory and preserving the executable bit on the lock compiler: 149 unit tests, 16 SDK stdio tests, protocol probes, both images, Compose isolation, hash-lock reproducibility and both Linux wheel probes. Runtime image 55,054,474 B; maintenance image 53,569,764 B.
 - 2026-12-04 — restored executable mode for the direct host launcher `bin/mcp-lab` and added a regression check for both host entrypoints (`bin/mcp-lab`, `scripts/compile_runtime_lock.sh`). This prevents a Git tree update from silently turning the documented `./bin/mcp-lab` command into a permission failure.
 - 2026-12-04 — moved the 29-pin build-only dependency input to top-level `lock-input/requirements.in`; runtime image now carries only admitted runtime files and `requirements.lock`, while the migration image alone receives the input. Added CI and Docker contract assertions for the absence of build inputs from the runtime image.
 - 2026-12-04 — CI #332 / Secret scan #683 passed after the no-follow private-write hardening: 149 unit tests in 0.707 s, 16 SDK stdio tests, protocol probes, both images, Compose isolation and dependency-lock checks. Runtime image 55,054,773 B; maintenance image 53,569,740 B.
