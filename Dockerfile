@@ -34,7 +34,7 @@ ARG GITLEAKS_VERSION=8.30.1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl tar \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /tmp/gitleaks
+    && mkdir -p /out /tmp/gitleaks
 
 RUN set -eux; \
     case "$TARGETARCH" in \
