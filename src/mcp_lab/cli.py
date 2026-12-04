@@ -4,14 +4,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory, install_component
 from mcp_lab.server import create_server, lab_status_snapshot
+from mcp_lab.state import list_workspaces, register_workspace
 
 _BOOTSTRAP_COMPONENTS = ("beads", "openspec", "codebase-memory")
 
@@ -29,11 +32,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--root",
         type=Path,
-        help="project root for local state (defaults to MCP_LAB_ROOT or the current directory)",
+        help="project root for local component state (defaults to MCP_LAB_ROOT or the current directory)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    status = commands.add_parser("status", help="print the verified Core and Developer profile status")
+    status = commands.add_parser("status", help="print verified Core, state and Developer profile status")
     status.set_defaults(handler="status")
 
     components = commands.add_parser("components", help="inspect or install upstream components")
@@ -50,6 +53,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     bootstrap.add_argument("--profile", choices=("developer",), default="developer")
     bootstrap.set_defaults(handler="bootstrap")
+
+    workspace = commands.add_parser("workspace", help="manage explicitly selected MCP Lab workspaces")
+    workspace_commands = workspace.add_subparsers(dest="workspace_action", required=True)
+    workspace_list = workspace_commands.add_parser("list", help="list registered workspace metadata")
+    workspace_list.set_defaults(handler="workspace_list")
+    workspace_add = workspace_commands.add_parser("add", help="register one existing absolute directory")
+    workspace_add.add_argument("name")
+    workspace_add.add_argument("path", type=Path)
+    workspace_add.set_defaults(handler="workspace_add")
 
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
@@ -78,8 +90,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.handler == "status":
-            print(lab_status_snapshot().model_dump_json(indent=2))
-            return 0
+            snapshot = lab_status_snapshot()
+            print(snapshot.model_dump_json(indent=2))
+            return 0 if snapshot.state_status == "ready" else 1
         if args.handler == "components_list":
             _print_json(component_inventory(project_root, manifest_path=manifest_path))
             return 0
@@ -98,10 +111,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json({"profile": args.profile, "installed": installed})
             print("Installation does not imply native qualification or activation.")
             return 0
+        if args.handler == "workspace_list":
+            _print_json([asdict(item) for item in list_workspaces()])
+            return 0
+        if args.handler == "workspace_add":
+            _print_json(asdict(register_workspace(args.name, args.path)))
+            return 0
         if args.handler == "server_run":
             create_server().run(transport="stdio")
             return 0
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"mcp-lab: {exc}", file=sys.stderr)
         return 1
     return 2

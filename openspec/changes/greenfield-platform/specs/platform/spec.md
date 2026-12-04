@@ -23,6 +23,29 @@ MCP Lab MUST install, configure, operate, update, back up and recover as a stand
 - **THEN** MCP Lab performs a separately scoped and reviewable import
 - **AND** the imported data does not become an implicit runtime dependency
 
+### Requirement: MCP Lab-owned workspace registry
+
+MCP Lab MUST maintain its own local workspace registry without relying on an external project registry. The registry MUST store only workspace metadata and MUST NOT discover or register directories automatically.
+
+#### Scenario: Explicit workspace registration
+
+- **WHEN** an operator supplies a workspace name and an existing absolute directory path
+- **THEN** MCP Lab canonicalizes the path and stores a unique workspace record in its local state
+- **AND** registration does not scan the host, read project contents, invoke Git or contact an external service
+
+#### Scenario: Duplicate workspace registration
+
+- **WHEN** an operator registers the same canonical path and name again
+- **THEN** MCP Lab returns the existing record without creating a duplicate
+- **AND** a conflicting name or path is rejected without modifying existing records
+
+#### Scenario: Private local state
+
+- **WHEN** MCP Lab initializes its local state
+- **THEN** the embedded schema-versioned SQLite database is stored outside the Git working tree by default
+- **AND** its directory and database are restricted to the current user
+- **AND** no external database service is required
+
 ### Requirement: Unified self-hosted product
 
 MCP Lab MUST provide one coherent self-hosted product for AI-assisted software development and controlled infrastructure operations.
@@ -31,6 +54,7 @@ MCP Lab MUST provide one coherent self-hosted product for AI-assisted software d
 
 - **WHEN** an operator requests MCP Lab status
 - **THEN** Core readiness is reported separately from profile readiness
+- **AND** local-state readiness and registered workspace count are reported
 - **AND** uninstalled or unqualified upstream components are not reported as ready
 
 ### Requirement: Mandatory Developer Ecosystem
@@ -51,7 +75,7 @@ MCP Lab MUST expose one canonical product MCP server to ChatGPT and local agents
 
 - **WHEN** a compatible MCP client initializes and lists tools
 - **THEN** it discovers the canonical MCP Lab tool surface
-- **AND** calls to read-only status tools return truthful product state
+- **AND** calls to status and workspace metadata tools return truthful product state
 
 ### Requirement: Bounded native adapters
 
