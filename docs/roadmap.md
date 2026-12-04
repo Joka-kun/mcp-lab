@@ -17,8 +17,8 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Last verified code/test baseline `8052de3` is CI-qualified; maintainer-only CLI guard follow-up pending CI. |
-| CI / secret scan | PASS | CI #236 and Secret scan #552 passed. 120 unit tests, 16 pinned MCP SDK stdio tests, Docker image build/smoke, Compose mount/credential isolation and candidate-context rejection passed. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Code/test head `cd476227` passed CI #246 and Secret scan #573; the newer SDK v2 probe is being corrected before qualification. |
+| CI / secret scan | PASS + follow-up | CI #246 and Secret scan #573 passed on `cd476227` (121 unit tests, 16 pinned SDK stdio tests, both image builds, Compose isolation). CI #248 passed the SDK v2 grouped-facade and stdio checks but failed the Streamable HTTP test because the in-process `testserver` Host was not in the test allowlist; product runtime and security settings were not changed. |
 | Product foundation | Implemented | Python 3.12.16, pinned uv, project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
@@ -58,9 +58,10 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
-- 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; fresh CI pending.
+- 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; CI #246 passed.
 - 2026-12-04 — separated Docker download stages: normal runtime fetches only tunnel-client; maintenance fetches only Gitleaks. Removed common-image state-directory creation/chown; host launcher owns project state lifecycle. Candidate build installs dependencies as root and returns to UID 65532 for runtime.
 - 2026-12-04 — corrected the Docker stage boundary assertion and restored `/out` creation in the maintenance download stage. CI #236 and Secret scan #552 passed after the fixes.
 - 2026-12-04 — audited host maintenance and developer-operation dependencies. The target container has no sudo, Docker CLI or Docker socket; privileged host-admin/developer capabilities remain disabled pending a narrow host-side integration.
 - 2026-12-04 — retained direct tunnel-client + Compose; no extra gateway adopted.
 - 2026-12-04 — archived the oversized append-only roadmap without deleting its history; this file is now the concise operational status.
+- 2026-12-04 — added a reproducible SDK v2.3.0 grouped-facade probe. CI #247 exposed a missing modern per-request envelope on `server/discover`; the probe now supplies it. CI #248 confirmed grouped dispatch, schema validation, no direct-call bypass, `server/discover` over stdio and legacy initialize, then exposed a test-only 421 because Starlette's `testserver` Host was not allowed by the SDK's localhost DNS-rebinding defaults. The fix adds an exact `testserver` allowlist only to the isolated test app; production security defaults remain unchanged. CI rerun pending.

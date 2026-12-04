@@ -14,6 +14,7 @@ import sys
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import CallToolResult
 from starlette.testclient import TestClient
 
@@ -163,7 +164,11 @@ def check_stdio_protocols() -> None:
 
 def check_streamable_http() -> None:
     _, public = build_servers()
-    app = public.streamable_http_app(json_response=True, stateless_http=True)
+    app = public.streamable_http_app(
+        json_response=True,
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(allowed_hosts=["testserver"]),
+    )
     with TestClient(app) as client:
         response = client.post(
             "/mcp",
