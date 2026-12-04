@@ -33,6 +33,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed in 1.019s.
 - Separate bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
 - Performance baseline PR #28 passed CI run 47448600295 and secret scan 47448600286; 55 tests passed, and the benchmark recorded CLI status 729.7 ms median and MCP lab_status 8.0 ms median on the hosted runner.
+- Lazy-import optimization PR #29 implementation commit 118a78e2210fc5667047afebe5ae91b00d88b75fd9a368a8f40416b15b4d4a4f passed CI run 47449312407 and secret scan 47449312556; all 56 tests passed in 1.401s. Benchmark medians: CLI status 86.0 ms (-88.2%) and components list 489.1 ms (-56.7%) versus PR #28. Documentation-only follow-up d608e2c90989836cf716231571a35ad81cbc4fa488724362002ddceb765a1985 is awaiting CI.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -68,7 +69,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
 - PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
 - PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
-- PR #29 — lazy MCP server imports: separate optimization branch; CI is validating the compatibility wrapper and before/after benchmark.
+- PR #29 — lazy MCP server imports: implementation CI and secret scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
 
 ## P0 — Reliable CI and security signal
 
@@ -106,7 +107,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Add allowlisted Beads, OpenSpec and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
-- [ ] Store an atomic Codebase Memory index receipt and gate graph answers on exact revision/coverage.
+- [x] Store an atomic Codebase Memory index receipt and expose fail-closed CLI freshness status; graph-answer enforcement through the Core proxy remains open.
 - [ ] Keep Superpowers installation agent-side; do not create a daemon.
 
 ## P4 — ChatGPT and local-agent access
@@ -130,7 +131,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Real end-to-end change using all four Developer Ecosystem components.
 - [ ] Positive and negative permission/security tests.
 - [ ] Backup/restore and component rollback drills.
-- [ ] Startup, RSS, idle CPU, MCP latency, indexing time and concurrency baselines.
+- [x] Add repeatable CLI/MCP latency benchmark harness and record before/after lazy-import measurements.
+- [ ] Measure peak RSS, idle CPU, indexing time and concurrent-agent throughput on a controlled reference host.
 - [ ] Independent security and architecture review.
 
 ## Cleanup policy
