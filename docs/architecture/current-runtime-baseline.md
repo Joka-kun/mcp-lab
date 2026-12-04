@@ -62,3 +62,35 @@ The repository now provides mcp-lab verify. It uses the repository-local pinned 
 The imported source baseline is not yet a portable container runtime. The current source records a desktop address/user in server.py and some modules use existing host state paths and project registry functions. These assumptions must be audited and moved behind project-local configuration before production deployment.
 
 The Docker-first deployment requirement is now accepted. No runtime files have been imported. The source selector, source/deployment parity check and pinned hashes remain the migration inputs, but the migration must execute inside a project-scoped container with the source mounted read-only. No host .venv, systemd unit, global ~/.config path or host-installed tunnel-client is permitted.
+
+
+## Preliminary source portability audit (read-only, 2026-12-04)
+
+A first-pass static review of all 38 registrar modules and the complete server.py confirms that the current runtime is a valuable capability source, but it is not safe to ship as a universally configured server without adaptation.
+
+Observed examples:
+
+- server.py hardcodes the mini-PC/desktop identity and desktop SSH username/address. Artifact quarantine uses an absolute state directory under /home/core/.local/state.
+- MyJustice modules reference fixed /home/core/myjustice staging, consolidation and lock paths.
+- Tyan/Olympus modules reference fixed /home/core/olympus-test-inputs and /home/core working directories.
+- VPN/router modules contain the owner's router address and direct network/API calls.
+- Desktop, VPS and SSHFS tools contain host addresses/users and SSH or privileged-operation assumptions.
+- homelab_ai_dev.py is a large Home Lab control-plane module (3,113 lines in the current snapshot) and directly invokes Docker through /var/run/docker.sock. It cannot be placed in the non-root core container with unrestricted host access.
+- MIDI, MyJustice, Olympus, Tyan, VPN/VPS and artifact tools are domain/infrastructure packs, not universally preconfigured capabilities.
+
+This is a preliminary source review, not a complete per-tool security audit. Large modules were sampled in bounded line ranges; every selected module still requires full-file dependency, path, secret, permission and behavior review before import.
+
+### Required product treatment
+
+1. Preserve the supported tool contracts, but separate them into a small core and optional capability packs.
+2. Replace developer-specific IPs, usernames, project IDs, absolute paths and credentials with validated per-install configuration.
+3. Keep the full tool catalogue stable where practical; report each tool's readiness and missing dependencies instead of silently pretending it is usable.
+4. Isolate privileged host/Docker operations behind a separate, narrowly scoped helper. Do not mount Docker socket or host root into the MCP core.
+5. Keep MyJustice, MIDI/NPU, Olympus/Tyan, VPN/router/VPS, artifact and Home Lab developer-workflow capabilities optional until their dependencies and security boundaries are documented.
+6. Keep the exact source snapshot immutable during admission; portability refactoring happens only in the MCP Lab copy after SOURCE-MANIFEST creation and baseline acceptance.
+
+### MCP SDK boundary
+
+server.py uses FastMCP 1.30.0 private internals (FastMCP._tool_manager and FastMCP._mcp_server) for grouped tools and guarded stdio. Keep the production SDK pinned at 1.30.0 during source admission. A synthetic SDK v2 health/echo POC is not evidence that the actual grouped 41/42-tool runtime works on v2. Any SDK migration must follow actual runtime import and full contract tests.
+
+The server.py entrypoint itself documents stdio-only operation. The baseline separately records a legacy loopback Streamable HTTP transport; v1 remains stdio-first, and the HTTP consumer inventory must be completed before deciding whether an optional HTTP adapter is needed.
