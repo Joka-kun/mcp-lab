@@ -102,7 +102,7 @@ class ArtifactInstallerTests(unittest.TestCase):
                 patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
             ):
                 binary = install_component(root, "beads", system="Linux", machine="x86_64")
-                binary.write_bytes(b"tampered executable")
+                binary.write_bytes(b"X" * binary.stat().st_size)
                 with self.assertRaisesRegex(ArtifactError, "binary SHA-256 mismatch"):
                     component_inventory(root, system="Linux", machine="x86_64")
 
