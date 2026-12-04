@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Latest verified implementation commit before Beads qualification update:** be55c73a41f5  
+**Latest verified implementation commit:** e4fd0c831c08  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
 This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
@@ -15,23 +15,23 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - The only implemented MCP tools are lab_status and developer_components.
 - The official MCP Python SDK 2.3.0 passes in-process and real STDIO protocol tests.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
-- Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and runs a scratch task/dependency lifecycle without touching the canonical project workspace.
-- Beads 1.3.4, Codebase Memory 0.12.1 and Superpowers 7.0.2 remain candidates, not installed or qualified.
+- Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
+- Beads and OpenSpec remain partial candidates, not fully qualified product dependencies. Codebase Memory 0.12.1 and Superpowers 7.0.2 remain pending.
 - The OpenAI tunnel-client 0.0.22 remains a candidate; no existing production tunnel or mini-PC service has been changed.
 
 ## Latest verification findings
 
-- Push CI run 47433846273 and pull-request CI run 47433855310 passed.
-- The nine manifest and MCP protocol tests passed. Component pin validation, Python compilation and JSON validation also passed.
+- Push CI run 47435723148 and pull-request CI run 47435731841 passed.
+- All ten manifest and MCP protocol tests passed in 0.975 seconds.
 - OpenSpec 2.3.0 standalone artifact checksum and version verification passed. Strict validation returned valid=true for greenfield-platform.
-- Push secret-scan run 47433846228 and pull-request secret-scan run 47433855220 passed. Both full Git-history and working-tree scans are blocking.
+- Beads 1.3.4 official amd64 release digest and version verification passed.
+- The Beads scratch workflow verified init with --skip-agents/--skip-hooks, task creation, dependency blocking, ready-work filtering, blocker close, dependent readiness, Dolt backup sync, restore into a fresh workspace, restored issue visibility, and restored ready-work state.
+- The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
+- Push secret-scan run 47435723162 and pull-request secret-scan run 47435731838 passed. Both full Git-history and working-tree scans are blocking.
 - Two historical generic-api-key matches were verified as actual Git commit IDs in older ROADMAP revisions, not credentials. Only their two exact fingerprints are allowlisted in .gitleaksignore; there is no rule-wide suppression or broad baseline.
-- The setup-python v7.1.0 action completed successfully on fresh CI runs; the earlier resolution error did not reproduce. No downgrade is needed.
 - The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call. It still returns fresh dictionaries so callers cannot mutate the cached data.
-- The manifest validator rejects boolean schema_version values instead of accepting Python's True == 1 behavior.
-- Contributor and agent instructions reflect the actual project layout and the risk of OpenSpec init/update rewriting agent files.
-- OpenSpec strict validation is qualified in CI. Its full proposal/validate/archive lifecycle remains pending.
-- Canonical Beads workspace initialization, ARM64 execution and remote Dolt push/pull remain pending. Scratch Dolt backup/restore now passes. Codebase Memory indexing and Superpowers skill discovery remain pending.
+- The manifest validator rejects boolean schema_version values and requires concrete evidence before accepting partial component qualification.
+- Canonical Beads workspace initialization, ARM64 execution and canonical remote sync remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory indexing and Superpowers skill discovery remain pending.
 - No uv.lock is committed yet; a hash-locked transitive dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -47,10 +47,10 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Keep the current implementation small; remove unused migration-era service/package scaffolding from this branch.
 - [x] Restore blocking full-history and working-tree secret scans with two exact, reviewed commit-ID false-positive exceptions.
 - [x] Reduce per-call manifest-copy overhead without exposing the cached mutable object.
-- [x] Reject boolean schema versions.
+- [x] Reject boolean schema versions and require evidence for partial qualification.
 - [x] Correct stale contributor instructions to match the current project layout.
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
-- [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, claim/close, Dolt backup/restore and AGENTS.md preservation.
+- [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, backup/restore and AGENTS.md preservation.
 
 ## P0 — Reliable CI and security signal
 
@@ -70,8 +70,8 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 ## P2 — Bootstrap native Developer Ecosystem
 
 - [ ] Initialize the project-owned Beads workspace and create real task/dependency records.
-- [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close lifecycle in CI.
-- [ ] Verify Beads ARM64 execution and canonical Dolt remote push/pull.
+- [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
+- [ ] Verify Beads ARM64 execution and canonical project remote push/pull.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [ ] Install Codebase Memory 0.12.1 portable binaries; index this exact Git revision and verify checksum, status and coverage.
@@ -91,7 +91,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [ ] Verify ChatGPT connector behavior and multi-channel routing.
 - [ ] Keep one active tunnel-client process per tunnel ID for stdio bindings.
 - [ ] Verify local stdio and remote SSH stdio independently.
-- [ ] Do not change any existing production tunnel during qualification.
+- [ ] Do not change any existing production tunnel.
 
 ## P5 — Infrastructure profile
 

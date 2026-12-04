@@ -38,4 +38,4 @@ Update root ROADMAP.md after every project work session. It is a milestone/statu
 
 ## Bootstrap caveat
 
-OpenSpec 2.3.0 strict validation of the greenfield-platform change is verified in CI. Its interactive agent-harness setup and archive lifecycle remain pending. Beads initialization, Codebase Memory indexing and Superpowers skill discovery are also pending. Do not fabricate their outputs or completion receipts.
+Beads 1.3.4 amd64 artifact verification, scratch init/create/dependency/ready/claim/close, and Dolt backup/restore are verified in CI with telemetry disabled. The fixture uses --skip-agents and verifies that AGENTS.md is preserved. The canonical project Beads workspace, ARM64 execution and remote Dolt sync remain pending. OpenSpec 2.3.0 strict validation is verified in CI, but its archive lifecycle remains pending. Codebase Memory indexing and Superpowers skill discovery are also pending. Do not fabricate their outputs or completion receipts.
