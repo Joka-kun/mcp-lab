@@ -1,3 +1,5 @@
+> **Historical maintainer procedure only.** MCP Lab is now a greenfield product. This document describes the former runtime-migration scaffold and is not part of the default installation or product acceptance path. Do not run its commands as part of normal product setup.
+
 **Maintainer-only:** this procedure is for importing an existing runtime snapshot into the repository. End users and friends do not run it; they use the guided install flow.
 
 # Runtime migration

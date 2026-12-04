@@ -1,5 +1,5 @@
-# Roadmap history
+# Documentation history
 
-The detailed append-only request log is preserved in Git history rather than duplicated in the current checkout. The former `docs/roadmap.md` snapshot is available at [commit `8052de3`](https://github.com/Joka-kun/mcp-lab/blob/8052de3c1a41c955dc95fd51f3155cb70d2a963b824416cd50a35dc165302d62/docs/roadmap.md).
+The previous `docs/architecture.md`, `docs/migration.md`, `docs/tool-capability-inventory.md` and `docs/roadmap.md` describe the earlier migration-oriented scaffold. Their content is retained as historical evidence, not as current product requirements.
 
-The active roadmap is [`../roadmap.md`](../roadmap.md). Archived statements are historical; use the active roadmap for current status.
+The active product architecture is [../architecture.md](../architecture.md). The canonical roadmap is the root [../../ROADMAP.md](../../ROADMAP.md). Historical 41/42-tool counts and migration gates are not greenfield acceptance criteria.

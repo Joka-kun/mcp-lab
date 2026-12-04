@@ -1,3 +1,9 @@
+# Historical roadmap — legacy migration scaffold
+
+> **Superseded for current product planning.** The active greenfield product roadmap is the root [ROADMAP.md](../ROADMAP.md). This file is retained only as historical evidence for the earlier Docker/runtime-migration scaffold. Its migration gates, 41/42-tool counts and statuses are not current MCP Lab product acceptance criteria.
+
+---
+
 ## Current state
 
 - 2026-12-04: CI #429 (`47423485411`) and Secret scan #780 (`47423485547`) passed on current implementation/docs head `969603b`: 168 unit tests (1.442 s), 16 pinned MCP SDK 1.30.0 stdio tests (0.515 s), SDK 2.3.0 grouped/stdio/HTTP compatibility probe (1 test, 0.226 s), both image builds, Compose isolation, lock regeneration, Linux wheel probes, descriptor-pinned source/deployed/candidate reads, single-snapshot staging, Gitleaks-failure cleanup and absolute-source-root validation. Runtime image 55,054,634 B; maintenance image 53,571,826 B. The deliberately invalid candidate manifest is rejected before image tagging.

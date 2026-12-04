@@ -1,3 +1,5 @@
+> **Historical source inventory only.** This document describes the former runtime snapshot, including its 38 registrar entries and 41/42-tool environment-specific surface. These counts are not requirements or acceptance criteria for greenfield MCP Lab. Use the current product scope and root ROADMAP.md instead.
+
 # Current tool capability inventory
 
 **Status:** preliminary, read-only review

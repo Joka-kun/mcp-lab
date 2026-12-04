@@ -1,136 +1,112 @@
 # MCP Lab — Product Vision
 
-## The product we are building
+## Mission
 
-MCP Lab is a complete, portable, self-hosted MCP environment that an individual can deploy on their own server and operate without the developer's help.
+Build a modular, self-hosted AI infrastructure and developer platform through which AI assistants and autonomous coding agents can securely understand, develop and operate software projects and infrastructure.
 
-The owner must be able to replace the current MCP runtime with MCP Lab. After that, a friend should be able to receive the repository link, clone it onto their own Linux server or server, run one guided installation command, enter their own credentials and get an independent working instance.
+MCP Lab is a product, not a refactor of a legacy MCP server. The goal is a reproducible installation that an operator can deploy in their own project directory, configure with their own credentials and maintain without depending on the original developer's machines, addresses or private infrastructure.
 
-This is not a shared hosted MCP and not a copy of the developer's private infrastructure. Each installation belongs to its operator.
+## Two equal product domains
 
-## Primary user journey
+### AI Infrastructure
 
-Target experience after the installer is completed:
+- Linux computers and servers.
+- Docker containers and application environments.
+- Network, VPN, router and connectivity diagnostics.
+- Remote hosts and SSH.
+- Files, storage and project workspaces.
+- Hardware, GPUs and local AI compute.
+- Diagnostics, monitoring, controlled operations and recovery.
 
-~~~bash
-git clone https://github.com/Joka-kun/mcp-lab.git
-cd mcp-lab
-./bin/mcp-lab install --interactive
-~~~
+### AI Developer Platform
 
-The interactive install command is a target, not the current behavior. Today, the Docker-first branch's install command builds the pinned image; runtime import, tunnel setup and acceptance remain gated.
+- Tasks, dependencies, blockers and readiness.
+- Specification-driven development and architectural change history.
+- Codebase indexing, structural search, call/dependency graphs and change impact.
+- Agent skills and repeatable engineering methodology.
+- Git and GitHub collaboration.
+- Tests, security checks, CI and acceptance evidence.
+- Project lifecycle and safe multi-agent coordination.
 
-The final installer should:
+Neither domain is an optional side project. Both use the same installation, configuration, authorization, diagnostics and component-lifecycle model.
 
-1. Check Linux distribution, CPU architecture, Docker Engine/Compose, disk space, file permissions and required ports.
-2. Explain any missing prerequisite and ask before making host-level changes.
-3. Create project-local state and secrets with restrictive permissions.
-4. Ask for the operator's own Tunnel ID and Runtime API Key if they want ChatGPT connectivity. The tunnel is optional.
-5. Allow a local-only setup for users who connect through MCP stdio without ChatGPT.
-6. Build or pull pinned artifacts, run official tunnel-client doctor when configured, start only this checkout's Compose project and wait for health checks.
-7. Perform a real MCP initialize/tools/list check and show exact connection instructions for ChatGPT and local agents.
-8. Print a short status and recovery guide.
+## Mandatory upstream foundations
 
-The installer must never ask for or reuse the developer's credentials.
+MCP Lab adopts and integrates the native upstream implementations:
 
-## Architecture selected for v1
+1. **Beads** is the sole task/dependency engine.
+2. **OpenSpec** is the sole specification and change-management engine.
+3. **Codebase Memory** is the code-structure/indexing engine.
+4. **Superpowers** is the supported agent methodology and skills layer.
 
-The current lean implementation branch has selected a small, direct architecture:
+Their ownership is deliberately non-overlapping. MCP Lab must not create another task database, competing specification engine, parallel code graph or replacement skills framework.
 
-- One canonical MCP server owns tools, schemas and application logic.
-- The official OpenAI tunnel-client owns tunnel authentication, polling, response delivery and ChatGPT connector transport.
-- A thin project-local CLI owns setup, config validation, diagnostics, server selection and lifecycle.
-- Docker Compose owns the application process boundary and deployment lifecycle.
-- Local agents connect directly to the same canonical MCP server over standard stdio.
-- Remote local agents can use SSH stdio to launch the same project-local Compose job.
-- The custom MCP gateway prototype is retained as research only, not as a v1 runtime dependency.
+The four projects are mandatory in the official Developer profile. They may have separate versions and processes, but they must be installed, configured, diagnosed, updated, backed up and verified through MCP Lab's product lifecycle.
 
-The default topology must remain minimal. Do not add a second gateway, agent daemon, database, Redis, message broker, UI or service mesh without a concrete requirement and measured benefit.
+## User experience
 
-## Transports
+An operator should be able to:
 
-**Stdio is the v1 default.** It is sufficient for the OpenAI tunnel-client and local/SSH agent clients, avoids a listening port and keeps deployment simple.
+1. Clone MCP Lab into a chosen project folder.
+2. Run a guided preflight that explains prerequisites and required permissions.
+3. Select Core, Developer and Infrastructure capabilities.
+4. Configure their own ChatGPT tunnel credentials if ChatGPT connectivity is wanted; local stdio use remains possible without a tunnel.
+5. Install pinned component versions with verified artifacts.
+6. Run a real doctor/readiness check for each selected capability.
+7. Connect ChatGPT through the official OpenAI tunnel-client and local agents through MCP stdio.
+8. Upgrade or roll back one component without forcing unrelated upgrades.
+9. Back up and restore project configuration and component-owned state.
+10. Verify the installation using protocol, integration, security and end-to-end tests.
 
-The current production baseline also has a loopback-only Streamable HTTP gateway. Before removing that transport from the replacement, inventory its actual consumers. If a required consumer exists, retain HTTP as an optional, authenticated, loopback-only adapter over the same canonical server; do not duplicate tool logic or add a public listener by default.
+This is the target journey, not a claim that the current repository already implements it.
 
-## Full tool capability
+## Profiles
 
-The current runtime baseline records 38 registrar entries and an accepted live surface of 42 tools with the artifact environment configured, or 41 without that optional artifact configuration. These counts are compatibility facts; they are not proof that the tools have been imported into MCP Lab.
+| Profile | Purpose | Product contract |
+|---|---|---|
+| Core | Canonical MCP server, protocol, configuration, authorization, audit and tunnel integration | Small, stable and always available |
+| Developer | Beads, OpenSpec, Codebase Memory and Superpowers | Mandatory first-class profile; upstream functionality remains native |
+| Infrastructure | Host, Docker, SSH, network, files, storage and compute capabilities | Narrowly scoped operations with explicit privilege boundaries |
 
-The full MCP Lab profile must preserve the supported tool surface and stable tool contracts. See the [preliminary capability inventory](tool-capability-inventory.md) for the current pack and portability map. For every tool, record:
+Profiles are deployment and capability selections, not separate products. Developer components can run as native processes or agent-side skills; they do not need to become permanent microservices.
 
-- name, description and input schema;
-- required capability and default permission;
-- dependencies, environment variables and credentials;
-- read/write/privileged behavior;
-- timeout, output limit and cancellation semantics;
-- health/readiness state;
-- deterministic error when a prerequisite is missing.
+## Architecture principles
 
-Tools requiring external accounts must use credentials supplied by the operator. Tools requiring host administration must use a reviewed, narrowly scoped helper or an explicitly documented capability boundary. No unrestricted shell, root container or Docker socket is allowed by default.
+- Start with a modular monolith and one canonical MCP Core.
+- Adopt mature upstream tools before writing custom functionality.
+- Keep adapters thin and use native CLIs/APIs.
+- Do not add a generic gateway, database, broker, service mesh or admin UI without a demonstrated requirement.
+- Separate privileged host operations from the unprivileged Core.
+- Keep state project-local by default and secrets separate.
+- Make component versions independently pin-able and independently reversible.
+- Use read-only defaults, explicit approvals, bounded execution and audit records.
+- Measure performance; do not infer improvements from code-size changes.
+- Keep documentation and ROADMAP synchronized with actual implementation.
 
-## Portable deployment
+## Engineering lifecycle
 
-- Docker Engine and Compose v2 are the initial host prerequisites.
-- All application processes run in containers; the host launcher is shell-only.
-- The operator can place the checkout in any project directory.
-- Config, HOME/XDG data, state, logs and secrets are project-local by default.
-- Each checkout gets its own Compose project identity and image tag.
-- Containers run non-root, with read-only filesystems where practical, dropped capabilities and no-new-privileges.
-- No host-home mount, host network, privileged mode, published MCP port or Docker socket mount by default.
-- The OpenAI Runtime API Key is isolated from local-agent jobs. Server-only credentials are separate.
-- Images and downloaded binaries are pinned by digest/SHA-256.
+1. Beads records the task, dependencies and blockers.
+2. OpenSpec defines the requirement, change and acceptance criteria.
+3. Codebase Memory investigates the exact repository revision and relevant code/tests.
+4. Superpowers guides investigation, design, TDD, implementation, debugging and review.
+5. Git records the source changes.
+6. CI executes deterministic verification.
+7. MCP Lab records capability and acceptance evidence.
+8. OpenSpec archives the completed change.
+9. Beads closes the task with the actual commit and verification evidence.
+10. ROADMAP records the verified milestone and remaining work.
 
-Initial CI qualification currently covers linux/amd64. Arm64 checksums are recorded, but an arm64 image build remains a separate qualification gate.
+The workflow must not allow a task to be marked complete merely because files changed or a process exited successfully.
 
-## Capability packs
+## Explicit non-goals
 
-The full supported tool set should be preserved, but not every pack is universally configured. The current source contains personal infrastructure and domain-specific integrations; those must not inherit the developer's endpoints or credentials.
+- No mandatory migration of legacy registrars, tool catalogues or runtime snapshots.
+- No preservation of owner-specific IP addresses, hostnames, credentials or paths.
+- No replacement implementation of Beads, OpenSpec, Codebase Memory or Superpowers.
+- No unrestricted shell, root access or unrestricted Docker socket exposed through MCP Core.
+- No premature microservice architecture.
+- No duplicate task, specification, code-index or agent-methodology systems.
 
-Provisional pack boundaries from the first source review:
+## Acceptance
 
-- **Core operations:** safe health, project-local files, Git and Compose workflows after their path/permission contracts are generalized.
-- **Infrastructure:** host, Docker, SSH, VPS, router and VPN operations; requires operator-defined targets and, where needed, a narrowly scoped host helper.
-- **Artifacts and projects:** artifact intake, project identities, file references and reservations; requires the operator's own project registry and storage root.
-- **Domain integrations:** project workflow, audio/NPU, hardware and LLM-specific workflows; optional packs with explicit software, path and credential prerequisites.
-- **Developer workflow:** Beads, OpenSpec, Codebase Memory, GitHub and related tooling; enabled only when the operator chooses to install/configure those dependencies.
-
-These are provisional categories, not a final tool-to-pack mapping. The complete mapping must be produced from the exact admitted source and tested against the 41/42-tool catalogue.
-
-A full profile may include all supported packs, but each tool must show READY, NEEDS_CONFIG, NEEDS_CREDENTIALS, NEEDS_HOST_HELPER or UNSUPPORTED with a concrete reason. No tool may silently target the developer's server, desktop, router, project path or account.
- 
-### Privileged capability packs
-
-Some current tools rely on root-owned helpers, sudo, TPM inventory or a host script runner with Docker access. These capabilities are not part of the default core. They may be offered as an optional host-operations pack only after a minimal host helper is designed, reviewed and tested. The helper must expose fixed named operations with validated arguments, not arbitrary shell or arbitrary script execution. If a capability cannot be safely generalized for another operator's server, keep it disabled rather than weakening the container boundary.
-
-## Operator experience
-
-The finished CLI should provide one guided install and simple day-to-day operations:
-
-- install / setup;
-- status / doctor;
-- tunnel start / stop / restart / logs (only when the tunnel is configured);
-- agent config;
-- server verify / replace;
-- update / backup / restore / rollback;
-- down without deleting user data.
-
-Diagnostics should be read-only. Updates and destructive operations must be explicit, scoped to this checkout and reversible.
-
-## Definition of friend-ready
-
-A person with a clean supported server and their own credentials can:
-
-1. Clone the repository and complete the guided install without developer-specific instructions.
-2. Start and restart the system reliably.
-3. Connect ChatGPT through their own tunnel, or connect a local agent without the tunnel.
-4. See which tools are ready and exactly which credentials/dependencies are missing.
-5. Run the full supported tool profile without silent feature loss.
-6. Update, back up, restore and roll back using documented commands.
-7. Recover from a failed update without losing configuration or data.
-
-This must be tested on a second independent server/account, not inferred from the developer's server.
-
-## What MCP Lab is not
-
-MCP Lab is not a generic VPS/PaaS control panel, a new container orchestrator, a multi-tenant hosted service or a second MCP gateway layered in front of the official tunnel-client. Its value is a coherent, well-tested tool environment and a simple self-hosted operator experience.
+The product is complete only when clean-room installation, real MCP client interoperability, all four Developer components, safe infrastructure operations, independent component updates, backup/restore, rollback, CI, security checks and performance baselines have objective evidence. The detailed gates live in [ROADMAP.md](../ROADMAP.md) and the active OpenSpec change.
