@@ -41,6 +41,27 @@ class DockerContractTests(unittest.TestCase):
         self.assertIn("source: ./.secrets\n",tunnel)
         self.assertIn("target: /run/secrets",tunnel)
         self.assertIn("read_only: true",tunnel)
+    def test_only_explicit_project_subdirectories_are_mounted(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        expected={
+            "cli":{"./.state","./.secrets"},
+            "tunnel":{"./.state","./.secrets"},
+            "agent":{"./.state","./.secrets/server"},
+            "migrator":{'"${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"'},
+        }
+        services=compose.split("\nservices:\n",1)[1]
+        import re
+        for service,sources in expected.items():
+            body=services.split("\n  "+service+":",1)[1] if not services.startswith("  "+service+":") else services.split("  "+service+":",1)[1]
+            body=re.split(r"\n  [a-z]+:\n",body,maxsplit=1)[0]
+            self.assertEqual(set(re.findall(r"^\s+source: (.+)$",body,re.M)),sources,service)
+            self.assertNotIn("target: /workspace\n",body)
+        self.assertIn("COPY runtime /workspace/runtime",(ROOT/"Dockerfile").read_text())
+    def test_stdio_launcher_requires_built_image_and_does_not_build_in_stream(self):
+        launcher=(ROOT/"bin"/"mcp-lab").read_text()
+        self.assertIn('docker image inspect "mcp-lab:$PROJECT_NAME"',launcher)
+        self.assertIn("compose run --rm -T --no-deps agent server run",launcher)
+        self.assertNotIn("compose run --rm -T --build --no-deps agent server run",launcher)
     def test_migrator_preflight_has_no_writable_project_mounts(self):
         compose=(ROOT/"compose.yaml").read_text()
         migrator=compose.split("\n  migrator:",1)[1]

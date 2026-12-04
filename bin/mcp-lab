@@ -141,7 +141,11 @@ case "$1" in
     if [ "${2:-}" = "run" ]; then
       shift 2
       [ "$#" -eq 0 ] || { echo "mcp-lab: server run takes no arguments." >&2; exit 2; }
-      compose run --rm -T --build --no-deps agent server run
+      if ! docker image inspect "mcp-lab:$PROJECT_NAME" >/dev/null 2>&1; then
+        echo "mcp-lab: project image missing; run ./bin/mcp-lab install first." >&2
+        exit 2
+      fi
+      compose run --rm -T --no-deps agent server run
     else
       compose run --rm --build --no-deps cli "$@"
     fi

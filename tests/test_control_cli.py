@@ -68,9 +68,8 @@ class CommandTests(unittest.TestCase):
                     _agent_config(args)
             payload=json.loads(output.getvalue())
             entry=payload["mcpServers"]["mcp-lab"]
-            self.assertEqual(entry["command"],"docker")
-            self.assertEqual(entry["args"],["compose","--project-directory",str(root),"--project-name","mcp-lab-test",
-                "-f",str(root/"compose.yaml"),"run","--rm","-T","--no-deps","agent","server","run"])
+            self.assertEqual(entry["command"],str(root/"bin"/"mcp-lab"))
+            self.assertEqual(entry["args"],["server","run"])
             config=root/"config.json"
             save_config(MCPConfig(None,None,(sys.executable,"/opt/alternate/server.py")),config)
             args.config=config

@@ -43,10 +43,6 @@ services:
       MCP_LAB_SECRET_PATH: /run/secrets/runtime-api-key
     volumes:
       - type: bind
-        source: .
-        target: /workspace
-        read_only: true
-      - type: bind
         source: ./.state
         target: /workspace/.state
       - type: bind
@@ -66,10 +62,6 @@ services:
       com.mcp-lab.managed: "true"
       com.mcp-lab.tunnel-id: "${MCP_LAB_TUNNEL_ID:-unconfigured}"
     volumes:
-      - type: bind
-        source: .
-        target: /workspace
-        read_only: true
       - type: bind
         source: ./.state
         target: /workspace/.state
@@ -92,10 +84,6 @@ services:
     stdin_open: true
     tty: false
     volumes:
-      - type: bind
-        source: .
-        target: /workspace
-        read_only: true
       - type: bind
         source: ./.state
         target: /workspace/.state

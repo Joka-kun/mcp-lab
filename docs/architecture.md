@@ -57,6 +57,8 @@ The container must not write to /root, the host user's home, global ~/.config, o
 
 ## Container security
 
+Application code is copied into the image and is not shadowed by a checkout-wide bind mount. Only explicitly required state and secret subdirectories are mounted. This prevents the agent from reading the tunnel credential via `/workspace/.secrets/` and ensures that rebuilding the image is required to change its application code. The shared state and tunnel subprocess are not separate hostile-runtime trust boundaries.
+
 - Run as the invoking host UID/GID, never as container root.
 - Use a read-only container root filesystem where practical; mount only explicit project-local writable directories and a bounded temporary filesystem.
 - Drop Linux capabilities and enable no-new-privileges.

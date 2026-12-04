@@ -5,6 +5,9 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- Architecture re-review (2026-12-04): removed all checkout-root bind mounts from CLI/tunnel/agent; previously the agent could read the tunnel secret through `/workspace/.secrets/` despite the read-only mount. Image code is now authoritative. Local agent configuration uses the absolute launcher path, ensuring consistent UID/GID and Compose image identity. Stdio no longer requests an image rebuild; the installed image is required. Added regression tests for explicit mount allowlists and launcher behavior. Current commit CI and live container isolation are unverified; production unchanged.
+- Next security acceptance gate: create only synthetic secrets in an isolated checkout, run actual agent as the owner UID, assert `/workspace/.secrets/runtime-api-key` and `/run/secrets/runtime-api-key` are inaccessible, assert `/run/secrets/server/` is accessible, verify image code is not shadowed, and perform local/SSH stdio handshakes. Shared `.state` and tunnel-child trust boundaries need explicit review before third-party distribution.
+
 - Repository: private Joka-kun/mcp-lab.
 - Main remains unchanged at 76a7d57.
 - New implementation branch: feat/lean-runtime-migration, created directly from main.
@@ -202,3 +205,9 @@ For every subsequent user request, append a dated row describing what changed, w
 | 2026-12-04 | Friend-ready product goal and ready-made component review | Owner clarified that MCP Lab must be a complete independent self-hosted product for friends. Added product vision and upstream component review; aligned acceptance with the selected Docker-first direct tunnel-client architecture. No source runtime, Docker services, tunnel or router changed. Branch feat/lean-runtime-migration / PR #2. | None |
 
 | 2026-12-04 | Read-only portability scan of current MCP source | Reviewed the complete server.py and first-pass source of all 38 registrar modules. Found hardcoded mini/desktop/router/VPS addresses, /home/core paths, SSH/privileged operations, domain-specific MyJustice/MIDI/Tyan/Olympus/VPN modules and a 3,113-line Home Lab control-plane module that accesses /var/run/docker.sock. This source is not yet friend-portable. Added a preliminary risk inventory to current-runtime-baseline.md and a provisional capability-pack model to product-vision.md. No source copy, runtime/service/tunnel/router change. | None |
+
+## 2026-12-04 — architectural reassessment increment
+
+- Compared the actual Compose, Dockerfile, CLI, configuration and tests against the documented isolation model; corrected the checkout-wide mount and inconsistent local-agent entrypoint.
+- Existing Docker Compose and official MCP SDK remain preferred; no extra gateway or dependency introduced. Upstream: https://docs.docker.com/engine/storage/bind-mounts/ and https://docs.docker.com/compose/how-tos/use-secrets/.
+- Pending: current commit CI, synthetic Docker isolation test, two-phase runtime staging and exact catalogue parity, independent installation and rollback. No runtime import or production changes in this increment.

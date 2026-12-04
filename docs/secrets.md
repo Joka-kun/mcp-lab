@@ -7,7 +7,7 @@ MCP Lab separates the OpenAI tunnel credential from credentials required by the 
 | Path | Purpose | Container access |
 |---|---|---|
 | `.secrets/runtime-api-key` | OpenAI Runtime API Key used by official tunnel-client | CLI: read/write; tunnel: read-only; agent: not mounted; migrator: not mounted |
-| `.secrets/server.env` | Environment variables required by the canonical MCP server | Injected by Compose into CLI, tunnel and agent; not mounted as a file |
+| `.secrets/server.env` | Environment variables required by the canonical MCP server | Injected by Compose into CLI, tunnel and agent; CLI/tunnel can also see it through their full secret-directory mount |
 | `.secrets/server/` | File-based credentials required by the canonical MCP server | Tunnel: read-only at `/run/secrets/server`; agent: read-only at the same path; CLI: available under `/run/secrets/server`; migrator: not mounted |
 
 The host launcher creates an empty `server.env` file with mode 0600 and a `server/` directory with mode 0700. It never writes secret values into them.
@@ -22,7 +22,7 @@ Add one variable per line to `.secrets/server.env`:
 # SERVICE_TOKEN=replace-with-a-local-secret
 ~~~
 
-Compose injects these values into the CLI, tunnel and agent containers. The file itself is not copied into the image or mounted into containers. Do not put the OpenAI Runtime API Key in this file; use `.secrets/runtime-api-key`.
+Compose injects these values into the CLI, tunnel and agent containers. The file is not copied into the image; CLI/tunnel also see it through their explicit full secret-directory mount, while the agent does not. Do not put the OpenAI Runtime API Key in this file; use `.secrets/runtime-api-key`.
 
 ## File-based server credentials
 
@@ -33,7 +33,8 @@ Place file-based server credentials under `.secrets/server/`. The canonical serv
 - The CLI service is the only service with read/write access to the full `.secrets/` directory.
 - The tunnel service receives the OpenAI Runtime API Key and server credentials, all read-only.
 - The local-agent service receives only server-specific environment/file secrets. It never receives the OpenAI Runtime API Key.
-- The migrator receives no secrets at all.
+- The migrator receives no configured MCP Lab secret mounts.
+- No service mounts the checkout root: a read-only root bind would still expose `.secrets/` to the agent running under the owner UID. Code is sourced from the built image. The shared writable `.state` is not a security boundary against a malicious runtime, and no secret values should be written there. The tunnel and its stdio child share a container; stronger isolation is a separate design gate.
 - No secret is baked into the Docker image, committed to Git, printed by `config show` or passed as a literal command-line argument.
 - `.secrets/` is excluded by both `.gitignore` and `.dockerignore`.
 

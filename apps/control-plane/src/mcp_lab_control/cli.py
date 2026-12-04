@@ -154,9 +154,8 @@ def _agent_config(args):
         if not host_root or not project_name:
             raise ConfigError("run agent config through the project-local bin/mcp-lab launcher")
         host_path=Path(host_root)
-        command="docker"
-        arguments=["compose","--project-directory",str(host_path),"--project-name",project_name,
-            "-f",str(host_path/"compose.yaml"),"run","--rm","-T","--no-deps","agent","server","run"]
+        command=str(host_path/"bin"/"mcp-lab")
+        arguments=["server","run"]
     print(json.dumps({"mcpServers":{"mcp-lab":{"command":command,"args":arguments}}},indent=2));return 0
 
 def _migrate(args):

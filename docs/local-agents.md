@@ -14,9 +14,9 @@ After runtime acceptance, run:
 ./bin/mcp-lab agent config
 ~~~
 
-The generated standard MCP client entry uses `docker compose run --rm -T --no-deps agent server run`, with an explicit project directory and project identity. It launches an ephemeral non-root container with stdin/stdout attached. It does not require the OpenAI Runtime API Key and does not expose an HTTP port.
+The generated standard MCP client entry uses the absolute project launcher path `bin/mcp-lab` with arguments `server run`. The launcher sets the same project identity, UID/GID and image tag as install, checks that the image exists, and invokes Compose without an explicit build during the stdio session. It launches an ephemeral non-root container with stdin/stdout attached. It does not require the OpenAI Runtime API Key and does not expose an HTTP port.
 
-The agent container sees the project checkout read-only and project-local state. Compose injects only server-specific variables from `.secrets/server.env` and mounts `.secrets/server/` read-only at `/run/secrets/server`. The OpenAI Runtime API Key at `.secrets/runtime-api-key` is not mounted into the agent. There is no Docker socket, host network or privileged mode. It starts the canonical server command from `.state/config.json`.
+The agent container runs code from the built image and sees project-local state plus its explicitly mounted server credentials. The checkout itself is not mounted. After changing code, rebuild with `./bin/mcp-lab install` before launching an agent. Compose injects only server-specific variables from `.secrets/server.env` and mounts `.secrets/server/` read-only at `/run/secrets/server`. The OpenAI Runtime API Key at `.secrets/runtime-api-key` is not mounted into the agent. There is no Docker socket, host network or privileged mode. It starts the canonical server command from `.state/config.json`.
 
 ## Remote agent over SSH stdio
 
