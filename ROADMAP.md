@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** f2878e932bb04eee6b626ca810c81bcbf511aed7ec26537fcf90a2bd1b6f7a71  
+**Latest verified implementation commit:** f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0  
 **Current working branch:** feat/standalone-workspace-registry  
 **Draft PR:** #23 — MCP Lab-owned workspace registry
 
@@ -29,9 +29,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Latest verification findings
 
-- Push CI run 47442708881 and pull-request CI run 47442715145 passed all workflow steps on commit 1faf81aa2a0467fe76abc7e5f5971ca4c900c6cc601f9081ed6d2184fde7cdd2.
-
-- All 31 unit, CLI, artifact-safety and MCP integration tests passed.
+- Pull-request CI run 47446810129 and secret-scan run 47446810111 passed on workspace-registry commit f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0.
+- All 52 unit, CLI, workspace-state, artifact-safety and MCP integration tests passed in 0.883s.
+- Separate bootstrap-hardening PR #24 passed CI run 47446151028 and secret scan 47446150894; all 40 tests passed, including redirect and archive-expansion rejection.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -47,7 +47,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Keep Beads, OpenSpec, Codebase Memory and Superpowers as independent upstream authorities.
 - [x] Use one canonical MCP Core and native adapters; reject a generic gateway by default.
 - [x] Separate the clean product branch from the migration branch.
-- [x] Implement the official SDK-based MCP Core with two read-only status tools.
+- [x] Implement the official SDK-based MCP Core with status, component inventory and explicit workspace list/register tools.
 - [x] Pin candidate upstream artifacts and record Linux amd64/arm64 SHA-256 values where applicable.
 - [x] Add manifest validation that prevents unverified components from being marked active.
 - [x] Add in-process and real STDIO initialize/list/call tests.
@@ -59,14 +59,21 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Record ADR 0012 for Codebase Memory index freshness evidence.
 - [x] Record ADR 0013 for standalone control-plane ownership and no Home Lab dependency.
 - [x] Add the local mcp-lab CLI and package the canonical component manifest in the wheel.
+- [x] Add the MCP Lab-owned SQLite workspace registry with explicit CLI/MCP registration, owner-only state and concurrency/path tests (ADR 0014).
 - [x] Add checksum-verified project-local installation of pinned Beads, OpenSpec and Codebase Memory binaries with safe archive handling and binary integrity receipts.
+
+## Parallel review branches
+
+- PR #23 — workspace registry: rebased onto the current Core; CI and secret scan pass, 52 tests pass.
+- PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 40 tests pass.
+- PR #28 — performance baseline: separate branch; benchmark harness and CI smoke run are under validation. No latency thresholds are asserted yet.
 
 ## P0 — Reliable CI and security signal
 
 - [x] Keep full-history and working-tree secret scans blocking.
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
-- [ ] Keep CI green after CLI, installer and workspace-registry changes.
+- [x] Keep CI green after CLI and workspace-registry changes; the current branch passed CI and secret scanning.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -74,7 +81,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Implement a minimal self-hosted runtime and Docker Compose packaging; do not import the old Home Lab runtime or its service topology.
 - [ ] Execute the project-local bootstrap, initialize the canonical Beads workspace and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
-- [ ] Implement MCP Lab-owned workspace registry, profiles and product configuration.
+- [x] Implement the MCP Lab-owned workspace registry with explicit registration/listing and owner-only embedded SQLite state.
+- [ ] Implement profiles and product configuration.
 - [ ] Qualify the official tunnel-client in a separate project-local profile without changing any existing production tunnel.
 - [ ] Prove clean-host installation and recovery with no Home Lab installed or reachable.
 

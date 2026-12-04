@@ -24,7 +24,7 @@ The greenfield branch includes:
 
 The MCP tools are lab_status, developer_components, workspace_list and workspace_register. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
-The greenfield Core baseline has passing GitHub CI and secret scanning on commit `f2878e932bb04eee6b626ca810c81bcbf511aed7ec26537fcf90a2bd1b6f7a71`. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
+The greenfield Core plus workspace-registry revision `f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0` passes GitHub CI and secret scanning. All 52 unit, CLI, workspace-state, artifact-safety and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
 ## Local state and workspaces
 
