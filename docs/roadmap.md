@@ -15,6 +15,8 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 ## Current state
 
+- 2026-12-04: Simplified Docker build stages and Compose defaults. Both download paths now share one curl-only stage; ZIP/TAR extraction uses Python's standard library (`zipfile` and `tarfile` with the data filter) instead of installing separate `unzip` and `tar` packages. Compose now relies on the Dockerfile's canonical WORKDIR/ENTRYPOINT instead of repeating them. CI `47380297060` and Secret scan `47380297084` passed on `9f6c1f4`: 123 unit tests (1.304 s), 16 pinned SDK 1.30.0 stdio tests (0.400 s), SDK 2.3.0 grouped-facade/stdio/HTTP probe, both image builds and Compose isolation. Latest uncompressed images are 55,034,938 B runtime and 53,547,430 B maintenance; the final image footprint is effectively unchanged, so the improvement is reduced build-stage/package duplication, not a claimed size reduction.
+
 - 2026-12-04: CI #258 and Secret scan #598 passed on `902ab09` after the SDK v2.3.0 grouped-facade/stdio/HTTP probe and the control-plane discovery-before-initialize compatibility test. The probe verifies SDK-default localhost Host validation and rejects `example.invalid:8000`. Both image builds, Compose isolation and candidate-context rejection passed. No product runtime or production service was changed.
 
 - 2026-12-04: The interactive stdio compatibility probe models a real client and verifies the bare `openai-mcp-discover` probe returns `METHOD_NOT_FOUND` without terminating the legacy connection, then `initialize`, `notifications/initialized` and `tools/list` succeed. CI `47379268664` and Secret scan `47379268749` passed on `dd765080`; 121 unit tests, 16 pinned SDK 1.30.0 stdio tests and the SDK 2.3.0 grouped-facade/stdio/HTTP checks passed. The HTTP probe uses the SDK-default localhost Host validation and rejects `example.invalid:8000`. Both image builds, Compose isolation and candidate-context rejection passed. No product runtime or production service was changed.
@@ -23,11 +25,11 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Current head `9f3edb0` passed CI #260 and Secret scan #602; code/test changes at `dd76508` passed CI #259 and Secret scan #600. |
-| CI / secret scan | PASS | CI #260 and Secret scan #602 passed on `9f3edb0`. CI #259 also passed the 121 unit tests, 16 pinned SDK stdio tests, SDK v2.3.0 probe, both image builds, Compose isolation and candidate-context rejection. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest head `9f6c1f4` passed CI `47380297060` and Secret scan `47380297084`. |
+| CI / secret scan | PASS | CI `47380297060` and Secret scan `47380297084` passed on `9f6c1f4`: 123 unit tests (1.304 s), 16 pinned MCP SDK 1.30.0 stdio tests (0.400 s), SDK 2.3.0 grouped-facade/stdio/HTTP probe, both image builds, Compose isolation and candidate-context rejection. |
 | Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. CI reports uncompressed image sizes; cold-start benchmark waits for the real MCP server import. |
-| Performance baseline | Measured | Linux/amd64 uncompressed Docker sizes from CI #259: runtime 55,034,935 B (52.49 MiB); maintenance 53,547,431 B (51.07 MiB). Cold-start and request-latency benchmarks wait until the canonical MCP runtime is imported. |
+| Performance baseline | Measured | Latest Linux/amd64 uncompressed Docker sizes: runtime 55,034,938 B (52.49 MiB), maintenance 53,547,430 B (51.07 MiB). The latest Dockerfile refactor removes separate `unzip`/`tar` OS packages and shares the curl download layer; final image size is effectively unchanged. Cold-start/request latency wait until the canonical MCP runtime is imported. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
 | Portability/security audit | In progress | 38 registrar entries; host-specific paths, IPs, SSH/privileged operations and Docker access require per-capability review and operator configuration. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
@@ -77,3 +79,5 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 - 2026-12-04 — archived the oversized append-only roadmap without deleting its history; this file is now the concise operational status.
 - 2026-12-04 — added `scripts/probe_mcp_sdk_v2.py` and an isolated CI step for MCP SDK 2.3.0. The final probe sends the modern protocol envelope, reproduces the bare control-plane probe followed by legacy initialization on one stdio stream, and verifies HTTP with the SDK's default localhost allowlist while rejecting an untrusted Host. CI #259 passed; no production dependency or security setting changed.
 
+
+| 2026-12-04 | Simplify Docker build graph and Compose defaults | Unified the curl-only download stage, replaced build-only unzip/tar packages with Python stdlib extraction, and removed duplicate Compose WORKDIR/ENTRYPOINT declarations. CI `47380297060` and Secret scan `47380297084` passed; 123 unit tests and 16 pinned SDK stdio tests passed. Final image sizes are effectively unchanged; no size reduction claimed. | None |
