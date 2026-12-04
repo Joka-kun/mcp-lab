@@ -173,6 +173,14 @@ def _migrate(args):
     if args.source_root:command.extend(["--source-root",args.source_root])
     return subprocess.run(command,cwd=ROOT,check=False).returncode
 
+
+def _verify(args):
+    script=ROOT/"scripts"/"verify_runtime.py"
+    command=[sys.executable,str(script),"--config",str(args.config)]
+    if args.expected_count is not None:command.extend(["--expected-count",str(args.expected_count)])
+    command.extend(["--timeout",str(args.timeout)])
+    return subprocess.run(command,cwd=ROOT,check=False).returncode
+
 def _status(args):
     print(f"Repository: {ROOT}")
     print(f"Runtime server: {'present' if (ROOT/'runtime/server.py').is_file() else 'not migrated'}")
@@ -225,6 +233,10 @@ def _parser():
     migrate.add_argument("--source-root");migrate.add_argument("--apply",action="store_true")
     migrate.add_argument("--install",action="store_true");migrate.add_argument("--publish",action="store_true")
     migrate.set_defaults(handler=_migrate)
+    verify=sub.add_parser("verify",help="run read-only MCP initialize/tools/list checks")
+    verify.add_argument("--expected-count",type=int,choices=(41,42))
+    verify.add_argument("--timeout",type=float,default=30.0)
+    verify.set_defaults(handler=_verify)
     status=sub.add_parser("status",help="show local MCP Lab configuration and toolchain");status.set_defaults(handler=_status)
     return parser
 

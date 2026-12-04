@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Read-only MCP initialize/tools/list acceptance check for the selected server."""
+from __future__ import annotations
+import argparse,asyncio,hashlib,json,os,sys
+from pathlib import Path
+from typing import Any
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
+from mcp_lab_control.config import default_config_path,default_server_command,load_config
+
+class VerificationError(RuntimeError):pass
+
+def _field(tool:Any,name:str):
+    if isinstance(tool,dict):return tool.get(name)
+    return getattr(tool,name,None)
+
+def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
+    rows=[];names=set()
+    for tool in tools:
+        name=_field(tool,"name")
+        description=_field(tool,"description") or ""
+        schema=_field(tool,"inputSchema")
+        if schema is None:schema=_field(tool,"input_schema")
+        if not isinstance(name,str) or not name.strip():raise VerificationError("tools/list contains an empty tool name")
+        if name in names:raise VerificationError(f"tools/list contains duplicate tool name: {name}")
+        names.add(name)
+        if not isinstance(description,str):raise VerificationError(f"tool description is not text: {name}")
+        if not isinstance(schema,dict):raise VerificationError(f"tool inputSchema is not an object: {name}")
+        if schema.get("type")!="object":raise VerificationError(f"tool inputSchema must declare type=object: {name}")
+        if "properties" in schema and not isinstance(schema["properties"],dict):
+            raise VerificationError(f"tool inputSchema.properties is not an object: {name}")
+        if "required" in schema and not isinstance(schema["required"],list):
+            raise VerificationError(f"tool inputSchema.required is not an array: {name}")
+        rows.append({"name":name,"description":description,"inputSchema":schema})
+    rows.sort(key=lambda row:row["name"])
+    canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
+    return rows,hashlib.sha256(canonical).hexdigest()
+
+async def verify(command:tuple[str,...],timeout:float,expected_count:int|None)->dict[str,Any]:
+    try:
+        from mcp import ClientSession,StdioServerParameters
+        from mcp.client.stdio import stdio_client
+    except ImportError as exc:
+        raise VerificationError("MCP Python SDK is not installed; run ./bin/mcp-lab install") from exc
+    parameters=StdioServerParameters(
+        command=command[0],args=list(command[1:]),env=os.environ.copy(),cwd=str(ROOT)
+    )
+    async with stdio_client(parameters) as (read_stream,write_stream):
+        async with ClientSession(read_stream,write_stream) as session:
+            initialized=await asyncio.wait_for(session.initialize(),timeout=timeout)
+            result=await asyncio.wait_for(session.list_tools(),timeout=timeout)
+    tools=list(result.tools)
+    rows,digest=catalogue_snapshot(tools)
+    if expected_count is not None and len(rows)!=expected_count:
+        raise VerificationError(f"expected {expected_count} tools, received {len(rows)}")
+    server_info=getattr(initialized,"serverInfo",None)
+    return {
+        "status":"PASS",
+        "protocol_version":getattr(initialized,"protocolVersion",None),
+        "server_name":getattr(server_info,"name",None),
+        "server_version":getattr(server_info,"version",None),
+        "tool_count":len(rows),
+        "catalogue_sha256":digest,
+        "tool_names":[row["name"] for row in rows],
+        "tools_called":0,
+    }
+
+def main()->int:
+    parser=argparse.ArgumentParser(description="Read-only MCP initialize and tools/list verification")
+    parser.add_argument("--config",type=Path,default=default_config_path())
+    parser.add_argument("--expected-count",type=int,choices=(41,42))
+    parser.add_argument("--timeout",type=float,default=30.0)
+    args=parser.parse_args()
+    try:
+        config_path=args.config.expanduser()
+        command=load_config(config_path).server_command if config_path.is_file() else default_server_command(ROOT)
+        if args.timeout<=0 or args.timeout>120:raise VerificationError("timeout must be between 0 and 120 seconds")
+        result=asyncio.run(verify(command,args.timeout,args.expected_count))
+        print(json.dumps(result,indent=2,ensure_ascii=False))
+        return 0
+    except (VerificationError,OSError,ValueError,asyncio.TimeoutError) as exc:
+        print(f"MCP VERIFY FAIL: {exc}",file=sys.stderr)
+        return 1
+
+if __name__=="__main__":raise SystemExit(main())
