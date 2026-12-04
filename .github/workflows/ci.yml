@@ -31,6 +31,7 @@ jobs:
       - name: Qualify official MCP SDK v2.3.0 in an isolated proof of concept
         run: |
           python -m pip install --disable-pip-version-check -r experiments/sdk-v2-poc/requirements.txt
+          python -m pip check
           python experiments/sdk-v2-poc/test.py
       - name: Compile Python tooling and packages
         run: python -m compileall -q scripts tests packages apps services experiments
