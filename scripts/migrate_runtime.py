@@ -107,7 +107,7 @@ def validate_product_lock(source_freeze:bytes,input_bytes:bytes,lock_bytes:bytes
                 raise MigrationError("product hash lock contains an invalid hash record")
             packages[current]["hashes"]+=1
             continue
-        match=re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\\s*;\\s*(.+))?",line)
+        match=re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\s*;\s*(.+))?",line)
         if not match:raise MigrationError(f"product hash lock contains an unsupported line: {line!r}")
         name,version,marker=match.groups();key=_normalized_distribution_name(name)
         if key in packages:raise MigrationError(f"product hash lock contains a duplicate package: {name}")
