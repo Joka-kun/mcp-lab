@@ -159,7 +159,7 @@ Run this from a complete, authorized Home Lab source Git checkout (not the deplo
 
 ```sh
 python3 - <<'PY'
-import hashlib, subprocess, sys
+import hashlib, subprocess, sys, tempfile
 from pathlib import Path
 
 expected = "62daa7828187e905fecae0c01a052f3522fb3cd671e61a1a7b938f2ad97999aa"
@@ -188,8 +188,11 @@ if not matches:
 
 # Multiple commits may contain the same exact blob; all matches are hashed.
 commit, path, data = matches[0]
-out = Path("/tmp/mcp-lab-homelab_compose.baseline.py")
-out.write_bytes(data)
+with tempfile.NamedTemporaryFile(
+    prefix="mcp-lab-homelab_compose-baseline-", suffix=".py", delete=False
+) as handle:
+    handle.write(data)
+    out = Path(handle.name)
 print(f"MATCHES={len(matches)}")
 print(f"COMMIT={commit}")
 print(f"PATH={path}")
