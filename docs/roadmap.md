@@ -50,6 +50,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — replaced the build-only curl/apt downloader layer with a Python-standard-library artifact fetcher. It streams HTTPS with bounded retries, verifies the per-architecture SHA-256 before archive inspection, and copies only one regular executable member without extracting archive paths. Runtime and maintenance download stages remain independent; Docker/CI validation pending.
 - 2026-12-04 — reviewed Tyan AIRI, LLMD, MIDI, My Justice v66/v67/v68 and VPN cleanup. Confirmed optional hardware/admin/remote-helper boundaries, a v6.8 confirmation-description mismatch and a potential shared My Justice SSH helper. No source files were deleted; the retired FCC module remains the only confirmed unshipped runtime file and is already excluded.
 - 2026-12-04 — isolated dependency input files under `/workspace/lock-input`, outside `/workspace/runtime`; the candidate directory contains only manifest-listed snapshot files. Added explicit environment paths, binary-only installation and Docker/CI regression checks. CI #311 passed.
 - 2026-12-04 — CI #287 / Secret scan #638 passed with 124 unit tests, 16 pinned SDK stdio tests, SDK v2.3.0 grouped/stdio/HTTP, both images and Compose isolation. The warm pip cache restored 14.16 MB; observed runs were 60 s cold (#278), 52 s warm (#285) and 50 s warm (#287). Directional CI improvement only; product runtime performance is not yet measured.

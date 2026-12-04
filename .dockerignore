@@ -5,6 +5,7 @@
 !scripts/migrate_runtime.py
 !scripts/qualify_candidate.py
 !scripts/verify_runtime.py
+!scripts/fetch_pinned_artifact.py
 !runtime/*.py
 !runtime/requirements.in
 !runtime/requirements.lock

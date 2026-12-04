@@ -303,36 +303,33 @@ class DockerContractTests(unittest.TestCase):
     def test_shared_os_base_keeps_maintenance_tools_out_of_runtime(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("ARG PYTHON_BASE_IMAGE=",dockerfile)
-        self.assertIn("FROM base AS download-tools",dockerfile)
-        self.assertIn("FROM download-tools AS downloads",dockerfile)
-        self.assertIn("FROM download-tools AS security-downloads",dockerfile)
+        self.assertIn("FROM base AS downloads",dockerfile)
+        self.assertIn("FROM base AS security-downloads",dockerfile)
+        self.assertNotIn("download-tools",dockerfile)
         self.assertIn("FROM base AS common",dockerfile)
         self.assertIn("FROM common AS migration",dockerfile)
         self.assertIn("FROM migration AS candidate",dockerfile)
-        base=dockerfile.split(" AS base",1)[1].split("FROM base AS download-tools",1)[0]
-        download_tools=dockerfile.split("FROM base AS download-tools",1)[1].split("FROM download-tools AS downloads",1)[0]
-        downloads=dockerfile.split("FROM download-tools AS downloads",1)[1].split("FROM download-tools AS security-downloads",1)[0]
-        security=dockerfile.split("FROM download-tools AS security-downloads",1)[1].split("FROM base AS common",1)[0]
+        base=dockerfile.split(" AS base",1)[1].split("FROM base AS downloads",1)[0]
+        downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM base AS security-downloads",1)[0]
+        security=dockerfile.split("FROM base AS security-downloads",1)[1].split("FROM base AS common",1)[0]
         common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS migration",1)[0]
         migration=dockerfile.split("FROM common AS migration",1)[1].split("FROM migration AS candidate",1)[0]
         self.assertIn("ca-certificates",base)
-        self.assertNotIn("curl",base)
-        self.assertIn("apt-get install -y --no-install-recommends curl",download_tools)
-        self.assertNotIn("unzip",download_tools)
-        self.assertNotIn("tar",download_tools)
-        self.assertEqual(dockerfile.count("apt-get update"),2)
-        self.assertNotIn("apt-get",downloads)
-        self.assertIn("mkdir -p /out /tmp/tunnel",downloads)
-        self.assertIn('zipfile.ZipFile("/tmp/tunnel-client.zip")',downloads)
-        self.assertNotIn("unzip",downloads)
-        self.assertNotIn("ca-certificates",downloads)
-        self.assertNotIn("apt-get",security)
-        self.assertIn("mkdir -p /out /tmp/gitleaks",security)
-        self.assertIn("tarfile.open",security)
-        self.assertIn('filter="data"',security)
-        self.assertNotIn("tar -xzf",security)
-        self.assertNotIn("unzip",security)
-        self.assertNotIn("ca-certificates",security)
+        self.assertNotIn("curl",dockerfile)
+        self.assertNotIn("sha256sum",dockerfile)
+        self.assertNotIn("tar -x",dockerfile)
+        self.assertNotIn("unzip",dockerfile)
+        self.assertEqual(dockerfile.count("apt-get update"),1)
+        self.assertIn("COPY scripts/fetch_pinned_artifact.py",downloads)
+        self.assertIn("--archive-format zip --member tunnel-client",downloads)
+        self.assertIn("tc_sha=",downloads)
+        self.assertNotIn("gitleaks",downloads.lower())
+        self.assertIn("COPY scripts/fetch_pinned_artifact.py",security)
+        self.assertIn("--archive-format tar.gz --member gitleaks",security)
+        self.assertIn("gl_sha=",security)
+        self.assertNotIn("tunnel-client",security)
+        self.assertNotIn("fetch_pinned_artifact.py",common)
+        self.assertNotIn("fetch_pinned_artifact.py",migration)
         self.assertNotIn("apt-get install",common)
         self.assertNotIn("RUN mkdir -p /workspace/.state",common)
         self.assertNotIn("chown -R",common)
@@ -386,7 +383,7 @@ class DockerContractTests(unittest.TestCase):
         self.assertEqual(set(rules[1:]),{
             "!Dockerfile",
             "!apps/control-plane/src/mcp_lab_control/*.py","!scripts/migrate_runtime.py",
-            "!scripts/qualify_candidate.py","!scripts/verify_runtime.py",
+            "!scripts/qualify_candidate.py","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py",
             "!runtime/*.py","!runtime/requirements.in","!runtime/requirements.lock",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
