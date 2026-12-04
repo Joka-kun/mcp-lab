@@ -13,6 +13,8 @@ class MigrationSelectionTests(unittest.TestCase):
         (runtime/"collision.py").write_text("SOURCE = 'runtime'\n")
         (candidates/"collision.py").write_text("SOURCE = 'candidate'\n")
         (candidates/"candidate_only.py").write_text("VALUE = 3\n")
+        return runtime, candidates
+
     def test_exclusion_candidate_and_collision_rules(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);self._fixture(root)
