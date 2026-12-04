@@ -19,9 +19,38 @@ Every source admission must identify:
 
 If any prerequisite is missing or ambiguous, the source remains HOLD and is not imported.
 
+## Current observed source checkpoint — 2026-12-04
+
+This is a read-only provenance checkpoint, not an admission receipt or permission to copy source.
+
+### Source and deployment authority
+
+- The Home Lab project tree is /olympus/hermes-data/projects/Home_Lab.
+- The deployment manifest at /opt/homelab-ai-dev/deployment_sha256.json declares /olympus/hermes-data/projects/Home_Lab/source/runtime as source_of_truth.
+- The active selector is /olympus/hermes-data/projects/Home_Lab/source/deployment/deploy_runtime_20261130.sh.
+- /opt/homelab-ai-dev/runtime is a generated, parity-checked deployment. The selector explicitly says not to edit it in place.
+- The deployed set is composed from source/runtime plus seven explicitly selected modules from source/candidates. The selector excludes homelab_fcc_temporary.py and enforces an explicit basename-collision allowlist. Therefore, neither the whole project tree nor either source directory can be copied wholesale.
+- /home/core/homelab-mcp is historical bootstrap material, not the current source-of-truth path. The original source/SOURCE_MANIFEST.json was created on 2026-11-27 and records that older root and a 59-file capture. source/README.md explicitly classifies that manifest and the old runtime inventory as historical rather than current source authority.
+
+### Read-only identity and Git observations
+
+- source/runtime/server.py and /opt/homelab-ai-dev/runtime/server.py were read independently. Both are 20,317 bytes and have SHA-256 bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
+- The project source Git checkout is on branch main at bc366c6a1501d2a6c10fac16cd4b76325c4778b7.
+- The latest read-only Git audit reported tracked modifications to ROADMAP.md and WORK_LOG.md, plus five untracked paths.
+- The audit inspected 30 directories and 358 entries. It found no nested Git repositories or symlinks in the scanned scope, but full_marker_audit=false, exhaustive=false, and canonical_root_status=CANDIDATE_ROOT_REVIEW_REQUIRED.
+- The matching server.py hash proves identity of that file only. It does not prove complete source-set parity, dependency closure, service state or configuration freshness.
+
+### Admission decision
+
+**HOLD — source root identified, source admission not accepted.**
+
+The path declared by the deployment manifest is now known, but the exhaustive source inventory, exact active deployment closure, dirty/untracked disposition, file modes, licenses, dependency closure and test evidence are not yet qualified. The old 2026-11-27 manifest cannot substitute for a current admission manifest.
+
+No source files were copied, moved, staged, deleted or modified during this checkpoint. No production profile, tunnel, service, port or router was changed. Do not clear the dirty worktree or attempt to make it clean as a shortcut; preserve all existing bytes and obtain an explicit reviewed path set.
+
 ## Non-destructive rules
 
-- Never use broad staging such as git add . or git add -A.
+- Never use broad staging such as "git add ." or "git add -A".
 - Never reset, clean, force-checkout, force-push or rewrite existing history as part of admission.
 - Never automatically commit pre-existing dirty changes.
 - Never copy .git metadata into a source snapshot.
