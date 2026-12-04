@@ -14,7 +14,7 @@
 
 ## Tool-surface count
 
-The accepted smoke contract expects **42 tools** when the artifact environment is configured. The HTTP health gate reports **41** when the artifact environment variables are absent. This is an environment-dependent surface, not proof of a missing tool.
+The source registry currently declares 38 registrar entries; individual registrars may expose zero or multiple tools depending on configuration. The accepted smoke contract expects **42 tools** when the artifact environment is configured. The HTTP health gate reports **41** when the artifact environment variables are absent. This is an environment-dependent surface, not proof of a missing tool.
 
 Use the live tools/list response and the exact runtime environment as the authority. Do not copy stale catalogue counts into the platform design. The smoke harness checks initialize, tools/list, unknown-method handling, ping/session survival, a real read-only health call, unknown-tool handling, unknown-notification handling, clean exit and log hygiene. This is a valuable compatibility gate, not full feature coverage.
 
