@@ -10,8 +10,6 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER = re.compile(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 SHA256 = re.compile(r"^[a-f0-9]{64}$")
-SHA1 = re.compile(r"^[a-f0-9]{40}$")
-ACTION_USE = re.compile(r"^\s*uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([^\s#]+)", re.MULTILINE)
 COMPONENT_STATES = {"active", "candidate", "hold", "excluded"}
 QUALIFICATION = {"qualified", "partial", "pending", "blocked"}
 COMPATIBILITY = {"pass", "partial", "pending", "hold"}
@@ -102,31 +100,10 @@ def validate_compatibility(data: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate_actions(data: dict[str, Any], workflow_paths: list[Path]) -> list[str]:
-    errors: list[str] = []
-    pinned: dict[str, str] = {}
-    for i, action in enumerate(data.get("actions", [])):
-        name, commit = action.get("uses"), action.get("commit")
-        if not isinstance(name, str) or not isinstance(commit, str) or not SHA1.fullmatch(commit):
-            errors.append(f"actions.lock.json: actions[{i}] must have a full 40-character commit SHA")
-            continue
-        if name in pinned:
-            errors.append(f"actions.lock.json: duplicate action {name}")
-        pinned[name] = commit
-    for path in workflow_paths:
-        for name, ref in ACTION_USE.findall(path.read_text(encoding="utf-8")):
-            if not SHA1.fullmatch(ref):
-                errors.append(f"{path}: {name} must be pinned to a full commit SHA")
-            elif pinned.get(name) != ref:
-                errors.append(f"{path}: {name}@{ref} does not match actions.lock.json")
-    return errors
-
-
 def validate_all(root: Path = ROOT) -> list[str]:
     try:
         stack = read_json(root / "versions/stack.lock.json")
         compat = read_json(root / "versions/compatibility.json")
-        actions = read_json(root / "versions/actions.lock.json")
         schema = read_json(root / "schemas/stack-lock.schema.json")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         return [str(exc)]
@@ -135,8 +112,6 @@ def validate_all(root: Path = ROOT) -> list[str]:
         errors.append("stack-lock.schema.json: missing JSON Schema dialect")
     errors.extend(validate_stack(stack))
     errors.extend(validate_compatibility(compat))
-    workflows = sorted((root / ".github/workflows").glob("*.yml")) + sorted((root / ".github/workflows").glob("*.yaml"))
-    errors.extend(validate_actions(actions, workflows))
     return errors
 
 
@@ -150,7 +125,6 @@ def main() -> int:
     print(" - component IDs and version states")
     print(" - artifact SHA-256 values")
     print(" - compatibility rule structure")
-    print(" - full-SHA GitHub Action pins")
     return 0
 
 

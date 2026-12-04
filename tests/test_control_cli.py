@@ -6,7 +6,7 @@ sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
  load_config,load_optional_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret)
 from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
- _server_set,_setup,_tunnel_argv,main)
+ _server_set,_setup,_tunnel_argv,_tunnel_run,_server_run,main)
 
 class ConfigTests(unittest.TestCase):
     def test_generic_runtime_migration_command_is_exposed(self):
@@ -94,6 +94,29 @@ class ConfigTests(unittest.TestCase):
             self.assertTrue(path.is_dir())
 
 class CommandTests(unittest.TestCase):
+    def test_tunnel_replaces_cli_process_without_log_proxy(self):
+        config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:/run/secrets/runtime-api-key",
+            ("/usr/local/bin/python","/workspace/runtime/server.py"))
+        with patch("mcp_lab_control.cli._config",return_value=config), \
+             patch("mcp_lab_control.cli._resolve_tunnel_client",return_value="/usr/local/bin/tunnel-client"), \
+             patch("mcp_lab_control.cli.os.chdir") as chdir, \
+             patch("mcp_lab_control.cli.os.execv") as execute, \
+             patch("mcp_lab_control.cli.subprocess.Popen") as popen:
+            _tunnel_run(argparse.Namespace())
+            execute.assert_called_once_with("/usr/local/bin/tunnel-client",_tunnel_argv(config,"run"))
+            chdir.assert_called_once()
+            popen.assert_not_called()
+    def test_stdio_replaces_cli_process_without_stdout_proxy(self):
+        config=MCPConfig(None,None,("python","/workspace/runtime/server.py"))
+        with patch("mcp_lab_control.cli._load_server_config",return_value=config), \
+             patch("mcp_lab_control.cli.resolve_executable",return_value="/usr/local/bin/python"), \
+             patch("mcp_lab_control.cli.os.chdir"),patch("mcp_lab_control.cli.os.execv") as execute:
+            _server_run(argparse.Namespace())
+            execute.assert_called_once_with("/usr/local/bin/python",("/usr/local/bin/python","/workspace/runtime/server.py"))
+    def test_tunnel_run_rejects_native_flag_overrides(self):
+        with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
+            _parser().parse_args(["tunnel","run","--","--health.listen-addr","0.0.0.0:8080"])
+
     def test_tunnel_command_uses_secret_reference_and_container_health_listener(self):
         config=MCPConfig("tunnel_0123456789abcdef0123456789abcdef","file:/run/secrets/runtime-api-key",
             ("/usr/local/bin/python","/workspace/runtime/server.py"))

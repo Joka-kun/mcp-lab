@@ -37,4 +37,4 @@ Project indexes and registries are intentionally rebuilt after migration. If any
 
 ## Current migration safety
 
-The only enabled migration operation is `--check`, executed in the read-only migrator container. It uses tmpfs `/tmp` and does not write project files. There is currently nothing to roll back. The future stager must record exactly which runtime files it creates and roll back only those files if acceptance fails. Git publication and production cutover are separate operations.
+Read-only `--check` uses only tmpfs `/tmp`; explicit `--stage` writes a new inactive `.migration/candidate-*` directory. Failed staging attempts remove only their own new directory. Preserve other candidates and source files. Candidate image verification is isolated and does not promote the runtime. Git publication and production cutover are separate operations.

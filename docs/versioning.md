@@ -22,7 +22,7 @@ Each component has separate values for latest stable, installed, candidate, qual
 ## Artifact integrity
 - Binary archives: exact filename, platform and SHA-256.
 - Container images: immutable digests, never floating tags in production.
-- GitHub Actions: full commit SHA pins recorded in versions/actions.lock.json.
+- GitHub Actions: full commit SHA pins in the workflow YAML itself; no duplicate lock file.
 - Python packages: exact versions and the imported runtime lockfile. Node.js and unrelated host developer tools are not MCP Lab runtime dependencies.
 - Stateful upgrades require a current backup, restore rehearsal and explicit rollback decision.
 
@@ -35,6 +35,8 @@ The image pins official tunnel-client v0.0.20 and Gitleaks 8.30.1 release archiv
 
 ## Manifest ownership
 
-`versions/stack.lock.json` records required product components, `versions/compatibility.json` records tested constraints and open gates, and `versions/actions.lock.json` records immutable CI action pins. Run `python scripts/validate_manifests.py` after edits. Do not record an unverified checksum or unrelated host tool.
+`versions/stack.lock.json` records required product components, `versions/compatibility.json` records tested constraints and open gates; GitHub workflow YAML is the sole source of CI action pins. Run `python scripts/validate_manifests.py` after edits. Do not record an unverified checksum or unrelated host tool.
+
+CI parses both `.yml` and `.yaml` workflows with its existing Ruby YAML parser, checks step and reusable-workflow `uses` references for full 40-character commit SHA pins, and rejects conflicting pins for the same action reference. Floating refs, local actions and Docker action references are not supported by this policy until explicitly reviewed. Dependabot can propose updates directly to workflow pins. The separate Python manifest check covers product and compatibility manifests, not workflow pins. Review upstream provenance and the diff before approving updates; a SHA pin alone does not establish trust.
 
 The product image installs admitted runtime dependencies with pip and the hash-pinned `runtime/requirements.lock`. The old host uv pin and unused root Python packaging manifest are not part of the product. Local development may use any compatible environment; no host uv installation is required. Historical host qualification evidence remains in Git history.
