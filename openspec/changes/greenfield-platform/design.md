@@ -32,7 +32,7 @@ The first product increment must establish a coherent Core without turning logic
 - Register only operator-selected absolute directories. Canonicalize paths, enforce unique names and paths, and never scan the host or read project contents during registration.
 - Invoke Beads, OpenSpec and Codebase Memory through fixed native executables and structured argv in later increments.
 - Install Superpowers into supported agent harnesses; do not run it as a service.
-- Tie Codebase Memory indexes to exact Git revisions and coverage checks.
+- Tie Codebase Memory indexes to exact Git revisions and coverage checks. Capture the canonical workspace root, Git root/HEAD and clean-tree state before and after indexing; write a versioned owner-only receipt atomically only after the index and required verification calls succeed. A changed checkout never receives a fresh receipt.
 - Use official tunnel-client for ChatGPT connectivity after isolated qualification.
 - Keep project registration, workspace selection, configuration, component lifecycle, health, audit and recovery inside MCP Lab. Existing host-management systems are neither bootstrap prerequisites nor runtime authorities.
 
@@ -46,7 +46,7 @@ Native adapters must use explicit workspace cwd, environment allowlists, deadlin
 - SQLite adds a tiny local metadata store but avoids a separate database service, network hop and third-party runtime dependency.
 - Native CLI adapters require careful process supervision; this is safer and simpler than reimplementing upstream semantics.
 - Portable binaries reduce host runtime dependencies but still require per-architecture artifact and rollback tests.
-- Codebase Memory is derived state and must be rebuilt or rejected when its indexed revision is stale.
+- Codebase Memory is derived state and must be rebuilt or rejected when its indexed revision is stale. The receipt is small lifecycle metadata outside Git; it does not duplicate or own the graph database.
 
 ## Migration Plan
 

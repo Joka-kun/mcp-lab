@@ -91,6 +91,24 @@ Future native CLI adapters MUST use fixed executables, structured argv, explicit
 
 MCP Lab MUST NOT rely on Codebase Memory graph results unless successful indexing for the exact Git revision and relevant coverage checks have completed.
 
+#### Scenario: Successful index receipt
+
+- **WHEN** Codebase Memory indexing and required verification calls succeed for a selected workspace
+- **THEN** MCP Lab records a versioned receipt containing the workspace and Codebase Memory project identities, canonical workspace and Git roots, exact Git HEAD, clean-tree state, Codebase Memory version, index mode and successful index timestamp
+- **AND** the receipt is written atomically outside Git with owner-only filesystem permissions
+
+#### Scenario: Checkout changes during indexing
+
+- **WHEN** the workspace root, Git root, Git HEAD or clean-tree state changes between the pre-index and post-index snapshots
+- **THEN** MCP Lab does not write a fresh receipt
+- **AND** any previous receipt remains unchanged
+
+#### Scenario: Stale or unverifiable index receipt
+
+- **WHEN** a receipt is missing, malformed, inaccessible, dirty, or does not match the current workspace root, Git root, Git HEAD or Codebase Memory version
+- **THEN** graph evidence is marked stale or unverified
+- **AND** MCP Lab MUST NOT present that graph evidence as current
+
 #### Scenario: Stale index
 
 - **WHEN** the indexed Git revision differs from the requested revision or coverage is incomplete

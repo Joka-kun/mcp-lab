@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013 and ADR 0014.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014 and ADR 0015.
 
 ## 1. Objective
 
@@ -59,7 +59,7 @@ Workspace registration stores only a canonical path and small metadata record. I
 
 - **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
 - **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. Do not install Node solely for OpenSpec when using the official standalone binary.
-- **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Trust graph results only after a successful index for the exact Git SHA and coverage verification.
+- **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Trust graph results only after a successful index for the exact Git SHA and coverage verification. MCP Lab records a versioned receipt per workspace under its XDG state directory, outside Git. The receipt binds workspace/project identity, canonical workspace and Git roots, Git HEAD, clean-tree state, Codebase Memory version, index mode and timestamp. It is written atomically only after the index and required verification calls succeed and only when before/after checkout snapshots match. Missing, invalid, dirty or mismatched receipts fail closed.
 - **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
 
 The project-local artifact installer downloads only pinned GitHub release assets, checks the expected byte size and SHA-256, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable into a versioned state directory. A receipt records the installed artifact and binary identity. Downloading is not activation or qualification; each component remains a candidate until its native workflow passes.
@@ -79,6 +79,7 @@ Every future CLI adapter must use a fixed executable and operation-to-argv mappi
 | Source history | Git |
 | Remote collaboration | GitHub |
 | Workspace registry and small lifecycle metadata | MCP Lab local SQLite state |
+| Codebase Memory index freshness receipts | MCP Lab owner-only JSON receipts under XDG state |
 | Downloaded component binaries and receipts | MCP Lab project-local component state |
 | Secrets | Supported secret files/references outside Git |
 
@@ -106,6 +107,6 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 
 ## 11. Current implementation boundary
 
-Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; in-process, CLI and stdio tests.
+Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; versioned Codebase Memory index-receipt primitives; in-process, CLI and stdio tests.
 
-Not yet qualified as a complete production product: canonical Beads workspace, OpenSpec archive lifecycle, Codebase Memory exact-revision freshness/rebuild lifecycle and managed scout adapter, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.
+Not yet qualified as a complete production product: canonical Beads workspace, OpenSpec archive lifecycle, Codebase Memory native indexing integration, graph-query freshness gate/rebuild lifecycle and managed scout adapter, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.

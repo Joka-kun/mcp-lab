@@ -4,8 +4,8 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0  
-**Current working branch:** feat/standalone-workspace-registry  
-**Draft PR:** #23 — MCP Lab-owned workspace registry
+**Current working branch:** feat/codebase-memory-freshness-receipt  
+**Draft PR:** #29 — Codebase Memory exact-revision freshness receipts (stacked on PR #23)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -66,7 +66,11 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - PR #23 — workspace registry: rebased onto the current Core; CI and secret scan pass, 52 tests pass.
 - PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 40 tests pass.
-- PR #28 — performance baseline: separate branch; benchmark harness and CI smoke run are under validation. No latency thresholds are asserted yet.
+- PR #25 — canonical MCP STDIO smoke test after bootstrap: CI and secret scan pass.
+- PR #26 — AST-based standalone boundary and ADR consistency guards: CI and secret scan pass.
+- PR #27 — remove redundant cached manifest validation from the artifact hot path: CI and secret scan pass.
+- PR #28 — repeatable CLI/MCP latency baseline: CI and secret scan pass; no performance thresholds are asserted yet.
+- PR #29 — Codebase Memory exact-revision freshness receipt primitives: separate stacked branch; CI pending.
 
 ## P0 — Reliable CI and security signal
 
@@ -94,7 +98,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
-- [ ] Verify Codebase Memory signed checksum and ARM64; implement MCP Lab-owned index receipt and stale-evidence rejection, then test source-change invalidation, rebuild and recovery.
+- [ ] Verify Codebase Memory signed checksum and ARM64; integrate the MCP Lab-owned receipt primitives with native indexing and stale-evidence rejection, then test source-change invalidation, rebuild and recovery.
+- [ ] Implement and qualify versioned index receipt primitives bound to exact clean Git checkout and Codebase Memory identity (PR #29; CI pending).
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
