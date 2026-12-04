@@ -43,7 +43,7 @@
           "Complete ChatGPT tunnel end-to-end acceptance against the new Core.",
           "Complete an arm64 runtime image smoke test."
         ],
-        "notes": "MCP Lab Core is qualified in CI on SDK 2.3.0. No MCP Lab production deployment has occurred; production_active remains null. The separate Home Lab runtime is outside this manifest."
+        "notes": "MCP Lab Core is qualified in CI on SDK 2.3.0. No production deployment has occurred; production_active remains null."
       },
       "artifact": null,
       "license": {
@@ -80,7 +80,7 @@
           "Pass doctor and MCP stdio smoke tests",
           "Prepare rollback to the current installed version"
         ],
-        "notes": "The isolated MCP Lab container pins the official v0.0.20 release assets by SHA-256; v0.0.22 remains a candidate. This is not a record of any external or Home Lab tunnel installation."
+        "notes": "The MCP Lab runtime image pins the official v0.0.20 release assets by SHA-256; v0.0.22 remains a candidate pending isolated upgrade, doctor, STDIO and rollback qualification."
       },
       "artifact": {
         "asset": "tunnel-client-v0.0.20-linux-amd64.zip",

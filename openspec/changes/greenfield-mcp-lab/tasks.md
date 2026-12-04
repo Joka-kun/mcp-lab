@@ -10,6 +10,9 @@
   - [x] Promote the SDK 2.3.0 runtime hash lock after real protocol verification.
   - [x] Build and smoke-test the runtime image with the new Core.
 - [x] Remove migration-only code after usage and dependency verification.
+- [x] Remove machine-specific legacy runtime/migration audit documents from the active product tree.
+- [x] Establish the MCP Lab repository, OpenSpec, CI and official upstream documentation as the only project sources of truth.
+- [x] Replace the synthetic SDK grouped-facade probe with tests of the actual MCP Lab Core.
 
 ## 2. Developer Ecosystem
 

@@ -58,7 +58,7 @@ MCP Core owns only product-specific behavior:
 - Narrow infrastructure capability interfaces.
 - Component lifecycle and compatibility reporting.
 
-Target protocol implementation: official MCP Python SDK 2.3.0, which supports the 2026-07-28 protocol revision and earlier clients. Target ChatGPT transport: official OpenAI tunnel-client 0.0.22. These are selected targets, not claims that the current repository already runs them.
+The current Core uses the official MCP Python SDK 2.3.0, which supports the 2026-07-28 protocol revision and earlier clients. The runtime image currently pins official OpenAI tunnel-client 0.0.20; 0.0.22 remains a candidate until isolated upgrade, doctor, STDIO and rollback acceptance passes. Release availability alone is not qualification.
 
 Use STDIO by default. Streamable HTTP is supported only where there is an actual client requirement; bind to loopback by default and enforce Host/Origin checks and authentication before any non-loopback exposure. Do not implement legacy SSE as a new transport.
 

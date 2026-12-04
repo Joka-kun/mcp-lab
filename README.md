@@ -2,6 +2,8 @@
 
 **A self-hosted AI infrastructure and software development platform, built around one small MCP Core and mature upstream engineering tools.**
 
+MCP Lab is a standalone replacement platform for the legacy Home Lab environment. It is not a wrapper around an installed Home Lab, and it does not depend on that system's project registry, runtime, configuration, inventory or qualification state. The MCP Lab Git repository, its tests, OpenSpec specifications and official upstream documentation are the sources of truth.
+
 MCP Lab brings two domains into one product:
 
 - **AI Infrastructure:** Linux hosts, Docker, SSH, networking, files, storage, hardware, local AI compute and controlled operations.
@@ -11,9 +13,11 @@ The four mandatory Developer Ecosystem components are Beads, OpenSpec, Codebase 
 
 ## Current implementation status
 
-The greenfield product architecture and first read-only MCP Core slice are implemented and independently qualified. CI #547 (run 47441682058) and Secret scan #899 (run 47441682162) pass on commit `312193b7a8143631a9a1cfbb725b0f1d4b38deffa755fbbadfffbf715aef72af`: 118 unit tests run (115 passed, 3 environment-specific skips), 16 MCP SDK 1.30.0 STDIO tests, 6 SDK 2.3.0 grouped-facade/transport tests, SDK v2 probe, manifest and lock validation, Linux amd64/arm64 wheel checks, OpenSpec validation, Docker/Compose contracts, container build and runtime image smoke tests. The runtime image exposes exactly two read-only tools (`health`, `capabilities`), is 68,579,461 bytes, and is built from an 87.65 KB context. The image contains no pip module or launchers, Gitleaks binary, migration/candidate scripts or temporary CI probes. Its dependency input has one direct pin (`mcp==2.3.0`) and a 30-package hash-locked transitive closure. The Developer profile installer, Infrastructure capabilities, complete authorization/audit model and end-to-end workflows are **not yet complete**. No production cutover has occurred. The separate Home Lab runtime and all existing host/tunnel configuration remain untouched and outside this product repository.
+The greenfield product architecture and first read-only MCP Core slice are implemented. The Core uses the official MCP Python SDK 2.3.0 and exposes exactly two read-only tools: `health` and `capabilities`.
 
-No production service, tunnel, router, host configuration or existing Home Lab project has been modified as part of this reassessment.
+The latest verified commit, `312193b7`, passed CI #547 and Secret Scan #899. CI verified 118 unit tests, 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 MCP SDK 2.3.0 Core contract tests, real STDIO discovery in the built image and Docker/Compose isolation. The runtime image measured 68,579,461 bytes; the exact-file Docker build context measured 87.65 kB, with zero synthetic probe files admitted.
+
+The Developer profile installer, native end-to-end workflows for all four upstream components, Infrastructure capabilities, complete authorization/audit model and clean-room replacement acceptance are **not yet complete**. Current verification is determined by CI for the selected Git commit; see [GitHub Actions](https://github.com/Joka-kun/mcp-lab/actions). A production cutover is deliberately deferred until clean installation, feature acceptance, backup/restore and rollback gates pass.
 
 ## Target architecture
 
@@ -77,4 +81,4 @@ Profiles are installation/configuration boundaries, not separate products or a r
 - [Root roadmap](ROADMAP.md)
 - [Pinned Developer Ecosystem versions](versions/developer-ecosystem.lock.json)
 
-The root `ROADMAP.md` is the only current roadmap. Legacy migration notes and the former request log are historical records, not active product requirements.
+The root `ROADMAP.md` is the only current roadmap. Superseded migration notes are not active product requirements.
