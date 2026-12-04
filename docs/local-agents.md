@@ -23,7 +23,7 @@ The agent container runs code from the built image and sees project-local state 
 For a local agent on another machine, the generated config can use the project's host launcher over SSH:
 
 ~~~sh
-./bin/mcp-lab agent config --ssh-target core@192.168.2.100 --remote-root /home/core/mcp-lab
+./bin/mcp-lab agent config --ssh-target operator@server.example --remote-root /srv/mcp-lab
 ~~~
 
 The remote project must already be installed and accepted at the exact remote root. The command uses SSH stdio with BatchMode and strict host-key checking. It does not open a port or require the remote agent to know the OpenAI Runtime API Key.
