@@ -36,7 +36,7 @@ The initial tool surface is intentionally small and read-only:
 - lab_status
 - developer_components
 
-The server reports Core readiness separately from full product readiness. A component candidate is not reported as installed or qualified. The exact SDK-backed tests require fresh CI evidence before the Core can be called qualified.
+The server reports Core readiness separately from full product readiness. A component candidate is not reported as installed or qualified. The exact SDK-backed tests passed GitHub CI on the initial implementation commit: in-process and stdio initialize/tools/list/tool-call.
 
 ## 4. Native Developer Ecosystem
 

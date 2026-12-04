@@ -6,7 +6,7 @@
 - [x] Implement lab_status and developer_components using the official MCP SDK.
 - [x] Validate the candidate component manifest and prevent unverified promotion.
 - [x] Add in-process and stdio initialize/tools/list/tool-call tests.
-- [ ] Obtain fresh GitHub CI evidence for the exact implementation commit.
+- [x] Obtain passing GitHub CI evidence for the initial implementation commit.
 
 ## Bootstrap native Developer Ecosystem
 
