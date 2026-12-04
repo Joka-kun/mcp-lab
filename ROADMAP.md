@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Latest verified implementation commit:** 71054db902b6  
+**Latest verified implementation commit:** 847dacd585ce  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
 This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
@@ -21,13 +21,13 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 
 ## Latest verification findings
 
-- Push CI run 47438955354 and pull-request CI run 47438962433 passed.
-- All 17 manifest and MCP protocol tests passed in 0.873 seconds.
+- Push CI run 47439370212 and pull-request CI run 47439378708 passed.
+- All 17 manifest and MCP protocol tests passed in 0.770 seconds.
 - OpenSpec 2.3.0 standalone artifact checksum and version verification passed. Strict validation returned valid=true for greenfield-platform.
 - Beads 1.3.4 official amd64 release digest and version verification passed.
 - The Beads scratch workflow verified init with --skip-agents/--skip-hooks, task creation, dependency blocking, ready-work filtering, blocker close, dependent readiness, Dolt backup sync, restore into a fresh workspace, restored issue visibility, and restored ready-work state.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
-- Push secret-scan run 47438955379 and pull-request secret-scan run 47438962410 passed. Both full Git-history and working-tree scans are blocking.
+- Push secret-scan run 47439370170 and pull-request secret-scan run 47439378700 passed. Both full Git-history and working-tree scans are blocking.
 - Two historical generic-api-key matches were verified as actual Git commit IDs in older ROADMAP revisions, not credentials. Only their two exact fingerprints are allowlisted in .gitleaksignore; there is no rule-wide suppression or broad baseline.
 - The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call. It still returns fresh dictionaries so callers cannot mutate the cached data.
 - The manifest validator rejects boolean schema_version values and requires concrete evidence before accepting partial component qualification.
@@ -56,6 +56,7 @@ This is the persistent milestone/status roadmap. Individual tasks and dependenci
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
 - [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, backup/restore and AGENTS.md preservation.
 - [x] Add Codebase Memory 0.12.1 amd64 fast-index and read-only scout MCP STDIO smoke tests with isolated cache/runtime.
+- [x] Record ADR 0011: only expose Codebase Memory's scout profile to agents; keep indexing/maintenance outside the agent-facing tool surface.
 
 ## P0 — Reliable CI and security signal
 
