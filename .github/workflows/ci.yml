@@ -72,6 +72,16 @@ jobs:
             versions/stack.lock.json
       - name: Validate version and compatibility manifests
         run: python scripts/validate_manifests.py
+      - name: Validate mandatory Developer Ecosystem pins
+        run: python scripts/validate_developer_ecosystem.py
+      - name: Validate OpenSpec changes with the pinned standalone CLI
+        run: |
+          set -eu
+          python scripts/fetch_pinned_artifact.py \
+            --url "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz" \
+            --sha256 "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59" \
+            --archive-format tar.gz --member openspec --output "$RUNNER_TEMP/openspec"
+          "$RUNNER_TEMP/openspec" validate --all --json
       - name: Bootstrap universal runtime hash lock and verify Linux wheels
         run: |
           scripts/compile_runtime_lock.sh "$RUNNER_TEMP/runtime-requirements.lock"

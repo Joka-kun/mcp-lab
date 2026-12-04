@@ -1,3 +1,18 @@
+# Historical engineering log
+
+The root [ROADMAP.md](../ROADMAP.md) is the canonical current roadmap. This file is retained as a historical engineering log; its migration-first status entries describe the previous implementation direction and do not qualify the greenfield product.
+
+## Greenfield pivot — 2026-12-04
+
+- Selected a modular-monolith product architecture with one canonical MCP Core.
+- Defined AI Infrastructure and AI Developer Platform as equal product domains.
+- Made Beads, OpenSpec, Codebase Memory and Superpowers mandatory Developer profile components.
+- Pinned exact Linux amd64/arm64 release artifacts and the Superpowers source commit.
+- Added the OpenSpec greenfield change and independent manifest validation.
+- Runtime implementation, component installation and end-to-end acceptance remain pending.
+
+---
+
 ## Current state
 
 - 2026-12-04: CI #429 (`47423485411`) and Secret scan #780 (`47423485547`) passed on current implementation/docs head `969603b`: 168 unit tests (1.442 s), 16 pinned MCP SDK 1.30.0 stdio tests (0.515 s), SDK 2.3.0 grouped/stdio/HTTP compatibility probe (1 test, 0.226 s), both image builds, Compose isolation, lock regeneration, Linux wheel probes, descriptor-pinned source/deployed/candidate reads, single-snapshot staging, Gitleaks-failure cleanup and absolute-source-root validation. Runtime image 55,054,634 B; maintenance image 53,571,826 B. The deliberately invalid candidate manifest is rejected before image tagging.
