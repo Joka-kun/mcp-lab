@@ -289,6 +289,12 @@ class CommandTests(unittest.TestCase):
     def test_migration_apply_is_blocked_until_container_orchestrator_exists(self):
         args=argparse.Namespace(apply=True,install=True,publish=True,source_root=None)
         with self.assertRaisesRegex(ConfigError,"two-phase Docker migration pipeline"):_migrate(args)
+    def test_runtime_image_explains_maintenance_only_migration_command(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch("mcp_lab_control.cli.ROOT",Path(temporary)):
+                args=argparse.Namespace(apply=False,install=False,publish=False,stage=False)
+                with self.assertRaisesRegex(ConfigError,"install --maintenance"):
+                    _migrate(args)
     def test_config_tunnel_id_outputs_only_the_id(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);secret=root/"runtime-api-key"

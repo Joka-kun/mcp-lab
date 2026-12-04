@@ -17,7 +17,7 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest code/test commit `8052de3` is CI-qualified. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Last verified code/test baseline `8052de3` is CI-qualified; maintainer-only CLI guard follow-up pending CI. |
 | CI / secret scan | PASS | CI #236 and Secret scan #552 passed. 120 unit tests, 16 pinned MCP SDK stdio tests, Docker image build/smoke, Compose mount/credential isolation and candidate-context rejection passed. |
 | Product foundation | Implemented | Python 3.12.16, pinned uv, project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. |
@@ -58,6 +58,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; fresh CI pending.
 - 2026-12-04 — separated Docker download stages: normal runtime fetches only tunnel-client; maintenance fetches only Gitleaks. Removed common-image state-directory creation/chown; host launcher owns project state lifecycle. Candidate build installs dependencies as root and returns to UID 65532 for runtime.
 - 2026-12-04 — corrected the Docker stage boundary assertion and restored `/out` creation in the maintenance download stage. CI #236 and Secret scan #552 passed after the fixes.
 - 2026-12-04 — audited host maintenance and developer-operation dependencies. The target container has no sudo, Docker CLI or Docker socket; privileged host-admin/developer capabilities remain disabled pending a narrow host-side integration.

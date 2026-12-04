@@ -161,6 +161,8 @@ def _migrate(args):
     if args.apply or args.install or args.publish:
         raise ConfigError("migration apply/install/publish are blocked until the two-phase Docker migration pipeline is implemented")
     script=ROOT/"scripts"/"migrate_runtime.py"
+    if not script.is_file():
+        raise ConfigError("migration tooling is available only in the maintainer image; run ./bin/mcp-lab install --maintenance first")
     mode="--stage" if getattr(args,"stage",False) else "--check"
     command=[sys.executable,str(script),mode,"--source-root",os.environ.get("MCP_LAB_SOURCE_ROOT","/source")]
     return subprocess.run(command,cwd=ROOT,check=False).returncode
