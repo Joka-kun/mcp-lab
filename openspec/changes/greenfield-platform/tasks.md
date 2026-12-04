@@ -15,8 +15,8 @@
 - [ ] 2.3 Initialize the canonical Beads workspace, verify Dolt remote push/pull and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
 - [ ] 2.5 Exercise the OpenSpec proposal/validate/archive lifecycle in an isolated project copy.
-- [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; run fast index, status, graph search, coverage and native STDIO scout-profile tests in CI.
-- [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; validate exact Git SHA freshness, stale-index detection and rebuild/recovery.
+- [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; match the exact workflow Git SHA around a clean synchronous fast index; verify root/head context, metadata_match coverage, graph search, inbound trace_path and native STDIO scout-profile tests in CI.
+- [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; implement and test the MCP Lab-owned index receipt, stale-evidence rejection after a source change, incremental reindex and rebuild/recovery.
 - [ ] 2.8 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
 - [ ] 2.9 Exercise one end-to-end engineering change using all four components.
 
@@ -28,3 +28,4 @@
 - [ ] 3.4 Qualify tunnel-client 0.0.22 and ChatGPT connector routing in an isolated profile.
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
+- [ ] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed freshness gate before graph-based answers.
