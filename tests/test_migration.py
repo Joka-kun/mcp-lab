@@ -298,11 +298,11 @@ class MigrationPreflightTests(unittest.TestCase):
     def test_snapshot_writer_pins_directory_and_verifies_each_file_once(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
-            files={"server.py":b"pass\\n","requirements.lock":b"locked\\n"}
+            files={"server.py":b"pass\n","requirements.lock":b"locked\n"}
             original=_read_regular_file_at
-            with patch("migrate_runtime._open_directory",wraps=_open_directory) as opened, \
-                 patch("migrate_runtime._read_regular_file_at",wraps=original) as reads:
-                target=stage_snapshot(root,files,{"schema_version":1})
+            with patch("migrate_runtime._open_directory",wraps=_open_directory) as opened:
+                with patch("migrate_runtime._read_regular_file_at",wraps=original) as reads:
+                    target=stage_snapshot(root,files,{"schema_version":1})
             opened.assert_called_once_with(target)
             names=[call.args[1] for call in reads.call_args_list]
             self.assertEqual(names,["requirements.lock","server.py","SOURCE-MANIFEST.json"])
