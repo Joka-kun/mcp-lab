@@ -64,7 +64,7 @@ Application code is copied into the image and is not shadowed by a checkout-wide
 - Drop Linux capabilities and enable no-new-privileges.
 - Do not use privileged mode, host networking, a Docker socket mount or public MCP ports.
 - Do not mount the whole host home directory.
-- Mount the existing existing runtime source root read-only and only into the migration job.
+- Mount source and deployed runtime read-only only into offline migration jobs. Never execute the host deployment script in the container.
 - Keep secrets out of images, Git, logs, command-line literals and root-level Compose interpolation .env files; use the scoped project-local .secrets layout.
 
 The host wrapper may inspect Docker metadata to prevent a second active container from using the same Tunnel ID. The old in-container /proc-only guard is not sufficient across container namespaces.
@@ -98,7 +98,7 @@ The OpenAI tunnel is not required for local agents. They receive only server-spe
 
 ## Migration boundary
 
-The current migration job is a read-only preflight. It receives the canonical existing runtime source root as a read-only mount, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager is implemented and writes only inactive .migration/candidate-* snapshots. Candidate build and offline discovery comparison are implemented as separate commands; real-source qualification and promotion remain pending. Do not mount the Docker socket into an application container to orchestrate its own build.
+The current migration job is a read-only preflight. It receives source and deployed runtime roots as read-only mounts, has no network, has no writable project mount and no secret mount, and uses tmpfs /tmp for syntax and Gitleaks checks. It does not copy files, install dependencies, create manifests or publish Git. A separate copy-only stager is implemented and writes only inactive .migration/candidate-* snapshots. Candidate build and offline discovery comparison are implemented as separate commands; real-source qualification and promotion remain pending. Do not mount the Docker socket into an application container to orchestrate its own build.
 
 ## Implementation status
 
@@ -115,8 +115,8 @@ CI #155 and Secret scan #364 passed at 077a2f95 before the migration argument gu
 | CLI | Image code; .state and full .secrets writable; server.env injected |
 | Tunnel | Image code; .state writable; full .secrets read-only; server.env injected |
 | Agent | Image code; .state writable; server.env injected; only .secrets/server read-only; no OpenAI key |
-| Migrator | Source read-only; no writable project mount or secret mount; temporary checks use tmpfs /tmp |
-| Stager | Source read-only; only .migration writable; no network or secrets |
+| Migrator | Source and deployment read-only; no network; no writable project mount or secret mount; temporary checks use tmpfs /tmp |
+| Stager | Source and deployment read-only; only .migration writable; no network or secrets |
 
 All services run non-root with a read-only root filesystem, dropped capabilities and no-new-privileges. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The tunnel health listener binds only to container loopback.
 
@@ -133,3 +133,7 @@ The Dockerfile is the executable source for build defaults; Compose describes ru
 ### Minimal build context
 
 The default Docker context uses an explicit allowlist for the Dockerfile, Python sources and reviewed runtime lock/manifest/catalogue. Arbitrary project files, docs, tests, local state and non-code credentials are excluded by default. Extending the runtime beyond its flat Python module layout requires a reviewed allowlist change. The named candidate context is separate and must pass exact source inventory/digest checks before and inside the build. Code files themselves still require secret scanning; this is not a substitute for review.
+
+### Native process and log lifecycle
+
+The operator CLI execs the selected runtime or official tunnel-client instead of proxying its output or supervising a child. Compose init forwards signals and reaps children. Docker's service-local rotating `local` logger owns tunnel stdout/stderr; application-owned state and optional exported logs stay in the checkout. Do not copy Docker's internal log files or add a custom logger. Upstream: https://docs.docker.com/engine/logging/drivers/local/.

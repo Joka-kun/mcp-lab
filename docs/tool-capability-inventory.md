@@ -118,6 +118,32 @@ Five registrar modules were read completely from the canonical source, and the s
 
 The three environment adapters are the first concrete code consolidation candidate, not three proven dead modules. Use standard-library subprocess/json and existing OpenSSH; no new runner framework or gateway. Preserve distinct operation-specific authorization and registration. The remaining 33 registrar entries still need complete source review; indirect modules and selected candidate-only modules must also be audited before admission. Do not copy developer-specific identifiers, addresses, script paths or credentials into the distributable package.
 
+## Developer workflow pack: source-based decomposition (2026-12-04)
+
+Reviewed the main 3,113-line developer-operations module across paginated ranges (including the initially truncated range), the complete 132-line resource policy and the beginnings/interfaces of four supporting modules (492, 724, 133 and 36 lines). The six-file footprint is 4,630 lines, not the complete transitive dependency closure. Some supporting modules were sampled, not exhaustively audited. No native command or production mutation was performed.
+
+| Existing responsibility | Existing native owner / proposed disposition |
+|---|---|
+| Task identity, status, dependencies, ready queue | Beads CLI and native data; retain its structured output and project-scope checks, not a second task database. |
+| Spec validation, change creation and archive | OpenSpec native CLI; keep file admission and verified archive evidence, avoid reimplementing spec semantics. |
+| Graph queries, index generation and path coverage | codebase-memory-mcp native CLI; retain committed-source freshness and coverage checks. Never treat a successful indexing exit code as complete coverage. |
+| Git status, history, tree construction, commit publication | Git; preserve explicit path selection, private index where necessary and compare-and-swap branch publication. |
+| Workflow proof | MCP Lab-specific binding of task, selected source hashes, tests, commit, index and acceptance. Keep these invariants and test them independently of upstream tools. |
+| Native tool execution | Existing Docker/Compose and bounded subprocess policy. Do not mount Docker socket in the MCP core. Evaluate fixed project-local jobs first; any host helper must remain separately enabled and operation-scoped. |
+| Historical receipt repair, one-off retirements, pilot-specific routing | Compatibility/migration-only candidates, not default product features. Keep the existing source and audit history; remove from the distributable default only after proving dependencies and fresh-install behavior. |
+
+Concrete observations: import-time reads of historical qualification evidence and hardcoded state/project roots prevent a clean install from being inferred from successful deployment on the original host. Versioned dispatch layering and dynamic legacy bindings require explicit consumer tests before consolidation. The resource module already provides a selector-based bounded subprocess capture and scoped container cleanup; reuse or simplify this boundary rather than creating another executor. Its 1 GiB receipt/Git output ceilings are not necessarily safe for a small container; choose operation-specific limits from measured fixture sizes. Do not remove locking, receipt validation, process-group cleanup, or source/commit freshness checks simply to reduce lines.
+
+### Minimal target and acceptance
+
+- Optional developer workflow pack, not a mandatory always-running microservice. Beads, OpenSpec and codebase-memory-mcp remain independent pinned native components; Superpowers remains optional agent-side guidance, not a daemon.
+- Single validated operation dispatcher and one configured project/state root. On a new installation initialize only the state required by enabled features; no dependency on original owner qualification files. Preserve public tool contracts for the full migration profile, and return explicit unconfigured/unsupported readiness for unavailable optional capabilities.
+- One thin native invocation path; use native commands for task/spec/index semantics. Retain the engineering acceptance chain and default-deny path/privilege policy. Do not implement generic shell/remote Docker access.
+- First vertical slice: clean synthetic project, task create/list/dependency, OpenSpec validate, admitted Git snapshot, native index and coverage, then one scoped test/commit/index acceptance. Test concurrent unrelated writes, stale head/index, invalid paths, timeout, malformed output, missing backend and rejected task close. Verify no real project or production container is touched.
+- Measure line/dependency count, peak RSS, native job count and elapsed time before and after against the same fixture. No deletion or performance improvement is claimed until these tests pass.
+
+The actual source has not yet been imported into MCP Lab. This section is a decomposition and acceptance plan, not an implemented refactor. Existing native versions are recorded as source defaults (Beads v1.3.4, OpenSpec v2.2.0, codebase-memory-mcp v0.12.1, Superpowers v7.0.2); independently qualify exact releases and license/asset provenance before adding an optional pack to the product lock. Do not auto-upgrade them during parity migration.
+
 ## Follow-up evidence from deployed code (2026-12-04)
 
 - Read-only listing of the deployed runtime found 56 Python modules. The deployed `server.py` is 504 lines and its SHA-256 matches the pinned server checkpoint. Its annotated literal `REGISTRATIONS` table contains 38 ordered entries, dynamically imported using `import_module`; direct import scans alone would miss these edges.

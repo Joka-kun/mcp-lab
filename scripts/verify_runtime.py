@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Read-only MCP initialize/tools/list acceptance check for the selected server."""
 from __future__ import annotations
-import argparse,asyncio,hashlib,json,os,sys
+import argparse,asyncio,hashlib,json,math,os,sys
 from pathlib import Path
 from typing import Any
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
-from mcp_lab_control.config import default_config_path,default_server_command,load_config,validate_server_command,resolve_executable
+from mcp_lab_control.config import default_config_path,default_server_command,load_optional_config,validate_server_command,resolve_executable
+
+CATALOGUE_FORMAT=2
 
 class VerificationError(RuntimeError):pass
 
@@ -26,7 +28,8 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
     rows=[];names=set()
     for tool in tools:
         name=_field(tool,"name")
-        description=_field(tool,"description") or ""
+        description=_field(tool,"description")
+        if description is None:description=""
         schema=_field(tool,"inputSchema")
         if schema is None:schema=_field(tool,"input_schema")
         if not isinstance(name,str) or not name.strip():raise VerificationError("tools/list contains an empty tool name")
@@ -39,9 +42,16 @@ def catalogue_snapshot(tools:list[Any])->tuple[list[dict[str,Any]],str]:
             raise VerificationError(f"tool inputSchema.properties is not an object: {name}")
         if "required" in schema and not isinstance(schema["required"],list):
             raise VerificationError(f"tool inputSchema.required is not an array: {name}")
-        rows.append({"name":name,"description":description,"inputSchema":schema})
+        # Use the SDK wire representation instead of rebuilding a partial Tool model.
+        if isinstance(tool,dict):raw=tool
+        elif hasattr(tool,"model_dump"):raw=tool.model_dump(mode="json",by_alias=True,exclude_none=True)
+        else:raw=vars(tool)
+        row={key:value for key,value in raw.items() if value is not None}
+        row.pop("input_schema",None)
+        row.update(name=name,description=description,inputSchema=schema)
+        rows.append(row)
     rows.sort(key=lambda row:row["name"])
-    canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
+    canonical=json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
     return rows,hashlib.sha256(canonical).hexdigest()
 
 async def collect_tools(session,params_factory):
@@ -61,6 +71,8 @@ async def collect_tools(session,params_factory):
     raise VerificationError("tools/list exceeds 128 pages")
 
 async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,redacted_env:set[str]|None=None)->dict[str,Any]:
+    if not math.isfinite(timeout) or not 0<timeout<=120:
+        raise VerificationError("timeout must be finite and between 0 and 120 seconds")
     if expected_count is not None and not 0<=expected_count<=4096:
         raise VerificationError("expected tool count must be between 0 and 4096")
     try:
@@ -70,21 +82,23 @@ async def verify(command:tuple[str,...],timeout:float,expected_count:int|None,re
     except ImportError as exc:
         raise VerificationError("MCP Python SDK is not installed; run ./bin/mcp-lab install") from exc
     child_env=os.environ.copy()
-    for name in (redacted_env or set())|{"MCP_LAB_TUNNEL_CLIENT"}:
+    for name in (redacted_env or set())|{"MCP_LAB_TUNNEL_CLIENT","CONTROL_PLANE_API_KEY"}:
         child_env.pop(name,None)
     parameters=StdioServerParameters(
         command=command[0],args=list(command[1:]),env=child_env
     )
-    async with stdio_client(parameters) as (read_stream,write_stream):
-        async with ClientSession(read_stream,write_stream) as session:
-            initialized=await asyncio.wait_for(session.initialize(),timeout=timeout)
-            tools=await asyncio.wait_for(collect_tools(session,PaginatedRequestParams),timeout=timeout)
+    async with asyncio.timeout(timeout):
+        async with stdio_client(parameters) as (read_stream,write_stream):
+            async with ClientSession(read_stream,write_stream) as session:
+                initialized=await session.initialize()
+                tools=await collect_tools(session,PaginatedRequestParams)
     rows,digest=catalogue_snapshot(tools)
     if expected_count is not None and len(rows)!=expected_count:
         raise VerificationError(f"expected {expected_count} tools, received {len(rows)}")
     server_info=getattr(initialized,"serverInfo",None)
     return {
         "status":"PASS",
+        "catalogue_format":CATALOGUE_FORMAT,
         "protocol_version":getattr(initialized,"protocolVersion",None),
         "server_name":getattr(server_info,"name",None),
         "server_version":getattr(server_info,"version",None),
@@ -110,13 +124,12 @@ def main()->int:
             command=command_from_json(args.command_json)
         else:
             config_path=args.config.expanduser()
-            if config_path.is_file():
-                config=load_config(config_path);command=config.server_command
+            config=load_optional_config(config_path)
+            if config is not None:
+                command=config.server_command
                 if config.api_key_ref and config.api_key_ref.startswith("env:"):
                     redacted_env.add(config.api_key_ref[4:])
             else:command=default_server_command(ROOT)
-        redacted_env.add("CONTROL_PLANE_API_KEY")
-        if args.timeout<=0 or args.timeout>120:raise VerificationError("timeout must be between 0 and 120 seconds")
         result=asyncio.run(verify(command,args.timeout,args.expected_count,redacted_env))
         if not args.include_catalogue:result.pop("catalogue",None)
         print(json.dumps(result,indent=2,ensure_ascii=False))

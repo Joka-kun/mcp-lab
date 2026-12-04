@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Iterable
 
 DEFAULT_SOURCE_ROOT=Path(os.environ.get("MCP_LAB_SOURCE_ROOT","/source"))
-EXPECTED_SELECTOR_SHA256="2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c"
+DEFAULT_DEPLOYED_ROOT=Path(os.environ.get("MCP_LAB_DEPLOYED_ROOT","/deployed"))
+EXPECTED_DEPLOYED_VERSIONS={"python":"3.12.3","mcp":"1.30.0","pydantic":"2.14.3"}
+EXPECTED_SELECTOR_SHA256="b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910"
 EXPECTED_SERVER_SHA256="bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286"
 EXPECTED_LOCK_SHA256="5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11"
 EXPECTED_RUNTIME_PYTHON_FILES=51
@@ -56,11 +58,6 @@ def verify_selector(source_root:Path):
     markers=[*CANDIDATES,*EXCLUDED,"homelab_scoped_router_candidate.py:1cf70937d65e:58eee02245e6"]
     missing=[marker for marker in markers if marker not in selector_text]
     if missing:raise MigrationError("selector contents do not match the reviewed module set: "+", ".join(missing))
-    result=subprocess.run(["bash",str(selector),"--check"],cwd=source_root.parent,
-        capture_output=True,text=True,timeout=120,check=False)
-    if result.stdout:print(result.stdout.rstrip())
-    if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
-    if result.returncode!=0:raise MigrationError("read-only deployment parity check failed; no files were copied")
     return selector,lock_bytes,server_bytes
 
 def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTIME_PYTHON_FILES,
@@ -108,6 +105,34 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
         for name,v in sorted(collision_allow.items()) if name in selected},
       "state_policy":"project indexes, registries, databases, secrets, logs and service state are intentionally not copied"}
     return selected,metadata
+
+def _unique_manifest_object(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise MigrationError("duplicate deployment manifest key")
+        result[key]=value
+    return result
+
+def verify_deployed(deployed:Path,selected:dict[str,bytes]):
+    """Compare actual deployed bytes and manifest against the selected source."""
+    if deployed.is_symlink() or not deployed.is_dir():
+        raise MigrationError("deployed runtime must be a real directory")
+    raw=read_regular_file(deployed/"deployment_sha256.json",256*1024)
+    try:manifest=json.loads(raw,object_pairs_hook=_unique_manifest_object)
+    except (ValueError,UnicodeError) as exc:raise MigrationError("invalid deployment manifest") from exc
+    if not isinstance(manifest,dict) or any(manifest.get(k)!=v for k,v in EXPECTED_DEPLOYED_VERSIONS.items()):
+        raise MigrationError("deployment version stamp changed; review the baseline")
+    expected={name:sha256_bytes(value) for name,value in selected.items()}
+    if manifest.get("files")!=expected:
+        raise MigrationError("deployment manifest does not match selected source hashes")
+    present={path.name for path in deployed.iterdir() if path.name.endswith(".py")}
+    if present!=set(expected):
+        raise MigrationError("deployed Python inventory mismatch: missing="+str(sorted(set(expected)-present))+
+            " extra="+str(sorted(present-set(expected))))
+    for name,digest in sorted(expected.items()):
+        if sha256_bytes(read_regular_file(deployed/name))!=digest:
+            raise MigrationError("deployed file digest mismatch: "+name)
+    return sha256_bytes(raw)
 
 def scan_secrets(stage:Path):
     gitleaks=shutil.which("gitleaks")
@@ -202,16 +227,19 @@ def stage_snapshot(output:Path,files:dict[str,bytes],metadata:dict,*,manifest:by
         raise
     return target
 
-def migrate(root:Path,source:Path,*,output:Path|None=None):
+def migrate(root:Path,source:Path,*,deployed:Path,output:Path|None=None):
     _,lock_bytes,server_bytes=verify_selector(source)
     selected,metadata=collect_sources(source)
     if selected.get("server.py")!=server_bytes or sha256_bytes(server_bytes)!=metadata["server_sha256"]:
         raise MigrationError("selected server identity changed during preflight")
     if sha256_bytes(lock_bytes)!=metadata["runtime_requirements_sha256"]:
         raise MigrationError("selected dependency lock identity changed during preflight")
+    deployed_manifest_sha=verify_deployed(deployed,selected)
+    metadata={**metadata,"deployment_manifest_sha256":deployed_manifest_sha}
     print(f"MIGRATION PREFLIGHT PASS: {len(selected)} Python files, {len(metadata['selected_candidate_inputs'])} candidate-only modules, {len(EXCLUDED)} excluded module")
     print(f"Selector SHA-256: {EXPECTED_SELECTOR_SHA256}")
-    print("Source deployment parity: PASS (read-only selector --check)")
+    print("Source deployment parity: PASS (actual deployed bytes and manifest)")
+    print("Deployment manifest SHA-256: "+deployed_manifest_sha)
     check_runtime_toolchain()
     payload={**selected,"requirements.lock":lock_bytes}
     manifest=snapshot_manifest(payload,metadata)
@@ -235,13 +263,14 @@ def migrate(root:Path,source:Path,*,output:Path|None=None):
 def main():
     parser=argparse.ArgumentParser(description="Run read-only source qualification inside the MCP Lab migration container")
     parser.add_argument("--source-root",type=Path,default=DEFAULT_SOURCE_ROOT)
+    parser.add_argument("--deployed-root",type=Path,default=DEFAULT_DEPLOYED_ROOT)
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--check",action="store_true",help="run read-only source qualification")
     modes.add_argument("--stage",action="store_true",help="copy qualified bytes to an inactive candidate under /migration")
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     try:
-        return migrate(root,args.source_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
+        return migrate(root,args.source_root.expanduser().resolve(),deployed=args.deployed_root.expanduser().resolve(),output=Path("/migration") if args.stage else None)
     except (MigrationError,OSError,subprocess.SubprocessError,UnicodeError) as exc:
         print(f"MIGRATION HOLD: {exc}",file=sys.stderr)
         return 1

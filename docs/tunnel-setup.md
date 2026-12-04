@@ -48,3 +48,5 @@ Upstream references:
 - https://github.com/openai/tunnel-client/blob/master/docs/end-user-guide.md
 - https://github.com/openai/tunnel-client/blob/master/docs/deployment/docker.md
 - https://github.com/openai/tunnel-client/blob/master/docs/connectors.md
+
+The tunnel's stdout/stderr are retained by Docker's `local` logging driver with a 10m per-file / 3-file rotation policy. There is no Python tee or automatic duplicate `tunnel.log`. To retain a snapshot inside the project directory, run `docker compose` through the scoped lifecycle command or export the stream with `./bin/mcp-lab tunnel logs > .state/logs/tunnel-export.log` and stop following with Ctrl+C. Old project log files are not deleted automatically. Arbitrary native run-flag overrides are not part of the CLI; the binding and loopback health address come from validated configuration.

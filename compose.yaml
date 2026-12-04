@@ -52,6 +52,11 @@ services:
       MCP_LAB_SECRET_PATH: /run/secrets/runtime-api-key
     command: ["tunnel","run"]
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     labels:
       com.mcp-lab.managed: "true"
       com.mcp-lab.tunnel-id: "${MCP_LAB_TUNNEL_ID:-unconfigured}"
@@ -88,9 +93,11 @@ services:
 
   migrator:
     <<: *common
+    network_mode: none
     environment:
       <<: *common-env
       MCP_LAB_SOURCE_ROOT: /source
+      MCP_LAB_DEPLOYED_ROOT: /deployed
       HOME: /tmp
       XDG_CONFIG_HOME: /tmp/config
       XDG_DATA_HOME: /tmp/data
@@ -102,6 +109,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: "${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"
+        target: /deployed
+        read_only: true
+        bind:
+          create_host_path: false
 
   stager:
     <<: *common
@@ -109,6 +122,7 @@ services:
     environment:
       <<: *common-env
       MCP_LAB_SOURCE_ROOT: /source
+      MCP_LAB_DEPLOYED_ROOT: /deployed
       HOME: /tmp
       XDG_CONFIG_HOME: /tmp/config
       XDG_DATA_HOME: /tmp/data
@@ -117,6 +131,12 @@ services:
       - type: bind
         source: "${MCP_LAB_SOURCE_ROOT:-/__mcp_lab_source_root_not_set__}"
         target: /source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${MCP_LAB_DEPLOYED_ROOT:-/__mcp_lab_deployed_root_not_set__}"
+        target: /deployed
         read_only: true
         bind:
           create_host_path: false

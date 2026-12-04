@@ -10,16 +10,16 @@ Run the image build and preflight explicitly:
 
 ~~~sh
 ./bin/mcp-lab install
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 # Optional inactive candidate, after reviewing the preflight:
-./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --stage --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
 ~~~
 
-The source path must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The host launcher resolves the physical path, then Compose mounts it at `/source` read-only. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
+The source and deployed runtime paths must be absolute and exist. Omission of the mode defaults to read-only `--check`. Conflicting or repeated modes, repeated source options and unknown arguments are rejected before dispatching a migration container. Both modes require an existing project image and do not rebuild it. The launcher resolves both paths and Compose mounts them at `/source` and `/deployed` read-only. Both jobs have no network. The pinned legacy selector is inspected as data, never executed. The migrator service has a read-only root filesystem, no project writable mounts, no secret mount and only a temporary `/tmp` tmpfs.
 
 ## What the current check verifies
 
-1. The source selector and deployed source parity.
+1. Pinned selector, exact selected/deployed Python file sets, individual byte hashes, deployment manifest and recorded version stamp (not a fresh live interpreter probe).
 2. Pinned selector and source hashes.
 3. The selected runtime/candidate module set and exclusion rules.
 4. Python 3.12 toolchain availability inside the image.
@@ -27,6 +27,30 @@ The source path must be absolute and exist. Omission of the mode defaults to rea
 6. Gitleaks scanning in the temporary directory.
 
 A successful check means only that the selected source snapshot is internally consistent and passes these preflight checks. It does not mean the runtime has been imported or that the MCP protocol is accepted.
+
+## Exact selection
+
+- runtime/: 51 top-level Python files.
+- Excluded: one temporary module explicitly excluded by the source selector.
+- Included runtime modules: 50.
+- Active candidate list: seven names from the deployment selector.
+- one duplicate candidate module exists in both source roots with different bytes. The selector pins the two SHA-256 prefixes and explicitly chooses the runtime copy.
+- Six candidate-only modules are added.
+- Expected imported Python file count: 56.
+
+The migration script refuses to proceed if the selector, server or dependency lock hash changes, if the source/deployment parity check fails, if a selected file is missing, if an unexpected collision appears, or if the selected file count changes.
+
+## Pinned source identities
+
+| Input | SHA-256 |
+|---|---|
+| Deployment selector | b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 |
+| runtime/server.py | bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286 |
+| Runtime requirements lock | 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11 |
+| Runtime side of scoped-router collision | 1cf70937d65e |
+| Candidate side of scoped-router collision | 58eee02245e6 |
+
+The checkpoint above was re-reviewed on 2026-12-04 against all 366 lines of the selector and the source/deployed/manifest filename sets. The previous selector checkpoint was 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c; its exact historical bytes were not recovered. Source/server/lock and collision identity checks remain mandatory. The legacy selector is never executed; this is not a qualified release. A changed selector or source is a hard HOLD until independently reviewed; do not silently update a pin.
 
 ## Blocked operations
 
@@ -44,7 +68,7 @@ The migration implementation is tracked separately in Beads as `hl7565c2b-eew`.
 
 - Run only after the read-only preflight passes.
 - Use a dedicated stager Compose job; do not make the preflight container writable.
-- Mount the admitted source read-only.
+- Mount the admitted source and deployed runtime read-only.
 - Mount only `.migration/` as the writable destination, not active `runtime/`; the stager has no network or secret mount.
 - Each attempt creates a unique candidate directory. The same canonical manifest and payload bytes used for syntax and Gitleaks checks are written during staging; the manifest is written last and every file is read back. The migration checks the running Python 3.12 interpreter, not an external uv executable. Rejected attempts remove only their own new directory; an interruption may leave an incomplete candidate that must never be accepted.
 - Copy the selector-approved runtime files and pinned dependency lock byte-for-byte.
@@ -60,7 +84,7 @@ First validate every candidate file and manifest digest, and build a separate ca
 ./bin/mcp-lab candidate-verify MANIFEST_SHA256 < baseline.json
 ~~~
 
-Use the exact candidate basename and digest printed by staging. The baseline must be a separately captured successful discovery report from the reviewed existing runtime including the full 41/42-tool catalogue and its digest (not generated from the candidate itself). Candidate build uses a named BuildKit context, checks exact file hashes again inside the image, scans source and installs hash-pinned dependencies. Offline verification runs the image ID with no network, host mounts or real credentials and emits the source digest, image ID and catalogue. Matching counts alone cannot pass. The verifier follows opaque pagination cursors within a total timeout and fails closed on loops or catalogue limits. If tools need environment configuration for discovery, the offline gate may HOLD; use reviewed synthetic configuration in a separate future test, never production secrets. This is not promotion, tool behavior verification or live cutover.
+Use the exact candidate basename and digest printed by staging. The baseline must be a separately captured successful discovery report from the reviewed existing runtime including the full 41/42-tool catalogue and its digest (not generated from the candidate itself). Candidate build uses a named BuildKit context, checks exact file hashes again inside the image, scans source and installs hash-pinned dependencies. Offline verification runs the image ID with no network, host mounts or real credentials and emits the source digest, image ID and catalogue. Matching counts alone cannot pass. Catalogue format 2 uses the SDK's complete non-null wire descriptor (including output schemas, annotations and metadata), rather than a hand-selected three-field subset. Recapture older baselines using the same verifier version on the independently reviewed reference runtime; never derive the reference from the candidate. Treat catalogue metadata as potentially private and review it before publication. The verifier follows opaque pagination cursors within a total timeout and fails closed on loops or catalogue limits. If tools need environment configuration for discovery, the offline gate may HOLD; use reviewed synthetic configuration in a separate future test, never production secrets. This is not promotion, tool behavior verification or live cutover.
 
 - Rebuild the pinned image; install dependencies only during the Docker image build from `runtime/requirements.lock`.
 - Run syntax, dependency and Gitleaks checks in the image.
@@ -74,7 +98,16 @@ If acceptance fails, roll back only files created by Phase A. Do not remove pre-
 
 ## Exclusions
 
-The migration must not import project indexes, project registries, databases, workflow/task-tracking state, secrets, environment files, tunnel profiles, logs, caches, backups, generated deployment manifests or systemd state.
+The migration imports only selector-approved Python sources and the pinned dependency lock. Do not copy:
+
+- `.git`, `.venv`, `__pycache__`, build output or caches;
+- project indexes, registries, identities or workflow/task-tracking state;
+- databases, logs, backups, customer/user data or model weights;
+- `.env`, API keys, private keys, certificates or tunnel profiles;
+- systemd units, sudoers files, root helpers, firewall rules or router configuration;
+- historical installers, deployment output or generated `deployment_sha256.json`.
+
+Project identities and indexes are registered or rebuilt separately after runtime migration. The original source tree is never modified, and migration never stages or publishes Git changes.
 
 The canonical existing runtime source remains read-only throughout source admission. No production service or router change is part of migration.
 
