@@ -17,7 +17,7 @@ Status: source inputs identified; repository import pending.
 
 ## Source and deployment identity
 
-- Canonical source root: /olympus/hermes-data/projects/Home_Lab/source.
+- Canonical source root: operator-selected source directory (mounted read-only as /source).
 - Active deployment selector: deployment/deploy_runtime_20261130.sh.
 - Selector SHA-256: 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
 - runtime/server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
@@ -70,13 +70,13 @@ A first-pass static review of all 38 registrar modules and the complete server.p
 
 Observed examples:
 
-- server.py hardcodes the mini-PC/desktop identity and desktop SSH username/address. Artifact quarantine uses an absolute state directory under /home/core/.local/state.
-- MyJustice modules reference fixed /home/core/myjustice staging, consolidation and lock paths.
-- Tyan/Olympus modules reference fixed /home/core/olympus-test-inputs and /home/core working directories.
+- server.py hardcodes the mini-PC/desktop identity and desktop SSH username/address. Artifact quarantine uses an absolute state directory under the developer's fixed state directory.
+- project workflow modules reference fixed fixed project staging, consolidation and lock paths.
+- accelerator/hardware modules reference fixed fixed test-input and working directories.
 - VPN/router modules contain the owner's router address and direct network/API calls.
 - Desktop, VPS and SSHFS tools contain host addresses/users and SSH or privileged-operation assumptions.
-- homelab_ai_dev.py is a large Home Lab control-plane module (3,113 lines in the current snapshot) and directly invokes Docker through /var/run/docker.sock. It cannot be placed in the non-root core container with unrestricted host access.
-- MIDI, MyJustice, Olympus, Tyan, VPN/VPS and artifact tools are domain/infrastructure packs, not universally preconfigured capabilities.
+- the developer-operations module is a large control-plane module (3,113 lines in the current snapshot) and directly invokes Docker through /var/run/docker.sock. It cannot be placed in the non-root core container with unrestricted host access.
+- audio/NPU, project workflow, hardware, network/VPN and VPS and artifact tools are domain/infrastructure packs, not universally preconfigured capabilities.
 
 This is a preliminary source review, not a complete per-tool security audit. Large modules were sampled in bounded line ranges; every selected module still requires full-file dependency, path, secret, permission and behavior review before import.
 
@@ -86,7 +86,7 @@ This is a preliminary source review, not a complete per-tool security audit. Lar
 2. Replace developer-specific IPs, usernames, project IDs, absolute paths and credentials with validated per-install configuration.
 3. Keep the full tool catalogue stable where practical; report each tool's readiness and missing dependencies instead of silently pretending it is usable.
 4. Isolate privileged host/Docker operations behind a separate, narrowly scoped helper. Do not mount Docker socket or host root into the MCP core.
-5. Keep MyJustice, MIDI/NPU, Olympus/Tyan, VPN/router/VPS, artifact and Home Lab developer-workflow capabilities optional until their dependencies and security boundaries are documented.
+5. Keep project workflow, audio/NPU, hardware, network/router/VPN and VPS, artifact and private infrastructure developer-workflow capabilities optional until their dependencies and security boundaries are documented.
 6. Keep the exact source snapshot immutable during admission; portability refactoring happens only in the MCP Lab copy after SOURCE-MANIFEST creation and baseline acceptance.
 
 ### MCP SDK boundary
@@ -100,9 +100,9 @@ The server.py entrypoint itself documents stdio-only operation. The baseline sep
 
 A targeted read of the helper-backed modules confirmed several distinct privilege models:
 
-- homelab_admin.py invokes sudo -n against a root-owned /usr/local/libexec/homelab-admin allowlisted helper.
-- homelab_olympus_tpm_read.py invokes a fixed sudo TPM inventory helper.
-- homelab_olympus_host_access.py explicitly describes itself as a host script runner with Docker access, "not a sandbox"; it runs as the core user from a fixed staging/state path and is owner-enrolled.
-- homelab_vpn_project_cleanup.py uses an owner-enrolled fixed state tree and pinned worker/backup scripts.
+- the admin adapter invokes sudo -n against a root-owned /usr/local/libexec/homelab-admin allowlisted helper.
+- the hardware inventory adapter invokes a fixed sudo TPM inventory helper.
+- the host script runner explicitly describes itself as a host script runner with Docker access, "not a sandbox"; it runs as the core user from a fixed staging/state path and is owner-enrolled.
+- the network cleanup adapter uses an owner-enrolled fixed state tree and pinned worker/backup scripts.
 
 These are not equivalent to ordinary MCP tool calls and must not be silently translated into container shell access. For MCP Lab, each such capability must either be backed by a separately installed, minimal host helper with a strict operation allowlist and independent audit/authorization, or remain disabled/unsupported in the default deployment. A privileged helper must not accept arbitrary command, path or script execution.
