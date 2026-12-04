@@ -205,9 +205,12 @@ class DockerContractTests(unittest.TestCase):
         self.assertEqual(set(rules[1:]),{
             "!Dockerfile",
             "!apps/","!apps/control-plane/","!apps/control-plane/src/",
-            "!apps/control-plane/src/mcp_lab_control/","!apps/control-plane/src/mcp_lab_control/*.py",
-            "!scripts/","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py",
-            "!runtime/","!runtime/*.py","!runtime/requirements.lock","!runtime/README.md",
+            "!apps/control-plane/src/mcp_lab_control/","apps/control-plane/src/mcp_lab_control/**",
+            "!apps/control-plane/src/mcp_lab_control/__init__.py",
+            "!apps/control-plane/src/mcp_lab_control/cli.py",
+            "!apps/control-plane/src/mcp_lab_control/config.py",
+            "!scripts/","scripts/**","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py",
+            "!runtime/","runtime/**","!runtime/server.py","!runtime/requirements.lock","!runtime/README.md",
         })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
