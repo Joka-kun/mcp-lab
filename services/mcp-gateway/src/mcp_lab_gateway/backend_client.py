@@ -6,6 +6,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 from typing import Any
 
 from mcp_lab_contracts import BackendSpec, BackendTransport
@@ -108,22 +109,32 @@ class StdioBackendClient:
                 "method": method,
                 "params": params,
             })
-            try:
-                line = self._responses.get(timeout=self.spec.request_timeout_seconds if method != "initialize" else self.spec.startup_timeout_seconds)
-            except queue.Empty as exc:
-                raise BackendTimeoutError(f"stdio backend timed out during {method}") from exc
-            if line is None:
-                raise BackendUnavailableError("stdio backend closed its output stream")
-            try:
-                response = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise BackendProtocolError("stdio backend returned invalid JSON") from exc
-            if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
-                raise BackendProtocolError("stdio backend returned an invalid JSON-RPC message")
-            if response.get("id") != request_id:
-                # The initial adapter intentionally supports one in-flight
-                # request. Unexpected server requests/responses are not dropped.
-                raise BackendProtocolError("stdio backend returned an unexpected response ID")
+            timeout = self.spec.startup_timeout_seconds if method == "initialize" else self.spec.request_timeout_seconds
+            deadline = time.monotonic() + timeout
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise BackendTimeoutError(f"stdio backend timed out during {method}")
+                try:
+                    line = self._responses.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise BackendTimeoutError(f"stdio backend timed out during {method}") from exc
+                if line is None:
+                    raise BackendUnavailableError("stdio backend closed its output stream")
+                try:
+                    response = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise BackendProtocolError("stdio backend returned invalid JSON") from exc
+                if not isinstance(response, dict) or response.get("jsonrpc") != "2.0":
+                    raise BackendProtocolError("stdio backend returned an invalid JSON-RPC message")
+                # MCP servers may emit notifications while a request is in
+                # flight. They do not complete the request and are ignored by
+                # this initial adapter; server-initiated requests are rejected.
+                if "id" not in response:
+                    continue
+                if response.get("id") != request_id:
+                    raise BackendProtocolError("stdio backend returned an unexpected response ID")
+                break
             if "error" in response:
                 error = response["error"]
                 message = error.get("message", "upstream JSON-RPC error") if isinstance(error, dict) else "upstream JSON-RPC error"
