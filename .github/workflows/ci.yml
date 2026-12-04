@@ -13,7 +13,7 @@ jobs:
   test:
     name: MCP Core and upstream contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,5 +54,25 @@ jobs:
       - name: Validate OpenSpec change
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+      - name: Install pinned Beads CLI
+        env:
+          BEADS_SHA256: "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/beads-linux-amd64.tar.gz"
+          directory="$RUNNER_TEMP/beads"
+          curl --fail --silent --show-error --location \
+            "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz" \
+            --output "$archive"
+          echo "$BEADS_SHA256  $archive" | sha256sum --check
+          mkdir -p "$directory"
+          tar -xzf "$archive" -C "$directory"
+          binary="$(find "$directory" -maxdepth 3 -type f -name bd -print -quit)"
+          test -n "$binary"
+          chmod 0755 "$binary"
+          "$binary" version
+          echo "BEADS_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Exercise Beads task, dependency, claim and close lifecycle
+        run: bash scripts/ci/smoke_beads.sh
       - name: Check whitespace errors
         run: git diff --check
