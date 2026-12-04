@@ -150,8 +150,11 @@ def verify_codebase_memory(binary, repo_root):
             status = run([binary, "cli", "index_status", "--project", project, "--format", "json"],
                          env=env, timeout=120)
             coverage_args = json.dumps({"project": project, "scopes": ["."], "paths": [KNOWN_SOURCE]})
-            coverage = run([binary, "cli", "check_index_coverage", "--format", "json"],
-                           env=env, input_text=coverage_args, timeout=120)
+            coverage_args_file = root / "coverage-args.json"
+            coverage_args_file.write_text(coverage_args, encoding="utf-8")
+            coverage = run([binary, "cli", "--quiet", "check_index_coverage",
+                            "--args-file", str(coverage_args_file), "--format", "json"],
+                           env=env, timeout=120)
             query = run([binary, "cli", "search_graph", "--project", project,
                          "--name-pattern", ".*MCPConfig.*", "--format", "json"],
                         env=env, timeout=120)
