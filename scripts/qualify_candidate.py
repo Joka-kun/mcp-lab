@@ -42,8 +42,8 @@ def check_candidate(root:Path,digest:str):
     for name,value in sorted(files.items()):
         if sha256_bytes(read_regular_file(root/name))!=value:
             raise MigrationError("candidate file digest mismatch: "+name)
-    compile_sources(root)
-    validate_registrations(root)
+    parsed_sources=compile_sources(root)
+    validate_registrations(root,parsed_sources)
     return manifest
 
 def validated_catalogue(report,role):

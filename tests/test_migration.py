@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock
+from migrate_runtime import MigrationError,collect_sources,compile_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS,validate_registrations,validate_product_lock,_read_regular_file_at
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -30,11 +30,15 @@ class MigrationSelectionTests(unittest.TestCase):
             a=(root/"runtime/collision.py").read_bytes()
             b=(root/"candidates/collision.py").read_bytes()
             allow={"collision.py":(sha256_bytes(a)[:12],sha256_bytes(b)[:12])}
-            with patch("migrate_runtime.read_regular_file",wraps=read_regular_file) as read:
+            labels=[]
+            def read_at(*args,**kwargs):
+                labels.append(str(args[3] if len(args)>3 else kwargs.get("label","")))
+                return _read_regular_file_at(*args,**kwargs)
+            with patch("migrate_runtime._read_regular_file_at",side_effect=read_at):
                 selected,_=collect_sources(root,expected_runtime_count=4,candidates=("collision.py","candidate_only.py"),
                     excluded=frozenset({"excluded.py"}),collision_allow=allow,expected_imported_count=4)
             self.assertEqual(selected["collision.py"],a)
-            self.assertEqual(sum(call.args[0]==root/"runtime/collision.py" for call in read.call_args_list),1)
+            self.assertEqual(sum(label.endswith("/runtime/collision.py") for label in labels),1)
 
     def test_unreviewed_collision_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -78,6 +82,44 @@ class MigrationSelectionTests(unittest.TestCase):
             path=Path(temporary)/"pipe.py";os.mkfifo(path)
             with self.assertRaisesRegex(MigrationError,"not a regular file"):
                 read_regular_file(path)
+    def test_read_regular_file_rejects_symlinked_parent_components(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);real=root/"real";real.mkdir()
+            (real/"module.py").write_text("VALUE = 1\n")
+            linked=root/"linked";linked.symlink_to(real,target_is_directory=True)
+            with self.assertRaisesRegex(MigrationError,"source parent"):
+                read_regular_file(linked/"module.py")
+
+    def test_runtime_directory_change_during_collection_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);runtime,candidates=self._fixture(root)
+            original=_read_regular_file_at
+            def mutate(dir_fd,name,max_bytes,label):
+                data=original(dir_fd,name,max_bytes,label)
+                if name=="active.py":
+                    (runtime/"late.py").write_text("VALUE = 4\n")
+                return data
+            with patch("migrate_runtime._read_regular_file_at",side_effect=mutate):
+                with self.assertRaisesRegex(MigrationError,"runtime source directory changed"):
+                    collect_sources(root,expected_runtime_count=4,candidates=("candidate_only.py",),
+                        excluded=frozenset({"excluded.py"}),expected_imported_count=4)
+
+    def test_deployed_directory_change_during_parity_check_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);selected={"server.py":b"pass\n"}
+            (root/"server.py").write_bytes(selected["server.py"])
+            manifest={**EXPECTED_DEPLOYED_VERSIONS,"files":{"server.py":sha256_bytes(selected["server.py"])}}
+            (root/"deployment_sha256.json").write_text(json.dumps(manifest))
+            original=_read_regular_file_at
+            def mutate(dir_fd,name,max_bytes,label):
+                data=original(dir_fd,name,max_bytes,label)
+                if name=="server.py":
+                    (root/"late.py").write_text("pass\n")
+                return data
+            with patch("migrate_runtime._read_regular_file_at",side_effect=mutate):
+                with self.assertRaisesRegex(MigrationError,"deployed runtime changed"):
+                    verify_deployed(root,selected)
+
     def test_selector_parent_symlink_is_rejected_before_execution(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);(root/"deployment").symlink_to(root/"missing")

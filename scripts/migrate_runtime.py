@@ -29,21 +29,88 @@ class MigrationError(RuntimeError): pass
 
 def sha256_bytes(data: bytes)->str:return hashlib.sha256(data).hexdigest()
 
-def read_regular_file(path:Path,max_bytes:int=MAX_SOURCE_FILE_BYTES)->bytes:
-    if path.is_symlink():raise MigrationError(f"symlink is not allowed in migration input: {path.name}")
-    flags=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
-    try:fd=os.open(path,flags)
-    except OSError as exc:raise MigrationError(f"cannot open source file safely: {path}") from exc
+_DIR_FLAGS=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0)
+_FILE_FLAGS=os.O_RDONLY|getattr(os,"O_CLOEXEC",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
+
+def _fingerprint(info:os.stat_result)->tuple[int,int,int,int,int,int]:
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+def _open_directory_at(parent_fd:int,name:str,label:str)->int:
+    if not isinstance(name,str) or not name or name in {".",".."} or "/" in name or "\x00" in name:
+        raise MigrationError("invalid directory component: "+str(label))
+    try:fd=os.open(name,_DIR_FLAGS,dir_fd=parent_fd)
+    except OSError as exc:raise MigrationError("cannot open directory safely: "+str(label)) from exc
+    if not stat.S_ISDIR(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise MigrationError("source path is not a directory: "+str(label))
+    return fd
+
+def _open_directory(path:Path)->int:
+    path=Path(path)
+    if not path.is_absolute():path=Path.cwd()/path
+    if ".." in path.parts or not getattr(os,"O_DIRECTORY",0) or not getattr(os,"O_NOFOLLOW",0):
+        raise MigrationError("safe source paths require an absolute path, O_DIRECTORY and O_NOFOLLOW")
+    try:fd=os.open(path.anchor,_DIR_FLAGS)
+    except OSError as exc:raise MigrationError("cannot open directory safely: "+str(path)) from exc
     try:
-        info=os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):raise MigrationError(f"source is not a regular file: {path.name}")
-        if info.st_size>max_bytes:raise MigrationError(f"source file exceeds {max_bytes} bytes: {path.name}")
-        with os.fdopen(fd,"rb") as handle:
-            fd=-1;data=handle.read(max_bytes+1)
-    finally:
-        if fd>=0:os.close(fd)
-    if len(data)>max_bytes:raise MigrationError(f"source file exceeds {max_bytes} bytes: {path.name}")
-    return data
+        for component in path.parts[1:]:
+            child=_open_directory_at(fd,component,str(path))
+            os.close(fd)
+            fd=child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def _read_regular_file_at(dir_fd:int,name:str,max_bytes:int=MAX_SOURCE_FILE_BYTES,label:str|None=None)->bytes:
+    display=str(label or name)
+    if not isinstance(name,str) or not name or name in {".",".."} or "/" in name or "\x00" in name:
+        raise MigrationError("invalid source filename: "+display)
+    if type(max_bytes) is not int or max_bytes<0:
+        raise MigrationError("invalid source file size limit")
+    try:fd=os.open(name,_FILE_FLAGS,dir_fd=dir_fd)
+    except OSError as exc:raise MigrationError("cannot open source file safely: "+display) from exc
+    try:
+        before=os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise MigrationError("source is not a regular file: "+Path(display).name)
+        if before.st_size>max_bytes:
+            raise MigrationError(f"source file exceeds {max_bytes} bytes: {Path(display).name}")
+        chunks=[];total=0
+        while True:
+            chunk=os.read(fd,min(65536,max_bytes+1-total))
+            if not chunk:break
+            total+=len(chunk)
+            if total>max_bytes:
+                raise MigrationError(f"source file exceeds {max_bytes} bytes: {Path(display).name}")
+            chunks.append(chunk)
+        after=os.fstat(fd)
+        if _fingerprint(before)!=_fingerprint(after) or total!=before.st_size:
+            raise MigrationError("source file changed during read: "+display)
+        try:current=os.stat(name,dir_fd=dir_fd,follow_symlinks=False)
+        except OSError as exc:raise MigrationError("source file path changed during read: "+display) from exc
+        if not stat.S_ISREG(current.st_mode) or _fingerprint(current)!=_fingerprint(before):
+            raise MigrationError("source file path changed during read: "+display)
+        return b"".join(chunks)
+    finally:os.close(fd)
+
+def _assert_pinned_directory(parent_fd:int,name:str,dir_fd:int,before:os.stat_result,label:str)->None:
+    try:current=os.stat(name,dir_fd=parent_fd,follow_symlinks=False)
+    except OSError as exc:raise MigrationError(label+" changed during verification") from exc
+    after=os.fstat(dir_fd)
+    if (not stat.S_ISDIR(current.st_mode) or _fingerprint(current)!=_fingerprint(before)
+            or _fingerprint(after)!=_fingerprint(before)):
+        raise MigrationError(label+" changed during verification")
+
+def read_regular_file(path:Path,max_bytes:int=MAX_SOURCE_FILE_BYTES)->bytes:
+    path=Path(path)
+    if not path.is_absolute():path=Path.cwd()/path
+    if ".." in path.parts or not path.name:
+        raise MigrationError("invalid source file path: "+str(path))
+    try:parent_fd=_open_directory(path.parent)
+    except MigrationError as exc:raise MigrationError("cannot open source parent safely: "+str(path)) from exc
+    try:return _read_regular_file_at(parent_fd,path.name,max_bytes,str(path))
+    finally:os.close(parent_fd)
 
 def verify_selector(source_root:Path):
     for directory in ("deployment","runtime","candidates"):
@@ -133,48 +200,68 @@ def collect_sources(source_root:Path,*,expected_runtime_count:int=EXPECTED_RUNTI
     candidates:Iterable[str]=CANDIDATES,excluded:frozenset[str]=EXCLUDED,
     collision_allow:dict[str,tuple[str,str]]|None=None,
     expected_imported_count:int=EXPECTED_IMPORTED_PYTHON_FILES):
-    runtime_dir=source_root/"runtime";candidates_dir=source_root/"candidates"
-    if runtime_dir.is_symlink() or candidates_dir.is_symlink():raise MigrationError("runtime and candidates roots must not be symlinks")
-    if not runtime_dir.is_dir() or not candidates_dir.is_dir():raise MigrationError("runtime or candidates source directory is missing")
-    runtime_paths=sorted(path for path in runtime_dir.iterdir() if path.name.endswith(".py"))
-    if len(runtime_paths)!=expected_runtime_count:
-        raise MigrationError(f"runtime module count changed: expected {expected_runtime_count}, found {len(runtime_paths)}")
-    selected={}
-    for path in runtime_paths:
-        if path.name in excluded:continue
-        selected[path.name]=read_regular_file(path)
-    collision_allow=COLLISION_ALLOW if collision_allow is None else collision_allow;candidate_sources=[]
-    for name in candidates:
-        runtime_path=runtime_dir/name;candidate_path=candidates_dir/name
-        if runtime_path.is_symlink() or candidate_path.is_symlink():raise MigrationError(f"symlinked candidate input: {name}")
-        runtime_exists=name in selected;candidate_exists=candidate_path.exists()
-        if runtime_path.exists()!=runtime_exists:
-            raise MigrationError(f"runtime candidate inventory changed during selection: {name}")
-        if not runtime_exists and not candidate_exists:raise MigrationError(f"selected candidate is missing from both source roots: {name}")
-        if runtime_exists:
-            runtime_data=selected[name]
-            if candidate_exists:
-                candidate_data=read_regular_file(candidate_path)
-                if runtime_data!=candidate_data:
-                    expected=collision_allow.get(name)
-                    actual=(sha256_bytes(runtime_data)[:12],sha256_bytes(candidate_data)[:12])
-                    if expected is None or actual!=expected:
-                        raise MigrationError(f"unreviewed basename collision for {name}: runtime={actual[0]} candidate={actual[1]}")
-        else:
-            selected[name]=read_regular_file(candidate_path)
-            candidate_sources.append(name)
-    if len(selected)!=expected_imported_count:
-        raise MigrationError(f"selected runtime size changed: expected {expected_imported_count}, found {len(selected)}")
-    if set(selected)&set(excluded):raise MigrationError("an explicitly excluded module entered the migration set")
-    metadata={"schema_version":1,"source_kind":"selector-defined canonical MCP runtime",
-      "selector":"deployment/deploy_runtime_20261130.sh","selector_sha256":EXPECTED_SELECTOR_SHA256,
-      "server_sha256":EXPECTED_SERVER_SHA256,"source_runtime_freeze_sha256":EXPECTED_SOURCE_FREEZE_SHA256,
-      "runtime_python_file_count":expected_runtime_count,"imported_python_file_count":len(selected),
-      "excluded_files":sorted(excluded),"selected_candidate_inputs":candidate_sources,
-      "collision_resolution":{name:{"runtime_sha256_prefix":v[0],"candidate_sha256_prefix":v[1],"selected":"runtime"}
-        for name,v in sorted(collision_allow.items()) if name in selected},
-      "state_policy":"project indexes, registries, databases, secrets, logs and service state are intentionally not copied"}
-    return selected,metadata
+    source_root=Path(source_root)
+    root_fd=_open_directory(source_root)
+    runtime_fd=None;candidates_fd=None
+    try:
+        runtime_fd=_open_directory_at(root_fd,"runtime",str(source_root/"runtime"))
+        candidates_fd=_open_directory_at(root_fd,"candidates",str(source_root/"candidates"))
+        runtime_before=os.fstat(runtime_fd);candidates_before=os.fstat(candidates_fd)
+        runtime_paths=sorted(name for name in os.listdir(runtime_fd) if name.endswith(".py"))
+        if len(runtime_paths)!=expected_runtime_count:
+            raise MigrationError(f"runtime module count changed: expected {expected_runtime_count}, found {len(runtime_paths)}")
+        selected={}
+        for name in runtime_paths:
+            if name in excluded:continue
+            selected[name]=_read_regular_file_at(runtime_fd,name,MAX_SOURCE_FILE_BYTES,str(source_root/"runtime"/name))
+        collision_allow=COLLISION_ALLOW if collision_allow is None else collision_allow
+        candidate_sources=[]
+        for name in candidates:
+            if not isinstance(name,str) or not name or Path(name).name!=name or name in {".",".."}:
+                raise MigrationError("invalid selected candidate basename")
+            runtime_exists=name in runtime_paths
+            try:info=os.stat(name,dir_fd=candidates_fd,follow_symlinks=False)
+            except FileNotFoundError:candidate_exists=False
+            except OSError as exc:raise MigrationError("cannot inspect candidate input: "+name) from exc
+            else:
+                if stat.S_ISLNK(info.st_mode):
+                    raise MigrationError("symlinked candidate input: "+name)
+                candidate_exists=True
+            if runtime_exists and name in excluded:
+                raise MigrationError("selected candidate is explicitly excluded: "+name)
+            if not runtime_exists and not candidate_exists:
+                raise MigrationError("selected candidate is missing from both source roots: "+name)
+            if runtime_exists:
+                runtime_data=selected[name]
+                if candidate_exists:
+                    candidate_data=_read_regular_file_at(candidates_fd,name,MAX_SOURCE_FILE_BYTES,str(source_root/"candidates"/name))
+                    if runtime_data!=candidate_data:
+                        expected=collision_allow.get(name)
+                        actual=(sha256_bytes(runtime_data)[:12],sha256_bytes(candidate_data)[:12])
+                        if expected is None or actual!=expected:
+                            raise MigrationError(f"unreviewed basename collision for {name}: runtime={actual[0]} candidate={actual[1]}")
+            else:
+                selected[name]=_read_regular_file_at(candidates_fd,name,MAX_SOURCE_FILE_BYTES,str(source_root/"candidates"/name))
+                candidate_sources.append(name)
+        if len(selected)!=expected_imported_count:
+            raise MigrationError(f"selected runtime size changed: expected {expected_imported_count}, found {len(selected)}")
+        if set(selected)&set(excluded):
+            raise MigrationError("an explicitly excluded module entered the migration set")
+        metadata={"schema_version":1,"source_kind":"selector-defined canonical MCP runtime",
+          "selector":"deployment/deploy_runtime_20261130.sh","selector_sha256":EXPECTED_SELECTOR_SHA256,
+          "server_sha256":EXPECTED_SERVER_SHA256,"source_runtime_freeze_sha256":EXPECTED_SOURCE_FREEZE_SHA256,
+          "runtime_python_file_count":expected_runtime_count,"imported_python_file_count":len(selected),
+          "excluded_files":sorted(excluded),"selected_candidate_inputs":candidate_sources,
+          "collision_resolution":{name:{"runtime_sha256_prefix":v[0],"candidate_sha256_prefix":v[1],"selected":"runtime"}
+            for name,v in sorted(collision_allow.items()) if name in selected},
+          "state_policy":"project indexes, registries, databases, secrets, logs and service state are intentionally not copied"}
+        _assert_pinned_directory(root_fd,"runtime",runtime_fd,runtime_before,"runtime source directory")
+        _assert_pinned_directory(root_fd,"candidates",candidates_fd,candidates_before,"candidate source directory")
+        return selected,metadata
+    finally:
+        if candidates_fd is not None:os.close(candidates_fd)
+        if runtime_fd is not None:os.close(runtime_fd)
+        os.close(root_fd)
 
 def read_json_object(raw:bytes)->dict:
     def unique(pairs):
@@ -191,56 +278,67 @@ def read_json_object(raw:bytes)->dict:
     return obj
 
 def verify_deployed(deployed:Path,selected:dict[str,bytes]):
-    """Compare actual deployed bytes and manifest against the selected source."""
-    if deployed.is_symlink() or not deployed.is_dir():
+    """Compare actual deployed bytes and manifest through one pinned directory."""
+    deployed=Path(deployed)
+    if not deployed.is_absolute():deployed=Path.cwd()/deployed
+    if ".." in deployed.parts or not deployed.name:
         raise MigrationError("deployed runtime must be a real directory")
-    raw=read_regular_file(deployed/"deployment_sha256.json",256*1024)
-    manifest=read_json_object(raw)
-    if any(manifest.get(k)!=v for k,v in EXPECTED_DEPLOYED_VERSIONS.items()):
-        raise MigrationError("deployment version stamp changed; review the baseline")
-    expected={name:sha256_bytes(value) for name,value in selected.items()}
-    recorded=manifest.get("files")
-    if not isinstance(recorded,dict) or any(
-        not isinstance(name,str) or Path(name).name!=name or not name.endswith(".py")
-        or not isinstance(digest,str) or len(digest)!=64
-        or any(ch not in "0123456789abcdef" for ch in digest)
-        for name,digest in recorded.items()
-    ):
-        raise MigrationError("invalid deployment manifest file inventory")
-    present={path.name for path in deployed.iterdir() if path.name.endswith(".py")}
-    errors=[]
-    if set(expected)!=set(recorded):
-        errors.append("deployment manifest does not match selected source hashes: missing="+
-            repr(sorted(set(expected)-set(recorded)))+" extra="+repr(sorted(set(recorded)-set(expected))))
-    if present!=set(expected):
-        errors.append("deployed Python inventory mismatch: missing="+repr(sorted(set(expected)-present))+
-            " extra="+repr(sorted(present-set(expected))))
-    # Compare only expected files. Never open extra, unadmitted files.
-    source_drift=[];deployed_drift=[];manifest_drift=[];all_different=[];unrecorded_drift=[]
-    for name in sorted(set(expected)&present):
-        source_hash=expected[name]
-        recorded_hash=recorded.get(name)
-        deployed_hash=sha256_bytes(read_regular_file(deployed/name))
-        if recorded_hash is None:
-            if source_hash!=deployed_hash:unrecorded_drift.append(name)
-        elif source_hash==recorded_hash==deployed_hash:
-            continue
-        elif recorded_hash==deployed_hash:source_drift.append(name)
-        elif source_hash==recorded_hash:deployed_drift.append(name)
-        elif source_hash==deployed_hash:manifest_drift.append(name)
-        else:all_different.append(name)
-    if source_drift:
-        errors.append("deployment manifest does not match selected source hashes (source differs; deployed matches manifest): "+repr(source_drift))
-    if deployed_drift:
-        errors.append("deployed file digest mismatch (source matches manifest): "+repr(deployed_drift))
-    if manifest_drift:
-        errors.append("deployment manifest does not match selected source hashes (source matches deployed): "+repr(manifest_drift))
-    if all_different:
-        errors.append("all three hashes differ: "+repr(all_different))
-    if unrecorded_drift:
-        errors.append("deployed file digest mismatch (no manifest entry): "+repr(unrecorded_drift))
-    if errors:raise MigrationError("; ".join(errors))
-    return sha256_bytes(raw)
+    parent_fd=_open_directory(deployed.parent)
+    deployed_fd=None
+    try:
+        try:deployed_fd=_open_directory_at(parent_fd,deployed.name,str(deployed))
+        except MigrationError as exc:raise MigrationError("deployed runtime must be a real directory") from exc
+        before=os.fstat(deployed_fd)
+        raw=_read_regular_file_at(deployed_fd,"deployment_sha256.json",256*1024,str(deployed/"deployment_sha256.json"))
+        manifest=read_json_object(raw)
+        if any(manifest.get(k)!=v for k,v in EXPECTED_DEPLOYED_VERSIONS.items()):
+            raise MigrationError("deployment version stamp changed; review the baseline")
+        expected={name:sha256_bytes(value) for name,value in selected.items()}
+        recorded=manifest.get("files")
+        if not isinstance(recorded,dict) or any(
+            not isinstance(name,str) or Path(name).name!=name or not name.endswith(".py")
+            or not isinstance(digest,str) or len(digest)!=64
+            or any(ch not in "0123456789abcdef" for ch in digest)
+            for name,digest in recorded.items()
+        ):
+            raise MigrationError("invalid deployment manifest file inventory")
+        present={name for name in os.listdir(deployed_fd) if name.endswith(".py")}
+        errors=[]
+        if set(expected)!=set(recorded):
+            errors.append("deployment manifest does not match selected source hashes: missing="+
+                repr(sorted(set(expected)-set(recorded)))+" extra="+repr(sorted(set(recorded)-set(expected))))
+        if present!=set(expected):
+            errors.append("deployed Python inventory mismatch: missing="+repr(sorted(set(expected)-present))+
+                " extra="+repr(sorted(present-set(expected))))
+        source_drift=[];deployed_drift=[];manifest_drift=[];all_different=[];unrecorded_drift=[]
+        for name in sorted(set(expected)&present):
+            source_hash=expected[name]
+            recorded_hash=recorded.get(name)
+            deployed_hash=sha256_bytes(_read_regular_file_at(deployed_fd,name,MAX_SOURCE_FILE_BYTES,str(deployed/name)))
+            if recorded_hash is None:
+                if source_hash!=deployed_hash:unrecorded_drift.append(name)
+            elif source_hash==recorded_hash==deployed_hash:
+                continue
+            elif recorded_hash==deployed_hash:source_drift.append(name)
+            elif source_hash==recorded_hash:deployed_drift.append(name)
+            elif source_hash==deployed_hash:manifest_drift.append(name)
+            else:all_different.append(name)
+        if source_drift:
+            errors.append("deployment manifest does not match selected source hashes (source differs; deployed matches manifest): "+repr(source_drift))
+        if deployed_drift:
+            errors.append("deployed file digest mismatch (source matches manifest): "+repr(deployed_drift))
+        if manifest_drift:
+            errors.append("deployment manifest does not match selected source hashes (source matches deployed): "+repr(manifest_drift))
+        if all_different:
+            errors.append("all three hashes differ: "+repr(all_different))
+        if unrecorded_drift:
+            errors.append("deployed file digest mismatch (no manifest entry): "+repr(unrecorded_drift))
+        _assert_pinned_directory(parent_fd,deployed.name,deployed_fd,before,"deployed runtime")
+        if errors:raise MigrationError("; ".join(errors))
+        return sha256_bytes(raw)
+    finally:
+        if deployed_fd is not None:os.close(deployed_fd)
+        os.close(parent_fd)
 
 def scan_secrets(stage:Path):
     gitleaks=shutil.which("gitleaks")
@@ -254,29 +352,39 @@ def scan_secrets(stage:Path):
     if result.stderr:print(result.stderr.rstrip(),file=sys.stderr)
     if result.returncode!=0:raise MigrationError("Gitleaks found a possible secret; nothing was copied")
 
+def compile_source_bytes(sources:dict[str,bytes])->dict[str,ast.Module]:
+    """Compile the exact captured bytes once and retain each AST for registrar checks."""
+    parsed={}
+    for name,data in sorted(sources.items()):
+        if not name.endswith(".py"):continue
+        if Path(name).name!=name:
+            raise MigrationError("invalid source basename: "+name)
+        try:
+            tree=ast.parse(data,filename=name)
+            compile(tree,name,"exec")
+        except (SyntaxError,ValueError) as exc:
+            raise MigrationError(f"Python syntax check failed for {name}: {exc}") from exc
+        parsed[name]=tree
+    return parsed
+
 def compile_sources(stage:Path)->dict[str,ast.Module]:
     """Compile each staged module once and retain its AST for registrar checks."""
-    parsed={}
+    sources={}
     for path in sorted(stage.glob("*.py")):
-        try:
-            tree=ast.parse(read_regular_file(path),filename=path.name)
-            compile(tree,str(path),"exec")
-        except (SyntaxError,ValueError) as exc:
-            raise MigrationError(f"Python syntax check failed for {path.name}: {exc}") from exc
-        parsed[path.name]=tree
-    return parsed
+        sources[path.name]=read_regular_file(path)
+    return compile_source_bytes(sources)
 
 def validate_registrations(stage:Path,parsed_sources:dict[str,ast.Module]|None=None)->int:
     """Check the literal registrar table without imports or duplicate source parsing."""
     def source_tree(name:str)->ast.Module:
         path=stage/name
-        if not path.is_file():
-            raise MigrationError("missing registrar module: "+Path(name).stem)
         if parsed_sources is not None:
             tree=parsed_sources.get(name)
             if not isinstance(tree,ast.Module):
                 raise MigrationError("missing syntax-checked source: "+name)
             return tree
+        if not path.is_file():
+            raise MigrationError("missing registrar module: "+Path(name).stem)
         try:
             return ast.parse(read_regular_file(path),filename=path.name)
         except (SyntaxError,ValueError) as exc:

@@ -4,7 +4,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 from qualify_candidate import check_candidate,compare_catalogues,validated_catalogue,main,MigrationError,VerificationError
-from migrate_runtime import sha256_bytes,stage_snapshot,EXPECTED_SELECTOR_SHA256,read_json_object
+from migrate_runtime import sha256_bytes,stage_snapshot,EXPECTED_SELECTOR_SHA256,read_json_object,compile_sources,validate_registrations
 from verify_runtime import CATALOGUE_FORMAT, catalogue_snapshot
 
 class CandidateTests(unittest.TestCase):
@@ -15,6 +15,18 @@ class CandidateTests(unittest.TestCase):
           "imported_python_file_count":2,"deployment_manifest_sha256":"a"*64}
         path=stage_snapshot(root,files,metadata)
         return path,sha256_bytes((path/"SOURCE-MANIFEST.json").read_bytes()),metadata
+    def test_candidate_reuses_compiled_asts_for_registrar_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path,digest,m=self.fixture(Path(tmp))
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), patch.multiple("qualify_candidate",
+                EXPECTED_IMPORTED_PYTHON_FILES=2,CANDIDATES=("worker.py",),
+                EXPECTED_SERVER_SHA256=m["server_sha256"],EXPECTED_PRODUCT_LOCK_SHA256=m["runtime_requirements_sha256"]), \
+                 patch("qualify_candidate.compile_sources",wraps=compile_sources) as compile_check, \
+                 patch("qualify_candidate.validate_registrations",wraps=validate_registrations) as validate_check:
+                check_candidate(path,digest)
+            compile_check.assert_called_once_with(path)
+            self.assertIs(validate_check.call_args.args[1],compile_check.return_value)
+
     def test_exact_snapshot_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
             path,digest,m=self.fixture(Path(tmp))
