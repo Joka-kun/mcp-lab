@@ -2,13 +2,16 @@
 
 **A unified, self-hosted platform for MCP services, AI agents, memory, automation and infrastructure operations.**
 
-MCP Lab is designed as one coherent product with shared contracts, a common configuration model, reproducible builds and a single release process.
+MCP Lab is one coherent product with shared contracts, a common configuration model, reproducible builds and a single release process.
 
-> **Current phase:** repository foundation and architecture. Production integrations are admitted incrementally after source, security, compatibility and recovery review.
+![CI](https://github.com/Joka-kun/mcp-lab/actions/workflows/ci.yml/badge.svg)
+![Secret scan](https://github.com/Joka-kun/mcp-lab/actions/workflows/secrets.yml/badge.svg)
+
+> **Current phase:** foundation and architecture are published; CI and secret scanning pass. Application source is not yet imported. Integration is incremental and requires source, security, compatibility and recovery review.
 
 ## Product principles
 
-- **One product, one repository:** platform capabilities live in this codebase as internal modules, not as a directory of unrelated projects.
+- **One product, one repository:** platform capabilities live here as internal modules, not as a directory of unrelated projects.
 - **Modular, not fragmented:** begin with a modular monolith; introduce separate processes only when isolation, scaling or fault containment justifies them.
 - **Secure by default:** least privilege, explicit tool permissions, no secrets or mutable runtime data in Git.
 - **Reproducible:** exact dependency pins, provenance, artifact hashes, compatibility checks and documented rollback.
@@ -28,21 +31,21 @@ MCP Lab is designed as one coherent product with shared contracts, a common conf
 | Shared packages | Configuration, API contracts, auth primitives and observability |
 | Operations | Bootstrap, inventory, diagnostics, backup and recovery |
 
-See [Architecture](docs/architecture.md) and [Development](docs/development.md).
+See [Architecture](docs/architecture.md), [Current runtime baseline](docs/architecture/current-runtime-baseline.md), [Source admission](docs/source-admission.md) and [Development](docs/development.md).
 
 ## Repository layout
 
-```text
+~~~text
 apps/           Operator-facing applications
 services/       Deployable platform services
 packages/       Shared contracts and libraries
 integrations/   Optional capability adapters
 deploy/         Container and environment definitions
 ops/            Bootstrap, diagnostics, backup and recovery
-tests/           Unit, contract, integration and acceptance tests
-versions/        Toolchain, dependency and compatibility locks
-docs/            Architecture, decisions and runbooks
-```
+tests/          Unit, contract, integration and acceptance tests
+versions/       Toolchain, dependency and compatibility locks
+docs/           Architecture, decisions and runbooks
+~~~
 
 The initial skeleton is intentionally small. Directories gain implementation only when their boundaries and contracts are clear.
 
@@ -56,7 +59,7 @@ A version being the latest upstream release does **not** make it safe for produc
 4. **Qualified** — version that passed the defined compatibility contract.
 5. **Production active** — version explicitly promoted and verified in production.
 
-All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md).
+All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md) and [the component lock](versions/stack.lock.json).
 
 ## Security
 
@@ -68,14 +71,16 @@ Use environment variables or an approved secret manager. Every change is subject
 
 - [x] Private repository created.
 - [x] Initial product direction and module boundaries defined.
-- [ ] CI, schemas and dependency lock validation.
-- [ ] Read-only host inventory and compatibility report.
-- [ ] First isolated integration and end-to-end acceptance suite.
+- [x] Version and compatibility manifests added.
+- [x] CI manifest validation and unit tests passing.
+- [x] Gitleaks secret scan passing.
+- [ ] Read-only source/runtime inventory complete.
+- [ ] First integrated runtime slice and end-to-end acceptance suite.
 - [ ] First reproducible candidate release.
 
 ## Contributing
 
-Changes should be small, reviewable and covered by tests. See [Development](docs/development.md). Security issues should be reported privately; do not open public issues containing secrets or exploit details.
+Changes should be small, reviewable and covered by tests. See [Contributing](CONTRIBUTING.md) and [Development](docs/development.md). Security issues should be reported privately; do not open public issues containing secrets or exploit details.
 
 ---
 
