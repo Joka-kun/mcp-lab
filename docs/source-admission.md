@@ -10,7 +10,7 @@ The canonical source root on the test server is:
 
 operator-selected source directory (mounted read-only as /source)
 
-The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c). This is the reviewed checkpoint, not a claim that the current source still matches. Its legacy --check depends on host-specific paths and is not executed inside MCP Lab. Instead, the offline migrator verifies exact file inventory, byte hashes, deployment manifest and recorded versions against both explicit read-only roots.
+The active selector is deployment/deploy_runtime_20261130.sh (SHA-256 b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910). This is the re-reviewed checkpoint. The full current selector was read, and its selection rules, 56 selected names, deployment directory and manifest inventory were independently compared. The original checkpoint was 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c; its exact historical bytes were not recovered. The selector is treated only as data; no legacy deployment code is executed. Full source/deployed byte comparison still must pass at execution time. Its legacy --check depends on host-specific paths and is not executed inside MCP Lab. Instead, the offline migrator verifies exact file inventory, byte hashes, deployment manifest and recorded versions against both explicit read-only roots.
 
 ## Exact selection
 
@@ -28,7 +28,7 @@ The migration script refuses to proceed if the selector, server or dependency lo
 
 | Input | SHA-256 |
 |---|---|
-| Deployment selector | 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c |
+| Deployment selector | b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 |
 | runtime/server.py | bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286 |
 | Runtime requirements lock | 5ec9bc6a72d8aac3d8d6a72071bfade9f84dff49f07d17ebaa9a9982bf54fd11 |
 | Runtime side of scoped-router collision | 1cf70937d65e |

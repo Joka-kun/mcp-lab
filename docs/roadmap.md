@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: re-reviewed all 366 lines of the current selector and verified its unchanged seven candidate names, one exclusion and collision selection. Read-only directory/manifest comparison: 51 source Python files, 84 available candidate Python files, 56 selected names, 56 deployed names and 56 manifest entries; zero missing or extra names. Current source and deployed server hashes agree with pin, dependency lock matches pin, both collision hashes match their pinned prefixes. Repinned only the selector to b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 after this review; historical old selector bytes were not recovered. No claim of full byte parity, stage, or runtime acceptance: offline direct check must still run. PR #15 contains the integration; CI pending.
+
 - 2026-12-04: CI #165 (47358290975) and Secret scan #391 (47358290980) PASS at a298d97. Reconciled PR #15 with this verified integration head: retained canonical snapshot serialization/readback, source symlink/FIFO checks, default-deny build context and its tests, and added direct offline source/deployed parity. Explicit second read-only mount; no network, old host script or interpreter execution. Legacy selector drift remains HOLD (observed b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 vs reviewed 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c); deployed manifest observed 56 modules and versions 3.12.3/1.30.0/2.14.3. Integrated CI pending; no runtime or host mutation.
 
 - 2026-12-04: confirmed CI 47357694161 and Secret scan 47357694184 PASS at `0c05945a` including default-deny Docker context and rejected candidate-build probe. Simplified source admission to one manifest serializer and one snapshot writer for both scanned preflight and inactive staging. Removed the unused external uv/Python probe and duplicate per-file hash bookkeeping; bounded Gitleaks subprocesses and checked exact version. Regression tests assert identical scanned/staged bytes and refusal of changed manifests. New CI pending; no source import or production operations.
@@ -37,7 +39,7 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 - The product topology remains one canonical MCP server + official tunnel-client + thin CLI + standard MCP local-agent access, but deployment is now Docker-first and project-local. The host launcher is Compose-only; all application processes run in containers.
 - Server credentials are split from the OpenAI key: .secrets/server.env is injected into CLI/tunnel/agent, .secrets/server/ is mounted read-only for tunnel/agent, and local agents never receive .secrets/runtime-api-key.
 - Native tunnel-client flags used by the CLI were checked against the exact upstream v0.0.20 tag (commit c2144b0904980bcbae2636cdca4f4167e9818e0b, matching the installed build); actual local doctor execution remains pending.
-- Source deployment selector: source/deployment/deploy_runtime_20261130.sh, SHA-256 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c.
+- Source deployment selector: source/deployment/deploy_runtime_20261130.sh, reviewed SHA-256 b69e869481ae2dec583b14d26e0b2e206e98af4ce1e935195e93b3b73e960910 (supersedes 2dfea78bdec5bad9b6fecefda655b13f340197c710f7ec8447c1dccf2a61408c).
 - The last verified source snapshot contained 51 top-level runtime Python files; one FCC temporary module is explicitly excluded. The migration must repeat selector parity and all pinned hash checks immediately before copying.
 - Seven candidate names are in the active selector; one is a reviewed basename collision where the runtime copy wins. Six candidate-only modules are added, yielding 56 Python files.
 - server.py SHA-256: bb5feeb374090cc8c487b6b0eef4bb4cf46748d010b9a7c8a361b8fc32845286.
@@ -292,3 +294,7 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — reconcile offline source parity with concurrent simplification
 
 - PR #15 is the integration path for offline parity; retain the shared snapshot writer, single manifest and all parallel hardening. No extra service/dependency. Next: verify CI, review selector drift and capture independent live MCP catalogue; merge only after checks and conflict review. No production cutover.
+
+## 2026-12-04 — re-review selector checkpoint from live read-only evidence
+
+- Full selector read; exact source/deployed/manifest filename sets match, server and lock unchanged, collision prefixes confirmed. The new selector pin does not authorize running it or bypass any byte-level, Gitleaks or discovery gates. Remaining: qualify integrated CI, run offline preflight against both actual roots, capture independent MCP catalogue, then stage/build/verify candidate. No production changes.
