@@ -18,11 +18,7 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 - Never combine unrelated production upgrades in one change.
 
 ## Local validation
-~~~bash
-python scripts/validate_manifests.py
-python -m unittest discover -s tests -v
-python -m compileall -q scripts tests apps/control-plane/src
-git diff --check
-~~~
+
+Use the canonical [development checks](docs/development.md#local-checks).
 
 CI must pass before merge. Production deployment is a separate, explicitly approved operation.
