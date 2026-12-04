@@ -60,7 +60,7 @@ Run these from any working directory; the launcher resolves the repository path 
 ./bin/mcp-lab status
 
 # Read-only source qualification in the migrator container.
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source
+./bin/mcp-lab migrate-runtime --check (maintainer-only; not needed for a normal installation) --source-root /absolute/path/to/selected/source
 ~~~
 
 The source root must be an absolute existing directory. The migrator mounts it read-only. The check validates selector parity, pinned source hashes, toolchain availability, Python syntax and Gitleaks in a temporary directory. It does not copy files, install dependencies, create a host or project `.venv`, write manifests, publish Git commits or change services.
