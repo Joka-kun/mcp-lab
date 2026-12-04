@@ -1,7 +1,7 @@
 # Current tool capability inventory
 
-**Status:** preliminary, read-only review  
-**Source:** current canonical MCP runtime snapshot, 2026-12-04  
+**Status:** preliminary, read-only review
+**Source:** current canonical MCP runtime snapshot, 2026-12-04
 **Purpose:** plan a portable product without shipping the developer's host configuration.
 
 The current server has 38 ordered registrar entries. This is not the same as the live MCP tool count: the accepted smoke surface is 41 tools by default and 42 when the optional artifact capability is enrolled.
@@ -103,3 +103,17 @@ These must not be collapsed into a broad privileged container. Each enabled host
 - [ ] Identify dead, superseded or duplicate modules only after confirming registrar and indirect-import consumers.
 - [ ] Decide which specialized packs are generic enough to ship and which remain optional.
 - [ ] Parameterize personal values in the MCP Lab copy only, after exact source admission.
+
+## Focused source review: consolidation candidates (2026-12-04)
+
+Five registrar modules were read completely from the canonical source, and the server registration/group map was checked against the pinned server SHA-256. No scripts or tools were executed. Findings below are narrower than a complete runtime audit.
+
+| Entries | Evidence | Recommended simplification / acceptance gate |
+|---|---|---|
+| 11–13 | Three versioned environment adapters, each 61 lines (183 total). Identical SSH option set, validation structure, hash-pin check, subprocess invocation, timeout and JSON parsing. The registered versioned operations remain distinct. | After source admission, share one fixed-operation runner and retain the three operation identifiers and version-specific pins until actual consumer/contract tests justify retirement. Do not expose a caller-supplied command, target, script or hash. |
+| 13 | The tool description advertises a different confirmation token from the actual accepted run token. | Correct the description in the imported copy after capturing the original catalogue; test the accepted token and rejection of incorrect tokens. Record intentional contract delta rather than bypassing the parity gate. |
+| 11–13 | Remote script pin is enforced via Python assert; script is read once for hashing and reopened for execution. Run timeout is 325 seconds, greater than the recorded hosted tunnel deadline. | Fail closed with an explicit check against the same immutable bytes used for execution; qualify owner-controlled helper and SSH identity. Bound subprocess output and align synchronous deadline; defer long jobs to an existing scoped job facility only if needed. |
+| 03 | Privileged admin adapter invokes a fixed sudo helper; request-size ceiling is 1 GiB and stdout is buffered. Write handlers depend on the developer-workflow tracking module. | Keep admin optional and fail closed without helper; use bounded request/response sizes. Preserve audit/task semantics on writes; do not treat the helper or tracking module as disposable without end-to-end authorization tests. |
+| 32 | Public hardware inventory calls a fixed sudo helper with a sanitized environment; response size and receipt are checked after buffered execution. | Keep optional read-only capability, no generic shell or sudo. Test missing helper, malformed receipt, timeout and bounded output. |
+
+The three environment adapters are the first concrete code consolidation candidate, not three proven dead modules. Use standard-library subprocess/json and existing OpenSSH; no new runner framework or gateway. Preserve distinct operation-specific authorization and registration. The remaining 33 registrar entries still need complete source review; indirect modules and selected candidate-only modules must also be audited before admission. Do not copy developer-specific identifiers, addresses, script paths or credentials into the distributable package.
