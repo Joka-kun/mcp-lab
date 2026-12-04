@@ -11,6 +11,20 @@ MCP Lab is one self-hosted product with two equal domains:
 
 The platform provides a common installation, configuration, authorization, diagnostics, update, backup and recovery model. It does not absorb the internal implementation of upstream products.
 
+## Replacement independence
+
+MCP Lab is the complete replacement product, not an extension, wrapper or control-plane client for the previously installed system.
+
+- It must install, start, operate, update, diagnose, back up and restore without the legacy Home Lab/Hermes runtime being present or reachable.
+- It must not import or depend on legacy configuration, service registries, project inventories, databases, secrets, credentials, filesystem paths, host identities, tunnel IDs or deployment state.
+- The legacy installation and its historical inventories are not architecture, capability, compatibility or acceptance authorities. A legacy capability list may be treated only as an untrusted discovery hint; each capability must be re-derived from current product requirements and specified in MCP Lab's own OpenSpec.
+- MCP Lab owns its own product configuration, state, secrets, component lifecycle, tunnel-client instance, health/diagnostics and recovery process.
+- Remote Linux hosts, routers, Docker engines and Git repositories are external targets selected and configured by the operator. They are not bootstrap services or sources of product truth.
+- Globally installed host copies of Beads, OpenSpec or Codebase Memory do not count as installed MCP Lab components. The MCP Lab Developer profile must provision and verify its own pinned components.
+- Clean-room acceptance starts on a supported host with Docker/Compose and operator-supplied credentials only. It must not assume a prior MCP system, registry, tunnel or host-specific configuration.
+
+No legacy tool count or registrar parity target is imposed. Product capability acceptance is defined by the active MCP Lab requirements, security contracts and end-to-end tests.
+
 ## 2. Selected architecture
 
 Use a **modular monolith** with one canonical MCP Core, one operator CLI and separately replaceable upstream executables. Use Docker Compose as the initial deployment/lifecycle boundary.
@@ -58,7 +72,7 @@ MCP Core owns only product-specific behavior:
 - Narrow infrastructure capability interfaces.
 - Component lifecycle and compatibility reporting.
 
-The current Core uses the official MCP Python SDK 2.3.0, which supports the 2026-07-28 protocol revision and earlier clients. The runtime image currently pins official OpenAI tunnel-client 0.0.20; 0.0.22 remains a candidate until isolated upgrade, doctor, STDIO and rollback acceptance passes. Release availability alone is not qualification.
+The current Core uses the official MCP Python SDK 2.3.0, which supports the 2026-07-28 protocol revision and earlier clients. The runtime image currently pins official OpenAI tunnel-client 0.0.20; 0.0.22 remains a candidate until isolated upgrade, doctor, STDIO and rollback acceptance passes. These are MCP Lab-owned pins, not inherited versions or configuration from another installation. Release availability alone is not qualification.
 
 Use STDIO by default. Streamable HTTP is supported only where there is an actual client requirement; bind to loopback by default and enforce Host/Origin checks and authentication before any non-loopback exposure. Do not implement legacy SSE as a new transport.
 

@@ -2,126 +2,132 @@
 
 ## Status
 
-The canonical CI/security status, verified test evidence and remaining release gates are maintained in the [roadmap](roadmap.md). Runtime import and production cutover remain blocked until source provenance, dependency reproducibility, capability portability and full MCP parity are independently qualified.
+MCP Lab is a standalone replacement product. Its installation and operation must not require the previously installed Home Lab/Hermes system, its runtime, service registry, configuration, secrets, project inventory, tunnel or globally installed developer tools.
 
-The universal product dependency lock is committed and CI-qualified. The migration image reads the 29-pin application input and hash lock from a separate /workspace/lock-input directory, verifies that the application pins match the 30-entry deployed source freeze after excluding installer-only pip==24.0, and stages only requirements.lock inside the candidate runtime inventory. CI regenerates and byte-compares the lock, then verifies binary-only wheel availability on Linux amd64 and arm64. The runtime image defers dependency installation until canonical runtime/server.py is admitted. This closes dependency-lock reproducibility, not the independent source/deployed Compose provenance gate.
+The current repository contains a qualified first Core slice, not yet the complete replacement:
 
-The artifact-download stages remain independent: the default runtime downloads only the pinned tunnel-client, while the maintenance image downloads only Gitleaks. Both use a small Python-standard-library fetcher that streams HTTPS, verifies the architecture-specific SHA-256 before reading the archive, and copies exactly one regular-file member without extracting archive paths. The Docker build no longer installs curl or a separate archive utility. The fetcher exists only in intermediate stages; final images retain the same artifact separation. The host launcher creates project-local state, so no state-directory/chown layer is baked into the common image.
+- The canonical MCP Core exposes two read-only tools: `health` and `capabilities`.
+- Core uses MCP Python SDK 2.3.0 and STDIO.
+- The runtime image contains the official OpenAI tunnel-client 0.0.20, pinned by architecture-specific SHA-256. Version 0.0.22 is a candidate, not the current image baseline.
+- The image runs unprivileged, removes pip/ensurepip from the final image and uses a default-deny exact-file Docker build context.
+- CI #564 and Secret Scan #916 passed on code commit `2109e66d`: 118 unit tests (115 passed, 3 skipped), 16 MCP SDK 1.30.0 compatibility STDIO tests, 6 SDK 2.3.0 Core contract tests, real STDIO discovery, Docker build/smoke tests and Compose credential/mount isolation. The measured runtime image was 68,579,421 bytes and the build context 87.65 kB.
 
-The image has not yet been installed on the test server. A read-only Docker inventory showed existing host containers; none were changed and no MCP Lab service was started. Runtime import, tunnel start and production cutover remain blocked.
-
-## Friend-ready first-run target
-
-The final user journey is clone, enter the project folder and run one guided command:
-
-~~~sh
-git clone https://github.com/Joka-kun/mcp-lab.git
-cd mcp-lab
-./bin/mcp-lab install --interactive
-~~~
-
-This command is a target, not current behavior. Today, `./bin/mcp-lab install` only builds the pinned image. The guided flow must not be declared ready until it creates local config/secrets, optionally configures the operator's own tunnel, starts the Compose project, verifies MCP discovery and prints client instructions.
-
-Every installation uses its operator's own credentials. The OpenAI tunnel is optional; local agents must work without the Runtime API Key. See [product vision](product-vision.md).
-
-
+The Developer profile installer, Infrastructure capabilities, complete authorization/audit model, guided clean-room installation, independent update/backup/restore/rollback and full replacement acceptance remain incomplete. No production cutover is claimed.
 
 ## Host prerequisites
 
+- Supported Linux host.
 - Docker Engine.
 - Docker Compose plugin v2.
-- A normal non-root user with permission to access Docker.
+- A normal non-root operator with permission to access Docker.
 
-The launcher refuses to run as root and never retries through sudo. It does not need host Python, uv, Gitleaks or tunnel-client. If Docker access is unavailable, fix the user's normal Docker permissions rather than running MCP Lab with sudo.
+MCP Lab does not require host Python, uv, Gitleaks, tunnel-client, systemd services, a pre-existing MCP runtime, a host project registry or a globally installed Developer toolchain. The launcher refuses root/sudo execution and does not silently escalate privileges.
 
-## Project-local layout
+## Project-local deployment boundary
 
-The launcher derives the checkout root from its own location, creates local state directories and derives a unique Compose project name from the resolved project path. The image tag is also project-scoped, so two checkouts do not overwrite each other's local image tag.
+Run MCP Lab from its checkout. The POSIX launcher resolves the project root from its own location and scopes the Compose project and image tag to that checkout. Different checkouts can coexist without fixed container names or global Compose operations.
 
-| Project path | Purpose |
+Current project-local paths:
+
+| Path | Purpose |
 |---|---|
-| `.state/config.json` | Tunnel ID reference and canonical server argv; mode 0600 |
+| `.state/config.json` | MCP Lab configuration, tunnel ID reference and selected server argv |
 | `.state/home/` | Container HOME |
-| `.state/config/`, `.state/data/`, `.state/state/` | XDG configuration and application state |
-| `.state/logs/` | Application logs and optional operator exports; no duplicate tunnel-client log |
-| `.secrets/runtime-api-key` | OpenAI Runtime API Key; file mode 0600, available only to CLI and tunnel containers |
-| `.secrets/server.env` | Server-only environment variables; file mode 0600, injected into CLI/tunnel/agent containers |
-| `.secrets/server/` | Server-only file credentials; directory mode 0700, mounted read-only into tunnel and agent containers |
+| `.state/config/`, `.state/data/`, `.state/state/` | Container XDG configuration and state |
+| `.state/logs/` | Project-local application logs |
+| `.secrets/runtime-api-key` | Operator-supplied OpenAI Runtime API Key; file mode 0600 |
+| `.secrets/server.env` | Server-only environment values; file mode 0600 |
+| `.secrets/server/` | Server-only file credentials; directory mode 0700 |
 
-All paths are relative to the selected checkout. No `/root`, host HOME, host `~/.config`, host virtual environment or host systemd unit is used.
+All paths are relative to the selected MCP Lab checkout. No host HOME, host `~/.config`, host virtual environment or host systemd unit is used. MCP Lab does not import old system configuration or secrets; the operator supplies credentials for the new installation.
 
-## Compose service boundaries
+## Current Compose service boundaries
 
-| Service | Writable project mounts | Read-only mounts / restrictions |
-|---|---|---|
-| `cli` | `.state`, `.secrets` | Image code read-only; non-root; no Docker socket |
-| `tunnel` | `.state` | Image code read-only; `.secrets` read-only; no published health/MCP port |
-| `agent` | `.state` | Image code read-only; `server.env` injected and `.secrets/server/` read-only; no OpenAI Runtime API Key; stdio only |
-| `migrator` / `stager` | Only the stager writes inactive `.migration/` | Separate maintainer image; source and deployed runtime read-only; no network or secrets; root filesystem read-only; temporary checks use tmpfs `/tmp` |
+The active Compose file contains exactly three services:
 
-`install` builds only the project-tagged runtime image. Maintainers explicitly use `install --maintenance` to build a separate migration image containing Gitleaks and migration/candidate tooling. Normal operator installs do not download or ship these maintenance-only tools. Compose uses installed images with `pull_policy: never`; normal commands do not build or pull them. A candidate is built separately.
+| Service | Purpose | Writable project mounts | Secret boundary |
+|---|---|---|---|
+| `cli` | One-shot operator commands | `.state`, `.secrets` | Receives Runtime API Key file reference and server env |
+| `tunnel` | Long-running official OpenAI tunnel-client | `.state` | `.secrets` mounted read-only; server env injected |
+| `agent` | Ephemeral MCP STDIO server for local agents and verification | `.state` | Receives server env and read-only `.secrets/server/`; never receives OpenAI Runtime API Key |
 
-Every service uses a read-only root filesystem, dropped Linux capabilities and `no-new-privileges`. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. The internal tunnel health listener binds only to container loopback.
+All services use a read-only container root filesystem, dropped Linux capabilities, `no-new-privileges`, a non-root UID/GID and bounded tmpfs. There are no published ports, host networking, privileged containers, host-home mounts or Docker socket mounts. Bind mounts explicitly disable automatic host-path creation.
 
-The host wrapper checks Compose labels and scans visible host process arguments before starting/restarting a Tunnel ID. If an external container or legacy host process has the same or an unprovable Tunnel ID, startup is refused. It never kills or stops a process owned by another project.
+There are no `migrator`, `stager`, maintenance or candidate services/images in the active product architecture.
 
-## Commands
+## Current commands
+
+The commands below reflect the current launcher, not the future guided installer:
 
 ~~~sh
-# Build the small runtime image; no containers are started.
+# Help works before Docker checks and does not create project state.
+./bin/mcp-lab --help
+
+# Build the project-tagged Core runtime image; does not start services.
 ./bin/mcp-lab install
 
-# Maintainers only: also build the separate offline migration image.
-./bin/mcp-lab install --maintenance
-
-# Read current project-local status.
-./bin/mcp-lab status
-
-# Run source parity, toolchain, syntax and Gitleaks checks in the read-only migrator.
-./bin/mcp-lab migrate-runtime --check --source-root /absolute/path/to/selected/source --deployed-root /absolute/path/to/deployed/runtime
-~~~
-
-Both source and deployed runtime paths must be absolute existing directories. The host wrapper resolves both, then the offline migrator mounts both read-only with no writable project mount.
-
-After the two-phase runtime migration and exact MCP acceptance pass, the remaining operator commands will be:
-
-~~~sh
+# Configure this installation with the operator's own tunnel.
 ./bin/mcp-lab setup --tunnel-id tunnel_...
+
+# Inspect project-local state/configuration.
+./bin/mcp-lab status
+./bin/mcp-lab config show
+./bin/mcp-lab config validate
+
+# Verify MCP initialize/tools/list over STDIO without calling tools.
+./bin/mcp-lab verify
+
+# Start the canonical MCP server for a local STDIO client.
+./bin/mcp-lab server run
+
+# Diagnose and manage this installation's own tunnel.
 ./bin/mcp-lab tunnel doctor
 ./bin/mcp-lab tunnel start
 ./bin/mcp-lab tunnel status
 ./bin/mcp-lab tunnel logs
+./bin/mcp-lab tunnel stop
+
+# Generate a standard local or SSH-based agent configuration.
+./bin/mcp-lab agent config
 ~~~
 
-These tunnel commands are implemented but must not be used until the canonical runtime has been imported and accepted. `setup` stores the API key in the project-local secret mount; the long-running tunnel service sees that mount read-only.
+`install` currently builds the pinned Core image only. It does not yet install a selected Core/Developer/Infrastructure/Full profile, perform a guided first-run flow, provision all upstream tools, or qualify the complete replacement. The target `install --profile ...` and top-level `doctor` lifecycle are future product work, not implemented commands.
 
-## Image qualification
+## Image and dependency boundary
 
-- Python 3.12.16 slim Bookworm is pinned by a multi-architecture manifest digest as a candidate. The production runtime remains on Python 3.12.3 until imported-runtime acceptance.
-- Official OpenAI tunnel-client v0.0.20 release archives are pinned by SHA-256 for amd64 and arm64.
-- Gitleaks 8.30.1 release archives are pinned by SHA-256 for amd64 and arm64. The maintenance and candidate-build stages use the pinned scanner; the default runtime and final candidate image do not ship it.
-- CI currently builds and smoke-tests linux/amd64. An arm64 build remains a separate qualification gate.
-- Runtime dependencies are installed and checked during image build from `runtime/requirements.lock` once the approved migration stage creates that file. The final runtime, maintenance and candidate images all remove `pip` and `ensurepip`; only the intermediate `migration-build`/candidate build steps retain pip for qualification. The final maintenance image retains Gitleaks for source scans, while the final candidate removes Gitleaks after scanning and dependency installation. No host or final-image package-manager operation is part of deployment.
+- Python 3.12.16 slim Bookworm is pinned by its multi-architecture image digest.
+- MCP Python SDK 2.3.0 is the single direct Python runtime dependency; the 30-package transitive closure is SHA-256 locked.
+- Official OpenAI tunnel-client 0.0.20 is downloaded with per-architecture SHA-256 verification.
+- uv is a CI-only lock-generation tool; it is not installed on operator hosts or copied into the runtime image.
+- Gitleaks runs as a separately pinned CI Secret Scan action; it is not a Core binary or runtime dependency.
+- The final image contains no pip module, pip launchers or ensurepip.
+- The default Core image does not contain Beads, OpenSpec, Codebase Memory or Superpowers. Those belong to the independently versioned Developer profile and must not inflate Core.
 
-## Current hold points
+The Dockerfile selects the correct tunnel-client artifact for amd64/arm64 and CI verifies wheel availability for both architectures. Full arm64 runtime-image smoke acceptance remains open.
 
-1. Build the image on the test server without starting a service; compare the runtime UID and project-local paths.
-2. Complete the separate two-phase copy-only migration and exact 41/42-tool MCP acceptance.
-3. Verify local and SSH stdio agent handshakes.
-4. Only then perform a separately approved tunnel cutover with a rollback plan.
+## Clean-room replacement acceptance
 
-The current branch has not changed the existing runtime source, production tunnel, router, firewall or existing Docker projects.
+The product is not a complete replacement until it passes on a clean supported Linux environment with no previous MCP/Home Lab installation:
 
-Build context is default-deny: only explicitly admitted application/runtime inputs enter the normal Docker context. Do not keep credentials in admitted Python or lock files. CI checks synthetic excluded files and rejection of an unadmitted named candidate context.
+1. Clone MCP Lab into an arbitrary user-selected project directory.
+2. Install the Core image using only Docker/Compose and repository-pinned artifacts.
+3. Create fresh project-local state and secrets with restrictive permissions.
+4. Start and verify the Core over MCP STDIO without any tunnel credential.
+5. Configure the operator's own OpenAI tunnel separately and verify ChatGPT connectivity.
+6. Install the Developer profile from MCP Lab's own pinned artifacts; exercise real Beads, OpenSpec, Codebase Memory and Superpowers workflows.
+7. Enable only explicitly granted Infrastructure capabilities and verify negative authorization cases.
+8. Test independent component updates, backup, restore and rollback.
+9. Measure startup, RSS, CPU, MCP latency, image size and representative indexing time.
 
-Tunnel and local stdio processes replace the Python dispatcher with `exec`, preserving the existing Compose init boundary and avoiding a custom stdout relay. Tunnel output uses Docker's native local driver with 10m × 3 rotation. Engine-managed logs are not part of project-local application state or backup. No Docker daemon configuration is changed.
+The acceptance oracle is the MCP Lab OpenSpec contract, its own tests/CI, and official upstream behavior. Legacy tool counts, source hashes, project registrations and host-global installations are not acceptance criteria.
 
-The offline `migrator` and `stager` use a separate project-tagged maintenance image and share one Compose definition and the same two read-only source mounts. The stager alone adds the writable inactive `.migration` directory; neither job receives server or tunnel credentials. CI verifies the resolved native Compose JSON model, including exact mount targets, read-only flags and network isolation, rather than relying solely on source text.
+## Security and operations
 
-The common stage no longer explicitly requests Bash as an additional OS package; the pinned Python base image may already include it. Dockerfile build steps use the base image's POSIX `/bin/sh`, and runtime commands invoke Python or pinned native binaries directly. The host `bin/mcp-lab` launcher is independently POSIX sh.
+- Keep credentials out of Git, Docker build context, image layers, process arguments and logs.
+- Keep the OpenAI Runtime API Key separate from server-only credentials.
+- Require explicit operator confirmation before destructive or externally visible actions.
+- Do not use unrestricted shell, root or unrestricted Docker socket access in Core.
+- External hosts, routers and network devices are targets configured by the operator; MCP Lab does not infer or inherit their identities or credentials.
+- Backup/restore must preserve only MCP Lab-owned configuration, Beads/OpenSpec state and verified component data. Do not copy opaque state from a previous installation.
 
-## Shared OS base
-
-A single pinned Python base stage installs CA certificates once. Independent build-only artifact stages invoke `fetch_pinned_artifact.py`, which streams official HTTPS archives, verifies SHA-256 before archive inspection, and copies only the requested regular executable member to `/out` without path extraction. No curl, tar or unzip package is installed. The helper is copied only into intermediate download stages; the default runtime contains only `verify_runtime.py` from the scripts directory. The final maintenance image contains the migration selector, candidate qualifier and Gitleaks but no pip/ensurepip. The final candidate retains the verification scripts and admitted runtime dependencies, but removes pip/ensurepip and Gitleaks before it is used for offline MCP discovery. Project state directories are created by the host launcher and bind-mounted, not baked into the image.
-
-The host launcher handles `./bin/mcp-lab --help` (and no arguments) before checking Docker or creating `.state`/`.secrets`. First-run discovery is therefore available before the image is built. Operational commands still require Docker Engine and Compose v2.
+See [product vision](product-vision.md), [architecture](architecture.md), [secrets model](secrets.md) and the root [ROADMAP](../ROADMAP.md).

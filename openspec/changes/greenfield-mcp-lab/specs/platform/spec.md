@@ -75,3 +75,46 @@ MCP Lab SHALL pin and manage each mandatory upstream component independently.
 #### Scenario: Single component update
 - **WHEN** an operator updates one Developer Ecosystem component
 - **THEN** unrelated component versions SHALL remain unchanged unless an explicit compatibility constraint requires otherwise
+
+
+### Requirement: Standalone replacement independence
+
+MCP Lab SHALL operate as a complete standalone replacement without depending on the previously installed Home Lab/Hermes environment.
+
+#### Scenario: Clean host installation
+
+- **WHEN** an operator installs MCP Lab on a supported host that has never run the previous system
+- **THEN** MCP Lab SHALL install, configure, start and verify its Core using only its own pinned artifacts, Docker/Compose prerequisites and operator-supplied configuration
+
+#### Scenario: Legacy system is unavailable
+
+- **WHEN** the previous system, its registry, databases, services and credentials are absent or unreachable
+- **THEN** all implemented MCP Lab Core and Developer-profile workflows SHALL continue to operate without attempting to query or import that system
+
+#### Scenario: External infrastructure target
+
+- **WHEN** an operator configures a Linux host, router, Docker engine or repository as an external target
+- **THEN** MCP Lab SHALL use only the endpoint and credentials explicitly supplied for that target and SHALL NOT treat it as a source of MCP Lab architecture, state or capability truth
+
+### Requirement: MCP Lab-owned Developer toolchain
+
+MCP Lab SHALL provision and manage its pinned Beads, OpenSpec, Codebase Memory and Superpowers components inside its own Developer profile.
+
+#### Scenario: Host-global tools are present
+
+- **WHEN** the host has globally installed copies of one or more Developer Ecosystem components
+- **THEN** those copies SHALL NOT count as MCP Lab profile installation or qualification evidence
+
+#### Scenario: Clean Developer profile
+
+- **WHEN** an operator installs the Developer profile on a clean host
+- **THEN** MCP Lab SHALL install or configure all four pinned upstream components through their supported native mechanisms and verify their actual workflows
+
+### Requirement: Product-owned capability contract
+
+MCP Lab SHALL define its supported capabilities through its own active OpenSpec requirements and acceptance tests, not by preserving legacy runtime tool counts or registrar inventories.
+
+#### Scenario: Legacy inventory differs
+
+- **WHEN** a historical capability inventory contains tools or groups not present in the active MCP Lab specification
+- **THEN** MCP Lab SHALL NOT add those capabilities solely to reproduce legacy parity; each capability requires a current product requirement, security design and acceptance test

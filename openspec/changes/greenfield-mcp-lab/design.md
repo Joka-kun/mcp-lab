@@ -1,5 +1,11 @@
 # Design: Greenfield MCP Lab
 
+## Replacement boundary
+
+MCP Lab is a complete standalone replacement, not a plugin or wrapper around a previously installed system. It must bootstrap and operate with no legacy Home Lab/Hermes runtime, registry, database, host-global developer tools, state, secrets, tunnel configuration or machine-specific paths. External hosts and network devices are explicitly configured targets, never sources of product truth. Historical inventories and tool counts do not define the MCP Lab capability contract.
+
+The MCP Lab repository, its active OpenSpec requirements, tests/CI and official upstream contracts define the product. MCP Lab owns its own project-local configuration, state, secrets, lifecycle and recovery.
+
 ## Architecture
 
 One modular-monolith MCP Core and one operator CLI. The official OpenAI tunnel-client launches the canonical server over STDIO. Local agents use STDIO; remote agents may use SSH STDIO. Streamable HTTP is available only when needed and remains loopback-only until remote authentication and Host/Origin checks are qualified.
@@ -28,4 +34,4 @@ The supported task-completion workflow requires OpenSpec validation, Git commit,
 
 ## Upstream versions
 
-Exact pins and per-architecture artifact hashes are in versions/developer-ecosystem.lock.json. They are selected pins, not proof of installation or end-to-end qualification.
+Exact pins and per-architecture artifact hashes are in versions/developer-ecosystem.lock.json. They are selected pins, not proof of installation or end-to-end qualification. Host-global copies do not count as MCP Lab installations; the Developer profile must provision and verify the pinned tools inside its own product boundary.

@@ -39,9 +39,10 @@
 - [x] Remove machine-specific legacy runtime/migration audit documents from the active product tree.
 - [x] Establish this repository and its own OpenSpec/CI/upstream evidence as the source of truth.
 - [x] Remove the synthetic SDK grouped-facade probe; retain real MCP Lab Core contract tests.
-- [ ] Pass fresh CI and Secret Scan after the documentation/probe cleanup.
+- [x] Pass fresh CI and Secret Scan after the documentation/probe cleanup (CI #564 / Secret Scan #916 on code commit 2109e66d).
 - [x] Measure the CI-time effect of removing the synthetic SDK probe.
-- [ ] Add profile-based install/config/doctor lifecycle to the operator CLI.
+- [ ] Add profile-based install/config/doctor lifecycle to the operator CLI, bootstrapping from MCP Lab-owned manifests only.
+- [ ] Prove the Core installer works on a clean Linux host with no previous MCP/Home Lab runtime, registry, tunnel or global Developer toolchain.
 - [ ] Complete clean-room Core installation and ChatGPT tunnel acceptance.
 
 ## P1 — Mandatory Developer profile

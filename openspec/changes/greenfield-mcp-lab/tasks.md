@@ -12,13 +12,16 @@
 - [x] Remove migration-only code after usage and dependency verification.
 - [x] Remove machine-specific legacy runtime/migration audit documents from the active product tree.
 - [x] Establish the MCP Lab repository, OpenSpec, CI and official upstream documentation as the only project sources of truth.
+- [x] Specify MCP Lab as a complete standalone replacement with no legacy runtime, registry, state, secrets or host-global toolchain dependency.
+- [x] Move migration-first and machine-specific runtime records out of the active product tree.
+- [ ] Prove clean-room installation on a host without any previous MCP/Home Lab system.
 - [x] Replace the synthetic SDK grouped-facade probe with tests of the actual MCP Lab Core.
 
 ## 2. Developer Ecosystem
 
 - [x] Select exact upstream releases and pin Linux amd64/arm64 artifact digests.
 - [x] Pin Superpowers to an exact source commit.
-- [ ] Implement Developer profile installation and diagnostics.
+- [ ] Implement Developer profile installation and diagnostics from MCP Lab-owned pinned artifacts, without relying on host-global copies.
 - [ ] Implement native Beads task/dependency workflows.
 - [ ] Implement OpenSpec proposal/validation/archive workflows.
 - [ ] Implement Codebase Memory indexing/query/coverage/revision receipts.

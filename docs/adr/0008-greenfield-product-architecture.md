@@ -6,11 +6,11 @@
 
 ## Context
 
-MCP Lab has two equal product domains: AI Infrastructure and AI Developer Platform. The product must be self-hosted, portable, secure and easy to maintain. A migration-first architecture would make historical runtime details and registrar counts permanent constraints, even though the current repository does not contain a qualified production runtime.
+MCP Lab has two equal product domains: AI Infrastructure and AI Developer Platform. It is the complete replacement product for the previously installed Home Lab environment, not an extension or wrapper. The product must be self-hosted, portable, secure and easy to maintain. A migration-first architecture would make historical runtime details, host configuration and registrar counts permanent constraints, even though the current repository does not contain a qualified production runtime.
 
 ## Decision
 
-1. Build MCP Lab as a greenfield product. Legacy code and documentation are reference material only; reuse requires evidence of a current product requirement.
+1. Build MCP Lab as a complete greenfield replacement. It must install and operate without the previous Home Lab/Hermes system. Do not import its runtime, state, registry, inventory, credentials, paths, host identities or tunnel configuration. Legacy code and documentation are historical discovery material only; reuse requires an independently approved current product requirement and fresh tests.
 2. Use a modular monolith with one canonical MCP Core and a small operator CLI.
 3. Use the official MCP SDK and official OpenAI tunnel-client. Do not build a second MCP gateway, poller, session manager or response queue.
 4. Use native upstream CLIs/APIs behind thin, typed adapters. Keep Beads, OpenSpec, Codebase Memory and Superpowers replaceable and independently versioned.
@@ -26,3 +26,5 @@ MCP Lab has two equal product domains: AI Infrastructure and AI Developer Platfo
 - Old migration-specific files can be removed after reference and dependency checks.
 - The Core stays small; larger native developer binaries are confined to the Developer profile.
 - The platform is evaluated by clean-room and end-to-end evidence, not by compatibility with the legacy architecture.
+- The old system is not a runtime dependency, bootstrap provider, registry, state store, capability oracle or acceptance environment.
+- The product must be deployable on an unrelated clean Linux host using only its own pinned artifacts and operator-provided configuration.

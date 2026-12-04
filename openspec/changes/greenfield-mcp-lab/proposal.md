@@ -4,7 +4,7 @@
 
 MCP Lab must become one coherent self-hosted AI infrastructure and developer platform. The previous migration-first framing made legacy runtime import and historical tool counts appear mandatory. That is not the product requirement.
 
-The platform must instead start from current operational needs, keep the Core small, and integrate mature upstream developer tools without reimplementing them.
+The platform must instead start from current operational needs, keep the Core small, and integrate mature upstream developer tools without reimplementing them. It must fully replace the old installed environment rather than depend on it for runtime, service discovery, state, credentials, project registration, developer tooling or acceptance. A clean deployment must work on a host that has never run the old system.
 
 ## What Changes
 
@@ -16,6 +16,8 @@ The platform must instead start from current operational needs, keep the Core sm
 - Define index freshness against a clean committed Git revision.
 - Define authorization, host-helper boundaries, component lifecycle and independent acceptance evidence.
 - Retire migration-specific architecture as a product obligation.
+- Define the standalone replacement boundary: no legacy runtime, state, registry, host-global toolchain, credentials, tunnel configuration or fixed legacy tool-count dependency.
+- Require clean-room installation and end-to-end acceptance using only MCP Lab-owned state and operator-supplied external target configuration.
 
 ## Impact
 

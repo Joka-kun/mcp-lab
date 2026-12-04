@@ -32,6 +32,10 @@ These are two integrated domains of one product, not unrelated projects.
 
 A user should be able to clone MCP Lab onto their own Linux computer or server, install a chosen profile, provide their own credentials and connect ChatGPT or another MCP client. Their installation must not depend on the developer's IP addresses, hostnames, usernames, SSH keys, Tunnel ID, API keys, router configuration or private project paths.
 
+MCP Lab is intended to replace the entire previously installed Home Lab environment. The replacement must be self-contained: it owns its own runtime, configuration, state, secrets, service lifecycle, diagnostics, developer toolchain, update and recovery flows. It must not require the old system to install, start, register projects, discover tools, connect to clients or manage infrastructure. Any remote machine or network device is an operator-configured target, accessed with credentials supplied for that target.
+
+The product's feature scope is derived from user-approved requirements, this repository's OpenSpec specifications and independently verified upstream contracts. Old runtime files, tool lists, registries, host configuration and deployment snapshots are historical context only. They do not define MCP Lab's API, architecture, tool count or acceptance criteria.
+
 ## The four mandatory Developer Ecosystem components
 
 The Developer profile includes and manages:
