@@ -1,13 +1,13 @@
 # ADR 0006: Project-local Docker deployment
 
-- Status: Accepted; Docker-first baseline implemented, mini-PC and runtime-migration qualification pending
+- Status: Accepted; Docker-first baseline implemented, server host and runtime-migration qualification pending
 - Date: 2026-12-04
 
 ## Context
 
 The owner requires the entire MCP Lab application to be deployable in Docker from whichever project folder receives the checkout. The earlier host-oriented CLI/systemd/venv implementation has been removed from the active branch. The current implementation keeps the operator CLI, tunnel-client and migration checks in project-scoped containers.
 
-The mini-PC already has a working Docker Engine and Docker Compose environment. A read-only check confirmed that the existing /olympus Compose project validates and its services remain running. That project is outside this change and must not be modified.
+The server host already has a working Docker Engine and Docker Compose environment. A read-only check confirmed that the existing /olympus Compose project validates and its services remain running. That project is outside this change and must not be modified.
 
 ## Decision
 
@@ -19,7 +19,7 @@ The mini-PC already has a working Docker Engine and Docker Compose environment. 
 6. The OpenAI Runtime API Key is mounted read-only into the tunnel container at a fixed path and referenced by file path in config. Server-only variables from .secrets/server.env are injected into CLI/tunnel/agent; file credentials from .secrets/server/ are mounted read-only for tunnel and agent. The local agent never receives the OpenAI Runtime API Key.
 7. Containers run as the invoking non-root UID/GID with a read-only root filesystem where practical, dropped capabilities and no-new-privileges. No privileged mode, host networking, Docker socket mount, host-home mount or published MCP port is allowed.
 8. The current migrator is a read-only preflight: source read-only, no writable project mounts and no secret mounts. A future stager may write only the project runtime/ destination after preflight.
-9. Local agents use an ephemeral Compose stdio job with server-only env/file secrets. They never receive the OpenAI Runtime API Key. Remote agents use SSH stdio to invoke the same project-local launcher on the mini-PC.
+9. Local agents use an ephemeral Compose stdio job with server-only env/file secrets. They never receive the OpenAI Runtime API Key. Remote agents use SSH stdio to invoke the same project-local launcher on the server host.
 10. The host launcher checks Compose Tunnel ID labels and visible host process arguments before start/restart. Unknown or duplicate Tunnel IDs cause a fail-closed refusal; the launcher never kills or stops another project's process.
 11. Docker Compose commands, project name and image tag are scoped to the resolved checkout path. No fixed container names, global Compose operations, volume deletion or broad Docker cleanup are allowed.
 
@@ -40,7 +40,7 @@ The mini-PC already has a working Docker Engine and Docker Compose environment. 
 - No host-home, Docker socket, host-network or published MCP port.
 - Read-only source preflight is implemented. Copy-only staging, exact 41/42-tool acceptance and explicit GitHub publication remain pending.
 - Gitleaks, syntax, dependency/import and exact 41/42-tool MCP acceptance.
-- Local stdio and desktop-to-mini-PC SSH stdio tests.
+- Local stdio and remote-client-to-server SSH stdio tests.
 - No production service or router changes before a separate cutover approval.
 
 
@@ -50,6 +50,6 @@ The mini-PC already has a working Docker Engine and Docker Compose environment. 
 - Compose defines project-scoped CLI, tunnel, agent and read-only migrator jobs. The image tag is unique per checkout.
 - The host launcher is shell-only, rejects root/sudo execution and keeps config, OpenAI key, server env/file secrets, state and logs under the selected project folder.
 - CI #106 passed 41 tests, Compose validation and linux/amd64 image build/smoke checks; Secret scan #240 passed.
-- Not yet qualified: mini-PC image install, arm64 build, runtime import, exact MCP acceptance, live tunnel doctor/start and production cutover.
+- Not yet qualified: server host image install, arm64 build, runtime import, exact MCP acceptance, live tunnel doctor/start and production cutover.
 
 See [the detailed secrets model](../secrets.md).
