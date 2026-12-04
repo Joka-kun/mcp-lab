@@ -1,43 +1,56 @@
 # Development
 
-The default product path is intentionally small: canonical MCP runtime, thin CLI, official tunnel-client and standard MCP clients.
+MCP Lab is developed as a standalone product. Its own Git history, OpenSpec changes, tests, CI evidence and official upstream documentation are the sources of truth. Do not use an installed Home Lab, a host-global toolchain or an external project registry as a development prerequisite.
 
 ## Local checks
 
-~~~bash
+Run the standard-library validators and test suite from the repository root:
+
+```sh
 python scripts/validate_manifests.py
+python scripts/validate_developer_ecosystem.py
 python -m unittest discover -s tests -v
-python -m compileall -q scripts tests apps/control-plane/src
 git diff --check
-~~~
+```
 
-After runtime import:
-
-~~~bash
-./bin/mcp-lab install
-./bin/mcp-lab verify --expected-count 41
-./bin/mcp-lab config validate
-./bin/mcp-lab tunnel doctor
-~~~
+CI additionally downloads the exact pinned OpenSpec 2.3.0 release artifact, validates all active OpenSpec changes, verifies the universal Python hash lock and Linux amd64/arm64 wheel availability, exercises MCP STDIO compatibility, builds and smoke-tests the Core image, and checks the resolved Compose mount/credential boundary. Do not install an unpinned global copy of OpenSpec to reproduce CI.
 
 ## Change workflow
 
-1. Create a focused branch.
-2. Update docs/roadmap.md and the relevant architecture/runbook.
-3. Implement the smallest vertical slice.
-4. Add unit and contract tests.
-5. Run CI and secret scanning.
-6. Open a PR with risks, test evidence and rollback notes.
-7. Keep production changes separate from repository changes.
+1. Confirm the repository, branch, current HEAD and worktree state.
+2. Create or update an OpenSpec change for significant behavior or architecture work.
+3. Update the repository-root ROADMAP.md and the relevant architecture/runbook documentation.
+4. Write focused tests before implementation; verify the failing behavior before fixing it.
+5. Keep changes small and preserve independent upstream ownership.
+6. Run the local validators and relevant tests.
+7. Require CI and Secret Scan to pass on the exact commit being reviewed.
+8. Record measured performance and security evidence; distinguish measurements from estimates.
+9. Keep production deployment and external infrastructure changes separate from repository work.
 
-Do not use broad staging, reset, clean, force-push or history rewriting. The runtime migration script stages only exact imported paths.
+Do not use broad staging, reset, clean, force-push or history rewriting. Prefer a dedicated branch/worktree for parallel agents. Never overwrite another agent's uncommitted or newly published work.
 
 ## Test ownership
 
-`test_control_cli.py` covers config, CLI and agent bindings; `test_docker_contract.py` covers image/mount/launcher contracts; `test_migration.py` covers exact selection and inactive staging; `test_candidate.py` covers snapshot integrity and catalogue parity; `test_runtime_verifier.py` covers MCP discovery; `test_validate_manifests.py` covers product version and compatibility manifests. CI checks action pins from parsed workflow YAML, with positive and negative fixtures. CI also runs real Compose mount isolation. Tests never constitute live runtime acceptance by themselves.
+- `test_control_cli.py`: configuration, secret handling, operator CLI and agent bindings.
+- `test_core_server.py`: canonical MCP Core behavior and tool contracts.
+- `test_dependency_lock.py`: reproducible Python dependency lock.
+- `test_developer_ecosystem_manifest.py`: pinned Beads/OpenSpec/Codebase Memory/Superpowers metadata.
+- `test_docker_contract.py`: Dockerfile, Compose, launcher, image and mount/security contracts.
+- `test_documentation_contract.py`: active documentation must not resurrect retired migration workflows.
+- `test_fetch_pinned_artifact.py`: HTTPS artifact download, checksum and safe archive-member extraction.
+- `test_runtime_verifier.py`: MCP initialize/tools/list verification without invoking tools.
+- `test_validate_manifests.py`: product version and compatibility manifests.
 
-## SDK integration test
+CI also parses workflow YAML to validate immutable action pins and performs native Compose integration checks. Tests prove only the contracts they actually exercise; they do not prove a clean-host installation, a live ChatGPT tunnel or full Developer/Infrastructure product acceptance.
 
-CI runs a real stdio MCP session with SDK 1.30.0 in a disposable virtual environment on the CI runner only. The synthetic server exercises two pages, opaque cursors, annotations/output schema and environment redaction; it rejects all tool calls. The SDK's `list_tools(params=PaginatedRequestParams(...))` API was checked against tag v1.30.0. No new product dependency or host virtual environment is introduced. Test-only transitive dependencies are resolved by pip, not the admitted production lock; this is protocol compatibility evidence, not release qualification. The verifier uses one total timeout for process/session/discovery and always redacts CONTROL_PLANE_API_KEY. See https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/src/mcp/client/session.py.
+## MCP SDK compatibility
 
-The Dockerfile and CI workflow explicitly pin their Python versions. The redundant root `.python-version` host-tool hint is removed; no local pyenv/uv environment is required.
+CI runs a real STDIO client session using the pinned MCP SDK 1.30.0 in a disposable CI-only environment. The compatibility fixture exercises pagination, cursors, annotations/output schema and environment redaction while rejecting tool execution. A separate set of tests exercises the actual MCP Lab Core using SDK 2.3.0. Test-only dependencies are not added to the product runtime lock.
+
+The current Core exposes two read-only tools: `health` and `capabilities`. Do not describe this as a completed infrastructure or Developer tool catalogue.
+
+## Product scope and qualification
+
+The Core image is intentionally small and does not contain Beads, OpenSpec, Codebase Memory or Superpowers. Their pinned versions are described by `versions/developer-ecosystem.lock.json`; product installation and native end-to-end workflows remain open until MCP Lab installs and qualifies them itself.
+
+A successful manifest check, artifact download, `--version` command or CI image build is not end-to-end qualification. Release claims require clean-room install, real upstream workflows, authorization/security tests, backup/restore/rollback and measured performance evidence.
