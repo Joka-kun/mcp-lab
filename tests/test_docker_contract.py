@@ -284,29 +284,39 @@ class DockerContractTests(unittest.TestCase):
         dockerfile=(ROOT/"Dockerfile").read_text()
         self.assertIn("FROM ${PYTHON_BASE_IMAGE} AS base",dockerfile)
         self.assertIn("FROM base AS downloads",dockerfile)
-        self.assertIn("FROM downloads AS security-downloads",dockerfile)
+        self.assertIn("FROM base AS security-downloads",dockerfile)
         self.assertIn("FROM base AS common",dockerfile)
         self.assertIn("FROM common AS migration",dockerfile)
         self.assertIn("FROM migration AS candidate",dockerfile)
         base=dockerfile.split("FROM ${PYTHON_BASE_IMAGE} AS base",1)[1].split("FROM base AS downloads",1)[0]
         downloads=dockerfile.split("FROM base AS downloads",1)[1].split("FROM downloads AS security-downloads",1)[0]
-        security=dockerfile.split("FROM downloads AS security-downloads",1)[1].split("FROM base AS common",1)[0]
+        security=dockerfile.split("FROM base AS security-downloads",1)[1].split("FROM base AS common",1)[0]
         common=dockerfile.split("FROM base AS common",1)[1].split("FROM common AS migration",1)[0]
         migration=dockerfile.split("FROM common AS migration",1)[1].split("FROM migration AS candidate",1)[0]
         self.assertIn("ca-certificates",base)
         self.assertNotIn("curl",base)
         self.assertIn("curl unzip",downloads)
         self.assertNotIn("tar",downloads)
-        self.assertIn("tar",security)
+        self.assertIn("curl tar",security)
+        self.assertNotIn("unzip",security)
         self.assertNotIn("ca-certificates",downloads)
         self.assertNotIn("apt-get install",common)
+        self.assertNotIn("RUN mkdir -p /workspace/.state",common)
+        self.assertNotIn("chown -R",common)
         self.assertNotIn("gitleaks",common.lower())
+        self.assertNotIn("tunnel-client",common)
         self.assertNotIn("migrate_runtime.py",common)
         self.assertNotIn("qualify_candidate.py",common)
         self.assertIn("COPY scripts/verify_runtime.py",common)
         self.assertIn("gitleaks",migration.lower())
+        self.assertNotIn("tunnel-client",migration)
         self.assertIn("migrate_runtime.py",migration)
         self.assertIn("qualify_candidate.py",migration)
+        candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
+        self.assertLess(candidate.index("USER root"),candidate.index("python -m pip install"))
+        self.assertIn("USER 65532:65532",candidate)
+        runtime=dockerfile.split("FROM common AS runtime",1)[1]
+        self.assertIn("COPY --from=downloads /out/tunnel-client",runtime)
     def test_candidate_and_runtime_check_dependency_consistency(self):
         dockerfile=(ROOT/"Dockerfile").read_text()
         candidate=dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0]
@@ -318,6 +328,7 @@ class DockerContractTests(unittest.TestCase):
         dockerfile=(ROOT/"Dockerfile").read_text()
         launcher=(ROOT/"bin/mcp-lab").read_text()
         self.assertIn("FROM migration AS candidate",dockerfile)
+        self.assertIn("USER root",dockerfile.split("FROM migration AS candidate",1)[1].split("FROM common AS runtime",1)[0])
         self.assertIn("COPY --from=admitted_runtime . /workspace/runtime",dockerfile)
         self.assertIn("FROM common AS runtime",dockerfile)
         self.assertIn('candidate_tag="mcp-lab-candidate:',launcher)

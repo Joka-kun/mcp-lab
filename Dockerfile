@@ -27,12 +27,12 @@ RUN set -eux; \
     test -n "$tc_bin"; install -m 0755 "$tc_bin" /out/tunnel-client; \
     /out/tunnel-client --version
 
-FROM downloads AS security-downloads
+FROM base AS security-downloads
 ARG TARGETARCH
 ARG GITLEAKS_VERSION=8.30.1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tar \
+    && apt-get install -y --no-install-recommends curl tar \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /tmp/gitleaks
 
@@ -61,13 +61,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_DATA_HOME=/workspace/.state/data \
     XDG_STATE_HOME=/workspace/.state/state
 
-COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 WORKDIR /workspace
 COPY apps/control-plane/src /workspace/apps/control-plane/src
 COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
-
-RUN mkdir -p /workspace/.state/home /workspace/.state/config /workspace/.state/data /workspace/.state/state /workspace/.state/logs /run/secrets \
-    && chown -R 65532:65532 /workspace/.state /run/secrets
 
 ENTRYPOINT ["python","-m","mcp_lab_control.cli"]
 
@@ -78,6 +74,7 @@ COPY scripts/qualify_candidate.py /workspace/scripts/qualify_candidate.py
 USER 65532:65532
 
 FROM migration AS candidate
+USER root
 ARG SOURCE_MANIFEST_SHA256
 COPY --from=admitted_runtime . /workspace/runtime
 RUN python /workspace/scripts/qualify_candidate.py check /workspace/runtime "$SOURCE_MANIFEST_SHA256" \
@@ -88,6 +85,7 @@ LABEL com.mcp-lab.source-manifest-sha256=$SOURCE_MANIFEST_SHA256
 USER 65532:65532
 
 FROM common AS runtime
+COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY runtime /workspace/runtime
 RUN if [ -f /workspace/runtime/requirements.lock ]; then \
       python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock; \
