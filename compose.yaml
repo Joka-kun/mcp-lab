@@ -52,6 +52,11 @@ services:
       MCP_LAB_SECRET_PATH: /run/secrets/runtime-api-key
     command: ["tunnel","run"]
     restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     labels:
       com.mcp-lab.managed: "true"
       com.mcp-lab.tunnel-id: "${MCP_LAB_TUNNEL_ID:-unconfigured}"

@@ -5,7 +5,9 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
-- Consolidation: PR #17 host packaging cleanup and PR #18 canonical migration documentation both passed their individual CI and Secret scan. Combined into a single integration branch for fresh CI. Remove unused pyproject.toml and redundant source-admission.md; preserve runtime lock, source pins, ADRs and runtime placeholder. Production unchanged.
+- Consolidation PR #17: both cleanup branches combined; CI 47360159756 and Secret scan 47360159815 passed on 72e06165. Resync with concurrent native logging/lifecycle integration d1162aff; fresh combined checks pending. Production unchanged.
+
+- 2026-12-04: confirmed `378dc06b` CI 47359655171 and Secret scan 47359655123 PASS. Removed duplicate tunnel log tee and Python process relay; use direct exec for tunnel and local MCP stdio, Compose init and Docker native rotating local logger. Fixed stale recovery instructions. No new files/dependencies/services; historical log files remain untouched. Engine-managed logs are outside project state; export optional snapshots under .state/logs. New CI pending; no deployment or runtime import.
 
 - 2026-12-04: developer workflow source review: 3,113-line main module plus five supporting modules (4,630 lines total footprint, partial transitive review). Identified native Beads/OpenSpec/codebase-memory/Git responsibilities, historical dispatch and qualification-file dependencies, scoped subprocess and Docker boundary, and a minimal optional pack with explicit engineering acceptance invariants. Defined synthetic vertical slice and measurable comparison in capability inventory; updated ready-made component research. No imported runtime refactor or production change. Next: finish supporting source/consumer review and independent baseline capture before implementing consolidation.
 
@@ -305,6 +307,10 @@ For every subsequent user request, append a dated row describing what changed, w
 
 | 2026-12-04 | Developer workflow architecture review | Source-based decomposition of 6 files, native tool ownership, historical compatibility candidates, bounded execution, clean-install and negative acceptance tests. Updated existing capability inventory and alternatives research. No code removal or performance claim. | No production change |
 
+## 2026-12-04 — native process/log lifecycle
+
+- Replaced custom subprocess relay and duplicate persistent tunnel log with native process exec and Docker local logging (10m × 3). Removed unreachable tunnel run extra-flag parser; retain configured loopback health listener. Tests cover exec argv and bounded logging; actual live tunnel lifecycle remains unqualified. Source: https://docs.docker.com/engine/logging/drivers/local/. No production changes.
+
 ## 2026-12-04 — remove obsolete host packaging layer
 
 - Audited Dockerfile, build-context allowlist, CLI/launcher, migration and verification scripts, workflows, tests and component inventory. Root pyproject.toml contained only metadata, empty dependencies and an unused uv pin; no package build/install consumes it. Removed the file, its Docker COPY and allowlist entry, and the obsolete uv product component. Runtime dependencies remain owned by the admitted requirements.lock and pip --require-hashes; Python version pin retained. Added regression checks and updated versioning documentation. No new files or dependencies.
@@ -317,3 +323,5 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — consolidate cleanup branches
 
 - Combine previously tested PR #17 (obsolete host packaging) and PR #18 (duplicate migration documentation) in the existing cleanup branch instead of creating another PR. Preserve concurrent capability inventory and ready-made component research from 378dc06b; no history rewriting. PR #17 CI 47359418766 and Secret scan 47359418833 passed at a507f37d; PR #18 CI and secret scan passed at f6a4a2c7. Combined CI pending. PR #11 merged, duplicate #10 closed. Do not mark the combined cleanup accepted until its own CI passes. No runtime import, live tunnel or production changes.
+
+- Synced native logging/lifecycle changes from d1162aff, preserving tests and documentation; CI and Secret scan passed on combined predecessor 72e06165 before this sync. No new PR.

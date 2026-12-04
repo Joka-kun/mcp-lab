@@ -154,6 +154,16 @@ class DockerContractTests(unittest.TestCase):
             "!runtime/*.py","!runtime/requirements.lock",
             "!runtime/SOURCE-MANIFEST.json","!runtime/TOOL-CATALOGUE.json","!runtime/README.md",
         })
+    def test_tunnel_uses_native_bounded_logging(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        tunnel=compose.split("\n  tunnel:",1)[1].split("\n  agent:",1)[0]
+        self.assertIn("logging:",tunnel)
+        self.assertIn("driver: local",tunnel)
+        self.assertIn('max-size: "10m"',tunnel)
+        self.assertIn('max-file: "3"',tunnel)
+        cli=(ROOT/"apps/control-plane/src/mcp_lab_control/cli.py").read_text()
+        self.assertNotIn("subprocess.Popen",cli)
+        self.assertNotIn("tunnel.log",cli)
     def test_no_unused_host_package_metadata_in_product(self):
         self.assertFalse((ROOT/"pyproject.toml").exists())
         self.assertNotIn("pyproject.toml",(ROOT/"Dockerfile").read_text())
