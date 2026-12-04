@@ -79,7 +79,6 @@ class MCPStdioServer:
             if not isinstance(requested, str):
                 return self._error(request_id, -32602, "protocolVersion is required")
             version = requested if requested in SUPPORTED_PROTOCOLS else SERVER_PROTOCOL_VERSION
-            self._initialized = True
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -107,12 +106,21 @@ class MCPStdioServer:
             return self._error(request_id, -32002, "Server not initialized")
 
         if method == "tools/list":
-            tools = self.gateway.list_tools(self.principal)
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {"tools": list(tools)},
-            }
+            tools = list(self.gateway.list_tools(self.principal))
+            cursor = params.get("cursor")
+            offset = 0
+            if cursor is not None:
+                if not isinstance(cursor, str) or not cursor.isdigit():
+                    return self._error(request_id, -32602, "cursor must be a non-negative integer string")
+                offset = int(cursor)
+                if offset > len(tools):
+                    return self._error(request_id, -32602, "cursor is outside the tool catalogue")
+            page_size = 100
+            page = tools[offset:offset + page_size]
+            result = {"tools": page}
+            if offset + page_size < len(tools):
+                result["nextCursor"] = str(offset + page_size)
+            return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
         if method == "tools/call":
             name = params.get("name")
