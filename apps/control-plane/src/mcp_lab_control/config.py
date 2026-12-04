@@ -218,7 +218,9 @@ def validate_secret_available(api_key_ref:str)->None:
     path=Path(match.group(1))
     try:info=path.lstat()
     except OSError as exc:raise ConfigError(f"Runtime API Key file is not accessible: {path}") from exc
-    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):raise ConfigError("Runtime API Key reference must point to a regular file")
+    if not stat.S_ISREG(info.st_mode):raise ConfigError("Runtime API Key reference must point to a regular file")
+    if info.st_uid!=os.geteuid():raise ConfigError("Runtime API Key file must be owned by the current user")
+    if not info.st_mode&stat.S_IRUSR:raise ConfigError("Runtime API Key file must be readable by the current user")
     if info.st_mode&0o077:raise ConfigError("Runtime API Key file permissions must be 0600 or stricter")
     if info.st_size<16:raise ConfigError("Runtime API Key file is empty or implausibly short")
 

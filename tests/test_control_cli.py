@@ -1,10 +1,10 @@
-import argparse,contextlib,io,json,os,sys,tempfile,unittest
+import argparse,contextlib,io,json,os,stat,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"apps"/"control-plane"/"src"))
 from mcp_lab_control.config import (ConfigError,MCPConfig,default_config_path,default_secret_path,
- load_config,load_optional_config,save_config,validate_api_key_ref,validate_tunnel_id,write_secret,server_environment)
+ load_config,load_optional_config,save_config,validate_api_key_ref,validate_secret_available,validate_tunnel_id,write_secret,server_environment)
 from mcp_lab_control.cli import (_agent_config,_config_tunnel_id,_migrate,_parser,_resolve_tunnel_client,
  _server_set,_setup,_tunnel_argv,_tunnel_run,_server_run,main)
 
@@ -58,6 +58,17 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json";config=MCPConfig(None,None,("/usr/bin/python3","/srv/mcp-lab/runtime/server.py"))
             save_config(config,path);self.assertEqual(load_config(path),config);self.assertIsNone(load_config(path).tunnel_id)
+    def test_secret_file_must_be_owned_by_current_user_and_readable(self):
+        path=Path("/run/secrets/runtime-api-key")
+        cases=(
+            (os.geteuid()+1,stat.S_IFREG|0o600,"owned by the current user"),
+            (os.geteuid(),stat.S_IFREG,"readable by the current user"),
+        )
+        for owner,mode,message in cases:
+            info=os.stat_result((mode,0,0,1,owner,os.getegid(),32,0,0,0))
+            with self.subTest(owner=owner,mode=mode),patch.object(Path,"lstat",return_value=info):
+                with self.assertRaisesRegex(ConfigError,message):
+                    validate_secret_available("file:"+str(path))
     def test_duplicate_json_keys_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/"config.json";path.write_text('{"schema_version":1,"schema_version":1}')
