@@ -7,7 +7,7 @@ from typing import Any
 
 _TUNNEL_ID=re.compile(r"^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$")
 _ENV_REF=re.compile(r"^env:([A-Z_][A-Z0-9_]*)$")
-_FILE_REF=re.compile(r"^file:(/[^\\s]+)$")
+_FILE_REF=re.compile(r"^file:(/[^\s]+)$")
 _MAX_CONFIG_BYTES=64*1024
 
 class ConfigError(ValueError):
