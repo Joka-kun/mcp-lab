@@ -63,6 +63,7 @@ class ConfigTests(unittest.TestCase):
         cases=(
             (os.geteuid()+1,stat.S_IFREG|0o600,"owned by the current user"),
             (os.geteuid(),stat.S_IFREG,"readable by the current user"),
+            (os.geteuid(),stat.S_IFREG|0o644,"permissions must be 0600"),
         )
         for owner,mode,message in cases:
             info=os.stat_result((mode,0,0,1,owner,os.getegid(),32,0,0,0))
