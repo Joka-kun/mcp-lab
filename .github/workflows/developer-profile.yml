@@ -1,0 +1,55 @@
+name: Developer profile
+
+on:
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - "Dockerfile.developer"
+      - "scripts/fetch_developer_profile.py"
+      - "scripts/fetch_pinned_artifact.py"
+      - "versions/developer-ecosystem.lock.json"
+      - "licenses/**"
+      - "compose.yaml"
+      - "bin/mcp-lab"
+      - "apps/control-plane/src/mcp_lab_control/cli.py"
+      - "tests/test_developer_profile.py"
+      - "tests/test_docker_contract.py"
+      - "docs/developer-ecosystem.md"
+      - "docs/adr/0010-isolated-developer-oci-image.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-lab-developer-profile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate pinned Developer manifest
+        run: python scripts/validate_developer_ecosystem.py
+
+      - name: Build the lean Core base
+        run: docker build --pull --target runtime --tag mcp-lab:ci .
+
+      - name: Build the isolated Developer image
+        run: docker build --file Dockerfile.developer --build-arg CORE_IMAGE=mcp-lab:ci --tag mcp-lab-developer:ci .
+
+      - name: Verify native component versions
+        run: docker run --rm mcp-lab-developer:ci developer verify
+
+      - name: Verify image isolation and bundled notices
+        run: |
+          set -eu
+          docker run --rm --entrypoint python mcp-lab-developer:ci -c 'import importlib.util,os; from pathlib import Path; assert os.getuid() == 65532; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None; assert not Path("/usr/local/bin/gitleaks").exists(); assert os.environ["MCP_LAB_PROFILE"] == "developer"; assert Path("/opt/mcp-lab/developer/bin/bd").is_file(); assert Path("/opt/mcp-lab/developer/bin/openspec").is_file(); assert Path("/opt/mcp-lab/developer/bin/codebase-memory-mcp").is_file(); assert Path("/opt/mcp-lab/developer/developer-ecosystem.lock.json").is_file(); assert Path("/opt/mcp-lab/developer/licenses/THIRD_PARTY_NOTICES.md").is_file(); assert all((Path("/opt/mcp-lab/developer/licenses") / name).is_file() for name in ("beads-MIT.txt","openspec-MIT.txt","codebase-memory-MIT.txt","superpowers-MIT.txt")); assert not Path("/usr/local/bin/fetch_developer_profile.py").exists()'
+          docker run --rm --entrypoint python mcp-lab:ci -c 'from pathlib import Path; import shutil; assert shutil.which("bd") is None; assert shutil.which("openspec") is None; assert shutil.which("codebase-memory-mcp") is None; assert not Path("/opt/mcp-lab/developer").exists()'
+          docker image inspect --format='developer_image_bytes={{.Size}}' mcp-lab-developer:ci

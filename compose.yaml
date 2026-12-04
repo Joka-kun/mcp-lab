@@ -94,3 +94,32 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+  developer:
+    <<: *common
+    profiles: ["developer"]
+    image: "mcp-lab-developer:${MCP_LAB_PROJECT_NAME:-local}"
+    environment:
+      <<: *common-env
+      MCP_LAB_ROOT: /workspace/project
+      MCP_LAB_CONFIG_PATH: /workspace/project/.state/config.json
+      MCP_LAB_PROFILE: developer
+      HOME: /workspace/project/.state/home
+      XDG_CONFIG_HOME: /workspace/project/.state/config
+      XDG_DATA_HOME: /workspace/project/.state/data
+      XDG_STATE_HOME: /workspace/project/.state/state
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace/project
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./.state
+        target: /workspace/project/.state
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /workspace/project/.secrets:rw,noexec,nosuid,size=1m
+    command: ["developer", "status"]

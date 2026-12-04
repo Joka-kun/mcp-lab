@@ -18,7 +18,7 @@ usage() {
 Usage: ./bin/mcp-lab COMMAND [ARGS...]
 
 Project setup:
-  install                         Build the runtime image
+  install [--profile core|developer] Build Core and optional Developer images
   setup --tunnel-id ID            Configure this installation's OpenAI tunnel
   config {show|validate|tunnel-id}
   status                          Show project-local configuration
@@ -30,6 +30,9 @@ MCP server and agents:
 
 Tunnel:
   tunnel {start|stop|restart|status|logs|doctor}
+
+Developer profile:
+  developer {status|verify}       Check pinned native Developer tools
 
 Run from the project checkout as a non-root user. Docker Compose v2 is required
 for operational commands. Help does not require Docker or create project state.
@@ -91,6 +94,13 @@ require_image() {
   }
 }
 
+require_developer_image() {
+  docker image inspect "mcp-lab-developer:$PROJECT_NAME" >/dev/null 2>&1 || {
+    echo "mcp-lab: Developer image missing; run ./bin/mcp-lab install --profile developer first." >&2
+    exit 2
+  }
+}
+
 check_duplicate_tunnel() {
   tunnel_id=$1
   containers=$(docker ps --filter "label=com.mcp-lab.managed=true" --filter "label=com.mcp-lab.tunnel-id=$tunnel_id" -q) || return 1
@@ -140,8 +150,22 @@ start_tunnel() {
 case "$1" in
   install)
     shift
-    [ "$#" -eq 0 ] || { echo "mcp-lab: usage: ./bin/mcp-lab install" >&2; exit 2; }
+    profile=core
+    if [ "$#" -eq 2 ] && [ "$1" = "--profile" ]; then
+      profile=$2
+    elif [ "$#" -ne 0 ]; then
+      echo "mcp-lab: usage: ./bin/mcp-lab install [--profile core|developer]" >&2
+      exit 2
+    fi
+    case "$profile" in
+      core|developer) ;;
+      *) echo "mcp-lab: supported install profiles are core and developer." >&2; exit 2 ;;
+    esac
     docker build --pull --target runtime --tag "mcp-lab:$PROJECT_NAME" "$ROOT"
+    if [ "$profile" = developer ]; then
+      [ -f "$ROOT/Dockerfile.developer" ] || { echo "mcp-lab: Dockerfile.developer is missing." >&2; exit 2; }
+      docker build --file "$ROOT/Dockerfile.developer" --build-arg "CORE_IMAGE=mcp-lab:$PROJECT_NAME" --tag "mcp-lab-developer:$PROJECT_NAME" "$ROOT"
+    fi
     ;;
   tunnel)
     shift
@@ -191,6 +215,17 @@ case "$1" in
   verify)
     require_image
     compose run --rm -T --no-deps agent "$@"
+    ;;
+  developer)
+    shift
+    action=${1:-status}
+    [ "$#" -le 1 ] || { echo "mcp-lab: developer subcommands take no arguments." >&2; exit 2; }
+    case "$action" in
+      status|verify) ;;
+      *) echo "Usage: ./bin/mcp-lab developer {status|verify}" >&2; exit 2 ;;
+    esac
+    require_developer_image
+    compose --profile developer run --rm -T --no-deps developer developer "$action"
     ;;
   setup|config|agent|status)
     require_image

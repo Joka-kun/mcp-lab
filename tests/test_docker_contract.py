@@ -96,6 +96,7 @@ class DockerContractTests(unittest.TestCase):
             "cli":{"./.state","./.secrets"},
             "tunnel":{"./.state","./.secrets"},
             "agent":{"./.state","./.secrets/server"},
+            "developer":{"./","./.state"},
         }
         services=compose.split("\nservices:\n",1)[1]
         import re
@@ -203,13 +204,15 @@ class DockerContractTests(unittest.TestCase):
         rules=[line for line in rules if line and not line.startswith("#")]
         self.assertEqual(rules[0],"**")
         self.assertEqual(set(rules[1:]),{
-            "!Dockerfile",
+            "!Dockerfile","!Dockerfile.developer",
             "!apps/","!apps/control-plane/","!apps/control-plane/src/",
             "!apps/control-plane/src/mcp_lab_control/","apps/control-plane/src/mcp_lab_control/**",
             "!apps/control-plane/src/mcp_lab_control/__init__.py",
             "!apps/control-plane/src/mcp_lab_control/cli.py",
             "!apps/control-plane/src/mcp_lab_control/config.py",
-            "!scripts/","scripts/**","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py",
+            "!scripts/","scripts/**","!scripts/verify_runtime.py","!scripts/fetch_pinned_artifact.py","!scripts/fetch_developer_profile.py",
+            "!versions/","!versions/developer-ecosystem.lock.json",
+            "!licenses/","licenses/**","!licenses/beads-MIT.txt","!licenses/openspec-MIT.txt","!licenses/codebase-memory-MIT.txt","!licenses/superpowers-MIT.txt","!licenses/THIRD_PARTY_NOTICES.md",
             "!runtime/","runtime/**","!runtime/server.py","!runtime/requirements.lock","!runtime/README.md",
         })
     def test_dockerfile_pins_base_and_downloaded_tool_checksums(self):
@@ -242,11 +245,12 @@ class ResolvedComposeTests(unittest.TestCase):
                 "--project-name","mcp-lab-ci","-f",str(root/"compose.yaml"),"config","--format","json"],
                 env=env,capture_output=True,text=True,check=True,timeout=30)
             services=json.loads(result.stdout)["services"]
-            self.assertEqual(set(services),{"cli","tunnel","agent"})
+            self.assertEqual(set(services),{"cli","tunnel","agent","developer"})
             expected={
                 "cli":{"/workspace/.state":(".state",False),"/run/secrets":(".secrets",False)},
                 "tunnel":{"/workspace/.state":(".state",False),"/run/secrets":(".secrets",True)},
                 "agent":{"/workspace/.state":(".state",False),"/run/secrets/server":(".secrets/server",True)},
+                "developer":{"/workspace/project":(".",False),"/workspace/project/.state":(".state",False)},
             }
             for name,service in services.items():
                 with self.subTest(service=name):
@@ -256,7 +260,8 @@ class ResolvedComposeTests(unittest.TestCase):
                     self.assertFalse(service.get("privileged",False))
                     self.assertFalse(service.get("ports"))
                     self.assertEqual(service["pull_policy"],"never")
-                    self.assertEqual(service["image"],"mcp-lab:ci")
+                    expected_image="mcp-lab-developer:ci" if name=="developer" else "mcp-lab:ci"
+                    self.assertEqual(service["image"],expected_image)
                     mounts={item["target"]:item for item in service["volumes"]}
                     self.assertEqual(set(mounts),set(expected[name]))
                     for target,(relative,read_only) in expected[name].items():
@@ -266,10 +271,50 @@ class ResolvedComposeTests(unittest.TestCase):
                         self.assertEqual(mount.get("read_only",False),read_only)
                         self.assertIs(mount.get("bind",{}).get("create_host_path",False),False)
                     environment=service.get("environment",{})
-                    if name=="agent":
+                    if name in ("agent","developer"):
                         self.assertNotIn("MCP_LAB_SECRET_PATH",environment)
                         self.assertNotIn("CONTROL_PLANE_API_KEY",environment)
                     else:
                         self.assertEqual(environment["MCP_LAB_SECRET_PATH"],"/run/secrets/runtime-api-key")
+                    if name=="developer":
+                        self.assertIn("developer",service.get("profiles",[]))
+                        self.assertEqual(environment["MCP_LAB_PROFILE"],"developer")
+                        self.assertEqual(environment["MCP_LAB_ROOT"],"/workspace/project")
+                        self.assertFalse(service.get("env_file"))
+                        self.assertIn("/workspace/project/.secrets:rw,noexec,nosuid,size=1m",service.get("tmpfs",[]))
+
+    def test_developer_profile_is_opt_in_and_secret_free(self):
+        compose=(ROOT/"compose.yaml").read_text()
+        developer=compose.split("\\n  developer:",1)[1]
+        self.assertIn('profiles: ["developer"]',developer)
+        self.assertIn('image: "mcp-lab-developer:',developer)
+        self.assertIn("MCP_LAB_PROFILE: developer",developer)
+        self.assertIn("MCP_LAB_ROOT: /workspace/project",developer)
+        self.assertIn("target: /workspace/project",developer)
+        self.assertIn("target: /workspace/project/.state",developer)
+        self.assertIn("/workspace/project/.secrets:rw,noexec,nosuid,size=1m",developer)
+        self.assertNotIn("MCP_LAB_SECRET_PATH",developer)
+        self.assertNotIn(".secrets/server",developer)
+        self.assertNotIn("CONTROL_PLANE_API_KEY",developer)
+
+    def test_developer_image_is_separate_and_keeps_core_base(self):
+        dockerfile=(ROOT/"Dockerfile.developer").read_text()
+        self.assertIn("ARG CORE_IMAGE=mcp-lab:local",dockerfile)
+        self.assertIn("FROM ${CORE_IMAGE}",dockerfile)
+        self.assertIn("scripts/fetch_developer_profile.py",dockerfile)
+        self.assertIn("versions/developer-ecosystem.lock.json",dockerfile)
+        self.assertIn("COPY licenses/",dockerfile)
+        self.assertIn("MCP_LAB_PROFILE=developer",dockerfile)
+        self.assertIn("USER 65532:65532",dockerfile)
+        self.assertNotIn("pip install",dockerfile.lower())
+        self.assertNotIn("gitleaks",dockerfile.lower())
+
+    def test_developer_launcher_builds_and_verifies_profile(self):
+        launcher=(ROOT/"bin/mcp-lab").read_text()
+        self.assertIn("install [--profile core|developer]",launcher)
+        self.assertIn('docker build --file "$ROOT/Dockerfile.developer"',launcher)
+        self.assertIn('docker image inspect "mcp-lab-developer:$PROJECT_NAME"',launcher)
+        self.assertIn('compose --profile developer run --rm -T --no-deps developer developer "$action"',launcher)
+
 
 if __name__=="__main__":unittest.main()

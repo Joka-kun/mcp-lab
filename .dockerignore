@@ -1,6 +1,7 @@
 # Default deny: admit only exact files consumed by the runtime Dockerfile.
 **
 !Dockerfile
+!Dockerfile.developer
 !apps/
 !apps/control-plane/
 !apps/control-plane/src/
@@ -13,8 +14,19 @@ apps/control-plane/src/mcp_lab_control/**
 scripts/**
 !scripts/verify_runtime.py
 !scripts/fetch_pinned_artifact.py
+!scripts/fetch_developer_profile.py
 !runtime/
 runtime/**
 !runtime/server.py
 !runtime/requirements.lock
 !runtime/README.md
+
+!versions/
+!versions/developer-ecosystem.lock.json
+!licenses/
+licenses/**
+!licenses/beads-MIT.txt
+!licenses/openspec-MIT.txt
+!licenses/codebase-memory-MIT.txt
+!licenses/superpowers-MIT.txt
+!licenses/THIRD_PARTY_NOTICES.md

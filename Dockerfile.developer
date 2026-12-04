@@ -1,0 +1,26 @@
+ARG CORE_IMAGE=mcp-lab:local
+FROM ${CORE_IMAGE}
+
+ARG TARGETARCH
+USER root
+
+COPY scripts/fetch_pinned_artifact.py /usr/local/bin/fetch_pinned_artifact.py
+COPY scripts/fetch_developer_profile.py /usr/local/bin/fetch_developer_profile.py
+COPY versions/developer-ecosystem.lock.json /usr/local/share/mcp-lab/developer-ecosystem.lock.json
+
+RUN python /usr/local/bin/fetch_developer_profile.py \
+      --manifest /usr/local/share/mcp-lab/developer-ecosystem.lock.json \
+      --platform "linux/${TARGETARCH}" \
+      --output /tmp/mcp-lab-developer \
+    && install -d -m 0755 /opt/mcp-lab/developer/bin /opt/mcp-lab/developer/licenses \
+    && cp -a /tmp/mcp-lab-developer/bin/. /opt/mcp-lab/developer/bin/ \
+    && cp /tmp/mcp-lab-developer/developer-ecosystem.lock.json /opt/mcp-lab/developer/ \
+    && rm -rf /tmp/mcp-lab-developer /usr/local/bin/fetch_pinned_artifact.py /usr/local/bin/fetch_developer_profile.py /usr/local/share/mcp-lab
+
+COPY licenses/ /opt/mcp-lab/developer/licenses/
+
+ENV PATH="/opt/mcp-lab/developer/bin:${PATH}" \
+    MCP_LAB_PROFILE=developer \
+    MCP_LAB_DEVELOPER_MANIFEST=/opt/mcp-lab/developer/developer-ecosystem.lock.json
+
+USER 65532:65532

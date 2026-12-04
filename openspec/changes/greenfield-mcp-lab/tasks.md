@@ -26,6 +26,12 @@
 - [x] Select exact upstream releases and pin Linux amd64/arm64 artifact digests.
 - [x] Pin Superpowers to an exact source commit.
 - [ ] Implement Developer profile installation and diagnostics from MCP Lab-owned pinned artifacts, without relying on host-global copies.
+  - [ ] Build a dedicated Developer OCI image that extends the exact Core runtime.
+  - [ ] Verify pinned Beads/OpenSpec/Codebase Memory archive hashes, members and reported versions at image build time.
+  - [ ] Include upstream license texts and the component lock manifest in the Developer image.
+  - [ ] Add read-only `developer status` and `developer verify` commands.
+  - [ ] Add an opt-in Compose Developer service with project-scoped write access and no secrets/Docker socket.
+  - [ ] Add an independent Developer image build/smoke-test workflow while keeping Core CI lean.
 - [ ] Implement native Beads task/dependency workflows.
 - [ ] Implement OpenSpec proposal/validation/archive workflows.
 - [ ] Implement Codebase Memory indexing/query/coverage/revision receipts.

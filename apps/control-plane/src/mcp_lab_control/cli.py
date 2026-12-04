@@ -187,6 +187,110 @@ def _status(args):
         if config.api_key_ref:print(f"Runtime API Key reference: {config.api_key_ref}")
     return 0
 
+
+def _developer_status(args):
+    manifest_path = Path(os.environ.get(
+        "MCP_LAB_DEVELOPER_MANIFEST",
+        "/opt/mcp-lab/developer/developer-ecosystem.lock.json",
+    ))
+    if not manifest_path.is_file():
+        raise ConfigError(
+            "Developer profile manifest is missing; build it with ./bin/mcp-lab install --profile developer"
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read Developer profile manifest: {exc}") from exc
+    if manifest.get("product") != "MCP Lab" or manifest.get("profile") != "developer":
+        raise ConfigError("Developer profile manifest has an unexpected product or profile")
+    components = manifest.get("components")
+    if not isinstance(components, list):
+        raise ConfigError("Developer profile manifest has no component list")
+
+    native = []
+    agent_plugins = []
+    environment = {
+        "PATH": os.environ.get("PATH", "/opt/mcp-lab/developer/bin:/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME", "/tmp/config"),
+        "XDG_DATA_HOME": os.environ.get("XDG_DATA_HOME", "/tmp/data"),
+        "XDG_STATE_HOME": os.environ.get("XDG_STATE_HOME", "/tmp/state"),
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+    }
+    for component in components:
+        if not isinstance(component, dict):
+            raise ConfigError("Developer profile manifest contains an invalid component")
+        component_id = component.get("id")
+        version = component.get("version")
+        delivery = component.get("delivery")
+        if not isinstance(delivery, dict):
+            raise ConfigError(f"{component_id}: missing delivery metadata")
+        kind = delivery.get("kind")
+        if kind == "agent_plugin":
+            agent_plugins.append({
+                "id": component_id,
+                "version": version,
+                "state": "agent-managed-not-checked",
+                "install_scope": delivery.get("install_scope"),
+            })
+            continue
+        if kind != "native_binary":
+            raise ConfigError(f"{component_id}: unsupported Developer delivery kind {kind!r}")
+        executable = delivery.get("executable")
+        argv = delivery.get("verification_argv")
+        if not isinstance(executable, str) or not executable or not isinstance(argv, list) or not argv or argv[0] != executable:
+            raise ConfigError(f"{component_id}: invalid native verification command")
+        binary = shutil.which(executable)
+        state = "missing"
+        detail = None
+        if binary:
+            try:
+                result = subprocess.run(
+                    [binary, *argv[1:]],
+                    cwd=ROOT,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                output = (result.stdout or "") + "\n" + (result.stderr or "")
+                if result.returncode == 0 and isinstance(version, str) and version in output:
+                    state = "ready"
+                elif result.returncode != 0:
+                    state = "verification-failed"
+                    detail = f"version command exited {result.returncode}"
+                else:
+                    state = "version-mismatch"
+                    detail = "reported version does not match the pinned version"
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                state = "verification-failed"
+                detail = str(exc)
+        native.append({
+            "id": component_id,
+            "version": version,
+            "executable": executable,
+            "path": binary,
+            "state": state,
+            "detail": detail,
+        })
+
+    native_ready = bool(native) and all(item["state"] == "ready" for item in native)
+    report = {
+        "product": "MCP Lab",
+        "profile": "developer",
+        "profile_image_status": "ready" if native_ready else "incomplete",
+        "project_root": str(ROOT),
+        "native_tools": native,
+        "agent_plugins": agent_plugins,
+        "agent_plugin_status": "requires-native-manager-check" if agent_plugins else "none",
+    }
+    print(json.dumps(report, indent=2, sort_keys=True))
+    if args.developer_action == "verify" and not native_ready:
+        return 1
+    return 0
+
+
 def _parser():
     parser=argparse.ArgumentParser(prog="mcp-lab",description="MCP Lab operator CLI")
     parser.add_argument("--config",type=Path,default=default_config_path(),help="project-local MCP Lab config")
@@ -216,6 +320,11 @@ def _parser():
     verify.add_argument("--expected-count",type=int,help="optional exact tool count (0–4096)")
     verify.add_argument("--include-catalogue",action="store_true")
     verify.add_argument("--timeout",type=float,default=30.0);verify.set_defaults(handler=_verify)
+    developer=sub.add_parser("developer",help="inspect the installed Developer profile")
+    developer_sub=developer.add_subparsers(dest="developer_action",required=True)
+    for action in ("status","verify"):
+        command=developer_sub.add_parser(action)
+        command.set_defaults(handler=_developer_status,developer_action=action)
     status=sub.add_parser("status",help="show project-local MCP Lab configuration and toolchain")
     status.set_defaults(handler=_status)
     return parser
