@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-04",
+  "product": "MCP Lab",
+  "repository": "Joka-kun/mcp-lab",
+  "policy": "Exact candidate pins observed from upstream release metadata on 2026-12-04. No component is product-qualified until its artifact is verified, installed and exercised through its native contract.",
+  "components": [
+    {
+      "id": "beads",
+      "name": "Beads",
+      "version": "1.3.4",
+      "tag": "v1.3.4",
+      "release_date": "2026-11-04",
+      "repository": "https://github.com/gastownhall/beads",
+      "release_url": "https://github.com/gastownhall/beads/releases/tag/v1.3.4",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli",
+      "artifacts": {
+        "linux/amd64": {"name": "beads_1.3.4_linux_amd64.tar.gz", "size_bytes": 53448333},
+        "linux/arm64": {"name": "beads_1.3.4_linux_arm64.tar.gz", "size_bytes": 49521796}
+      },
+      "checksum_manifest": "https://github.com/gastownhall/beads/releases/download/v1.3.4/checksums.txt",
+      "storage": {
+        "default": "embedded-dolt",
+        "default_writer_model": "single-writer",
+        "multi_writer_option": "dolt sql-server",
+        "mcp_server_policy": "not-default; use bd CLI for shell-capable agents"
+      },
+      "verification": {
+        "status": "pending",
+        "required": [
+          "verify selected release asset against checksums.txt",
+          "bd --version matches 1.3.4",
+          "initialize project-owned state",
+          "create/list/claim/dependency/close task workflow",
+          "verify local write serialization and backup/restore"
+        ]
+      }
+    },
+    {
+      "id": "openspec",
+      "name": "OpenSpec",
+      "version": "2.3.0",
+      "tag": "v2.3.0",
+      "release_date": "2026-12-02",
+      "repository": "https://github.com/Fission-AI/OpenSpec",
+      "release_url": "https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli-and-agent-workflows",
+      "artifacts": {
+        "linux/amd64": {"name": "openspec-linux-x64.tar.gz", "size_bytes": 42641057},
+        "linux/arm64": {"name": "openspec-linux-arm64.tar.gz", "size_bytes": 42432418}
+      },
+      "checksum_manifest": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/SHA256SUMS",
+      "verification": {
+        "status": "pending",
+        "required": [
+          "verify selected release asset against SHA256SUMS",
+          "openspec --version matches 2.3.0",
+          "validate the greenfield-platform OpenSpec change",
+          "exercise proposal, validation and archive on a real implemented change"
+        ]
+      }
+    },
+    {
+      "id": "codebase-memory",
+      "name": "Codebase Memory",
+      "version": "0.12.1",
+      "tag": "v0.12.1",
+      "release_date": "2026-10-16",
+      "repository": "https://github.com/DeusData/codebase-memory-mcp",
+      "release_url": "https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli",
+      "artifacts": {
+        "linux/amd64": {"name": "codebase-memory-mcp-linux-amd64.tar.gz", "size_bytes": 48587785},
+        "linux/arm64": {"name": "codebase-memory-mcp-linux-arm64.tar.gz", "size_bytes": 48208180}
+      },
+      "checksum_manifest": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/checksums.txt",
+      "signature_bundle": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/checksums.txt.bundle",
+      "runtime_policy": {
+        "cache_dir": ".state/codebase-memory",
+        "allowed_root": "selected workspace only",
+        "watcher": "disabled by default for deterministic revision-bound indexing",
+        "ui": "disabled by default",
+        "repository_graph_artifact": "not committed by default"
+      },
+      "verification": {
+        "status": "pending",
+        "required": [
+          "verify release checksum and signed bundle",
+          "codebase-memory-mcp --version matches 0.12.1",
+          "index MCP Lab at an exact Git revision",
+          "verify successful index result, index_status Git SHA and check_index_coverage",
+          "exercise search_graph, trace_path and detect_changes",
+          "verify stale or incomplete indexes are rejected by the adapter"
+        ]
+      }
+    },
+    {
+      "id": "superpowers",
+      "name": "Superpowers",
+      "version": "7.0.2",
+      "tag": "v7.0.2",
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "release_date": "2026-11-03",
+      "repository": "https://github.com/obra/superpowers",
+      "release_url": "https://github.com/obra/superpowers/releases/tag/v7.0.2",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "agent-skills-plugin",
+      "artifacts": {"source": "Git checkout pinned to the exact commit above"},
+      "verification": {
+        "status": "pending",
+        "required": [
+          "verify checkout resolves to the pinned commit",
+          "install through a supported agent-specific plugin/skill mechanism",
+          "verify brainstorming, TDD, systematic-debugging and verification-before-completion discovery",
+          "exercise one real workflow in a supported agent"
+        ]
+      }
+    }
+  ],
+  "platform_components": [
+    {
+      "id": "mcp-python-sdk",
+      "name": "Official MCP Python SDK",
+      "version": "2.3.0",
+      "tag": "v2.3.0",
+      "release_date": "2026-10-02",
+      "repository": "https://github.com/modelcontextprotocol/python-sdk",
+      "package": "mcp==2.3.0",
+      "protocol_revision": "2026-07-28",
+      "status": "candidate",
+      "qualification": "existing CI contains a synthetic SDK 2.3.0 probe; actual greenfield MCP server and client acceptance are pending"
+    },
+    {
+      "id": "openai-tunnel-client",
+      "name": "OpenAI Secure MCP Tunnel Client",
+      "version": "0.0.22",
+      "tag": "v0.0.22",
+      "release_date": "2026-12-02",
+      "repository": "https://github.com/openai/tunnel-client",
+      "release_url": "https://github.com/openai/tunnel-client/releases/tag/v0.0.22",
+      "artifacts": {
+        "linux/amd64": {"name": "tunnel-client-v0.0.22-linux-amd64.zip", "size_bytes": 29583008},
+        "linux/arm64": {"name": "tunnel-client-v0.0.22-linux-arm64.zip", "size_bytes": 26998549}
+      },
+      "checksum_manifest": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/SHA256SUMS.txt",
+      "status": "candidate",
+      "qualification": "existing scaffold still pins v0.0.20; qualify v0.0.22 in an isolated profile before changing the product image"
+    }
+  ]
+}
