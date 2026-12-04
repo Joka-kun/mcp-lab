@@ -113,3 +113,10 @@ A targeted read of the helper-backed modules confirmed several distinct privileg
 - the network cleanup adapter uses an owner-enrolled fixed state tree and pinned worker/backup scripts.
 
 These are not equivalent to ordinary MCP tool calls and must not be silently translated into container shell access. For MCP Lab, each such capability must either be backed by a separately installed, minimal host helper with a strict operation allowlist and independent audit/authorization, or remain disabled/unsupported in the default deployment. A privileged helper must not accept arbitrary command, path or script execution.
+
+
+## Source provenance caveat (2026-12-04)
+
+The desktop Home Lab source mirror explicitly labels `source/SOURCE_MANIFEST.json` and `RUNTIME_INVENTORY_20261130.json` as historical capture inventories, not current source authority. The historical source-manifest entry for `homelab_compose.py` is `cc70fb5051058f3b7cff4959df9dedfbf1b632ebe7039741f647b9b64ac57288` (4,843 bytes); it is not the current source mirror (`28a6b9ca9b7767a710fd59eabdf71ff788d8e536e171c6367ff15faa42f234df`, 17,028 bytes) or the deployed runtime (`62daa7828187e905fecae0c01a052f3522fb3cd671e61a1a7b938f2ad97999aa`, 7,294 bytes). Do not treat the historical inventory entry as an alternate source baseline. The deployed file independently matches the current deployment manifest; only the selected source differs.
+
+The origin path `/home/core/homelab-mcp` is reported by the Home Lab audit as not a Git repository. The desktop `Home_Lab` checkout is a separate mirror at source commit `1542f75f802a88d3bfcbe46461569c5d9b55d671`; it has unrelated dirty documentation/candidate state. Source acceptance receipts for the hardened Compose adapter are not deployed-parity evidence. The exact historical deployed blob still must be retrieved from the authorized mirror history and independently hash to `62daa...`; until then, preserve both versions and keep admission HOLD.

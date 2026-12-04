@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed `292259b4` CI 47366914338 and Secret scan 47366914464 PASS. Clarified source provenance: Home Lab's `SOURCE_MANIFEST.json` is explicitly a historical capture inventory, not current source authority; its old Compose entry `cc70fb…` (4,843 B) is distinct from the current source mirror `28a6b9…` (17,028 B) and deployed file `62daa…` (7,294 B). Updated migration/baseline docs; deployed integrity remains 56/56, source/deployed parity HOLD until the exact historical deployed Git blob is independently retrieved and hashed. No runtime or production changes.
+
 - 2026-12-04: final cleanup audit commit `292259b` passed CI #205 (47366914338) and Secret scan #485 (47366914464). The repository has 51 tracked files (17 code/config); no further safe deletions were found. PR #2 is the only open PR; PR #1 and #13 remain closed with their historical branches retained. Source admission remains HOLD until the exact historical Compose baseline blob is independently recovered and hashed. No new files/dependencies/services; no source or production changes.
 
 - 2026-12-04: current feature head `30e1d6b` passed CI 47366563497 and Secret scan 47366563673. Dockerfile now shares one pinned CA-enabled base across downloads/common; curl/unzip/tar remain only in the download stage, removing duplicate apt refresh/package setup. PR #20 CLI isolation is integrated. Repository tree: 51 tracked files, 17 code/config files; no Gateway implementation, only the superseded ADR history. No further safe file deletions identified: runtime README is an intentional migration placeholder and provenance/ADR documents remain required. Source admission still HOLD pending independent retrieval/hash of the exact 62daa deployed-baseline Git blob; deployed integrity remains 56/56 and selected source 55/56. No new files/dependencies/services; no source or production changes.
@@ -452,3 +454,7 @@ For every subsequent user request, append a dated row describing what changed, w
 - Confirmed the documentation/audit head `292259b` passes CI #205 and Secret scan #485. Rechecked open PR inventory: only the Docker-first PR #2 remains. Current tree is 51 tracked files; no further safe deletions are justified while the exact runtime source baseline is unresolved. Preserve provenance, ADR history, tests and the intentional runtime placeholder. Source admission remains HOLD; no production changes.
 
 | 2026-12-04 | Verify cleanup audit and active PR inventory | 51 tracked files; no safe additional deletions. Only PR #2 open. CI #205 and Secret scan #485 PASS. | No production change |
+
+## 2026-12-04 — reconcile historical and current source manifests
+
+- Mark the old `SOURCE_MANIFEST.json` entry as historical only, consistent with the source mirror README. Preserve current source and deployed hashes separately; do not silently repin or choose the old capture entry. Clarify that deployed manifest integrity (56/56) is not source/deployed parity (55/56). Keep exact historical blob recovery as a hard admission gate. No source copy, service action or production change.
