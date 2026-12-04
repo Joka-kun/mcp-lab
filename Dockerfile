@@ -51,7 +51,7 @@ WORKDIR /workspace
 
 ENTRYPOINT ["python","-m","mcp_lab_control.cli"]
 
-FROM common AS migration
+FROM common AS migration-build
 COPY apps/control-plane/src /workspace/apps/control-plane/src
 COPY scripts/verify_runtime.py /workspace/scripts/verify_runtime.py
 COPY --from=security-downloads /out/gitleaks /usr/local/bin/gitleaks
@@ -61,16 +61,24 @@ COPY lock-input/requirements.in /workspace/lock-input/requirements.in
 COPY runtime/requirements.lock /workspace/lock-input/requirements.lock
 ENV MCP_LAB_REQUIREMENTS_INPUT=/workspace/lock-input/requirements.in
 ENV MCP_LAB_REQUIREMENTS_LOCK=/workspace/lock-input/requirements.lock
+
+FROM migration-build AS migration
+RUN python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip \
+    && python -c 'import importlib.util; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None'
 USER 65532:65532
 
-FROM migration AS candidate
+FROM migration-build AS candidate
 USER root
 ARG SOURCE_MANIFEST_SHA256
 COPY --from=admitted_runtime . /workspace/runtime
 RUN python /workspace/scripts/qualify_candidate.py check /workspace/runtime "$SOURCE_MANIFEST_SHA256" \
     && gitleaks dir --redact --no-banner /workspace/runtime \
     && python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: -r /workspace/runtime/requirements.lock \
-    && python -m pip check
+    && python -m pip check \
+    && python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip /usr/local/bin/gitleaks \
+    && python -c 'import importlib.util; from pathlib import Path; assert importlib.util.find_spec("pip") is None; assert importlib.util.find_spec("ensurepip") is None; assert not Path("/usr/local/bin/gitleaks").exists()'
 LABEL com.mcp-lab.source-manifest-sha256=$SOURCE_MANIFEST_SHA256
 USER 65532:65532
 
