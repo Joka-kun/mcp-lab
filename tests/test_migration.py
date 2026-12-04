@@ -190,11 +190,11 @@ class RegistrarTests(unittest.TestCase):
     def test_registrar_validation_uses_precompiled_ast_without_file_io(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\\n")
-            (root/"worker.py").write_text("def register(mcp): pass\\n")
+            (root/"server.py").write_text("REGISTRATIONS = [('worker', 'register')]\n")
+            (root/"worker.py").write_text("def register(mcp): pass\n")
             sources={name:(root/name).read_bytes() for name in ("server.py","worker.py")}
             parsed=compile_source_bytes(sources)
-            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \\
+            with patch("migrate_runtime.EXPECTED_REGISTRATIONS",1), \
                  patch("migrate_runtime.read_regular_file",side_effect=AssertionError("AST validation must not read files")):
                 self.assertEqual(validate_registrations(parsed),1)
 
