@@ -26,7 +26,7 @@ class MigrationSelectionTests(unittest.TestCase):
         with patch("migrate_runtime.EXPECTED_SELECTOR_SHA256",sha256_bytes(selector)):
             with patch("migrate_runtime.EXPECTED_SOURCE_FREEZE_SHA256",sha256_bytes(lock)):
                 with patch("migrate_runtime.EXPECTED_SERVER_SHA256",sha256_bytes(server)):
-                    return self._collect(root,**kwargs)
+                    return collect_sources(root,**kwargs)
 
     def test_selector_hash_and_module_markers_are_required(self):
         with tempfile.TemporaryDirectory() as temporary:
