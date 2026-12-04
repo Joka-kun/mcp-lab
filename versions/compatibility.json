@@ -105,6 +105,26 @@
         }
       ],
       "status": "hold"
+    },
+    {
+      "id": "tunnel-client-0.0.22-qualification",
+      "component": "openai-tunnel-client",
+      "requirement": "Qualify v0.0.22 in an isolated profile before any system-scope cutover",
+      "observations": [
+        {
+          "version": "0.0.20+c2144b0904980bcbae2636cdca4f4167e9818e0b",
+          "result": "production_active"
+        },
+        {
+          "version": "0.0.22",
+          "result": "candidate"
+        },
+        {
+          "check": "production tunnel restart",
+          "result": "not_authorized"
+        }
+      ],
+      "status": "pending"
     }
   ]
 }
