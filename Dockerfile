@@ -68,6 +68,8 @@ FROM common AS migration
 COPY --from=security-downloads /out/gitleaks /usr/local/bin/gitleaks
 COPY scripts/migrate_runtime.py /workspace/scripts/migrate_runtime.py
 COPY scripts/qualify_candidate.py /workspace/scripts/qualify_candidate.py
+COPY runtime/requirements.in /workspace/runtime/requirements.in
+COPY runtime/requirements.lock /workspace/runtime/requirements.lock
 USER 65532:65532
 
 FROM migration AS candidate
@@ -84,7 +86,7 @@ USER 65532:65532
 FROM common AS runtime
 COPY --from=downloads /out/tunnel-client /usr/local/bin/tunnel-client
 COPY runtime /workspace/runtime
-RUN if [ -f /workspace/runtime/requirements.lock ]; then \
+RUN if [ -f /workspace/runtime/server.py ] && [ -f /workspace/runtime/requirements.lock ]; then \
       python -m pip install --no-cache-dir --require-hashes -r /workspace/runtime/requirements.lock; \
     fi \
     && python -m pip check
