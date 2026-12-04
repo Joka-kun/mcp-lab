@@ -173,7 +173,12 @@ class MCPGateway:
 
         validate_tool_arguments(contract, arguments)
         client = self.backends[resolved.backend.id]
-        result = client.call_tool(resolved.route.upstream_name, arguments)
+        try:
+            result = client.call_tool(resolved.route.upstream_name, arguments)
+        except Exception as exc:
+            # Do not leak backend stderr, process environment or raw exception
+            # details to a remote MCP caller.
+            raise GatewayError(f"backend {resolved.backend.id} invocation failed") from exc
         if not isinstance(result, dict):
             raise GatewayError("backend returned a non-object tool result")
         try:
