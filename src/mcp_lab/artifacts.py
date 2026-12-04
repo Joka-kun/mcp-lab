@@ -45,6 +45,7 @@ _ALLOWED_REDIRECT_HOSTS = {
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
 _MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+_MAX_UNPACKED_ARCHIVE_BYTES = 1024 * 1024 * 1024
 _MAX_BINARY_BYTES = 512 * 1024 * 1024
 _MAX_RECEIPT_BYTES = 64 * 1024
 _HASH_CHUNK_BYTES = 1024 * 1024
@@ -134,13 +135,20 @@ def _artifact_for(component: dict[str, Any], architecture: str) -> dict[str, Any
 
 
 def _validate_release_url(url: str) -> None:
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError as exc:
+        raise ArtifactError("artifact URL contains an invalid port") from exc
     if (
         parsed.scheme != "https"
         or parsed.hostname != "github.com"
+        or port not in (None, 443)
         or "/releases/download/" not in parsed.path
         or parsed.username
         or parsed.password
+        or parsed.query
+        or parsed.fragment
     ):
         raise ArtifactError("artifact URL must be an official HTTPS GitHub release asset URL")
 
@@ -165,9 +173,21 @@ def _download_verified(
     received = 0
     try:
         with urlopen(request, timeout=60) as response:
-            final_host = urlsplit(response.geturl()).hostname
-            if final_host not in _ALLOWED_REDIRECT_HOSTS:
-                raise ArtifactError(f"release redirected to an untrusted host: {final_host}")
+            try:
+                final_url = urlsplit(response.geturl())
+                final_port = final_url.port
+            except ValueError as exc:
+                raise ArtifactError("release redirected to an invalid port") from exc
+            if (
+                final_url.scheme != "https"
+                or final_url.hostname not in _ALLOWED_REDIRECT_HOSTS
+                or final_port not in (None, 443)
+                or final_url.username
+                or final_url.password
+            ):
+                raise ArtifactError(
+                    f"release redirected to an untrusted host or insecure HTTPS URL: {final_url.hostname}"
+                )
             with destination.open("xb") as output:
                 while True:
                     chunk = response.read(_CHUNK_SIZE)
@@ -211,11 +231,17 @@ def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: i
 
 def _extract_executable(archive_path: Path, destination: Path, allowed_names: tuple[str, ...]) -> None:
     matches: list[tarfile.TarInfo] = []
+    declared_bytes = 0
     try:
         with tarfile.open(archive_path, mode="r:gz") as archive:
             for index, member in enumerate(archive):
                 if index >= 10000:
                     raise ArtifactError("archive contains too many entries")
+                if member.size < 0:
+                    raise ArtifactError("archive contains a negative member size")
+                declared_bytes += member.size
+                if declared_bytes > _MAX_UNPACKED_ARCHIVE_BYTES:
+                    raise ArtifactError("archive expanded size exceeds the installer limit")
                 name = member.name
                 path = PurePosixPath(name)
                 if "\\" in name or path.is_absolute() or ".." in path.parts:

@@ -52,7 +52,93 @@ def beads_manifest(archive: bytes) -> dict:
     return manifest
 
 
+def make_archive_with_members(members: tuple[tuple[str, bytes], ...]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, content in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(content))
+    return buffer.getvalue()
+
+
 class ArtifactInstallerTests(unittest.TestCase):
+    def test_release_url_rejects_query_fragment_userinfo_and_nonstandard_port(self):
+        archive = make_archive()
+        invalid_urls = (
+            f"https://user@github.com{RELEASE_URL.removeprefix('https://github.com')}",
+            f"https://github.com:444{RELEASE_URL.removeprefix('https://github.com')}",
+            f"{RELEASE_URL}?token=unexpected",
+            f"{RELEASE_URL}#fragment",
+        )
+        for url in invalid_urls:
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as temporary:
+                manifest = beads_manifest(archive)
+                beads = next(item for item in manifest["components"] if item["id"] == "beads")
+                beads["artifacts"]["linux/amd64"]["url"] = url
+                with (
+                    patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                    patch("mcp_lab.artifacts.urlopen") as opener,
+                ):
+                    with self.assertRaisesRegex(ArtifactError, "official HTTPS"):
+                        install_component(Path(temporary), "beads", system="Linux", machine="x86_64")
+                opener.assert_not_called()
+
+    def test_release_url_rejects_malformed_port(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        beads = next(item for item in manifest["components"] if item["id"] == "beads")
+        beads["artifacts"]["linux/amd64"]["url"] = RELEASE_URL.replace(
+            "github.com", "github.com:invalid"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen") as opener,
+            ):
+                with self.assertRaisesRegex(ArtifactError, "invalid port"):
+                    install_component(Path(temporary), "beads", system="Linux", machine="x86_64")
+            opener.assert_not_called()
+
+    def test_redirect_must_remain_https_on_default_port(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        insecure_redirects = (
+            "http://release-assets.githubusercontent.com/asset",
+            "https://release-assets.githubusercontent.com:444/asset",
+            "https://user@release-assets.githubusercontent.com/asset",
+        )
+        for redirect in insecure_redirects:
+            with self.subTest(redirect=redirect), tempfile.TemporaryDirectory() as temporary:
+                with (
+                    patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                    patch(
+                        "mcp_lab.artifacts.urlopen",
+                        return_value=FakeResponse(archive, redirect),
+                    ),
+                ):
+                    with self.assertRaisesRegex(ArtifactError, "insecure HTTPS URL"):
+                        install_component(Path(temporary), "beads", system="Linux", machine="x86_64")
+
+    def test_archive_expanded_size_is_bounded_before_extraction(self):
+        archive = make_archive_with_members((
+            ("beads/bd", b"0123456789"),
+            ("unrelated/large-member", b"12345"),
+        ))
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+                patch("mcp_lab.artifacts._MAX_UNPACKED_ARCHIVE_BYTES", 10),
+            ):
+                with self.assertRaisesRegex(ArtifactError, "expanded size"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            target = root / ".state" / "components" / "beads" / "1.3.4" / "linux_amd64"
+            self.assertFalse(target.exists())
+
     def test_platform_mapping_is_explicit(self):
         self.assertEqual(linux_architecture("Linux", "x86_64"), "linux/amd64")
         self.assertEqual(linux_architecture("Linux", "aarch64"), "linux/arm64")
