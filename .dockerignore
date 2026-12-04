@@ -2,7 +2,9 @@
 **
 !Dockerfile
 !apps/control-plane/src/mcp_lab_control/*.py
-!scripts/*.py
+!scripts/migrate_runtime.py
+!scripts/qualify_candidate.py
+!scripts/verify_runtime.py
 !runtime/*.py
 !runtime/requirements.lock
 !runtime/SOURCE-MANIFEST.json

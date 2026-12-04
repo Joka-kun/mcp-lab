@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from validate_manifests import read_json, validate_compatibility, validate_stack, validate_all
+from validate_manifests import read_json, validate_compatibility, validate_stack, validate_all, validate_build_pins
 
 
 class ManifestValidationTests(unittest.TestCase):
@@ -66,6 +66,21 @@ class ManifestValidationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read_json(path)
 
+    def test_build_pins_match_executable_dockerfile(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        self.assertEqual(validate_build_pins(self.stack, dockerfile), [])
+        for component, old, new in (
+            ("Python", "ARG PYTHON_BASE_IMAGE=", "ARG WRONG_BASE="),
+            ("openai-tunnel-client", "ARG TUNNEL_CLIENT_VERSION=0.0.20", "ARG TUNNEL_CLIENT_VERSION=0.0.21"),
+            ("gitleaks", "gl_sha=", "wrong_sha="),
+        ):
+            with self.subTest(component=component):
+                self.assertTrue(any(component in e for e in validate_build_pins(self.stack, dockerfile.replace(old,new))))
+    def test_manifest_build_checksum_drift_is_rejected(self):
+        data = copy.deepcopy(self.stack)
+        item = next(c for c in data["components"] if c["id"]=="gitleaks")
+        item["artifact"]["sha256_by_arch"]["linux/arm64"] = "0"*64
+        self.assertTrue(any("arm64 checksum" in e for e in validate_build_pins(data,(ROOT/"Dockerfile").read_text())))
     def test_compatibility_rules_are_valid(self):
         self.assertEqual(validate_compatibility(self.compatibility), [])
 

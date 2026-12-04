@@ -116,7 +116,9 @@ def validate_stack(data: dict[str, Any]) -> list[str]:
             digests = artifact["sha256_by_arch"]
             if not isinstance(digests, dict) or not digests or any(not isinstance(d, str) or not SHA256.fullmatch(d) for d in digests.values()):
                 errors.append(f"{p}.artifact.sha256_by_arch contains invalid SHA-256 values")
-            elif artifact.get("platform") in digests and digests[artifact["platform"]] != artifact.get("sha256"):
+            elif not isinstance(artifact.get("platform"), str) or artifact["platform"] not in digests:
+                errors.append(f"{p}.artifact primary platform is missing from architecture checksums")
+            elif digests[artifact["platform"]] != artifact.get("sha256"):
                 errors.append(f"{p}.artifact primary SHA-256 differs from architecture checksum")
         if item.get("status") == "excluded" and isinstance(versions, dict) and versions.get("production_active") is not None:
             errors.append(f"{p}: excluded component cannot have a production_active version")
@@ -148,13 +150,47 @@ def validate_compatibility(data: dict[str, Any]) -> list[str]:
     return errors
 
 
+def validate_build_pins(stack: dict[str, Any], dockerfile: str) -> list[str]:
+    """Cross-check recorded build identities against the executable Dockerfile."""
+    errors = []
+    components = {item["id"]: item for item in stack["components"]}
+    try:
+        python = components["python-runtime"]["artifact"]
+        base = f'{python["asset"]}@sha256:{python["sha256"]}'
+        if re.findall(r"^ARG PYTHON_BASE_IMAGE=(\S+)$", dockerfile, re.M) != [base]:
+            errors.append("Dockerfile: Python base pin differs from stack manifest")
+        for component, variable, prefix, asset_version in (
+            ("openai-tunnel-client", "TUNNEL_CLIENT_VERSION", "tc", r"tunnel-client-v([^/]+)-linux-amd64\.zip"),
+            ("gitleaks", "GITLEAKS_VERSION", "gl", r"gitleaks_([^/]+)_linux_x64\.tar\.gz"),
+        ):
+            artifact = components[component]["artifact"]
+            match = re.fullmatch(asset_version, artifact["asset"])
+            if not match or re.findall(rf"^ARG {variable}=(\S+)$", dockerfile, re.M) != [match.group(1)]:
+                errors.append(f"Dockerfile: {component} release pin differs from stack manifest")
+            for arch in ("amd64", "arm64"):
+                line = re.findall(rf"^\s*{arch}\) ([^\n]+)$", dockerfile, re.M)
+                hashes = re.findall(rf"\b{prefix}_sha=([a-f0-9]{{64}})\b", line[0]) if len(line) == 1 else []
+                if hashes != [artifact["sha256_by_arch"][f"linux/{arch}"]]:
+                    errors.append(f"Dockerfile: {component} {arch} checksum differs from stack manifest")
+    except (KeyError, TypeError):
+        errors.append("stack manifest: missing or invalid build component identity")
+    return errors
+
+
 def validate_all(root: Path = ROOT) -> list[str]:
     try:
         stack = read_json(root / "versions/stack.lock.json")
         compat = read_json(root / "versions/compatibility.json")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         return [str(exc)]
-    return validate_stack(stack) + validate_compatibility(compat)
+    errors = validate_stack(stack) + validate_compatibility(compat)
+    if errors:
+        return errors
+    try:
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    except OSError as exc:
+        return [str(exc)]
+    return validate_build_pins(stack, dockerfile)
 
 
 def main() -> int:
@@ -165,7 +201,7 @@ def main() -> int:
         return 1
     print("MCP Lab manifest validation: PASS")
     print(" - component IDs and version states")
-    print(" - artifact SHA-256 values")
+    print(" - artifact SHA-256 values and Dockerfile pin parity")
     print(" - compatibility rule structure")
     return 0
 

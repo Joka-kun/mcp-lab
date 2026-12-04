@@ -5,6 +5,8 @@ Update rule: this is the canonical project status. Every meaningful engineering 
 
 ## Current status
 
+- 2026-12-04: confirmed `3f57a215` CI 47362581001 and Secret scan 47362580914 PASS. Excluded repo-only manifest validator from Docker context; explicit three runtime scripts remain. Replaced duplicate hardcoded checksum assertions with direct manifest/Dockerfile pin parity validation for base image and both architecture assets, with drift tests. No new files/dependencies/services; new CI pending; live source/runtime and production untouched.
+
 - 2026-12-04: confirmed `746c1c68` CI 47362017970 and Secret scan 47362017625 PASS. Consolidated strict JSON reader across migration and candidate admission; require deployed parity receipt and selector-required candidate module names. Validate independent catalogue report before launching candidate; verify both reports' status/count/format/digest. Added regression tests. New CI pending. Home Lab capability response confirms source outside ordinary read roots, no arbitrary execution; live preflight requires separately authorized operator action. No source/runtime/production changes.
 
 - 2026-12-04: unified tunnel start/restart guard and rejected surplus arguments for all tunnel subcommands. Docker inventory and own-container process inspection failures now abort startup. Added fake-Docker tests (no live service actions), retained no-build, duplicate tunnel and explicit restart semantics. CI pending. No new files/dependencies or production changes.
@@ -377,3 +379,7 @@ For every subsequent user request, append a dated row describing what changed, w
 ## 2026-12-04 — unify and strengthen admission receipts
 
 - One JSON parser for deployment, snapshot and catalogue; no new dependencies/files/services. Validate baseline before any candidate execution and preserve explicit offline receipt chain. Real source/deployed parity and reference capture remain the next release gates; do not bypass host access restrictions or fabricate evidence.
+
+## 2026-12-04 — prune runtime image inputs and pin duplication
+
+- Keep repo-only checks in CI, not the product image. Compare executable build pins with version evidence instead of maintaining a third copy of SHA-256 values in tests. No change to admitted runtime selection or actual artifact pins. Next: CI and operator-authorized source/deployed qualification.
