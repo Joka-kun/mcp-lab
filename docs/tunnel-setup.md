@@ -41,7 +41,7 @@ Before start/restart, the host launcher checks Compose Tunnel ID labels and visi
 
 The local agent receives only the server-specific env/file secrets and never receives `.secrets/runtime-api-key`. See [the secrets model](secrets.md).
 
-The initial container baseline remains official tunnel-client v0.0.20. Version 0.0.22 is a candidate and is not promoted without isolated qualification. Existing `homelab` and `homelab2` profiles and the current production tunnel remain untouched.
+The initial container baseline remains official tunnel-client v0.0.20. Version 0.0.22 is a candidate and is not promoted without isolated qualification. Existing tunnel profiles and the current production tunnel remain untouched.
 
 Upstream references:
 - https://github.com/openai/tunnel-client/blob/master/docs/configuration.md
