@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from dataclasses import asdict
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +15,7 @@ from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory, install_component
 from mcp_lab.codebase import index_status, index_workspace
 from mcp_lab.server import create_server, lab_status_snapshot
+from mcp_lab.state import list_workspaces, register_workspace
 
 _BOOTSTRAP_COMPONENTS = ("beads", "openspec", "codebase-memory")
 
@@ -51,6 +54,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     bootstrap.add_argument("--profile", choices=("developer",), default="developer")
     bootstrap.set_defaults(handler="bootstrap")
+
+    workspace = commands.add_parser("workspace", help="manage explicitly selected MCP Lab workspaces")
+    workspace_commands = workspace.add_subparsers(dest="workspace_action", required=True)
+    workspace_list = workspace_commands.add_parser("list", help="list registered workspace metadata")
+    workspace_list.set_defaults(handler="workspace_list")
+    workspace_add = workspace_commands.add_parser("add", help="register one existing absolute directory")
+    workspace_add.add_argument("name")
+    workspace_add.add_argument("path", type=Path)
+    workspace_add.set_defaults(handler="workspace_add")
 
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
@@ -92,8 +104,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.handler == "status":
-            print(lab_status_snapshot().model_dump_json(indent=2))
-            return 0
+            snapshot = lab_status_snapshot()
+            print(snapshot.model_dump_json(indent=2))
+            return 0 if snapshot.state_status == "ready" else 1
         if args.handler == "components_list":
             _print_json(component_inventory(project_root, manifest_path=manifest_path))
             return 0
@@ -111,6 +124,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Superpowers remains agent-side and is not installed as a daemon.")
             _print_json({"profile": args.profile, "installed": installed})
             print("Installation does not imply native qualification or activation.")
+            return 0
+        if args.handler == "workspace_list":
+            _print_json([asdict(item) for item in list_workspaces()])
+            return 0
+        if args.handler == "workspace_add":
+            _print_json(asdict(register_workspace(args.name, args.path)))
             return 0
         if args.handler == "codebase_index":
             receipt = index_workspace(
@@ -137,7 +156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.handler == "server_run":
             create_server().run(transport="stdio")
             return 0
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"mcp-lab: {exc}", file=sys.stderr)
         return 1
     return 2

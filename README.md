@@ -1,6 +1,6 @@
 # MCP Lab
 
-MCP Lab is a self-hosted AI developer and infrastructure platform. It provides one managed product surface while keeping domain logic and data ownership in mature upstream projects.
+MCP Lab is a standalone self-hosted AI developer and infrastructure platform. It replaces the previous Home Lab control plane rather than extending it, while keeping domain logic and data ownership in mature upstream projects.
 
 ## Product domains
 
@@ -9,38 +9,60 @@ MCP Lab is a self-hosted AI developer and infrastructure platform. It provides o
 
 MCP Lab integrates and manages these tools. It does not create a second task database, specification engine, code graph or agent methodology.
 
-**MCP Lab is a standalone product, not an extension of an installed Home Lab.** It owns its own installer, runtime, configuration and state, workspace selection, component lifecycle, access policy, audit and recovery. No preinstalled Home Lab registry, AI-dev service, API, connector or daemon is required at runtime or during bootstrap. Existing host-management installations are not sources of truth; any future migration from them must be explicit and optional.
+**No installed Home Lab is a product dependency or source of truth.** MCP Lab owns its installer, CLI, runtime, local configuration/state, workspace registry, component lifecycle, access policy, health, audit, backup and recovery. No Home Lab registry, AI-dev service, API, connector or daemon is contacted. Any future migration/import from an existing system is separate, optional and explicitly requested.
 
-## Current implementation truth
+## Current implementation
 
-The greenfield branch contains a minimal first-party MCP Core using the official MCP Python SDK 2.3.0. It exposes two read-only tools:
+The greenfield branch includes:
 
-- **lab_status** — reports Core readiness and the actual Developer profile qualification state.
-- **developer_components** — reports the four upstream candidates and their qualification state.
+- One canonical MCP server using the official MCP Python SDK 2.3.0.
+- An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup.
+- A managed Codebase Memory index/receipt workflow bound to an explicit clean Git workspace, exact revision, installed binary identity and requested coverage paths.
+- A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
+- A wheel that includes the canonical component manifest and can run without a source checkout.
+- An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
+- Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
 
-The current greenfield implementation passes push and pull-request CI. All 31 unit, CLI, artifact-safety and MCP integration tests pass. CI downloads the pinned OpenSpec 2.3.0 standalone binary, verifies its SHA-256 and strictly validates the greenfield-platform change. It downloads Beads 1.3.4, verifies its SHA-256 and exercises init, task/dependency lifecycle and Dolt-native backup/restore in isolated scratch repositories. The Beads fixture disables telemetry and verifies that --skip-agents preserves an existing AGENTS.md. CI uses MCP Lab's own bootstrap to install Beads, OpenSpec and Codebase Memory, then verifies the installed inventory through the canonical MCP STDIO endpoint. It also verifies Codebase Memory 0.12.1's SHA-256 and version, matches the checkout HEAD to GITHUB_SHA before a synchronous fast index and verifies that the HEAD remains unchanged and the worktree clean afterward. It checks verbose project/root Git context, metadata_match coverage, graph search and inbound trace_path, then starts the native STDIO MCP server with the restricted scout profile. The test confirms that indexing, project deletion, ADR management and trace-ingestion tools are not exposed to agents. Pinned Gitleaks 8.30.1 passes blocking full-history and working-tree scans on push and pull request. Two exact historical fingerprints are allowlisted because they are Git commit identifiers, not credentials.
+The MCP tools are lab_status, developer_components, workspace_list and workspace_register. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
-Beads, OpenSpec and Codebase Memory have partial CI qualification, not full product qualification. The canonical Beads workspace, ARM64 execution and canonical remote sync remain open. OpenSpec's full archive lifecycle remains open. Codebase Memory's exact-revision CI indexing and per-path freshness are verified. However, v0.12.1's index_status.git.head_sha is live checkout context, not a persisted indexed snapshot SHA. MCP Lab now records its own atomic receipt with the indexed Git SHA, clean-tree state, installed CBM identity and per-path coverage. The `codebase status --require-fresh` command rejects stale evidence. A Core-level proxy that enforces the gate on every agent-facing graph call remains open, alongside signed checksum verification, ARM64 execution and rebuild/recovery. Superpowers is still pending. The project-local candidate installer now downloads pinned Beads, OpenSpec and Codebase Memory archives, verifies exact byte size and SHA-256, extracts only one allowlisted regular-file executable, and stores versioned receipts under `.state/components/`. Installation is idempotent and does not activate or qualify candidates. Signed-checksum verification, native ARM64 qualification, component activation/rollback, Docker packaging, workspace operations and infrastructure tools remain pending.
+The CLI also provides codebase index/status commands. Indexing requires an explicitly selected clean Git workspace and at least one coverage path; status can fail closed when the current revision, binary identity or requested coverage no longer matches the MCP Lab-owned receipt. The Core does not yet proxy every agent-facing graph call, so this receipt check remains an explicit prerequisite for using the separate scout profile.
 
-Do not treat this branch as a production-ready full MCP Lab installation yet.
+The greenfield Core plus workspace-registry revision `f2c4f19004e73df1eee20d48e5e037cb0059c33c63ed87a3a2403ffce3b40bb0` passes GitHub CI and secret scanning. All 52 unit, CLI, workspace-state, artifact-safety and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
-## Run the MCP Core locally
+## Local state and workspaces
+
+The workspace registry defaults to XDG_STATE_HOME/mcp-lab/state.sqlite3, falling back to ~/.local/state/mcp-lab/state.sqlite3. Set MCP_LAB_STATE_DIR to an absolute directory to override it. The state directory and database must be owned by the current user and have owner-only permissions (0700/0600). The embedded database stores workspace ID, display name, canonical directory path and creation timestamp only. It stores no source files, credentials or code graph.
+
+Register workspaces explicitly:
+
+~~~sh
+mcp-lab workspace add my-project /absolute/path/to/project
+mcp-lab workspace list
+mcp-lab status
+mcp-lab --root /path/to/mcp-lab codebase index --workspace /path/to/repo --coverage-path src/main.py
+mcp-lab --root /path/to/mcp-lab codebase status --workspace /path/to/repo --coverage-path src/main.py --require-fresh
+~~~
+
+MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
+
+## Install and run
 
 Requires Python 3.12 or later.
 
 ~~~sh
-python -m pip install -e .
+python -m pip install .
+mcp-lab --version
 mcp-lab status
 mcp-lab components list
-# Optional: download pinned developer binaries into project-local .state/components/
 mcp-lab bootstrap --profile developer
-# Index a selected clean Git workspace after Codebase Memory is installed.
 mcp-lab --root /path/to/mcp-lab codebase index --workspace /path/to/repo --coverage-path src/main.py
 mcp-lab --root /path/to/mcp-lab codebase status --workspace /path/to/repo --coverage-path src/main.py --require-fresh
 mcp-lab server run
 ~~~
 
-The server uses MCP stdio. It writes protocol messages to stdout; diagnostics use the SDK logging facilities on stderr. Candidate binaries, the Codebase Memory cache and index receipts are stored in the product root's ignored `.state/` directory; they are not installed globally or activated by bootstrap. Codebase Memory indexing requires a clean Git repository root and at least one explicit coverage path. The current Core does not yet proxy graph-query tools; agents using the separate scout profile must check the receipt before relying on graph evidence.
+The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
+
+The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to stderr. Docker Compose packaging, the official OpenAI tunnel integration, full component lifecycle and infrastructure tools remain in progress.
 
 ## Architecture
 
@@ -48,7 +70,7 @@ The server uses MCP stdio. It writes protocol messages to stdout; diagnostics us
 - Native upstream interfaces for Beads, OpenSpec and Codebase Memory.
 - Superpowers remains an agent-side plugin/skills package, not a daemon.
 - Explicitly selected workspaces; no automatic registration of historical projects.
+- No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
-- Docker Compose is the intended self-hosted deployment mechanism, but packaging is not yet implemented on this branch.
 
 See docs/architecture.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.

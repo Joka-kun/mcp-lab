@@ -17,8 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class CLITests(unittest.TestCase):
     def run_cli(self, arguments: list[str]) -> tuple[int, str]:
         output = StringIO()
-        with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}), redirect_stdout(output):
-            code = main(arguments)
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(
+                os.environ,
+                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                clear=False,
+            ), redirect_stdout(output):
+                code = main(arguments)
         return code, output.getvalue()
 
     def test_status_outputs_canonical_json(self):
@@ -27,9 +32,9 @@ class CLITests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["product"], "MCP Lab")
         self.assertEqual(payload["core_status"], "ready")
+        self.assertEqual(payload["state_status"], "ready")
+        self.assertEqual(payload["registered_workspace_count"], 0)
         self.assertEqual(payload["developer_component_count"], 4)
-        self.assertEqual(payload["installed_developer_component_count"], 0)
-        self.assertEqual(payload["agent_side_developer_component_count"], 1)
         self.assertEqual(payload["qualified_developer_component_count"], 0)
 
     def test_components_list_reports_installation_and_qualification(self):
@@ -40,6 +45,39 @@ class CLITests(unittest.TestCase):
         self.assertEqual(len({item["id"] for item in payload}), 4)
         self.assertTrue(all(item["qualification"] in {"pending", "partial"} for item in payload))
         self.assertTrue(all(item["installed"] is False for item in payload))
+
+    def test_workspace_add_and_list_use_mcp_lab_registry(self):
+        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
+            environment = {
+                "MCP_LAB_ROOT": str(ROOT),
+                "MCP_LAB_STATE_DIR": state_dir,
+            }
+            with patch.dict(os.environ, environment, clear=False):
+                add_output = StringIO()
+                with redirect_stdout(add_output):
+                    add_code = main(["workspace", "add", "example", workspace])
+                added = json.loads(add_output.getvalue())
+
+                list_output = StringIO()
+                with redirect_stdout(list_output):
+                    list_code = main(["workspace", "list"])
+                listed = json.loads(list_output.getvalue())
+
+            self.assertEqual(add_code, 0)
+            self.assertEqual(list_code, 0)
+            self.assertEqual(added["name"], "example")
+            self.assertEqual(added["path"], str(Path(workspace).resolve()))
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["id"], added["id"])
+
+    def test_status_returns_failure_when_local_state_is_unavailable(self):
+        output = StringIO()
+        with patch("mcp_lab.server.list_workspaces", side_effect=PermissionError("private state")):
+            with redirect_stdout(output):
+                code = main(["status"])
+        payload = json.loads(output.getvalue())
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["state_status"], "unavailable")
 
     def test_codebase_index_uses_explicit_workspace_and_coverage(self):
         workspace = Path("/tmp/selected-workspace")
