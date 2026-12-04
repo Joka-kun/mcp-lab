@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain
+from migrate_runtime import MigrationError,collect_sources,migrate,sha256_bytes,stage_snapshot,read_regular_file,verify_selector,check_runtime_toolchain,verify_deployed,EXPECTED_DEPLOYED_VERSIONS
 
 class MigrationSelectionTests(unittest.TestCase):
     def _fixture(self,root):
@@ -72,6 +72,37 @@ class MigrationSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(MigrationError,"symlinked source directory"):
                 verify_selector(root)
 
+class DeploymentParityTests(unittest.TestCase):
+    def test_exact_bytes_and_manifest_required(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);selected={"server.py":b"pass\n","tool.py":b"x=1\n"}
+            for name,data in selected.items():(root/name).write_bytes(data)
+            manifest={**EXPECTED_DEPLOYED_VERSIONS,"files":{n:sha256_bytes(v) for n,v in selected.items()}}
+            marker=root/"deployment_sha256.json"
+            marker.write_text(json.dumps(manifest))
+            self.assertEqual(verify_deployed(root,selected),sha256_bytes(marker.read_bytes()))
+            (root/"tool.py").write_bytes(b"x=2\n")
+            with self.assertRaisesRegex(MigrationError,"deployed file digest mismatch"):verify_deployed(root,selected)
+            (root/"tool.py").write_bytes(selected["tool.py"])
+            (root/"extra.py").touch()
+            with self.assertRaisesRegex(MigrationError,"inventory mismatch"):verify_deployed(root,selected)
+            (root/"extra.py").unlink()
+            (root/"tool.py").unlink()
+            with self.assertRaisesRegex(MigrationError,"inventory mismatch"):verify_deployed(root,selected)
+            os.mkfifo(root/"tool.py")
+            with self.assertRaisesRegex(MigrationError,"not a regular file"):verify_deployed(root,selected)
+            (root/"tool.py").unlink()
+            (root/"tool.py").write_bytes(selected["tool.py"])
+            manifest["files"]["tool.py"]="0"*64
+            marker.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(MigrationError,"manifest does not match"):verify_deployed(root,selected)
+            manifest["python"]="0.0.0"
+            marker.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(MigrationError,"version stamp changed"):verify_deployed(root,selected)
+    def test_legacy_selector_is_never_executed(self):
+        source=(ROOT/"scripts/migrate_runtime.py").read_text()
+        self.assertNotIn('["bash",str(selector)',source)
+
 class MigrationPreflightTests(unittest.TestCase):
     def test_read_only_check_qualifies_without_copying(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -84,7 +115,8 @@ class MigrationPreflightTests(unittest.TestCase):
                     with patch("migrate_runtime.check_runtime_toolchain") as toolchain:
                         with patch("migrate_runtime.compile_sources") as compile_check:
                             with patch("migrate_runtime.scan_secrets") as secret_check:
-                                result=migrate(root,source)
+                                with patch("migrate_runtime.verify_deployed",return_value="a"*64):
+                                    result=migrate(root,source,deployed=root/"deployed")
             self.assertEqual(result,0)
             toolchain.assert_called_once();compile_check.assert_called_once();secret_check.assert_called_once()
             self.assertFalse((root/"runtime").exists())
@@ -100,7 +132,8 @@ class MigrationPreflightTests(unittest.TestCase):
             with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)), \
                  patch("migrate_runtime.collect_sources",return_value=({"server.py":server},metadata)), \
                  patch("migrate_runtime.check_runtime_toolchain"), patch("migrate_runtime.scan_secrets",side_effect=scan):
-                self.assertEqual(migrate(root,root/"source",output=output),0)
+                with patch("migrate_runtime.verify_deployed",return_value="a"*64):
+                    self.assertEqual(migrate(root,root/"source",deployed=root/"deployed",output=output),0)
             candidate,=output.iterdir()
             self.assertEqual(scanned,{p.name:p.read_bytes() for p in candidate.iterdir()})
     def test_stage_refuses_changed_manifest(self):
@@ -121,7 +154,7 @@ class MigrationPreflightTests(unittest.TestCase):
             metadata={"server_sha256":sha256_bytes(server),"runtime_requirements_sha256":sha256_bytes(lock),"selected_candidate_inputs":[]}
             with patch("migrate_runtime.verify_selector",return_value=(None,lock,server)), patch("migrate_runtime.collect_sources",return_value=({"server.py":b"changed"},metadata)):
                 with self.assertRaisesRegex(MigrationError,"selected server identity"):
-                    migrate(root,root/"source")
+                    migrate(root,root/"source",deployed=root/"deployed")
     def test_inactive_snapshot_contains_exact_bytes_and_preserves_existing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);existing=root/"existing";existing.write_text("keep")
