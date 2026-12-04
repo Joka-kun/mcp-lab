@@ -3,7 +3,8 @@
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (not yet initialized for this repository)  
-**Latest verified implementation commit:** 847dacd585ce  
+**Latest verified implementation commit:** 8c6dfad692eb  
+**Current working branch:** feat/greenfield-core  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
 This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
@@ -25,21 +26,22 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Latest verification findings
 
-- Push CI run 47439370212 and pull-request CI run 47439378708 passed.
-- All 17 manifest and MCP protocol tests passed in 0.770 seconds.
-- OpenSpec 2.3.0 standalone artifact checksum and version verification passed. Strict validation returned valid=true for greenfield-platform.
-- Beads 1.3.4 official amd64 release digest and version verification passed.
-- The Beads scratch workflow verified init with --skip-agents/--skip-hooks, task creation, dependency blocking, ready-work filtering, blocker close, dependent readiness, Dolt backup sync, restore into a fresh workspace, restored issue visibility, and restored ready-work state.
+- Push CI run 47440593496 and pull-request CI run 47440601762 passed all workflow steps.
+- Pull-request secret-scan run 47440601745 passed blocking full-history and working-tree Gitleaks scans.
+- All 17 manifest and MCP protocol tests passed.
+- OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
+- Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
-- Push secret-scan run 47439370170 and pull-request secret-scan run 47439378700 passed. Both full Git-history and working-tree scans are blocking.
-- Two historical generic-api-key matches were verified as actual Git commit IDs in older ROADMAP revisions, not credentials. Only their two exact fingerprints are allowlisted in .gitleaksignore; there is no rule-wide suppression or broad baseline.
-- The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call. It still returns fresh dictionaries so callers cannot mutate the cached data.
-- The manifest validator rejects boolean schema_version values and requires concrete evidence before accepting partial component qualification.
-- Codebase Memory 0.12.1 official amd64 artifact digest, byte size and executable version were verified. CI performed a fast index with persistence disabled, then verified status, graph search for component_summaries and coverage of src/mcp_lab/components.py.
-- The native Codebase Memory STDIO server was tested with --tool-profile=scout. Expected read-only tools were available; index_repository, delete_project, manage_adr and ingest_traces were absent. Status, coverage and graph search calls succeeded over MCP.
-- Codebase Memory cache/runtime state stayed outside the Git working tree; watcher_enabled, auto_watch and auto_index were disabled in the disposable test environment.
-- Canonical Beads workspace initialization, ARM64 execution and canonical remote sync remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, exact Git SHA freshness/stale-index detection, rebuild/recovery and managed runtime integration remain pending. Superpowers skill discovery remains pending.
-- No uv.lock is committed yet; a hash-locked transitive dependency set remains an explicit packaging task.
+- Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified.
+- Codebase Memory CI matched git rev-parse HEAD to GITHUB_SHA before the synchronous fast index and confirmed the same HEAD plus a clean working tree afterward.
+- Verbose index_status confirmed the canonical project root and matching live Git head. check_index_coverage returned metadata_match for src/mcp_lab/components.py; graph search found component_summaries; inbound trace_path returned its indexed call path.
+- The native Codebase Memory STDIO server passed the restricted scout profile test. index_repository, delete_project, manage_adr and ingest_traces were not exposed. Status, coverage, graph search and trace calls succeeded over MCP.
+- Codebase Memory cache/runtime state stayed outside Git; watcher_enabled, auto_watch and auto_index were disabled in the disposable test environment.
+- Upstream limitation: Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. Exact-revision CI indexing is verified, but production stale-index protection requires an MCP Lab-owned receipt and gate.
+- The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call, while returning fresh dictionaries to callers.
+- The manifest validator rejects boolean schema versions, malformed component IDs and boolean artifact sizes. Partial qualification requires evidence and open checks; qualified status requires evidence and zero remaining checks.
+- Canonical Beads workspace initialization, ARM64 execution and canonical remote sync remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, persistent freshness receipt/stale-index rejection, rebuild/recovery and managed lifecycle remain pending. Superpowers skill discovery remains pending.
+- No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 ## Implemented
 
@@ -59,8 +61,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Correct stale contributor instructions to match the current project layout.
 - [x] Add OpenSpec 2.3.0 config and strict CI validation using the verified standalone release artifact.
 - [x] Add Beads 1.3.4 amd64 scratch workflow with dependency gating, backup/restore and AGENTS.md preservation.
-- [x] Add Codebase Memory 0.12.1 amd64 fast-index and read-only scout MCP STDIO smoke tests with isolated cache/runtime.
+- [x] Add Codebase Memory 0.12.1 amd64 exact-checkout fast-index, metadata freshness, graph search, inbound trace and read-only scout MCP STDIO smoke tests with isolated cache/runtime.
 - [x] Record ADR 0011: only expose Codebase Memory's scout profile to agents; keep indexing/maintenance outside the agent-facing tool surface.
+- [x] Record ADR 0012: use an MCP Lab-owned index receipt because upstream v0.12.1 does not persist the graph's indexed Git SHA.
 
 ## P0 — Reliable CI and security signal
 
@@ -87,8 +90,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Verify Beads ARM64 execution and canonical project remote push/pull.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
-- [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version and CI index/status/search/coverage plus restricted scout MCP profile.
-- [ ] Verify Codebase Memory signed checksum, ARM64, exact Git SHA freshness/stale-index detection and rebuild/recovery.
+- [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
+- [ ] Verify Codebase Memory signed checksum and ARM64; implement the MCP Lab-owned index receipt and reject graph evidence when current Git SHA/tree differs; test source-change invalidation, rebuild and recovery.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four components.
 
@@ -96,7 +99,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - [ ] Add allowlisted Beads, OpenSpec and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
 - [ ] Add component install/doctor/update/backup/restore/rollback with checksum/signature verification and side-by-side activation.
-- [ ] Reject stale Codebase Memory evidence before graph-based answers.
+- [ ] Store an atomic Codebase Memory index receipt (canonical root, indexed Git SHA, clean-tree state, binary version and index time); gate graph answers on it. Do not treat v0.12.1's live index_status.git.head_sha as a persisted indexed revision.
 - [ ] Keep Superpowers installation agent-side; do not create a daemon.
 
 ## P4 — ChatGPT and local-agent access
