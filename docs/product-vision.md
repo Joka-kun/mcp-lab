@@ -99,6 +99,10 @@ These are provisional categories, not a final tool-to-pack mapping. The complete
 
 A full profile may include all supported packs, but each tool must show READY, NEEDS_CONFIG, NEEDS_CREDENTIALS, NEEDS_HOST_HELPER or UNSUPPORTED with a concrete reason. No tool may silently target the developer's mini-PC, desktop, router, project path or account.
  
+### Privileged capability packs
+
+Some current tools rely on root-owned helpers, sudo, TPM inventory or a host script runner with Docker access. These capabilities are not part of the default core. They may be offered as an optional host-operations pack only after a minimal host helper is designed, reviewed and tested. The helper must expose fixed named operations with validated arguments, not arbitrary shell or arbitrary script execution. If a capability cannot be safely generalized for another operator's server, keep it disabled rather than weakening the container boundary.
+
 ## Operator experience
 
 The finished CLI should provide one guided install and simple day-to-day operations:
