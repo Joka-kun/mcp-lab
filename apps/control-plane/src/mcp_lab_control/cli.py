@@ -227,7 +227,7 @@ def _parser():
     migrate.add_argument("--apply",action="store_true");migrate.add_argument("--install",action="store_true")
     migrate.add_argument("--publish",action="store_true");migrate.set_defaults(handler=_migrate)
     verify=sub.add_parser("verify",help="run read-only MCP initialize/tools/list checks")
-    verify.add_argument("--expected-count",type=int,choices=(41,42))
+    verify.add_argument("--expected-count",type=int,help="optional exact tool count (0–4096)")
     verify.add_argument("--include-catalogue",action="store_true")
     verify.add_argument("--timeout",type=float,default=30.0);verify.set_defaults(handler=_verify)
     status=sub.add_parser("status",help="show project-local MCP Lab configuration and toolchain")
