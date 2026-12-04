@@ -17,11 +17,11 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest reviewed head `4fbee96`; latest code/test commit `9f6c1f4`. |
-| CI / secret scan | PASS | CI #273 (`47381765785`) and Secret scan #624 (`47381766776`) passed: 123 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Latest reviewed head `81d140e`; latest code/test commit `25ee3fe`. |
+| CI / secret scan | PASS | CI #276 (`47382262853`) and Secret scan #627 (`47382262893`) passed: 124 unit tests, 16 pinned MCP SDK 1.30.0 stdio tests, SDK 2.3.0 grouped-facade/stdio/HTTP POC, both images, Compose isolation and candidate-context rejection. |
 | Product foundation | Implemented | Pinned Python 3.12.16 base and official binary artifacts; project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. No host Python, uv, Gitleaks or tunnel-client installation is required. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. Ordinary install builds runtime only; `install --maintenance` builds the offline maintenance image. |
-| Performance baseline | Measured | CI #273 Linux/amd64 uncompressed images: runtime 55,034,945 B (52.49 MiB), maintenance 53,547,428 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
+| Performance baseline | Measured | CI #276 Linux/amd64 uncompressed images: runtime 55,034,961 B (52.49 MiB), maintenance 53,547,443 B (51.07 MiB). Size variation across repeated CI builds is only a few bytes; no cold-start or request-latency claim is made. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
 | Portability/security audit | In progress | 38 registrar entries; host-specific paths, IPs, SSH/privileged operations, Docker access and eager developer-pack imports require explicit capability boundaries and per-operator configuration. |
 | Production cutover | Not started | No runtime source, tunnel, service, router or production configuration has been changed. |
@@ -64,5 +64,6 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 - 2026-12-04 — measured uncompressed Linux/amd64 images at 52.49 MiB runtime and 51.07 MiB maintenance. Repeated CI builds vary by only a few bytes; no image-size reduction is claimed from the build-graph refactor.
 - 2026-12-04 — SDK 2.3.0 synthetic public-API grouped-facade/stdio/HTTP POC passed. Production remains on SDK 1.30.0 until the actual 41/42-tool runtime, context behavior and structured outputs pass equivalent tests.
 - 2026-12-04 — audited router, VPS, admin, maintenance, filesystem, artifact, SSHFS, Compose and AI developer capabilities. Found fixed host roots, per-call worker source transfer, oversized generic I/O limits, owner-only eager imports and Docker-socket dependencies. No Home Lab source was changed or deleted.
+- 2026-12-04 — removed `--source-root` from the in-container `migrate-runtime` CLI. The host launcher alone chooses and bind-mounts `/source`; container callers cannot redirect read-only qualification to an arbitrary host path. Added a negative parser test; CI #276 passed.
 - 2026-12-04 — separated runtime and maintenance images; default runtime excludes Gitleaks and migration scripts, while maintenance/migration images exclude tunnel-client. Added a guarded `migrate-runtime` prerequisite for slim runtime installs.
 - 2026-12-04 — condensed the active roadmap and removed the duplicate 95-KB history copy from the current tree. The original snapshot remains available in Git history via `docs/history/README.md`.
