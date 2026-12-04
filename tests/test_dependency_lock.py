@@ -49,12 +49,12 @@ class RuntimeDependencyLockTests(unittest.TestCase):
         packages = {}
         for block in blocks:
             first = block.splitlines()[0].strip().rstrip(chr(92)).strip()
-            match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\\s*;\\s*(.+))?", first)
+            match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\s*;\s*(.+))?", first)
             self.assertIsNotNone(match, first)
             name, version, marker = match.groups()
             normalized = re.sub(r"[-_.]+", "-", name).lower()
             self.assertNotIn(normalized, packages)
-            hashes = re.findall(r"(?m)^\\s*--hash=sha256:[0-9a-f]{64}\\s*\\\\?$", block)
+            hashes = re.findall(r"(?m)^\s*--hash=sha256:[0-9a-f]{64}\s*\\?$", block)
             self.assertGreaterEqual(len(hashes), 1, name)
             packages[normalized] = (version, marker)
 
