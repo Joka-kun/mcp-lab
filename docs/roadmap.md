@@ -17,8 +17,8 @@ Deliver a portable, self-hosted MCP platform that the owner and friends can inst
 
 | Area | State | Evidence / constraint |
 |---|---|---|
-| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Code/test head `cd476227` passed CI #246 and Secret scan #573; the newer SDK v2 probe is being corrected before qualification. |
-| CI / secret scan | PASS + follow-up | CI #246 and Secret scan #573 passed on `cd476227` (121 unit tests, 16 pinned SDK stdio tests, both image builds, Compose isolation). CI #248 passed the SDK v2 grouped-facade and stdio checks but failed the Streamable HTTP test because the in-process `testserver` Host was not in the test allowlist; product runtime and security settings were not changed. |
+| Repository | Active | `Joka-kun/mcp-lab`; PR #2 remains Draft/open on `feat/lean-runtime-migration`. Baseline `b2e5ce5` passed CI #249 and Secret scan #580; a follow-up now tests the SDK default Host allowlist and negative Host rejection. |
+| CI / secret scan | PASS + follow-up | CI #249 and Secret scan #580 passed on `b2e5ce5`: 121 unit tests, 16 pinned SDK stdio tests, SDK v2 grouped facade/stdio/HTTP, both image builds, Compose isolation and candidate-context rejection. The follow-up replaces a test-only `testserver` allowlist with the SDK default `localhost:<port>` allowlist and asserts that `example.invalid:8000` is rejected; fresh CI pending. |
 | Product foundation | Implemented | Python 3.12.16, pinned uv, project-local config/state/secrets, host launcher, CLI, Compose services and read-only runtime verifier. |
 | Image separation | Implemented | Runtime downloads only tunnel-client. Maintenance downloads only Gitleaks. Migration/candidate images exclude tunnel-client; normal runtime excludes Gitleaks and migration scripts. |
 | Runtime source import | HOLD | `runtime/` remains an intentional placeholder. Exact source/deployed parity and dependency-lock admission are unresolved. |
@@ -58,6 +58,7 @@ The Home Lab source checkout is a separate development/qualification workspace, 
 
 ## Recent changes
 
+- 2026-12-04 — CI #249 passed after the SDK v2.3.0 HTTP probe's test-only Host allowlist fix (121 unit tests, 16 stdio tests, grouped facade, HTTP, image builds and Compose checks; Secret scan #580 passed). Tightened the probe again to use the SDK's real default `localhost:<port>` DNS-rebinding allowlist and verify an external Host is rejected, rather than configuring a special test-only allowlist; fresh CI pending.
 - 2026-12-04 — guarded `migrate-runtime` in the slim runtime image: if the maintenance script is absent, the CLI explains the `install --maintenance` prerequisite instead of attempting a missing subprocess. Added a regression test; CI #246 passed.
 - 2026-12-04 — separated Docker download stages: normal runtime fetches only tunnel-client; maintenance fetches only Gitleaks. Removed common-image state-directory creation/chown; host launcher owns project state lifecycle. Candidate build installs dependencies as root and returns to UID 65532 for runtime.
 - 2026-12-04 — corrected the Docker stage boundary assertion and restored `/out` creation in the maintenance download stage. CI #236 and Secret scan #552 passed after the fixes.

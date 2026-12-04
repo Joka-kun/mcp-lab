@@ -4,10 +4,7 @@ One canonical MCP server, the official OpenAI tunnel-client, a small operator CL
 
 ## Current status
 
-The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). Latest code/test commit `8052de3` passed CI #236 and Secret scan #552; subsequent commits only updated documentation and preserved roadmap history.
-
-- CI #236 passed **120 unit tests** and **16 pinned MCP SDK stdio tests**, plus manifest/workflow-pin validation, Docker/Compose contracts, both image builds/smoke checks, Compose mount and credential-isolation checks, and rejection of an unadmitted candidate build context.
-- Secret scan #552 passed. The documentation-only follow-up also passed CI #242 and Secret scan #564.
+The Docker-first baseline is implemented on branch `feat/lean-runtime-migration`, PR #2 (Draft/open). The last fully green baseline `b2e5ce5` passed CI #249 and Secret scan #580: 121 unit tests, 16 pinned MCP SDK stdio tests, the SDK v2.3.0 grouped facade and Streamable HTTP probe, both image builds, Compose isolation and candidate-context rejection. A follow-up tightens the HTTP probe to use the SDK's default localhost Host allowlist and verify rejection of an unapproved Host; fresh CI is pending.
 - The Docker image was built in CI, not installed on the test server. A read-only existing host Docker inventory confirmed existing containers remain present; no MCP Lab container was started and no existing container was stopped.
 - No runtime files have been imported. Maintainer-only migration supports read-only preflight and explicit inactive staging under `.migration/`; build its separate image with `./bin/mcp-lab install --maintenance` first. Apply, install and publish migration modes remain blocked; candidate build and offline catalogue comparison are implemented but not yet qualified.
 - No production tunnel, existing runtime source, router or production service was changed.

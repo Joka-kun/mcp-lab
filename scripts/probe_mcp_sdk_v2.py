@@ -14,7 +14,6 @@ import sys
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import CallToolResult
 from starlette.testclient import TestClient
 
@@ -164,20 +163,20 @@ def check_stdio_protocols() -> None:
 
 def check_streamable_http() -> None:
     _, public = build_servers()
-    app = public.streamable_http_app(
-        json_response=True,
-        stateless_http=True,
-        transport_security=TransportSecuritySettings(allowed_hosts=["testserver"]),
-    )
-    with TestClient(app) as client:
-        response = client.post(
+    # Keep the SDK's default DNS-rebinding protection: its local allowlist
+    # accepts localhost with an explicit port, not Starlette's "testserver".
+    app = public.streamable_http_app(json_response=True, stateless_http=True)
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "server/discover",
+    }
+    with TestClient(app, base_url="http://localhost:8000") as client:
+        response = client.post("/mcp", json=DISCOVER_REQUEST, headers=headers)
+        rejected = client.post(
             "/mcp",
             json=DISCOVER_REQUEST,
-            headers={
-                "Accept": "application/json, text/event-stream",
-                "MCP-Protocol-Version": "2026-07-28",
-                "Mcp-Method": "server/discover",
-            },
+            headers={**headers, "Host": "example.invalid:8000"},
         )
     if response.status_code != 200:
         raise AssertionError(
@@ -185,6 +184,11 @@ def check_streamable_http() -> None:
         )
     payload = response.json()
     assert "2026-07-28" in json.dumps(payload.get("result", {})), payload
+    if rejected.status_code != 421 or rejected.text != "Invalid Host header":
+        raise AssertionError(
+            "Streamable HTTP accepted a disallowed Host header: "
+            f"{rejected.status_code} {rejected.text}"
+        )
 
 
 def main() -> None:
