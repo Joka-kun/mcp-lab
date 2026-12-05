@@ -60,3 +60,17 @@ MCP Lab MAY skip the full executable SHA-256 calculation only for the shared CLI
 - **AND** skips only the full executable SHA-256 calculation
 - **AND** returns `integrity_verified=false` for installed binaries
 - **AND** does not change the operator CLI's full-verification default or Codebase Memory's verified-evidence path
+
+
+### Requirement: Bounded component-state traversal
+
+MCP Lab MUST inspect each existing component-state directory segment with one no-follow metadata lookup and MUST fail closed on unsafe or uninspectable paths.
+
+#### Scenario: Traverse an installed component path
+
+- **WHEN** MCP Lab inspects an existing component-state path
+- **THEN** it uses one `lstat` call for each reached path segment
+- **AND** stops immediately when the first segment is missing
+- **AND** rejects symlinks and non-directory segments without following them
+- **AND** maps other filesystem inspection errors to a bounded artifact error
+- **AND** does not cache directory or integrity results across requests

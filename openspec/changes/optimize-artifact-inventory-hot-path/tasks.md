@@ -3,6 +3,7 @@
 - [x] Add immutable `ComponentInstallEvidence` and preserve the path-only status API.
 - [x] Make Codebase Memory reuse verified component evidence instead of reopening the installation receipt.
 - [x] Add regression tests for lazy imports, single manifest validation and shared evidence.
-- [x] Preserve archive, redirect, receipt and full binary-digest security checks; keep the reduced-assurance hash skip scoped to MCP inventory and label it explicitly.
+- [x] Preserve archive, redirect, receipt and full binary-digest security checks; keep the reduced-assurance hash skip scoped to CLI/MCP summaries and label it explicitly.
+- [x] Reduce component-state path inspection to one no-follow `lstat` per reached segment and consolidate the bounded I/O chunk size.
 - [ ] Run full unit/MCP integration suite and strict OpenSpec validation on the exact head.
 - [ ] Record same-host before/after status, component-inventory and cold-import benchmarks; make no percentage claim before those measurements.
