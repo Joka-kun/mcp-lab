@@ -6,10 +6,10 @@ from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
+import sys
 from unittest.mock import patch
 
 from mcp_lab.cli import main
-from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab._process import ProcessResult
 from mcp_lab.openspec import (
     OpenSpecError,
@@ -155,6 +155,92 @@ class OpenSpecAdapterTests(unittest.TestCase):
         self.assertEqual(result.stdout, "archived")
         self.assertEqual(run_native.call_args.args[1], ["archive", "add-feature", "--yes"])
         self.assertEqual(run_native.call_args.kwargs["timeout_seconds"], 120)
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_list_rejects_symlinked_specs_directory(self, run_native, install_status):
+        outside = self.root / "outside-specs"
+        outside.mkdir()
+        specs = self.workspace / "openspec" / "specs"
+        specs.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "OpenSpec specs directory"):
+            list_items(self.project_root, self.workspace_id)
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_archive_rejects_symlinked_archive_directory(self, run_native, install_status):
+        outside = self.root / "outside-archive"
+        outside.mkdir()
+        archive = self.workspace / "openspec" / "changes" / "archive"
+        archive.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "OpenSpec archive directory"):
+            archive_change(
+                self.project_root,
+                self.workspace_id,
+                "add-feature",
+                confirmed=True,
+            )
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_archive_rejects_workspace_replaced_by_real_directory_during_binary_lookup(
+        self, run_native, install_status
+    ):
+        moved = self.root / "workspace-original"
+
+        def replace_workspace(*args, **kwargs):
+            self.workspace.rename(moved)
+            (self.workspace / "openspec" / "changes" / "add-feature").mkdir(parents=True)
+            return self.binary
+
+        install_status.side_effect = replace_workspace
+        with self.assertRaisesRegex(OpenSpecError, "replaced during executable resolution"):
+            archive_change(
+                self.project_root,
+                self.workspace_id,
+                "add-feature",
+                confirmed=True,
+            )
+        run_native.assert_not_called()
+
+    def test_native_runner_returns_shared_process_result(self):
+        result = _run_native(
+            Path(sys.executable),
+            ["-c", "import sys; print('out'); print('err', file=sys.stderr)"],
+            cwd=self.root,
+            environment={"PATH": os.environ.get("PATH", "")},
+            timeout_seconds=3,
+            max_output_bytes=1024,
+        )
+        self.assertIsInstance(result, ProcessResult)
+        self.assertEqual(result.stdout, "out\\n")
+        self.assertEqual(result.stderr, "err\\n")
+
+    def test_native_runner_maps_output_limit_to_domain_error(self):
+        with self.assertRaisesRegex(OpenSpecError, "output limit"):
+            _run_native(
+                Path(sys.executable),
+                ["-c", "print('x' * 1000)"],
+                cwd=self.root,
+                environment={"PATH": os.environ.get("PATH", "")},
+                timeout_seconds=3,
+                max_output_bytes=100,
+            )
+
+    def test_native_runner_maps_timeout_to_domain_error(self):
+        with self.assertRaisesRegex(OpenSpecError, "deadline"):
+            _run_native(
+                Path(sys.executable),
+                ["-c", "import time; time.sleep(2)"],
+                cwd=self.root,
+                environment={"PATH": os.environ.get("PATH", "")},
+                timeout_seconds=0.1,
+                max_output_bytes=1024,
+            )
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
