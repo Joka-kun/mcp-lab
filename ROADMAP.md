@@ -53,7 +53,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The shared process suite contains 11 focused tests, including a timeout case where a descendant inherits open output pipes. The OpenSpec adapter suite contains 19 scenarios; generic process lifecycle tests remain centralized.
 - Exact head `50ece784d3f61ea8b3d5ac6c6355145d7bc86a66faf87af70c8cecbdeb9df42c`: no workflow run is yet recorded for this head. The previous head's CI and Secret Scan were queued; earlier attempts failed before any step. Do not mark the exact head verified until tests, strict OpenSpec validation, scratch archive smoke and Secret Scan finish successfully.
 - The old OpenSpec PR #37 is non-mergeable and contains stale CLI/Codebase files; only its lifecycle behavior was ported to the registered-workspace contract.
-- ADR numbering still needs merge-time reconciliation: the Python dependency-lock branch also claims ADR 0019.
+- ADR numbering is reconciled: ADR 0019 is reserved for the Python dependency-lock decision (PR #80); OpenSpec lifecycle uses ADR 0020; shared bounded process supervision remains ADR 0021.
 
 ## Implemented
 
