@@ -68,11 +68,21 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Parallel review branches
 
-- PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
-- PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
-- PR #25 — post-bootstrap MCP smoke: CI and secret scan pass; scout MCP smoke now supplies the required project_id.
-- PR #28 — performance baseline: benchmark harness and CI smoke run pass; 71 tests pass, no latency thresholds asserted.
-- PR #29 — lazy MCP server imports: CI and secret scan pass, 72 tests; CLI status improves 90.6% and components list 63.7%; documentation-only follow-up CI is pending.
+- PR #23 — standalone workspace registry and MCP Lab-owned Codebase Memory freshness receipts; latest Core CI and Secret Scan pass, 68 tests.
+- PR #24 — archive expansion bounds and trusted release redirects; CI and Secret Scan pass, 56 tests.
+- PR #25 — real post-bootstrap MCP STDIO lifecycle and tool-surface smoke; CI and Secret Scan pass.
+- PR #26 — standalone product boundary and ADR consistency guards; CI and Secret Scan pass.
+- PR #27 — remove redundant manifest validation and normalize Codebase Memory path inputs; CI and Secret Scan pass, 58 tests.
+- PR #28 — repeatable CLI/MCP latency baseline; CI and benchmark smoke pass, 71 tests; no latency thresholds asserted.
+- PR #29 — lazy MCP server imports; CI and Secret Scan pass, 72 tests; CLI status improves 90.6% and components list 63.7%.
+- PR #31 — Codebase Memory Git snapshot optimization; two Git processes instead of three, no untracked-directory enumeration, and repository fsmonitor helpers disabled; CI and Secret Scan pass, 76 tests.
+- PR #32 — fix the Scout smoke project identity; CI and Secret Scan pass, 68 tests.
+- PR #33 — pinned Superpowers Codex marketplace discovery; CI and Secret Scan pass, 74 tests. Real Codex App/CLI installation and skill discovery remain unverified.
+- PR #34 — require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output; CI and Secret Scan pass, 72 tests.
+
+Dependency stack: PR #23 → PR #32; PR #33 and PR #34 are parallel follow-ups to #32; PR #31 builds on #34. PR #24 → PR #27; PR #32 → PR #25 → PR #28 → PR #29. PR #26 remains an independent boundary-guard branch.
+
+All listed changes remain reviewable in separate PRs; no PR has been merged by this work session.
 
 ## P0 — Reliable CI and security signal
 
