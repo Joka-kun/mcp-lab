@@ -17,15 +17,15 @@ The greenfield branch includes:
 
 - One canonical MCP server using the official MCP Python SDK 2.3.0.
 - An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup.
-- A managed Codebase Memory index/receipt workflow bound to an explicit clean Git workspace, exact revision, installed binary identity and requested coverage paths.
+- A managed Codebase Memory index/receipt workflow and freshness-gated MCP scout proxy bound to explicit registered workspaces, exact Git revisions, installed binary identity and verified coverage paths.
 - A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
 - A wheel that includes the canonical component manifest and can run without a source checkout.
 - An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
 - Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
 
-The MCP tools are lab_status, developer_components, workspace_list and workspace_register. A component candidate is not reported as installed or qualified merely because it has been downloaded.
+The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_status, codebase_search and codebase_trace. Codebase graph tools are read-only and use only the upstream scout profile.
 
-The CLI also provides codebase index/status commands. They accept only an ID returned by the workspace registry, revalidate its canonical path at execution time, and require a clean Git workspace plus explicit coverage paths. Status fails closed when the current revision, binary identity or requested coverage no longer matches the MCP Lab-owned receipt. The Core does not yet proxy every agent-facing graph call, so this receipt check remains an explicit prerequisite for using the separate scout profile.
+The CLI provides explicit codebase index/status commands. The canonical MCP server also exposes freshness-gated status, graph search and trace tools. Every graph call requires a registered workspace ID and caller-declared coverage paths; MCP Lab verifies the receipt, canonical root, clean Git revision, installed binary identity and upstream coverage before launching the pinned Codebase Memory binary with `--tool-profile=scout`. Missing or stale evidence blocks the graph call. Maintenance tools remain outside the agent-facing scout profile.
 
 The greenfield Core plus workspace-registry revision `317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70` passes GitHub CI and secret scanning. All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. CLI startup/import overhead has been reduced in a separate optimization PR; its CI measurements show 88.2% lower status latency and 56.7% lower component-list latency. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
