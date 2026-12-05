@@ -141,7 +141,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
             max_total_output_bytes=1024,
         )
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "leader-output\\n")
+        self.assertEqual(result.stdout, "leader-output\n")
         self.assertFalse(marker.exists(), "descendant kept inherited output pipes open after leader exit")
 
     def test_descendants_receive_graceful_shutdown_after_leader_exits(self):
