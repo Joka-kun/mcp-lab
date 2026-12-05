@@ -47,4 +47,4 @@ Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec dire
 
 ## Archive target validation
 
-Before the native archive operation, MCP Lab validates the registered workspace, active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files, hard-linked source delta files and hard-linked destination files are rejected. The workspace and archive target are revalidated after pinned-binary lookup to close the gap between initial validation and process creation.
+Before every native operation, MCP Lab validates and fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots. Before archive it additionally validates the active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files, hard-linked source delta files and hard-linked destination files are rejected. Workspace and relevant directory/file identities are compared again after pinned-binary lookup to detect replacement before process creation.
