@@ -30,26 +30,29 @@ class ProcessRunnerError(RuntimeError):
 
 
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Terminate descendants too, including when the original leader has exited."""
+    """Terminate descendants and allow the whole group a bounded grace period."""
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
+        if process.poll() is None:
+            process.wait()
         return
 
-    try:
-        process.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        pass
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
 
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return
-
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            break
+        time.sleep(min(0.01, remaining))
 
     if process.poll() is None:
         process.wait()
