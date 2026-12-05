@@ -3,9 +3,9 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** perf/codebase-batched-coverage  
-**Draft PR:** #44 — batch Codebase Memory exact-path coverage checks (stacked on PR #41)
+**Latest verified implementation commit:** f04b9607de984fe814d2b9b0004e61adce3a52ceebe61e8899aa01084c7c1223  
+**Current working branch:** fix/codebase-coverage-response-shape-20261205  
+**Draft PR:** #52 — require exact Codebase Memory coverage response rows (stacked on PR #51)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -20,7 +20,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap and STDIO server startup.
 - The project-local artifact installer verifies exact pinned release byte sizes and SHA-256 digests, rejects untrusted redirects and unsafe archive members, and copies only allowlisted executables into project-local state.
 - The canonical component manifest is packaged into the Python wheel; the installed CLI can run without a source checkout.
-- The current MCP tools are lab_status, developer_components, workspace_list and workspace_register; the CLI provides explicit workspace add/list operations.
+- The current MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace; graph queries use the registered-workspace freshness gate and exact verified-path filtering.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
 - Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
 - Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 remains pending.
@@ -80,7 +80,10 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #35 — pass project identity to the Codebase Memory scout verifier: CI and secret scan pass.
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
-- PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI pending.
+- PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI run 47458830046 and secret scan 47458830025 pass.
+- PR #46 — reuse one validated workspace request context and one execution environment per graph call; CI run 47491986355 and secret scan 47491986217 pass (95 tests).
+- PR #51 — preserve filtered Scout search pagination state and reject missing pagination metadata; CI run 47492132146 and secret scan 47492132098 pass (95 tests).
+- PR #52 — require exact batch coverage response rows; reject duplicate, unexpected and malformed rows even when upstream counters claim success; CI pending.
 
 ## P0 — Reliable CI and security signal
 
@@ -113,6 +116,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery.
 - [x] Enforce the freshness gate on every agent-facing graph call through the Core-level Scout adapter; search is restricted to exact verified paths and trace is navigation-only.
 - [x] Batch exact coverage checks for indexing and graph freshness into one bounded native call (PR #44; up to 128 paths).
+- [x] Resolve one registered workspace and reuse its verified execution environment per graph request (PR #46).
+- [x] Preserve filtered search pagination completeness metadata (PR #51).
+- [x] Validate exact Codebase Memory coverage response rows, failing closed on malformed/extra rows (PR #52).
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 

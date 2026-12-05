@@ -306,12 +306,15 @@ def _coverage_status_map(
     env: dict[str, str],
     project_id: str,
     paths: tuple[str, ...],
-) -> dict[str, dict[str, Any]]:
-    """Verify up to 128 exact paths with one native coverage process."""
+) -> None:
+    """Verify an exact one-to-one set of up to 128 paths with one native process."""
     if not paths:
-        return {}
+        return
     if len(paths) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    expected = set(paths)
+    if len(expected) != len(paths):
+        raise CodebaseMemoryError("coverage request contains duplicate paths")
     raw = _cbm(binary, workspace, env, "check_index_coverage", {
         "project": project_id,
         "paths": list(paths),
@@ -322,7 +325,8 @@ def _coverage_status_map(
         result = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise CodebaseMemoryError("Codebase Memory coverage returned invalid JSON") from exc
-    if not isinstance(result, dict) or not isinstance(result.get("paths"), list):
+    rows = result.get("paths") if isinstance(result, dict) else None
+    if not isinstance(rows, list):
         raise CodebaseMemoryError("Codebase Memory coverage response has no path results")
     metadata = result.get("metadata")
     if (
@@ -331,21 +335,23 @@ def _coverage_status_map(
         or metadata.get("hash_records_complete") is not True
         or type(result.get("path_returned")) is not int
         or result.get("path_returned") != len(paths)
+        or len(rows) != len(paths)
     ):
-        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
-    verified: dict[str, dict[str, Any]] = {}
-    for item in result["paths"]:
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
-            verified[item["path"]] = item
-    for path in paths:
-        item = verified.get(path)
-        if (
-            item is None
-            or item.get("freshness") != "metadata_match"
-            or item.get("status") != "no_recorded_issue"
-        ):
+        raise CodebaseMemoryError("Codebase Memory coverage metadata or row count is incomplete")
+    verified: set[str] = set()
+    for item in rows:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise CodebaseMemoryError("Codebase Memory coverage contains a malformed path row")
+        path = item["path"]
+        if path not in expected:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned an unrequested path: {path}")
+        if path in verified:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned a duplicate path: {path}")
+        if item.get("freshness") != "metadata_match" or item.get("status") != "no_recorded_issue":
             raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")
-    return verified
+        verified.add(path)
+    if verified != expected:
+        raise CodebaseMemoryError("Codebase Memory coverage did not return the exact requested path set")
 
 
 def _coverage_path(workspace: Path, value: str) -> str:

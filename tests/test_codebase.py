@@ -397,6 +397,60 @@ class CodebaseReceiptTests(unittest.TestCase):
             ["src/mcp_lab/components.py", "src/mcp_lab/server.py"],
         )
 
+    def test_index_status_rejects_duplicate_unexpected_and_malformed_coverage_rows(self):
+        second = self.workspace / "src" / "mcp_lab" / "server.py"
+        second.write_text("def create_server(): pass\\n", encoding="utf-8")
+        requested = ("src/mcp_lab/components.py", "src/mcp_lab/server.py")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, self.snapshot]),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            index_workspace(
+                self.product,
+                self.workspace_id,
+                mode="fast",
+                coverage_paths=requested,
+            )
+
+        valid = lambda path: {
+            "path": path,
+            "status": "no_recorded_issue",
+            "freshness": "metadata_match",
+        }
+        malformed_responses = {
+            "duplicate row": [valid(requested[0]), valid(requested[1]), valid(requested[1])],
+            "unexpected row": [valid(requested[0]), valid(requested[1]), valid("src/other.py")],
+            "malformed row": [valid(requested[0]), valid(requested[1]), "not-an-object"],
+        }
+        for label, rows in malformed_responses.items():
+            with self.subTest(label=label):
+                response = json.dumps({
+                    "metadata": {
+                        "generation_matches": True,
+                        "hash_records_complete": True,
+                    },
+                    "path_total": len(requested),
+                    "path_returned": len(requested),
+                    "paths": rows,
+                })
+                with (
+                    patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+                    patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+                    patch("mcp_lab.codebase._cbm", return_value=response),
+                ):
+                    status = index_status(
+                        self.product,
+                        self.workspace_id,
+                        coverage_paths=requested,
+                    )
+                self.assertFalse(status["fresh"], f"accepted {label}: {status}")
+                self.assertTrue(
+                    any(reason.startswith("coverage_stale:") for reason in status["reasons"]),
+                    status,
+                )
+
     def test_changed_head_rejects_graph_evidence_without_query(self):
         self.index_once()
         changed = dict(self.snapshot, head_sha="b" * 40)
