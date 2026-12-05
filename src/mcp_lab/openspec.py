@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Sequence
 
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
@@ -35,15 +36,31 @@ def _validate_item_name(value: str) -> str:
 
 def _workspace_root(value: Path) -> Path:
     try:
-        root = value.expanduser().resolve(strict=True)
+        return value.expanduser().resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise OpenSpecError(f"OpenSpec workspace does not exist or cannot be resolved safely: {value}") from exc
-    if not root.is_dir():
-        raise OpenSpecError(f"OpenSpec workspace is not a directory: {root}")
-    openspec_dir = root / "openspec"
-    if openspec_dir.is_symlink() or not openspec_dir.is_dir():
-        raise OpenSpecError(f"workspace has no safe openspec/ directory: {root}")
-    return root
+
+
+def _require_real_directory(path: Path, label: str) -> None:
+    try:
+        mode = path.lstat().st_mode
+    except OSError as exc:
+        raise OpenSpecError(f"{label} is missing or unsafe") from exc
+    if not stat.S_ISDIR(mode):
+        raise OpenSpecError(f"{label} is missing or unsafe")
+
+
+def _revalidate_workspace_root(root: Path, *, required_change: str | None = None) -> None:
+    """Reject workspace or archive-target replacement immediately before native execution."""
+    _require_real_directory(root, "OpenSpec workspace")
+    _require_real_directory(root / "openspec", "workspace openspec/ directory")
+    if required_change is not None:
+        changes_dir = root / "openspec" / "changes"
+        _require_real_directory(changes_dir, "OpenSpec changes directory")
+        _require_real_directory(
+            changes_dir / required_change,
+            f"active OpenSpec change {required_change}",
+        )
 
 
 def _child_environment() -> dict[str, str]:
@@ -113,8 +130,10 @@ def _run(
     *,
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
+    required_change: str | None = None,
 ) -> OpenSpecResult:
     root = _workspace_root(workspace)
+    _revalidate_workspace_root(root, required_change=required_change)
     executable = component_install_status(
         project_root,
         "openspec",
@@ -125,11 +144,13 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
+    environment = _child_environment()
+    _revalidate_workspace_root(root, required_change=required_change)
     return _run_native(
         executable,
         arguments,
         cwd=root,
-        environment=_child_environment(),
+        environment=environment,
         timeout_seconds=timeout_seconds,
     )
 
@@ -196,17 +217,11 @@ def archive_change(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
         )
     name = _validate_item_name(change)
-    root = _workspace_root(workspace)
-    changes_dir = root / "openspec" / "changes"
-    if changes_dir.is_symlink() or not changes_dir.is_dir():
-        raise OpenSpecError("OpenSpec changes directory is missing or unsafe")
-    change_dir = changes_dir / name
-    if change_dir.is_symlink() or not change_dir.is_dir():
-        raise OpenSpecError(f"active OpenSpec change does not exist: {name}")
     return _run(
         project_root,
-        root,
+        workspace,
         ["archive", name, "--yes"],
         manifest_path=manifest_path,
         timeout_seconds=_ARCHIVE_TIMEOUT_SECONDS,
+        required_change=name,
     )

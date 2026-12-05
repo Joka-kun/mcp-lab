@@ -158,6 +158,45 @@ class OpenSpecAdapterTests(unittest.TestCase):
         install_status.assert_not_called()
         run_native.assert_not_called()
 
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_workspace_replaced_by_symlink_during_binary_lookup_is_rejected(self, install_status, run_native):
+        replacement = self.root / "replacement"
+        (replacement / "openspec" / "changes").mkdir(parents=True)
+        original = self.root / "workspace-original"
+
+        def replace_workspace(*args, **kwargs):
+            self.workspace.rename(original)
+            self.workspace.symlink_to(replacement, target_is_directory=True)
+            return self.binary
+
+        install_status.side_effect = replace_workspace
+        with self.assertRaisesRegex(OpenSpecError, "workspace is missing or unsafe"):
+            list_items(self.project_root, self.workspace)
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_target_replaced_by_symlink_during_binary_lookup_is_rejected(self, install_status, run_native):
+        outside = self.root / "outside-change"
+        outside.mkdir()
+        original = self.root / "original-change"
+
+        def replace_change(*args, **kwargs):
+            self.change.rename(original)
+            self.change.symlink_to(outside, target_is_directory=True)
+            return self.binary
+
+        install_status.side_effect = replace_change
+        with self.assertRaisesRegex(OpenSpecError, "active OpenSpec change add-feature is missing or unsafe"):
+            archive_change(
+                self.project_root,
+                self.workspace,
+                "add-feature",
+                confirmed=True,
+            )
+        run_native.assert_not_called()
+
     def test_native_runner_captures_both_streams_within_bounds(self):
         result = _run_native(
             Path(sys.executable),

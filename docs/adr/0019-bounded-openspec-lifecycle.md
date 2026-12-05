@@ -14,7 +14,7 @@ The product needs a safe operator interface that can inspect, validate and archi
 1. Keep OpenSpec's native CLI as the only implementation of OpenSpec semantics.
 2. Add a narrow `mcp-lab openspec` adapter for list, show, strict validate and archive.
 3. Require an explicit workspace path for every operation; archive also requires `--confirm`.
-4. Validate item names and archive target paths before process execution.
+4. Validate item names and archive target paths before process execution; recheck the selected workspace, `openspec/` tree and archive target with `lstat` immediately before launch, after resolving the pinned executable, so symlink replacement fails closed.
 5. Use the shared internal mcp_lab._process runner for bounded process supervision. The adapter retains explicit cwd, a small environment allowlist, no shell, a 30-second default timeout, a 120-second archive timeout and a 1 MB combined output cap.
 6. Keep archive validation enabled and never pass `--no-validate` from MCP Lab.
 7. Do not expose arbitrary argument passthrough, `openspec init/update` or automatic change generation through the adapter.
