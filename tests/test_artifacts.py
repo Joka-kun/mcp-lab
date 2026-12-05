@@ -324,7 +324,7 @@ assert not unexpected, sorted(unexpected)
             ):
                 binary = install_component(root, "beads", system="Linux", machine="x86_64")
             external_binary = Path(outside) / "bd"
-            external_binary.write_bytes(b"#!/bin/sh\\nexit 0\\n")
+            external_binary.write_bytes(b"#!/bin/sh\nexit 0\n")
             external_binary.chmod(0o755)
             binary.unlink()
             binary.symlink_to(external_binary)
