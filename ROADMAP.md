@@ -57,6 +57,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #75 hosted CI and Secret Scan attempts failed before runner assignment (`runner_id=0`, empty runner name, zero steps); no suite or scan ran on this exact head. Eight focused process-runner checks were reported for the earlier head; the graceful-shutdown regression is newly added and still requires execution.
 - The OpenSpec lifecycle from PR #37 will be ported separately onto the current Core after the shared process runner is reviewed.
 
+- The shared bounded process runner is private in-process infrastructure, not a daemon or new dependency. It owns argv/environment/timeout/output validation, concurrent pipe draining and process-group cleanup.
+
 ## Implemented
 
 - [x] Define the two product domains and mandatory Developer Ecosystem.
