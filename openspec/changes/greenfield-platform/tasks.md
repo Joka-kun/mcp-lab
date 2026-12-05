@@ -31,7 +31,8 @@
 - [ ] 3.2 Implement artifact activation, health checks, update and rollback with signed/checksum verification.
 - [x] 3.3.1 Implement operator-only read-only host diagnostics and qualify a documented backup and rollback.
 - [ ] 3.3.2 Implement managed update and restore operations.
-- [x] 3.4 Qualify tunnel-client 0.0.22 and ChatGPT connector routing in an isolated profile. On the mini-PC, the hosted connector returned `lab_status` successfully before and after an intentional process loss and automatic systemd recovery. See [qualification results](../../../ROADMAP.md#qualification).
+- [x] 3.4.1 Qualify 0.0.22 with the isolated loopback proxy and verify hosted ChatGPT routing on the mini-PC's installed 0.0.20. Both hosted `lab_status` calls succeeded around intentional process loss and automatic systemd recovery. See [qualification results](../../../ROADMAP.md#qualification).
+- [ ] 3.4.2 Repeat the hosted ChatGPT test with the pinned tunnel-client 0.0.22 before promoting that version.
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
