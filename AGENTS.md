@@ -20,6 +20,8 @@
 6. Use Superpowers skills when they are installed in the selected agent harness. If they are unavailable, follow the corresponding engineering practice directly and never claim that a skill was invoked.
 
 ## Safe implementation
+- Treat `mcp_lab.components.load_manifest` as the validated manifest boundary; do not call `validate_manifest` again on its detached result.
+
 
 - Prefer existing upstream components over new internal implementations.
 - Keep one canonical executable MCP tool surface; do not create a parallel registry.
