@@ -96,7 +96,9 @@ def create_server() -> MCPServer:
             "It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
-            "A component marked candidate or pending is not installed or qualified."
+            "A component marked candidate or pending is not installed or qualified. "
+            "Codebase Memory graph queries are read-only, use the scout profile, and fail closed "
+            "unless the selected registered workspace has a fresh index receipt and verified coverage."
         ),
     )
 
@@ -122,6 +124,58 @@ def create_server() -> MCPServer:
     def workspace_register(name: str, path: str) -> WorkspaceInfo:
         """Register one operator-selected existing absolute directory; no project files are read."""
         return _workspace_info(register_workspace(name, path))
+
+    @server.tool()
+    def codebase_status(
+        workspace_id: str,
+        coverage_paths: list[str] | None = None,
+    ) -> dict[str, object]:
+        """Check Codebase Memory receipt, Git revision, installed binary and requested coverage."""
+        from mcp_lab.codebase_proxy import codebase_status as get_codebase_status
+
+        return get_codebase_status(
+            _current_project_root(), workspace_id, coverage_paths=coverage_paths or ()
+        )
+
+    @server.tool()
+    async def codebase_search(
+        workspace_id: str,
+        query: str,
+        coverage_paths: list[str],
+        limit: int = 5,
+    ) -> dict[str, object]:
+        """Search the fresh Codebase Memory graph for explicitly verified workspace paths."""
+        from mcp_lab.codebase_proxy import search_graph
+
+        return await search_graph(
+            _current_project_root(),
+            workspace_id,
+            query=query,
+            coverage_paths=coverage_paths,
+            limit=limit,
+        )
+
+    @server.tool()
+    async def codebase_trace(
+        workspace_id: str,
+        function_name: str,
+        coverage_paths: list[str],
+        direction: str = "inbound",
+        depth: int = 3,
+        limit: int = 20,
+    ) -> dict[str, object]:
+        """Trace inbound or outbound code relationships after verifying index freshness."""
+        from mcp_lab.codebase_proxy import trace_path
+
+        return await trace_path(
+            _current_project_root(),
+            workspace_id,
+            function_name=function_name,
+            coverage_paths=coverage_paths,
+            direction=direction,
+            depth=depth,
+            limit=limit,
+        )
 
     return server
 
