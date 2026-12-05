@@ -247,6 +247,12 @@ The orchestrator MUST derive verification status from supervisor and CI evidence
 - **WHEN** an executor claims success but required verification, independent review or exact-head CI evidence is absent
 - **THEN** the run cannot advance to accepted or draft-PR-ready.
 
+#### Scenario: Independent-review receipt is not independently attested
+
+- **WHEN** a review receipt uses the implementation session, refers to another commit SHA, includes the implementation transcript, lacks a fresh read-only context attestation or contains assertions supplied only by the executor
+- **THEN** the receipt is rejected as non-independent evidence
+- **AND** the run cannot advance to draft-PR-ready or accepted.
+
 ### Requirement: Adapter capabilities cannot weaken host policy
 
 The effective authority of an executor MUST be the intersection of approved plan scope, adapter-supported capabilities and host policy/sandbox. Unknown or unsupported capabilities MUST fail preflight.
