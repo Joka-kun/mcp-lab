@@ -50,7 +50,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #79 (current branch) ports the generated-artifact/local-state ignore policy onto the current PR #69 base; the change is limited to .gitignore and this roadmap record.
 - The ignore policy covers Python and Node caches, virtual environments, build outputs, MCP Lab local state, SQLite/database sidecars, logs, private-key material and editor/OS files while preserving .env.example.
 - A tree audit of the current implementation found no tracked zero-byte, cache, database, log, binary or build-output files; no deletion was justified.
-- PR #69 hosted CI/Secret Scan are still blocked before runner assignment. Historical measurements and tests from earlier commits are not evidence for these new heads.
+- PR #79 exact-head CI #847 and Secret Scan #1607 (attempt 2) both failed before runner assignment (`runner_id=0`, empty runner name, no steps). The parent PR #69 has the same provisioning blocker (#829/#1524). No tests or secret scanning ran on PR #79; keep it Draft until exact-head checks execute.
 - The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files. Its OpenSpec feature will be ported separately onto the optimized current base rather than merged as-is.
 
 ## Implemented
