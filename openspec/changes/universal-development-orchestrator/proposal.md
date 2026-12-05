@@ -81,7 +81,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 2. An approved, unblocked task runs only against its approved workspace, exact base SHA and isolated task worktree.
 3. Each bound TaskRef has its own RunId; a PlanId may correlate multiple independent TaskRefs/RunIds and is not a local task hierarchy.
 4. Required deterministic local verification passes for the exact candidate tree before the host creates an immutable commit and verifies the resulting commit/tree identity.
-5. A fresh independent read-only reviewer reviews that immutable commit SHA. Any rework/new commit invalidates the previous review receipt and requires fresh local verification and review.
+5. A fresh independent read-only reviewer reviews that immutable commit SHA. The host-attested review receipt proves a fresh session distinct from the implementation session, read-only access and no implementation transcript. If those facts cannot be attested, review is invalid. Any rework/new commit invalidates the previous review receipt and requires fresh local verification and review.
 6. Only after the review receipt passes may the host perform separately approved push and Draft PR creation. The Draft PR head must equal the reviewed commit SHA and link the GitHub Task ID/OpenSpec change.
 7. After the Draft PR is opened, MCP Lab collects GitHub Actions evidence for that exact head SHA. A job with no runner or no executed steps is unverified/blocked, not a pass and not a code-test failure.
 8. Only after required exact-head CI checks actually execute and pass may the run be described as technically accepted or ready for human review. The PR remains Draft until a human decides otherwise.

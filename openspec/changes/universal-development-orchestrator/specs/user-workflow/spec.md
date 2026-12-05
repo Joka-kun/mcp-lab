@@ -101,6 +101,13 @@ MCP Lab MUST turn an intake request into a bounded, reviewable plan before creat
 - **AND** creates one RunId only after each individual TaskRef is bound
 - **AND** uses PlanId only to correlate the resulting independent runs
 
+#### Scenario: Pre-binding workflow is interrupted
+
+- **WHEN** the request/plan workflow is interrupted before GitHub Issue creation is reconciled to a confirmed TaskRef
+- **THEN** MCP Lab does not invent a TaskRef, RunId or AttemptId
+- **AND** reconciles the stable remote-effect marker before retrying
+- **AND** regenerates the preview and obtains fresh plan consent if the prior approval cannot be verified
+
 ### Requirement: GitHub Issues is the sole task authority
 
 **Priority:** P0
@@ -127,6 +134,13 @@ MCP Lab MUST use GitHub Issues as the only authoritative task registry for the M
 - **WHEN** a GitHub Issue creation request times out or its response is lost
 - **THEN** MCP Lab reconciles the result using a stable request/idempotency marker before retrying
 - **AND** does not create a second Issue for the same approved work item
+
+#### Scenario: Issue-create outcome remains unknown
+
+- **WHEN** marker reconciliation cannot prove whether the Issue was created
+- **THEN** MCP Lab marks the remote effect unresolved and blocks/escalates the work item
+- **AND** does not blindly issue another create request
+- **AND** does not create a RunId until the TaskRef is confirmed
 
 #### Scenario: No secondary task tracker
 
@@ -380,12 +394,20 @@ MCP Lab MUST obtain a fresh independent read-only review of the actual diff and 
 - **WHEN** all required local checks pass and the host has created an immutable commit for the inspected candidate tree
 - **THEN** MCP Lab obtains a fresh independent read-only review of that exact commit SHA, its diff and the acceptance criteria
 - **AND** records the reviewed commit SHA, reviewer outcome and findings
+- **AND** accepts the review receipt only when the reviewer session differs from the implementation session, the reviewer context is fresh and read-only, and the implementation transcript is excluded
+- **AND** requires the host/provider to attest these facts rather than accepting executor prose
 
 #### Scenario: Review requests changes
 
 - **WHEN** the reviewer identifies a blocking issue or unmet acceptance criterion
 - **THEN** the candidate returns to a bounded correction and local-verification cycle or is escalated
 - **AND** is not pushed or presented as review-ready
+
+#### Scenario: Review evidence cannot be attested
+
+- **WHEN** the host cannot attest reviewer-session independence, freshness, read-only access, transcript exclusion or exact commit-SHA identity
+- **THEN** MCP Lab rejects the review receipt and keeps the run blocked/unverified
+- **AND** does not authorize push or Draft PR creation
 
 #### Scenario: A new commit invalidates the prior review
 
@@ -418,6 +440,13 @@ MCP Lab MUST push and create a Draft PR only after local verification and indepe
 - **WHEN** the Draft PR exists
 - **THEN** MCP Lab collects GitHub Actions run, job and executed-step evidence for the exact current PR head SHA
 - **AND** does not reuse a pass from another commit or an earlier head
+
+#### Scenario: PR head moves after review
+
+- **WHEN** the current PR head SHA differs from the independently reviewed commit SHA
+- **THEN** MCP Lab invalidates the prior review and exact-head CI receipts
+- **AND** does not report the run as ready for human review
+- **AND** requires the new head to pass the required verification and independent-review gates
 
 #### Scenario: Exact-head CI checks execute and pass
 
@@ -460,6 +489,7 @@ MCP Lab MUST report progress using observable workflow stages and evidence, whil
 - **WHEN** an operator requests run status
 - **THEN** MCP Lab shows the current workflow stage and condition, linked Task ID(s), accountable owner(s), workspace, approved base/candidate revision when available, configured executor, blockers, pending approvals, last completed verification/review evidence and next required action
 - **AND** distinguishes GitHub Issue task status from local execution-run status and OpenSpec lifecycle
+- **AND** distinguishes pre-binding plan consent from per-action approval requests and grants
 - **AND** does not invent a percentage or claim progress without recorded evidence
 
 #### Scenario: Report a blocked or failed run
