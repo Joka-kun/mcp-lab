@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
 **Current working branch:** refactor/openspec-runner-boundary-rebased  
-**Stacked review:** PR #74 — OpenSpec adapter/result/test-boundary cleanup, based on PR #73 → PR #69
+**Stacked review:** PR #78 — OpenSpec adapter/result/test-boundary cleanup, based on PR #73 → PR #69
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -48,7 +48,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - PR #69 extracts Codebase Memory subprocess supervision into an internal bounded runner; it adds no runtime dependency, daemon, container or network hop. Its hosted CI/secret-scan runs require investigation; isolated tests of the new runner pass.
 - PR #73 ports the bounded OpenSpec lifecycle onto PR #69 and the optimized CLI base, including pre-execution lstat revalidation of the workspace and archive target.
-- PR #74 (current branch) removes the duplicate OpenSpec result dataclass and returns the shared ProcessResult directly; the shared runner is the single owner of generic timeout/output/argv validation.
+- PR #78 (current branch) removes the duplicate OpenSpec result dataclass and returns the shared ProcessResult directly; the shared runner is the single owner of generic timeout/output/argv validation.
 - Generic subprocess lifecycle tests are centralized in tests/test_process.py; OpenSpec tests retain workspace/archive symlink-race checks and focus on adapter-specific error mapping and CLI behavior.
 - OpenSpec retains fixed argv, explicit workspace cwd, an environment allowlist, a 30-second default deadline, a 120-second archive deadline and a 1 MB combined output cap. Archive requires explicit confirmation.
 - The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files; it is not the basis for this implementation.
