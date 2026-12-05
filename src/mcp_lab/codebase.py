@@ -790,6 +790,9 @@ def query_graph(
         file_column = next((name for name in ("file", "file_path", "path") if name in columns), None)
         if file_column is None:
             raise CodebaseMemoryError("Codebase Memory search result has no file-path column")
+        upstream_has_more = result.get("has_more")
+        if not isinstance(upstream_has_more, bool):
+            raise CodebaseMemoryError("Codebase Memory search returned invalid pagination metadata")
         file_index = columns.index(file_column)
         allowed = set(paths)
         verified_rows = []
@@ -807,16 +810,18 @@ def query_graph(
             if relative in allowed:
                 verified_rows.append(row)
         result["unfiltered_total"] = result.get("total")
-        result["unfiltered_has_more"] = result.get("has_more")
+        result["unfiltered_has_more"] = upstream_has_more
         result["rows"] = verified_rows
         result["total"] = len(verified_rows)
         result["returned"] = len(verified_rows)
         result["count"] = len(verified_rows)
-        result["total_relation"] = "eq"
-        result["has_more"] = False
-        result["truncated"] = False
+        result["total_relation"] = "gte" if upstream_has_more else "eq"
+        # Filtering one upstream page cannot prove that later pages contain no
+        # additional verified rows. Preserve the upstream continuation signal.
+        result["has_more"] = upstream_has_more
+        result["truncated"] = upstream_has_more
         result["verified_only"] = True
-        result["verified_results_complete"] = not bool(result["unfiltered_has_more"])
+        result["verified_results_complete"] = not upstream_has_more
     return {
         "workspace_id": workspace_record.id,
         "workspace_name": workspace_record.name,
