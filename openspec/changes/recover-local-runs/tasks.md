@@ -7,10 +7,10 @@
 - [x] Bound scheduled futures by the configured slot count and verify refill while a peer is active.
 - [x] Page the ready queue without holding a SQLite reader during execution. Baseline: d0b1ff5c.
 - [x] Record and reconcile reviewed outcomes in the originating Beads store, including interrupted writes.
-- [ ] Implement a shared maintenance barrier covering every MCP Lab writer and a bounded exclusive snapshot operation.
+- [x] Implement a shared maintenance barrier covering every MCP Lab writer and a bounded exclusive snapshot operation.
 - [x] Qualify the selected Beads snapshot under a documented quiescence boundary and reject an unverified cross-store snapshot.
 - [x] Implement private staged snapshots, integrity verification and restore with retained rollback state.
-- [ ] Exercise concurrency, crash recovery, corruption and restoration in disposable workspaces.
+- [x] Exercise concurrency, crash recovery, corruption and restoration in disposable workspaces.
 
 Acceptance evidence: `scripts/ci/accept_workflow.sh` on the mini-PC with pinned Beads 1.3.4. Managed capture rejected missing quiescence confirmation and a mismatched native destination. Managed restore rejected another workspace, restored the original one, recovered the interrupted run and exercised rollback.
 
@@ -31,3 +31,6 @@ Interrupted review evidence (base 1ec64898): SIGKILL after the reviewer writes
 output leaves a temporary Git checkout and a durable log. Backup and review
 retry both remove the checkout while preserving that log and the verified
 patch receipt. Retry can record an approved verdict.
+
+
+Final local evidence (base ccd0c4db): 214 unit and MCP integration tests pass. On the mini-PC, the Local and Hybrid acceptance script passes with native Beads, offline Docker workers, interrupted-run recovery, managed Beads and SQLite restore, and rollback. OpenSpec validates this change in strict mode.
