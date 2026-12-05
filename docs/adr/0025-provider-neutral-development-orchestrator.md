@@ -102,8 +102,8 @@ One registered workspace/repository per run; one configured local real adapter; 
 
 - **Adopt BMad Loop directly:** rejected due BMAD-specific work source/deferred-work semantics, early open-beta maturity and missing GitHub Issue/remote PR/exact-head CI lifecycle.
 - **Vendor-specific engine:** rejected because it couples domain model, persistence and UX to one provider.
-- **Use MCP as the agent-session protocol:** rejected; MCP is a tools/context integration surface, not a universal long-running coding-agent session protocol.
-- **Make ACP v2 mandatory:** rejected for MVP because it is versioned/unstable and must be qualified against each implementation.
+- **Use MCP as the agent-session protocol:** rejected; MCP is a tools/context integration surface, not a universal long-running coding-agent session protocol. The Tasks extension (SEP-2663) is Final, but it models long-running MCP tool calls with cooperative cancellation, not the complete coding-agent workspace/session/review/Git lifecycle.
+- **Make ACP v2 mandatory:** rejected for MVP. The official v2 announcement labels it Preview; current v2 transport docs specify stdio, with remote Streamable HTTP tracked separately in an RFD. A retry of `session/new` may create a duplicate session; `session/resume` is idempotent; `session/prompt` accepts `idempotencyKey`, but a successful response confirms message insertion, not agent completion. ACP remains an adapter-specific qualification experiment, not a domain-engine dependency.
 - **Use the existing one-shot process runner for agent sessions:** rejected because it has no live session, event cursor, caller cancellation or durable resume contract.
 - **Create a separate orchestrator service/message broker:** rejected until a proven process/privilege/scale boundary requires it.
 - **Create a local task database or use Beads:** rejected; GitHub Issues is canonical.
