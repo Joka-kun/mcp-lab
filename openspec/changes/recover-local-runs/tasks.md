@@ -13,3 +13,9 @@
 - [ ] Exercise concurrency, crash recovery, corruption and restoration in disposable workspaces.
 
 Acceptance evidence: `scripts/ci/accept_workflow.sh` on the mini-PC with pinned Beads 1.3.4. Managed capture rejected missing quiescence confirmation and a mismatched native destination. Managed restore rejected another workspace, restored the original one, recovered the interrupted run and exercised rollback.
+
+
+Process-death evidence (base cf60875f): the coordinator tests send SIGKILL
+after staging a replacement and before SQLite commits the attempt, then after
+checks and before SQLite commits completion. Recovery retains the committed
+input, publishes one verified result and leaves the source checkout unchanged.

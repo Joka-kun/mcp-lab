@@ -159,10 +159,67 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertTrue(unrelated.is_dir())
         self.assertEqual(evidence.read_text(), "retain")
 
+    def test_process_death_cannot_replace_the_committed_attempt_input(self):
+        run_id = self.start("print('checked')")
+        with patch("mcp_lab.orchestrator._verify", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.call("resume", run_id, "--patch", str(self.patch))
+        committed = self.call("status", run_id)[1]
+
+        replacement = self.root / "replacement.patch"
+        replacement.write_text(_PATCH.replace("+after", "+replacement"))
+        script = """
+import os
+import signal
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from mcp_lab import run_store
+from mcp_lab.orchestrator import resume_run
+
+save = run_store.save
+def interrupt(run, *, completing=None):
+    if (completing is None) == (sys.argv[2] == "before-attempt"):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return save(run, completing=completing)
+
+with patch.object(run_store, "save", side_effect=interrupt):
+    resume_run(sys.argv[1], Path(sys.argv[3]) if len(sys.argv) > 3 else None, None)
+"""
+        killed = subprocess.run(
+            [sys.executable, "-c", script, run_id, "before-attempt", str(replacement)],
+            check=False, timeout=15,
+        )
+        self.assertEqual(killed.returncode, -9)
+        self.assertEqual(self.call("status", run_id)[1], committed)
+        abandoned = Path(committed["attempts"][0]["directory"]).parent / "attempt-2"
+        self.assertEqual((abandoned / "candidate.patch").read_bytes(), replacement.read_bytes())
+
+        killed = subprocess.run(
+            [sys.executable, "-c", script, run_id, "before-completion"],
+            check=False, timeout=15,
+        )
+        self.assertEqual(killed.returncode, -9)
+        pending = self.call("status", run_id)[1]
+        self.assertEqual(pending["status"], "running")
+        self.assertNotIn("result_patch", pending)
+        self.assertEqual((abandoned / "candidate.patch").read_text(), _PATCH)
+
+        code, recovered = self.call("resume", run_id)
+        self.assertEqual(code, 0)
+        self.assertEqual([attempt["status"] for attempt in recovered["attempts"]],
+                         ["interrupted", "interrupted", "verified"])
+        self.assertEqual(Path(recovered["result_patch"]).read_text(), _PATCH)
+        self.assertEqual((self.repo / "value.txt").read_text(), "before\n")
+
     def test_legacy_run_is_imported_once_and_retains_its_history(self):
         run_id, run = self.verified()
         state = self.root / "state"
         legacy = state / "runs" / run_id / "run.json"
+        legacy_result = legacy.with_name("result.patch")
+        legacy_result.write_bytes(Path(run["result_patch"]).read_bytes())
+        run["result_patch"] = str(legacy_result)
+        run["attempts"][0].pop("input")
         legacy.write_text(json.dumps(run))
         with sqlite3.connect(state / "state.sqlite3") as db:
             db.execute("DELETE FROM workflow_events")
@@ -172,6 +229,9 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(self.call("status", run_id)[1], run)
         with sqlite3.connect(state / "state.sqlite3") as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 1)
+        code, reviewed = self.call("review", run_id, "--reviewer", self.reviewer("approved"))
+        self.assertEqual(code, 0)
+        self.assertEqual(reviewed["review"]["decision"], "approved")
 
     def test_docker_queue_recovers_attempt_and_rejects_stale_completion(self):
         code, queued = self.call(

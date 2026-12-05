@@ -10,6 +10,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** a restarted worker can recover the run and record a new attempt without changing the source checkout
 - **AND** abandoned temporary copies are cleaned up while run evidence is retained
 
+#### Scenario: An attempted input replacement is interrupted before commit
+
+- **WHEN** a process stops after staging a replacement patch but before committing its attempt in SQLite
+- **THEN** recovery uses the input of the last committed attempt
+- **AND** a patch is visible as verified only after the current attempt's verification receipt commits
+
 #### Scenario: A client retries a queued submission
 
 - **WHEN** a queued submission provides the same request key and inputs in the same workspace

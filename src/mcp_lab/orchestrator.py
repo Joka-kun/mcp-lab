@@ -289,6 +289,17 @@ def cancel_run(run_id: str) -> dict[str, Any]:
         return run
 
 
+def _saved_candidate(directory: Path, run: dict[str, Any]) -> Path | None:
+    attempts = run["attempts"]
+    if attempts and attempts[-1].get("input") in {"patch", "executor"}:
+        saved = directory / f"attempt-{len(attempts)}" / "candidate.patch"
+        if attempts[-1]["input"] == "patch" or saved.exists():
+            return saved
+        return None
+    saved = directory / "candidate.patch"
+    return saved if saved.exists() else None
+
+
 def retry_run(run_id: str) -> dict[str, Any]:
     """Return a failed Docker run to the queue using its saved inputs."""
     with _locked_run(run_id) as (directory, run):
@@ -296,8 +307,8 @@ def retry_run(run_id: str) -> dict[str, Any]:
             raise ValueError("only a failed Docker workflow run can be queued for retry")
         if len(run["attempts"]) >= _MAX_ATTEMPTS:
             raise ValueError("attempt limit reached; retained evidence is available through status")
-        saved = directory / "candidate.patch"
-        if saved.exists():
+        saved = _saved_candidate(directory, run)
+        if saved is not None:
             _read_patch(saved)
         elif not run.get("executor"):
             raise ValueError("workflow has no saved patch or executor")
@@ -373,8 +384,8 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover
         selected_executor = _workflow_executable(executor, run.get("worker_image")) if executor is not None else None
         candidate = _read_patch(patch) if patch is not None else None
         if candidate is None and selected_executor is None:
-            saved = directory / "candidate.patch"
-            if saved.exists():
+            saved = _saved_candidate(directory, run)
+            if saved is not None:
                 candidate = _read_patch(saved)
             elif run.get("executor"):
                 selected_executor = _workflow_executable(run["executor"], run.get("worker_image"))
@@ -389,15 +400,21 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover
                 return run
         if run["status"] == "running":
             attempts[-1]["status"] = "interrupted"
-        if candidate is not None:
-            _write(directory / "candidate.patch", candidate)
-            run.pop("executor", None)
-        elif selected_executor is not None:
-            (directory / "candidate.patch").unlink(missing_ok=True)
-            run["executor"] = selected_executor
         attempt_dir = directory / f"attempt-{len(attempts) + 1}"
-        attempt_dir.mkdir(mode=0o700, exist_ok=True)
-        attempt = {"id": uuid.uuid4().hex, "status": "running", "directory": str(attempt_dir)}
+        # A previous process may have staged this number without committing it.
+        if attempt_dir.exists():
+            shutil.rmtree(attempt_dir)
+        attempt_dir.mkdir(mode=0o700)
+        if candidate is not None:
+            _write(attempt_dir / "candidate.patch", candidate)
+            run.pop("executor", None)
+        else:
+            run["executor"] = selected_executor
+        _sync_directory(directory)
+        attempt = {
+            "id": uuid.uuid4().hex, "status": "running", "directory": str(attempt_dir),
+            "input": "patch" if candidate is not None else "executor",
+        }
         attempts.append(attempt)
         run.pop("review", None)
         run.pop("result_patch", None)
@@ -440,10 +457,16 @@ def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, 
     _, root = resolve_workspace(run["workspace_id"])
     if str(root) != run["workspace_path"] or stage.is_relative_to(root):
         raise ValueError("registered workspace path changed after the run started")
-    tree = run["attempts"][-1]["verified_tree"]
+    attempt = run["attempts"][-1]
+    tree = attempt["verified_tree"]
     checkout, home = _checkout(root, stage, run["base_commit"])
     patch = stage / "verified.patch"
-    result = _read_patch(directory / "result.patch")
+    result_path = (
+        directory / f"attempt-{len(run['attempts'])}" / "candidate.patch"
+        if attempt.get("input") in {"patch", "executor"}
+        else directory / "result.patch"
+    )
+    result = _read_patch(result_path)
     if "result_sha256" in run and run["result_sha256"] != hashlib.sha256(result).hexdigest():
         raise ValueError("the verified patch checksum changed")
     _write(patch, result)
@@ -500,6 +523,7 @@ def _verify(
     attempt: dict[str, Any], candidate: bytes | None, executor: str | None,
 ) -> None:
     checkout, home = _checkout(root, scratch, run["base_commit"])
+    patch_path = attempt_dir / "candidate.patch"
     if executor is not None:
         generated = _launch([executor], checkout, home, image=run.get("worker_image"), MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
@@ -510,12 +534,10 @@ def _verify(
             raise ValueError("executor must emit a non-empty patch of at most 2 MiB")
         if _git(checkout, home, "status", "--porcelain", "--untracked-files=normal"):
             raise ValueError("executor must emit the patch without editing the checkout")
-        _write(directory / "candidate.patch", candidate)
+        _write(patch_path, candidate)
 
     if candidate is None:
         raise ValueError("no local candidate patch")
-    patch_path = attempt_dir / "candidate.patch"
-    _write(patch_path, candidate)
     _git(checkout, home, "apply", "--index", "--", str(patch_path))
     expected_tree = _git(checkout, home, "write-tree")
     if expected_tree == _git(checkout, home, "rev-parse", "HEAD^{tree}"):
@@ -527,9 +549,8 @@ def _verify(
     if result.returncode:
         raise RuntimeError(f"verification exited with status {result.returncode}")
     _require_checkout(checkout, home, expected_tree, run["base_commit"])
-    _write(directory / "result.patch", candidate)
     attempt.update(status="verified", verified_tree=expected_tree)
-    run["result_patch"] = str(directory / "result.patch")
+    run["result_patch"] = str(patch_path)
     run["result_sha256"] = hashlib.sha256(candidate).hexdigest()
 
 

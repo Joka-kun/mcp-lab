@@ -25,3 +25,11 @@ destination against native status, syncs it under the exclusive lock and
 records the workspace ID and canonical path. Restore checks both before
 running Beads. The external writer shutdown and the retained pre-restore
 backup remain operator responsibilities.
+
+
+Attempt inputs (base cf60875f) are staged in numbered attempt directories
+before SQLite commits their receipt. Recovery selects input from the last
+committed attempt and removes uncommitted staging when reusing the next
+number. Verification publishes the candidate file through the SQLite result
+receipt, eliminating a second write for the verified patch. Legacy run-level
+candidate and result paths remain readable.
