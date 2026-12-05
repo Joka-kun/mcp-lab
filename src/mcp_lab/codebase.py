@@ -14,8 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
-from mcp_lab.artifacts import component_install_status, linux_architecture
-from mcp_lab.components import load_manifest
+from mcp_lab.artifacts import component_install_evidence
 from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_workspace
 
 _SCHEMA = 1
@@ -152,29 +151,16 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
 
 def _installed_binary(product: Path) -> tuple[Path, str, str, str]:
     manifest_path = product / "versions" / "components.lock.json"
-    manifest = load_manifest(manifest_path if manifest_path.is_file() else None)
-    component = next(item for item in manifest["components"] if item["id"] == "codebase-memory")
-    artifact = component["artifacts"][linux_architecture()]
-    binary = component_install_status(
-        product, "codebase-memory",
+    evidence = component_install_evidence(
+        product,
+        "codebase-memory",
         manifest_path=manifest_path if manifest_path.is_file() else None,
     )
-    if binary is None:
+    if evidence is None:
         raise CodebaseMemoryError(
             "Codebase Memory is not installed; run mcp-lab components install codebase-memory"
         )
-    install_receipt = binary.parent.parent / "install.json"
-    if install_receipt.is_symlink() or not install_receipt.is_file() or install_receipt.stat().st_size > _MAX_RECEIPT:
-        raise CodebaseMemoryError("Codebase Memory installation receipt is missing or unsafe")
-    try:
-        data = json.loads(install_receipt.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise CodebaseMemoryError("Codebase Memory installation receipt is malformed") from exc
-    binary_sha = data.get("binary_sha256") if isinstance(data, dict) else None
-    if not isinstance(binary_sha, str) or not _SHA256.fullmatch(binary_sha):
-        raise CodebaseMemoryError("Codebase Memory installation receipt lacks a binary digest")
-    # component_install_status already verified the full binary digest.
-    return binary, component["version"], artifact["sha256"], binary_sha
+    return evidence.binary, evidence.version, evidence.artifact_sha256, evidence.binary_sha256
 
 
 def _env(product: Path, workspace: Path) -> dict[str, str]:
@@ -244,6 +230,9 @@ def _coverage_status_map(
         return {}
     if len(paths) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    requested = set(paths)
+    if len(requested) != len(paths):
+        raise CodebaseMemoryError("requested Codebase Memory coverage paths must be unique")
     raw = _cbm(binary, workspace, env, "check_index_coverage", {
         "project": project_id,
         "paths": list(paths),
@@ -261,22 +250,40 @@ def _coverage_status_map(
         not isinstance(metadata, dict)
         or metadata.get("generation_matches") is not True
         or metadata.get("hash_records_complete") is not True
+        or type(result.get("path_total")) is not int
+        or result.get("path_total") != len(paths)
         or type(result.get("path_returned")) is not int
         or result.get("path_returned") != len(paths)
+        or result.get("path_has_more") is not False
     ):
-        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
+        raise CodebaseMemoryError(
+            "Codebase Memory coverage metadata or exact path totals are incomplete or do not match the request"
+        )
+    rows = result["paths"]
+    if len(rows) != len(paths):
+        raise CodebaseMemoryError("Codebase Memory coverage must return exactly one row per requested path")
     verified: dict[str, dict[str, Any]] = {}
-    for item in result["paths"]:
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
-            verified[item["path"]] = item
-    for path in paths:
-        item = verified.get(path)
+    for item in rows:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise CodebaseMemoryError("Codebase Memory coverage contains a malformed path row")
+        path = item["path"]
+        if path not in requested:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned an unrequested path: {path}")
+        if path in verified:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned a duplicate path: {path}")
+        if item.get("requested_path") != path:
+            raise CodebaseMemoryError(f"Codebase Memory coverage request/path mismatch for {path}")
         if (
-            item is None
-            or item.get("freshness") != "metadata_match"
+            item.get("freshness") != "metadata_match"
             or item.get("status") != "no_recorded_issue"
         ):
             raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")
+        verified[path] = item
+    missing = requested.difference(verified)
+    if missing:
+        raise CodebaseMemoryError(
+            "Codebase Memory coverage omitted requested paths: " + ", ".join(sorted(missing))
+        )
     return verified
 
 
