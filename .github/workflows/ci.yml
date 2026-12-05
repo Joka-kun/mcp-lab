@@ -126,5 +126,21 @@ jobs:
         run: bash scripts/ci/smoke_beads.sh
       - name: Exercise Codebase Memory index and scout MCP profile
         run: python scripts/ci/smoke_codebase_memory.py
+      - name: Smoke-test repeatable performance benchmark
+        run: |
+          report="$RUNNER_TEMP/mcp-lab-performance.json"
+          python scripts/benchmarks/benchmark_core.py --iterations 3 --warmups 1 --output "$report" > /dev/null
+          python - "$report" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          for operation, measurement in report["cli"].items():
+              summary = measurement["steady_state"]
+              print(f"PERF CLI {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
+          for operation, summary in report["mcp_stdio"]["steady_state"].items():
+              print(f"PERF MCP {operation}: median={summary['median_ms']}ms p95={summary['p95_ms']}ms")
+          PY
       - name: Check whitespace errors
         run: git diff --check
