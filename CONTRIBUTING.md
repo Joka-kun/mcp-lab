@@ -24,11 +24,16 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 ## Local validation
 
 ~~~bash
-python scripts/validate_components.py
-python -m unittest discover -s tests -v
-python -m compileall -q src tests scripts
-python -m pip check
+python -m pip install "uv==0.10.0"
+uv lock --check
+uv sync --locked --no-dev
+uv run --locked python scripts/validate_components.py
+uv run --locked python -m unittest discover -s tests -v
+uv run --locked python -m compileall -q src tests scripts
+uv pip check --python .venv/bin/python
 git diff --check
 ~~~
+
+When changing runtime dependencies, update `pyproject.toml` and regenerate `uv.lock` with the pinned uv 0.10.0 toolchain. Do not hand-edit package hashes or resolve a separate dependency set for tests.
 
 CI must pass before merge. Production deployment is a separate, explicitly approved operation.
