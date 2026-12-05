@@ -17,9 +17,22 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-shutil.copytree('/source', '/tmp/work', symlinks=True)
+
+def skip_source_objects(directory, names):
+    return {'objects'} if directory == '/source/.git' else set()
+
+
+shutil.copytree('/source', '/tmp/work', symlinks=True, ignore=skip_source_objects)
 os.chdir('/tmp/work')
+# The source is mounted read-only. Git reads existing objects through the
+# alternate and writes new objects only to the disposable local directory.
+object_info = Path('.git/objects/info')
+object_info.mkdir(parents=True)
+(object_info / 'alternates').write_text('/source/.git/objects\\n', encoding='utf-8')
+
+
 def git(*args):
     return subprocess.check_output([
         '/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', *args,

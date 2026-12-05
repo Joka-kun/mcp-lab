@@ -87,3 +87,7 @@ The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent
 ### Workflow queue indexes
 
 A local SQLite benchmark used 50,000 synthetic runs, including 500 queued runs and 5 queued Docker runs. Median warm query time over 50 reads in memory fell from 9.55 ms to 1.0 µs for request-key lookup and from 78.0 µs to 2.3 µs for the ready Docker queue. SQLite's query plan used the workspace/request-key index and the partial Docker queue index. These are query timings from the fixture, independent of Docker startup and application latency.
+
+### Docker worker Git objects
+
+In a mini-PC SHA-256 Git fixture with a 4 MiB file, the worker read an existing 4,196,834-byte Git object store from the read-only mount while keeping new Git objects in tmpfs. The fixture verified lookup of the recorded Git revision, writes to the local object directory, offline recovery and independent review. This measures bytes avoided in the temporary copy.
