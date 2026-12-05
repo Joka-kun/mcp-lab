@@ -196,6 +196,14 @@ All domain/provider orchestration runs inside the existing Core. Executor and ve
 | StateStore | Run projection/version, attempts, journal, cursors, leases, approvals, effects, receipts | Separate execution-only orchestrator.sqlite3 |
 | Policy/Approval | Evaluate risk/action scope, authenticate operator, issue/consume one-time grants | Host-owned broker and policy; executor cannot approve |
 
+### 5.2 CLI and foreground worker boundary
+
+The CLI is a short-lived request/response surface. `start` binds one approved PlanId and one repository-qualified TaskRef, persists the Run and returns its actual RunSnapshot; it does not allocate an executor session or run a polling/dispatch loop. The explicit `worker run --workspace-id <id> --plan-id <id> [--max-active <1|2>]` command delegates to a separate foreground runtime through a narrow application port, conceptually `run_foreground(workspace_id, plan_id, max_active) -> WorkerExitSummary`.
+
+The CLI owns parsing, validation and safe DTO rendering; it never calls ExecutorAdapter, SQLite or GitHub providers directly and never implements scheduler polling/process supervision. The runtime owns the foreground loop, dispatch/lease orchestration, host-wide cap of two active workers, cancellation, graceful shutdown and restart reconciliation. It operates only on the explicit approved PlanId and its already-bound TaskRefs; it never scans all Issues, creates TaskRefs or widens the plan. `max_active` is constrained to 1..2.
+
+On SIGINT/SIGTERM the runtime stops new dispatch and requests cooperative interruption. It reports PAUSED only after adapter acknowledgement and reconciliation; unknown process or side-effect outcomes escalate and preserve the worktree. On restart it reconciles the journal, lease/fencing state, adapter session, worktree and remote effects before dispatch. The runtime cannot approve grants; AWAITING_APPROVAL is returned to the trusted local operator CLI. No daemon, service, broker process or message bus is introduced.
+
 The domain engine imports no GitHub SDK types, OpenSpec CLI flags, Codebase Memory response models, provider prompt syntax, ACP/OpenCode event classes or CLI transcript formats. Provider-specific payloads remain inside adapters and are normalized at their boundaries.
 
 ## 6. Immutable engine and scheduler contract
@@ -579,14 +587,37 @@ CHAT 04 owns only the two architecture deliverables. If a shared package file or
 
 ## 18. Missing integration issues for coordinator assignment
 
-The current #151–#165 worker map does not explicitly assign the following end-to-end seams. CHAT 04 proposed four separate follow-on issues to CHAT 01 in #150 comment 7437590668; no issue or owner is assumed until the coordinator creates/assigns it.
+The current #151–#165 worker map does not assign four required end-to-end integration boundaries. CHAT 04 has proposed four separate follow-up Issues to CHAT 01 in #150. No owner or implementation permission is assumed until the coordinator creates each Issue, confirms the exact paths and assigns one owner.
 
-1. **GitHub WorkItemProvider + MCP facade:** GitHub Issue search/read/create/update/progress provider; duplicate candidate retrieval; orchestrator MCP tool registration in src/mcp_lab/server.py. Suggested owner CHAT 07 as a separate follow-on after #156 or a new API integration owner. Owns the pre-Run GitHub side of XID-04/XID-05. If one boundary per issue is preferred, split provider and MCP facade.
-2. **Workspace/SCM provider:** approved workspace resolution adapter, task worktree/branch/diff/commit/push/Draft PR provider and active PR/branch duplicate search. Suggested owner CHAT 14 only if explicitly extended beyond read-only #163; otherwise a new SCM integration owner.
-3. **Verification/Actions provider:** local check profiles through the existing bounded runner and exact-head GitHub Actions runner/job/step evidence. Suggested owner CHAT 09 after #158 runner diagnosis or a new platform integration owner.
-4. **Local foreground worker runtime:** in-process orchestration driver, max-two worker cap, cancellation, graceful shutdown and restart reconciliation. Suggested owner CHAT 06 only if explicitly separated from CLI command surface or a new runtime owner.
+1. **GitHub WorkItemProvider + MCP facade**
+   - WorkItemProvider owns GitHub Issue search/list/read/create/update/progress, repository-qualified TaskRef normalization, search-completeness reporting, stable create idempotency/effect identity, provider receipts and lost-response reconciliation.
+   - The MCP facade is transport only: map canonical MCP calls to application use cases and safe DTOs. It does not own EngineDecision/RunState, scheduling, Store, policy, approvals or direct GitHub side effects. MCP/executor-originated approval is forbidden; the local host broker remains the only action-grant authority.
+   - Pre-Run Issue.create requires PLAN_ITEM_ACTION; post-binding Issue.update requires ACTION.
+   - Proposed boundary: `src/mcp_lab/orchestrator/providers/work_items_github.py` and `src/mcp_lab/orchestrator/mcp.py`, with minimal registration in the existing `src/mcp_lab/server.py` and provider/facade-local tests. Do not introduce a second MCP server.
 
-CHAT 11 owns 34 run-level cross-interface scenarios. XID-04 (incomplete/unavailable GitHub Issue + SCM duplicate search before TaskRef binding) and XID-05 (lost Issue-create response/effect reconciliation before RunId exists) belong to the future WorkItemProvider/SCM application integration and #165 E2E, not CHAT 05 or CHAT 11.
+2. **Workspace/SCM provider**
+   - Owns approved workspace resolution and host Git/worktree operations: validate base/revision, create/inspect/preserve task worktrees, enumerate diff/untracked paths, commit the exact inspected tree, push, create Draft PR, reconcile remote outcomes and safe cleanup; also searches active branches/PRs for duplicates.
+   - It does not own GitHub Issue lifecycle, scheduler/RunState, executor sessions or approval policy. Remote writes require ACTION grants and stable effect identities.
+   - Proposed boundary: `src/mcp_lab/orchestrator/providers/scm.py` plus SCM-local tests.
+
+3. **Verification/Actions provider**
+   - Owns allowlisted deterministic local verification and GitHub Actions exact-head evidence retrieval/normalization: workflow/job/step identity, tested SHA, conclusion, timestamps and infrastructure-unverified classification.
+   - A failed job with zero executed steps is neither a source-test failure nor a pass.
+   - It does not edit CI workflow configuration, own repository billing/permissions or decide domain completion.
+   - Proposed boundary: `src/mcp_lab/orchestrator/providers/verification.py` plus provider-local tests. CI migration is a separate task.
+
+4. **Local foreground worker runtime**
+   - Owns the in-process driver and dispatch loop, host-wide maximum of two active implementation workers, lease renewal/release, cooperative cancellation, graceful shutdown and restart reconciliation.
+   - The short-lived CLI remains request/response: `start` persists/returns RunSnapshot and never runs the worker loop. The explicit `worker run` entry point delegates to a narrow runtime port conceptually equivalent to `run_foreground(workspace_id, plan_id, max_active) -> WorkerExitSummary`.
+   - Runtime is scoped to the explicit approved PlanId and already-bound TaskRefs in the selected workspace. It does not scan all Issues, create TaskRefs, silently claim work, or approve grants. `max_active` is 1..2 and cannot exceed the host cap of two.
+   - SIGINT/SIGTERM stop new dispatch and request cooperative interruption. PAUSED is reported only after adapter acknowledgement and reconciliation; unknown outcomes escalate and preserve the worktree. Restart reconciles journal, lease/fencing, adapter session, worktree and remote effects before dispatch. No daemon, service, broker process or message bus is introduced.
+   - CLI owns command parsing/validation/rendering and delegates; runtime owns the loop. Proposed boundary: `src/mcp_lab/orchestrator/runtime.py` plus runtime-local tests. It does not overlap CHAT 06's `cli.py`/root parser registration or CHAT 07's ELP/1 executor package.
+
+These four proposed seams must be separate coordinator-created Issues with exact path ownership, explicit dependencies and one owner each. They are not absorbed into #154–#157 or #155. The path names above are proposals for coordinator approval, not authorization to create files.
+
+The Round-3 CI migration (remove mandatory Beads lifecycle and add strict ORCH-001 OpenSpec validation) and independent review of PRs #166–#171 are two additional, separate follow-up Issues. #164 currently covers PR #149 only; CHAT 15 needs an explicit new assignment before reviewing #166–#171.
+
+CHAT 11 owns the 34 run-level cross-interface scenarios. XID-04 (incomplete/unavailable GitHub Issue + SCM duplicate search before TaskRef binding) and XID-05 (lost Issue-create response/effect reconciliation before RunId exists) belong to the future WorkItemProvider/SCM application integration and #165 E2E, not CHAT 05 or CHAT 11.
 
 ## 19. Alternatives considered
 
