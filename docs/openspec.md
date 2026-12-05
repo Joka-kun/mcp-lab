@@ -49,16 +49,17 @@ MCP Lab requires all of the following:
 - an existing, non-symlink `openspec/changes/<name>` directory;
 - no symlinked `changes/` or `specs/` roots, source spec tree, archive destination or existing destination path that could redirect a delta-spec merge;
 - source delta-spec files must not be hard-linked elsewhere, and existing destination spec files must be private regular files;
+- the delta-spec scan is streaming and bounded to 4,096 entries and 32 directory levels;
 - the explicit `--confirm` flag.
 
-Without `--confirm`, MCP Lab rejects the request before resolving the workspace, checking the installed binary or starting a child process. Before every operation, MCP Lab fingerprints the registered workspace and `openspec/changes/` / `openspec/specs/` roots; it compares those identities again after resolving the pinned binary. Archive additionally fingerprints the active change, delta sources and merge targets. It rejects symlinked source/destination paths and hard-linked destination spec files. MCP Lab then invokes native `openspec archive <name> --yes`. Native validation remains enabled; MCP Lab never passes `--no-validate`.
+Without `--confirm`, MCP Lab rejects the request before resolving the workspace, checking the installed binary or starting a child process. Before every operation, MCP Lab fingerprints the registered workspace and `openspec/changes/` / `openspec/specs/` roots; it compares those identities again after resolving the pinned binary. Archive additionally fingerprints the active change, delta sources and merge targets. The source-tree walk streams directory entries without materializing whole directories, rejects trees above 4,096 entries or 32 directory levels, and sorts the bounded identity set for deterministic comparison. It rejects symlinked source/destination paths and hard-linked destination spec files. MCP Lab then invokes native `openspec archive <name> --yes`. Native validation remains enabled; MCP Lab never passes `--no-validate`.
 
 ## Execution boundary
 
 - Fixed executable: the checksum-verified OpenSpec binary installed in MCP Lab's project-local component state.
 - Fixed argv per operation; caller input is limited to a validated item name and enumerated options.
 - Explicit cwd resolved from the registered workspace ID.
-- Environment allowlist with a fixed system PATH (the binary itself is absolute); update checks and telemetry are disabled for the child process.
+- Environment allowlist; update checks and telemetry are disabled for the child process.
 - Shared `mcp_lab._process` runner; no second selector/subprocess/process-group implementation.
 - 30-second default deadline, 120 seconds for archive and a 1 MB combined stdout/stderr cap.
 - Process-group cleanup on success, timeout, output overflow or exceptional exit.

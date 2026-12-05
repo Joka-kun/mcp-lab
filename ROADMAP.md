@@ -51,14 +51,11 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- PR #75 is the canonical shared bounded process runner. It centralizes argv/environment/timeout/output validation, concurrent pipe draining and process-group cleanup without a daemon or new runtime dependency; the 10 focused process tests remain unexecuted on the exact head.
-- PR #92 adds one registered-workspace resolver in state.py and makes Codebase Memory reuse it; workspace registration remains metadata-only and never scans project contents.
-- PR #95 adds the bounded OpenSpec lifecycle on registered workspace IDs. It uses fixed native commands, explicit archive confirmation, symlink/hardlink protections and a disposable-copy archive smoke; 27 adapter tests are committed.
-- ADR numbering: ADR #0019 is reserved for the Python dependency-lock decision (PR #80); the shared process runner is ADR #0021; the OpenSpec lifecycle is ADR #0022.
-- PR #100 is the exact Scout coverage-response child, stacked on the current PR #95: exact totals, no continuation, one-to-one requested/returned paths and duplicate-request rejection before native process launch. Its clean rebase preserves the current OpenSpec/resolver base.
-- PR #66 → #67 → #84 optimize artifact imports, manifest validation and component evidence; PR #72 defers server domain adapters until tool invocation; PR #97 handles generated-file ignores; PR #80 tracks reproducible Python dependency locking.
-- Path-based OpenSpec variants and alternate runner branches are superseded; do not merge PR #37/#55/#69/#73/#77/#81/#82/#83/#87/#88/#91/#93 alongside this stack.
-- Current hosted CI/Secret Scan remain blocked by runner provisioning failures (`runner_id=0`, zero steps and no logs). Do not infer a test pass from an unassigned job.
+- PR #75 supplies the shared bounded process runner; PR #92 centralizes registered workspace resolution; PR #95 adds the bounded OpenSpec lifecycle.
+- PR #108 adds a streaming, bounded delta-spec tree inspection (4,096 entries and 32 directory levels) with deterministic identity fingerprints; it rejects oversized changes before binary lookup or archive.
+- PR #104 adds exact one-to-one Codebase Memory Scout coverage; PR #106 centralizes verified component evidence and defers installer-only imports on top of that contract.
+- PR #107 separately improves prompt descendant cleanup on the shared process runner; PR #97 carries root-scoped generated-artifact ignore rules.
+- Hosted CI/Secret Scan remain unverified: current attempts fail before runner assignment with zero steps. No test or scan pass is claimed until jobs actually execute.
 
 ## Implemented
 
