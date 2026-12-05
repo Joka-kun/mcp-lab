@@ -19,7 +19,7 @@ from mcp_lab.openspec import (
     show_item,
     validate_item,
 )
-from mcp_lab.state import register_workspace
+from mcp_lab.state import register_workspace, resolve_workspace
 
 
 class OpenSpecAdapterTests(unittest.TestCase):
@@ -247,6 +247,20 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec.resolve_workspace", wraps=resolve_workspace)
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_archive_resolves_registered_workspace_once(self, run_native, install_status, resolver):
+        install_status.return_value = self.binary
+        run_native.return_value = ProcessResult(0, "archived", "")
+        archive_change(
+            self.project_root,
+            self.workspace_id,
+            "add-feature",
+            confirmed=True,
+        )
+        resolver.assert_called_once_with(self.workspace_id)
+
     def test_archive_revalidates_change_after_binary_lookup(self, install_status, run_native):
         original = self.root / "original-change"
         outside = self.root / "outside-change"

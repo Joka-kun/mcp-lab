@@ -215,14 +215,13 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
-    root = _workspace_root(workspace_id)
-    current_identity = _workspace_identity(root, required_change=required_change)
-    if root != initial_root or current_identity != initial_identity:
+    current_identity = _workspace_identity(initial_root, required_change=required_change)
+    if current_identity != initial_identity:
         raise OpenSpecError("registered workspace or archive targets changed during binary lookup")
     return _run_native(
         executable,
         arguments,
-        cwd=root,
+        cwd=initial_root,
         environment=_child_environment(),
         timeout_seconds=timeout_seconds,
     )
