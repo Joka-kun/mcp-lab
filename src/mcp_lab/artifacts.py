@@ -12,10 +12,12 @@ import os
 import platform
 import re
 import shutil
+import stat
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -329,6 +331,42 @@ def component_install_status(
     return _installed_binary(target, component_id, component["version"], architecture, artifact)
 
 
+@contextmanager
+def _installation_lock(target: Path) -> Iterator[None]:
+    """Serialize one component/platform install across processes without following symlinks."""
+    try:
+        import fcntl
+    except ImportError as exc:
+        raise ArtifactError("safe component installation locking requires Linux flock support") from exc
+
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow or not hasattr(os, "getuid"):
+        raise ArtifactError("safe component installation locking is unavailable on this platform")
+
+    lock_path = target.parent / f".{target.name}.install.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | nofollow
+    try:
+        descriptor = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise ArtifactError("could not safely open component installation lock") from exc
+
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise ArtifactError("component installation lock has unsafe ownership or permissions")
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise ArtifactError("could not acquire component installation lock") from exc
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def install_component(
     project_root: Path,
     component_id: str,
@@ -352,56 +390,56 @@ def install_component(
         (".state", "components", component_id, component["version"]),
     )
     target = version_root / architecture.replace("/", "_")
-    existing = _installed_binary(target, component_id, component["version"], architecture, artifact)
-    if existing is not None:
-        return existing
-    if target.exists() or target.is_symlink():
-        raise ArtifactError(
-            f"installation path has no valid integrity receipt; refusing to overwrite: {target}"
-        )
+    with _installation_lock(target):
+        existing = _installed_binary(target, component_id, component["version"], architecture, artifact)
+        if existing is not None:
+            return existing
+        if target.exists() or target.is_symlink():
+            raise ArtifactError(
+                f"installation path has no valid integrity receipt; refusing to overwrite: {target}"
+            )
 
-    stage = Path(tempfile.mkdtemp(prefix=".install-", dir=version_root))
-    try:
-        archive_path = stage / "artifact.tar.gz"
-        _download_verified(
-            artifact["url"],
-            artifact["size_bytes"],
-            artifact["sha256"],
-            archive_path,
-        )
-        binary_name = _CANONICAL_EXECUTABLE[component_id]
-        binary_dir = stage / "bin"
-        binary_dir.mkdir(mode=0o700)
-        binary_path = binary_dir / binary_name
-        _extract_executable(archive_path, binary_path, _EXECUTABLES[component_id])
-        archive_path.unlink()
-        receipt = {
-            "schema_version": 2,
-            "component_id": component_id,
-            "version": component["version"],
-            "platform": architecture,
-            "artifact_name": artifact["name"],
-            "artifact_sha256": artifact["sha256"],
-            "binary_path": f"bin/{binary_name}",
-            "binary_size_bytes": binary_path.stat().st_size,
-            "binary_sha256": _sha256_file(binary_path),
-        }
-        receipt_path = stage / "install.json"
-        with receipt_path.open("x", encoding="utf-8") as output:
-            json.dump(receipt, output, sort_keys=True, separators=(",", ":"))
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        receipt_path.chmod(0o600)
-        os.replace(stage, target)
-    except Exception:
-        shutil.rmtree(stage, ignore_errors=True)
-        raise
-    installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
-    if installed is None:
-        raise ArtifactError("installed candidate failed its post-install receipt check")
-    return installed
-
+        stage = Path(tempfile.mkdtemp(prefix=".install-", dir=version_root))
+        try:
+            archive_path = stage / "artifact.tar.gz"
+            _download_verified(
+                artifact["url"],
+                artifact["size_bytes"],
+                artifact["sha256"],
+                archive_path,
+            )
+            binary_name = _CANONICAL_EXECUTABLE[component_id]
+            binary_dir = stage / "bin"
+            binary_dir.mkdir(mode=0o700)
+            binary_path = binary_dir / binary_name
+            _extract_executable(archive_path, binary_path, _EXECUTABLES[component_id])
+            archive_path.unlink()
+            receipt = {
+                "schema_version": 2,
+                "component_id": component_id,
+                "version": component["version"],
+                "platform": architecture,
+                "artifact_name": artifact["name"],
+                "artifact_sha256": artifact["sha256"],
+                "binary_path": f"bin/{binary_name}",
+                "binary_size_bytes": binary_path.stat().st_size,
+                "binary_sha256": _sha256_file(binary_path),
+            }
+            receipt_path = stage / "install.json"
+            with receipt_path.open("x", encoding="utf-8") as output:
+                json.dump(receipt, output, sort_keys=True, separators=(",", ":"))
+                output.write("\n")
+                output.flush()
+                os.fsync(output.fileno())
+            receipt_path.chmod(0o600)
+            os.replace(stage, target)
+        except Exception:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+        installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
+        if installed is None:
+            raise ArtifactError("installed candidate failed its post-install receipt check")
+        return installed
 
 def component_inventory(
     project_root: Path,

@@ -5,7 +5,10 @@ import json
 import io
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -91,6 +94,80 @@ class ArtifactInstallerTests(unittest.TestCase):
                 superpowers = next(item for item in inventory if item["id"] == "superpowers")
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
+
+    def test_concurrent_installs_share_one_verified_download(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        download_count = 0
+        count_lock = threading.Lock()
+        start = threading.Barrier(2)
+
+        def delayed_download(request, timeout=60):
+            nonlocal download_count
+            with count_lock:
+                download_count += 1
+            time.sleep(0.1)
+            return FakeResponse(archive)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen", side_effect=delayed_download),
+            ):
+                def install():
+                    start.wait(timeout=5)
+                    return install_component(root, "beads", system="Linux", machine="x86_64")
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    first = pool.submit(install)
+                    second = pool.submit(install)
+                    binaries = [first.result(timeout=10), second.result(timeout=10)]
+
+            self.assertEqual(download_count, 1)
+            self.assertEqual(binaries[0], binaries[1])
+            self.assertTrue(binaries[0].is_file())
+            self.assertEqual(
+                json.loads((binaries[0].parent.parent / "install.json").read_text())["binary_sha256"],
+                hashlib.sha256(binaries[0].read_bytes()).hexdigest(),
+            )
+
+    def test_symlinked_install_lock_is_rejected_before_download(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            version_root = root / ".state" / "components" / "beads" / "1.3.4"
+            version_root.mkdir(parents=True)
+            lock_path = version_root / ".linux_amd64.install.lock"
+            external_file = Path(outside) / "external"
+            external_file.write_text("not a lock")
+            lock_path.symlink_to(external_file)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen") as opener,
+            ):
+                with self.assertRaisesRegex(ArtifactError, "component installation lock"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            opener.assert_not_called()
+
+    def test_install_lock_with_broad_permissions_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            version_root = root / ".state" / "components" / "beads" / "1.3.4"
+            version_root.mkdir(parents=True)
+            lock_path = version_root / ".linux_amd64.install.lock"
+            lock_path.write_text("")
+            lock_path.chmod(0o644)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen") as opener,
+            ):
+                with self.assertRaisesRegex(ArtifactError, "unsafe ownership or permissions"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            opener.assert_not_called()
 
     def test_fast_inventory_skips_binary_hash_and_marks_integrity_unverified(self):
         archive = make_archive()

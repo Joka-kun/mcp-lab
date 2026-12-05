@@ -1,0 +1,6 @@
+- [x] Add a per-target exclusive advisory lock with no-follow open and exact owner/mode validation.
+- [x] Recheck the existing installation only after acquiring the lock.
+- [x] Preserve verified staging and atomic publication; reject corrupt existing targets without overwriting.
+- [x] Test concurrent install callers share one download and one verified binary.
+- [x] Test symlinked and broadly permissioned lock files fail before network access.
+- [ ] Run full CI, secret scan and strict OpenSpec validation; review concurrent bootstrap behavior.
