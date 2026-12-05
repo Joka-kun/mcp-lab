@@ -119,10 +119,8 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
     changes_dir = openspec_root / "changes"
     change_dir = changes_dir / change
     identities = [
-        _directory_identity(changes_dir, "OpenSpec changes directory"),
         _directory_identity(change_dir, f"active OpenSpec change {change}"),
         _optional_directory_identity(changes_dir / "archive", "OpenSpec changes/archive/ destination"),
-        _optional_directory_identity(openspec_root / "specs", "OpenSpec destination specs/ directory"),
     ]
 
     source_specs = change_dir / "specs"
@@ -179,9 +177,12 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
 
 
 def _workspace_identity(root: Path, *, required_change: str | None = None) -> tuple[tuple[str, int, int, int], ...]:
+    openspec_root = root / "openspec"
     identities = [
         _directory_identity(root, "OpenSpec workspace"),
-        _directory_identity(root / "openspec", "workspace openspec/ directory"),
+        _directory_identity(openspec_root, "workspace openspec/ directory"),
+        _optional_directory_identity(openspec_root / "changes", "OpenSpec changes directory"),
+        _optional_directory_identity(openspec_root / "specs", "OpenSpec specs/ directory"),
     ]
     if required_change is not None:
         identities.extend(_archive_target_identity(root, required_change))
@@ -189,7 +190,7 @@ def _workspace_identity(root: Path, *, required_change: str | None = None) -> tu
 
 
 def _validate_archive_target(root: Path, change: str) -> None:
-    _archive_target_identity(root, change)
+    _workspace_identity(root, required_change=change)
 
 
 def _run(

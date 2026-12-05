@@ -87,6 +87,42 @@ class OpenSpecAdapterTests(unittest.TestCase):
             list_items(self.project_root, "missing-workspace")
         install_status.assert_not_called()
 
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_read_operations_reject_symlinked_changes_directory(self, install_status):
+        original = self.changes.with_name("changes-original")
+        self.changes.rename(original)
+        outside = self.root / "outside-changes"
+        outside.mkdir()
+        self.changes.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "OpenSpec changes directory is unsafe"):
+            list_items(self.project_root, self.workspace_id)
+        install_status.assert_not_called()
+
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_read_operations_reject_symlinked_specs_directory(self, install_status):
+        original = self.specs.with_name("specs-original")
+        self.specs.rename(original)
+        outside = self.root / "outside-specs"
+        outside.mkdir()
+        self.specs.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "OpenSpec specs/ directory is unsafe"):
+            list_items(self.project_root, self.workspace_id, specs=True)
+        install_status.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_read_operations_reject_replaced_changes_directory_after_binary_lookup(self, install_status, run_native):
+        def replace_changes(*args, **kwargs):
+            original = self.changes.with_name("changes-original")
+            self.changes.rename(original)
+            self.changes.mkdir()
+            return self.binary
+
+        install_status.side_effect = replace_changes
+        with self.assertRaisesRegex(OpenSpecError, "changed during binary lookup"):
+            list_items(self.project_root, self.workspace_id)
+        run_native.assert_not_called()
+
     def test_registered_workspace_replaced_by_symlink_is_rejected(self):
         moved = self.root / "workspace-original"
         self.workspace.rename(moved)
