@@ -17,7 +17,7 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the [local-first workflow](docs/architecture.md#12-development-workflow). The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
 
-- [#174 Project connections](https://github.com/Joka-kun/mcp-lab/issues/174) adds Local, GitHub and Hybrid attachments and explicit GitHub reads.
+- [#174 Completed project connections](https://github.com/Joka-kun/mcp-lab/issues/174) adds Local, GitHub and Hybrid attachments and explicit GitHub reads.
 - The [worker-isolation follow-up](https://github.com/Joka-kun/mcp-lab/issues/176) covers constrained worktree execution and project-directory Compose state. The [GitHub provider follow-up](https://github.com/Joka-kun/mcp-lab/issues/175) covers durable synchronization and remote effects. The CLI can inspect check runs on the stored PR revision.
 
 ## Standalone acceptance
@@ -30,3 +30,5 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 - Compare used Home Lab operations with the standalone implementation before switching production clients.
 
 ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs and an offline worker option. Concurrent access on one coordinator uses the per-run process lock and attempt IDs. Multi-host leases and durable GitHub effects remain follow-ups.
+
+The worker now selects Docker runs in SQLite, preserves a single journal entry for repeated completion, and reports failed checks to callers of `workflow worker --once`.

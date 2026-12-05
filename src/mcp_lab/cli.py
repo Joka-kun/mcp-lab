@@ -229,8 +229,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.patch is not None or args.executor is not None:
                     run = resume_run(run["id"], args.patch, args.executor, enqueue=args.queue)
             elif args.handler == "workflow_worker":
-                work_queue(once=args.once)
-                return 0
+                return work_queue(once=args.once)
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
             elif args.handler == "workflow_review":

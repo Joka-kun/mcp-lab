@@ -44,7 +44,7 @@ def _event(db, run: dict[str, Any]) -> None:
 
 
 def save(run: dict[str, Any], *, completing: str | None = None) -> None:
-    values = (run["status"], _attempt_id(run), json.dumps(run))
+    values = (run["status"], _attempt_id(run), json.dumps(run, sort_keys=True))
     with _database() as db:
         db.execute("BEGIN IMMEDIATE")
         if completing is None:
@@ -61,6 +61,15 @@ def save(run: dict[str, Any], *, completing: str | None = None) -> None:
                 (*values, run["id"], completing),
             )
             if updated.rowcount != 1:
+                recorded = db.execute(
+                    "SELECT attempt_id, payload FROM workflow_runs WHERE id=?", (run["id"],),
+                ).fetchone()
+                if (
+                    recorded is not None
+                    and recorded["attempt_id"] == completing
+                    and json.loads(recorded["payload"]) == run
+                ):
+                    return
                 raise ValueError("workflow attempt is no longer current")
         _event(db, run)
         db.commit()
@@ -71,6 +80,7 @@ def recoverable_ids() -> list[str]:
         return [
             row["id"] for row in db.execute(
                 """SELECT id FROM workflow_runs WHERE status IN ('queued', 'running')
+                     AND json_type(payload, '$.worker_image') = 'text'
                    ORDER BY rowid"""
             )
         ]

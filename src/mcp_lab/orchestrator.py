@@ -376,18 +376,23 @@ def _verify(
     run["result_sha256"] = hashlib.sha256(candidate).hexdigest()
 
 
-def work_queue(*, once: bool = False) -> None:
+def work_queue(*, once: bool = False) -> int:
     """Recover persisted Docker runs after the previous local owner releases its lock."""
     import sys
 
     while True:
+        failed = False
         for run_id in run_store.recoverable_ids():
             try:
-                if get_run(run_id).get("worker_image"):
-                    resume_run(run_id, None, None, recover=True)
+                run = resume_run(run_id, None, None, recover=True)
+                if run["status"] == "failed":
+                    failed = True
+                    print(f"{run_id}: verification failed; see workflow status", file=sys.stderr)
+            except RunBusyError:
+                continue
             except (OSError, ValueError, RuntimeError) as exc:
-                if not isinstance(exc, RunBusyError):
-                    print(f"{run_id}: {exc}", file=sys.stderr)
+                failed = True
+                print(f"{run_id}: {exc}", file=sys.stderr)
         if once:
-            return
+            return int(failed)
         time.sleep(1)

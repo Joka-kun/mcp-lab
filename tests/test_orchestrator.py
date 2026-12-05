@@ -170,6 +170,28 @@ class LocalWorkflowTests(unittest.TestCase):
             run_store.save(stale, completing=stale["attempts"][0]["id"])
         self.assertEqual(self.call("status", queued["id"])[1], verified)
 
+    def test_retrying_the_same_completion_does_not_append_an_event(self):
+        _, run = self.verified()
+        with sqlite3.connect(self.root / "state" / "state.sqlite3") as db:
+            before = db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0]
+            run_store.save(run, completing=run["attempts"][-1]["id"])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], before)
+
+    def test_worker_once_returns_failure_for_a_failed_queued_check(self):
+        _, queued = self.call(
+            "start", "--workspace-id", self.workspace, "--request", "Update the value",
+            "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
+            "--check", "/usr/local/bin/python", "-c", "raise SystemExit(4)",
+        )
+        with (
+            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+                stdout="", stderr="", returncode=4,
+            )),
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 1)
+        self.assertEqual(self.call("status", queued["id"])[1]["status"], "failed")
+
     def test_successful_check_that_changes_tracked_files_is_rejected(self):
         run_id = self.start("from pathlib import Path; Path('value.txt').write_text('unexpected')")
         code, run = self.call("resume", run_id, "--patch", str(self.patch))
