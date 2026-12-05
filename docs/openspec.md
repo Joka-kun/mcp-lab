@@ -48,6 +48,7 @@ MCP Lab requires all of the following:
 - a valid lowercase kebab-case change name;
 - an existing, non-symlink `openspec/changes/<name>` directory;
 - no symlinked source spec tree, archive destination or existing destination path that could redirect a delta-spec merge;
+- source delta-spec files must not be hard-linked elsewhere, and existing destination spec files must be private regular files;
 - existing destination spec files must be private regular files, not hard-linked elsewhere;
 - the explicit `--confirm` flag.
 
@@ -70,4 +71,4 @@ The adapter verifies the installed binary receipt before each operation. It does
 
 The CI smoke test registers the active repository in a temporary MCP Lab state directory for list/show/strict-validation, then registers a disposable copy for archive. It never archives the repository's active OpenSpec change. A successful smoke test proves the CLI adapter and pinned native lifecycle work in CI; it does not prove that an unrelated user workspace is valid or ready to archive.
 
-Upstream: [OpenSpec v2.3.0 CLI reference](https://github.com/Fission-AI/OpenSpec/blob/v2.3.0/docs/cli.md).
+Upstream: [OpenSpec v2.3.0 CLI reference](https://github.com/Fission-AI/OpenSpec/blob/v2.3.0/docs/cli.md). See also ADR 0022 for the adapter boundary.
