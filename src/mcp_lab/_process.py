@@ -29,30 +29,40 @@ class ProcessRunnerError(RuntimeError):
         self.kind = kind
 
 
+def _reap_leader(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+    process.wait()
+
+
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Terminate descendants too, including when the original leader has exited."""
+    """Terminate descendants, allowing the whole group a bounded grace period."""
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
+        _reap_leader(process)
         return
 
-    try:
-        process.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        pass
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
 
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            break
+        time.sleep(min(0.01, remaining))
 
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-    if process.poll() is None:
-        process.wait()
+    _reap_leader(process)
 
 
 def run_bounded_process(
@@ -69,8 +79,11 @@ def run_bounded_process(
     The caller owns argument construction, workspace validation, environment
     policy, domain-specific error mapping and the chosen output limits.
     """
-    if isinstance(argv, (str, bytes)) or not argv or any(
-        not isinstance(argument, str) or "\x00" in argument for argument in argv
+    if isinstance(argv, (str, bytes)) or not isinstance(argv, Sequence):
+        raise ProcessRunnerError("invalid process argument vector", kind="invalid")
+    arguments = tuple(argv)
+    if not arguments or not arguments[0] or any(
+        not isinstance(argument, str) or "\x00" in argument for argument in arguments
     ):
         raise ProcessRunnerError("invalid process argument vector", kind="invalid")
     if (
@@ -80,17 +93,29 @@ def run_bounded_process(
         or timeout_seconds <= 0
     ):
         raise ProcessRunnerError("timeout must be positive and finite", kind="invalid")
+    if not isinstance(environment, Mapping) or any(
+        not isinstance(key, str)
+        or not key
+        or "=" in key
+        or "\x00" in key
+        or not isinstance(value, str)
+        or "\x00" in value
+        for key, value in environment.items()
+    ):
+        raise ProcessRunnerError("environment must map valid strings to strings", kind="invalid")
     for name, limit in (
         ("total output", max_total_output_bytes),
         ("per-stream output", max_stream_output_bytes),
     ):
         if limit is not None and (type(limit) is not int or limit <= 0):
             raise ProcessRunnerError(f"{name} limit must be a positive integer", kind="invalid")
+    if max_total_output_bytes is None and max_stream_output_bytes is None:
+        raise ProcessRunnerError("at least one output limit is required", kind="invalid")
 
     selector = selectors.DefaultSelector()
     try:
         process = subprocess.Popen(
-            list(argv),
+            list(arguments),
             cwd=cwd,
             env=dict(environment),
             stdin=subprocess.DEVNULL,
@@ -130,14 +155,14 @@ def run_bounded_process(
                     kind="timeout",
                 )
 
-            for key, _ in selector.select(remaining):
+            for key, _ in selector.select(min(remaining, 0.25)):
                 name = key.data
                 remaining_limits = []
                 if max_total_output_bytes is not None:
                     remaining_limits.append(max_total_output_bytes - total_bytes)
                 if max_stream_output_bytes is not None:
                     remaining_limits.append(max_stream_output_bytes - len(output[name]))
-                read_size = min(65536, min(remaining_limits) + 1) if remaining_limits else 65536
+                read_size = min(65536, min(remaining_limits) + 1)
 
                 try:
                     chunk = os.read(key.fd, read_size)
