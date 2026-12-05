@@ -39,5 +39,6 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 ## Verification
 
 - Unit tests cover the Scout profile allowlist, registered-workspace resolution, exact path filtering, stale/dirty receipt rejection and navigation-only trace semantics.
+- Unit tests reject duplicate, malformed, missing, unrequested, mismatched and paginated coverage rows, and require exact upstream path totals and one-to-one request/path correspondence.
 - MCP in-process tests verify both tools reject unknown workspace IDs and delegate only through the guarded query adapter.
 - CI uses the pinned Codebase Memory 0.12.1 binary and real MCP STDIO to exercise Core search and trace after a fresh MCP Lab-owned index receipt.
