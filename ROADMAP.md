@@ -152,7 +152,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation; Codebase Memory Scout graph access is implemented in PR #41.
-- [ ] Reuse the shared bounded process runner for all native adapters; Codebase Memory is migrated in the current branch and OpenSpec remains to be ported.
+- [x] Reuse the shared bounded process runner in Codebase Memory and OpenSpec; Beads remains to be migrated.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
