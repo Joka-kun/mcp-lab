@@ -139,5 +139,14 @@ class CodebaseGraphProxyTests(unittest.TestCase):
             )
 
 
+    @patch("mcp_lab.codebase._require_fresh_index_context")
+    @patch("mcp_lab.codebase._env", return_value={"PATH": "/usr/bin"})
+    @patch("mcp_lab.codebase._cbm", return_value="component_summaries <- caller")
+    def test_trace_path_preserves_native_text_results(self, cbm, env, fresh_context):
+        fresh_context.return_value = (self.product, self.workspace, self.receipt, self.binary)
+        result = trace_path(self.product, "workspace-1", "component_summaries")
+        self.assertEqual(result["results"], "component_summaries <- caller")
+        self.assertEqual(cbm.call_args.kwargs["profile"], "scout")
+
 if __name__ == "__main__":
     unittest.main()

@@ -672,11 +672,15 @@ def _require_fresh_index_context(
 
 
 def _decode_graph_result(raw: str, operation: str) -> Any:
+    if not raw.strip():
+        raise CodebaseMemoryError(f"Codebase Memory {operation} returned an empty result")
     try:
         result = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise CodebaseMemoryError(f"Codebase Memory {operation} returned invalid JSON") from exc
-    if not isinstance(result, (dict, list)):
+    except json.JSONDecodeError:
+        # Some read-only scout tools (notably trace_path) return native text rather
+        # than structured JSON. Preserve that output instead of inventing a schema.
+        return raw
+    if not isinstance(result, (dict, list, str)):
         raise CodebaseMemoryError(f"Codebase Memory {operation} returned an unexpected result type")
     return result
 
