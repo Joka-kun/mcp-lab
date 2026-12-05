@@ -151,18 +151,24 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     lab_status_snapshot()
             inventory.assert_called_once_with(ROOT, verify_integrity=False)
 
-    def test_server_construction_defers_domain_adapter_imports(self):
+    def test_server_initialize_and_tools_list_defer_domain_adapter_imports(self):
         script = """
+import asyncio
 import sys
+from mcp import Client
 from mcp_lab.server import create_server
 
-create_server()
+async def main():
+    async with Client(create_server()) as client:
+        await client.list_tools()
+
+asyncio.run(main())
 eager = sorted(
     name for name in ("mcp_lab.artifacts", "mcp_lab.state", "mcp_lab.codebase")
     if name in sys.modules
 )
 if eager:
-    raise SystemExit(f"domain adapters imported during server construction: {eager}")
+    raise SystemExit(f"domain adapters imported during initialize/tools/list: {eager}")
 """
         environment = dict(os.environ)
         environment["PYTHONPATH"] = str(ROOT / "src")
