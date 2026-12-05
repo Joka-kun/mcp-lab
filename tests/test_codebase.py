@@ -292,10 +292,13 @@ class CodebaseReceiptTests(unittest.TestCase):
         from mcp_lab.codebase import _git_snapshot
         with patch(
             "mcp_lab.codebase._run",
-            side_effect=[str(self.workspace), HEAD, ""],
+            side_effect=self.git_snapshot_runner(),
         ) as runner:
             _git_snapshot(self.workspace)
-        self.assertTrue(all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in runner.call_args_list))
+        self.assertEqual(runner.call_count, 2)
+        self.assertTrue(
+            all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in runner.call_args_list)
+        )
 
     def test_symlinked_product_state_is_rejected(self):
         with tempfile.TemporaryDirectory() as outside:
