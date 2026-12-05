@@ -50,7 +50,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
-- Repository hygiene audit of the current PR #142 head found 80 tracked files, with no tracked caches, databases, logs, downloaded binaries, build outputs or empty package markers. PR #142 removes the two zero-byte `scripts` package markers; the existing benchmark test retains its import through Python namespace-package semantics.
+- Repository hygiene audit of the current PR #142 head found 82 tracked files. The two zero-byte `scripts` package markers are intentionally retained as explicit package boundaries; no tracked caches, databases, logs, downloaded binaries or build outputs were found, so no generated-file deletion was justified.
 
 ## Current engineering cycle
 
