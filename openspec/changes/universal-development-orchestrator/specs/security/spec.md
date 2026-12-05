@@ -245,3 +245,27 @@ The orchestrator MUST enforce per-run execution time, output, CPU, memory, proce
 - **WHEN** a run reaches its configured resource or retry budget
 - **THEN** the supervisor terminates or pauses the run with a typed result
 - **AND** no unbounded retry or dispatch loop occurs.
+
+
+### Requirement: GitHub Issues remains the only task authority
+
+The orchestrator MUST use GitHub Issues as the only authoritative task registry. SQLite MUST store execution metadata only and MUST NOT become a writable mirror of GitHub task fields. Beads MUST NOT be installed, invoked or used as a task tracker.
+
+#### Scenario: Run creates or resumes a task
+
+- **WHEN** an orchestration run creates, reads or resumes a task
+- **THEN** the TaskRef identifies the authoritative GitHub Issue
+- **AND** task owner, dependencies and task status are read from GitHub Issues
+- **AND** SQLite stores only execution references and run metadata.
+
+#### Scenario: Local execution state differs from GitHub
+
+- **WHEN** local run metadata and the GitHub Issue display different lifecycle states
+- **THEN** the system presents them as distinct run and task states
+- **AND** GitHub remains authoritative for task status and ownership.
+
+#### Scenario: Beads or a second task tracker is configured
+
+- **WHEN** an orchestration run starts
+- **THEN** the orchestrator does not initialize, install, query or write Beads
+- **AND** it does not create another independently writable task registry.

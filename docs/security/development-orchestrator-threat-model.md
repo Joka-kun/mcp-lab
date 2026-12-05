@@ -35,6 +35,10 @@ If the worker UID, sandbox, resource controls or broker boundary cannot be estab
 - Effective authority is the intersection of operator-approved plan scope, adapter-supported capabilities and host policy/sandbox. An adapter capability declaration never grants permission by itself.
 - The implementation executor cannot approve itself, register arbitrary workspaces, write authoritative run state, mint grants or certify its own completion.
 
+### 1.2 Inherited configuration drift
+
+The approved program authority in Issues #148 and #150 is GitHub Issues only; Beads is not used. The inspected base revision still contains legacy Beads-as-task-authority wording in openspec/config.yaml and the Greenfield product specification. This is a known repository-level contradiction already reported by CHAT 02. CHAT 10 does not edit those shared configuration/product paths; this threat model follows the later coordinator decision in #148/#150. The documentation owner/coordinator must reconcile the legacy text in its assigned scope.
+
 ## 2. Assets, trust boundaries and attacker profiles
 
 ### 2.1 Assets
