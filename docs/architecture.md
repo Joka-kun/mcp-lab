@@ -1,1 +1,118 @@
-- **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. MCP Lab exposes bounded list/show/strict-validate and explicitly confirmed archive operations for a registered workspace ID; the upstream binary remains authoritative for schemas, delta merging and archive semantics. The adapter rejects symlinked `changes/` and `specs/` roots for read operations, rejects symlinked/hard-linked archive and delta-spec targets, bounds archive delta-tree inspection to 4,096 entries and 32 directory levels, and compares deterministic filesystem-identity snapshots before and after binary lookup. Do not install Node solely for OpenSpec when using the official standalone binary.
+# MCP Lab — Target Architecture
+
+**Status:** Standalone greenfield product in active implementation.  
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022 and ADR 0023.
+
+## 1. Objective
+
+Build the smallest self-hosted platform that provides one coherent MCP product surface, manages the mandatory Developer Ecosystem, and adds safe infrastructure capabilities without duplicating upstream systems or inheriting a legacy control plane.
+
+## 2. Deployment shape
+
+~~~text
+                  AI clients
+           ChatGPT / Codex / MCP agents
+                    |       |
+            official tunnel  stdio / SSH stdio
+                    |       |
+                    +--- MCP Lab Core ---+
+                         |               |
+                   product tools    bounded adapters
+                         |               |
+                local state/config   native upstreams
+                policy / lifecycle   Beads / OpenSpec
+                audit / recovery     Codebase Memory
+                                     Superpowers (agent-side)
+~~~
+
+This is a logical diagram, not a service decomposition. The default Core is one process. Split a process or container only for a real dependency, state or privilege boundary.
+
+## 3. Product ownership and independence
+
+MCP Lab is its own self-hosted control plane and the complete replacement for the previous Home Lab product. It must install, configure, diagnose, update, back up and recover itself without a preinstalled Home Lab or another host-management product.
+
+Its authorities are explicit:
+- Git/GitHub own source history and remote collaboration.
+- MCP Lab owns installation state, workspace metadata, configuration, profiles, component lifecycle, policy, health, audit, backup and recovery.
+- Beads/Dolt own engineering tasks and dependencies after MCP Lab bootstraps its own workspace.
+- OpenSpec owns change specifications and lifecycle.
+- Codebase Memory owns its derived code graph; MCP Lab owns freshness receipts and access gating.
+- Superpowers provides agent-side skills and methodology.
+
+Do not call an installed Home Lab AI-dev service, project registry, API, connector or daemon, and do not infer project state from it. Existing installations may be used as ordinary development hosts only when explicitly selected; they are never runtime dependencies or sources of truth. Any migration/import from them is a separate, optional, user-directed operation.
+
+## 4. MCP Core and local CLI
+
+The first-party server uses the official MCP Python SDK 2.3.0 and starts over stdio. Its actual implementation is the only source of truth for the public MCP tool surface. Do not create a parallel generic tool registry or duplicate JSON Schema implementation.
+
+The current MCP tools are:
+- lab_status — reports Core readiness, local-state readiness, registered workspace count and Developer profile qualification.
+- developer_components — reports the four upstream candidates and their qualification state.
+- workspace_list — lists only explicitly registered workspace metadata.
+- workspace_register — registers one operator-selected existing absolute directory.
+- codebase_search — invokes only the upstream Scout search operation, scoped to receipt-verified repository-relative files.
+- codebase_trace — invokes only the upstream Scout trace operation and labels its output navigation-only.
+
+The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap, explicit workspace add/list and canonical STDIO server startup. It is the local operator interface, not a second registry or execution engine.
+
+Workspace registration stores only a canonical path and small metadata record. It does not scan the host, inspect project contents, run Git, invoke an upstream tool or contact an external service. No project is automatically registered.
+
+## 5. Native Developer Ecosystem and artifact lifecycle
+
+- **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
+- **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. MCP Lab exposes bounded list/show/strict-validate and explicitly confirmed archive operations for a registered workspace ID; the upstream binary remains authoritative for schemas, delta merging and archive semantics. The adapter rejects symlinked `changes/` and `specs/` roots for read operations, rejects symlinked/hard-linked archive and delta-spec targets, streams and caps archive delta-tree inspection at 4,096 entries and 32 directory levels, and compares deterministic filesystem-identity snapshots before and after binary lookup. Do not install Node solely for OpenSpec when using the official standalone binary.
+- **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Managed indexing accepts only an ID from MCP Lab's workspace registry, re-resolves its canonical path on every operation, and rejects deleted or symlink-replaced roots. Codebase Memory 0.12.1 verbose index_status reports live Git context, not the persisted SHA that produced the graph. MCP Lab stores a small atomic receipt (canonical workspace root, indexed Git SHA, clean-tree state, installed CBM version and artifact identity, index mode/time and verified coverage paths) under its own ignored .state/. The CLI freshness check rejects graph evidence when the current checkout or installed binary no longer matches. Receipt and lock files are opened with no-follow descriptors and checked for current-user ownership, regular-file type, bounded size and exact 0600 mode. State directories are verified through O_DIRECTORY/O_NOFOLLOW descriptors and use exact owner-only mode 0700. The complete receipt schema, timestamps, digests and verified relative coverage paths are validated; unknown fields fail closed. Git snapshot commands disable repository-configured fsmonitor execution. Do not duplicate the graph database. The Core routes graph access through a read-only Scout adapter. Every request resolves a registered workspace and verifies the exact revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to exact verified paths; trace is navigation-only and cannot be used as source evidence without a follow-up search. Coverage requests are batched into one native `check_index_coverage` process for up to 128 paths during indexing and freshness validation, avoiding per-path subprocess overhead. Resolve each registered workspace once at the Core boundary and reuse its canonical identity for freshness checks; do not reopen the workspace registry in nested adapters. Import the adapter lazily for explicit indexing/graph calls so ordinary CLI status and MCP server initialization avoid loading it. Validate coverage paths once per graph request and reuse both the canonical path set and one prepared subprocess environment across freshness and graph operations.
+- **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
+
+The project-local artifact installer downloads only pinned GitHub release assets, checks the expected byte size and SHA-256, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable into a versioned state directory. A receipt records the installed artifact and binary identity. Downloading is not activation or qualification; each component remains a candidate until its native workflow passes.
+
+Routine status and component-inventory imports defer `urllib.request`, archive parsing, temporary-directory and cleanup modules until install/download/extract operations execute. The MCP developer-component list uses an explicit reduced-assurance mode: receipt, layout, binary type/size and executable checks remain, full binary hashing is skipped, and `integrity_verified=false` is returned. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification. The validated manifest cache is the sole schema-validation boundary; callers do not repeat validation on cached data. A typed `ComponentInstallEvidence` carries the executable and verified digests from the same receipt check into Codebase Memory, avoiding a second receipt read.
+
+## 6. Bounded adapter contract
+
+Every native CLI adapter must use a fixed executable and operation-to-argv mapping, an explicit registered workspace ID, environment allowlist, bounded timeout, output cap and cancellation. Codebase Memory and OpenSpec share the internal mcp_lab._process runner for concurrent stdout/stderr draining, deadlines, output caps and process-group cleanup. Canonical workspace-ID resolution is centralized in mcp_lab.state.resolve_workspace; adapters must not duplicate canonical-root or symlink checks. Adapters retain their own argument validation, environment policy, timeout budgets, output limits and domain-specific errors. The shared runner is not a shell API or a separate service. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes.
+
+## 7. State ownership
+
+| State | Authority |
+|---|---|
+| Tasks/dependencies | Beads / Dolt |
+| Specs/change artifacts | OpenSpec files + Git |
+| Code graph/index | Codebase Memory |
+| Agent methodology | Superpowers |
+| Source history | Git |
+| Remote collaboration | GitHub |
+| Workspace registry and small lifecycle metadata | MCP Lab local SQLite state |
+| Downloaded component binaries and receipts | MCP Lab project-local component state |
+| Codebase Memory index receipts and lock files | MCP Lab project-local state; directories 0700 and files 0600 |
+| Secrets | Supported secret files/references outside Git |
+
+The workspace database defaults to XDG_STATE_HOME/mcp-lab/state.sqlite3, or ~/.local/state/mcp-lab/state.sqlite3 when XDG state is unset. MCP_LAB_STATE_DIR can explicitly override the directory and must be absolute. The state directory and database are owner-only (0700/0600). The database is embedded in the Core process; no database server, Home Lab service or external registry is required. The initial schema stores workspace IDs, display names, canonical directory paths and creation timestamps only. It does not store project contents or secrets.
+
+Downloaded component binaries and installation receipts remain in project-local ignored state under the selected MCP Lab root. No downloaded binaries, caches or model artifacts are committed to Git.
+
+No central database service is required for v1.
+
+## 8. Connectivity
+
+The official OpenAI tunnel-client owns tunnel authentication, polling, queueing and response delivery. MCP Lab must not reimplement those protocols. The first target is stdio. Qualify the exact tunnel-client version and ChatGPT connector behavior before selecting multi-channel composition. Long-running work must be asynchronous or split into bounded job/status/result operations.
+
+Local agents should connect directly over stdio where possible. Remote agents use SSH stdio. Streamable HTTP is deferred until a concrete client requirement exists.
+
+## 9. Infrastructure boundary
+
+Start with read-only diagnostics and SSH to explicitly configured hosts. Docker inventory must use a restricted read-only API boundary or remote Docker context over SSH. Never mount the raw Docker socket into Core. Privileged mutations require named allowlisted operations, separate privilege boundary, explicit confirmation and audit.
+
+## 10. Performance and reliability
+
+Measure the real product: cold startup, MCP initialize/list/call latency, RSS, idle CPU, native CLI startup/call overhead, indexing duration/freshness, concurrent agents, tunnel deadlines and recovery. Do not use legacy migration scan metrics as product performance evidence.
+
+The shared bounded process runner removes duplicate subprocess-supervision code without adding a runtime dependency, daemon or process.
+
+The workspace registry uses the Python standard-library SQLite driver, indexed uniqueness constraints and short transactions. It avoids an extra service, network hop and third-party persistence dependency. The database is opened per operation with a bounded busy timeout and closed immediately; no long-lived connection pool or background watcher is required.
+
+## 11. Current implementation boundary
+
+Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with an atomic exact-revision receipt and coverage check; in-process, CLI and stdio tests.
+
+Not yet qualified as a complete production product: canonical Beads workspace, OpenSpec archive lifecycle (registered-workspace CLI adapter and archive-target guards are implemented; exact-head scratch smoke/CI verification is pending), incremental reindex/rebuild/recovery, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.
