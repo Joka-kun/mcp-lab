@@ -97,6 +97,28 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                     max_total_output_bytes=1024,
                 )
 
+    def test_timeout_kills_descendant_that_keeps_output_pipe_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "descendant-survived"
+            spawned = root / "descendant-spawned"
+            child_code = f"import time; time.sleep(1.0); open({str(marker)!r}, 'w').write('alive')"
+            parent_code = (
+                f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+                f"open({str(spawned)!r}, 'w').write('spawned')"
+            )
+            with self.assertRaises(ProcessRunnerError):
+                run_bounded_process(
+                    [sys.executable, "-c", parent_code],
+                    cwd=root,
+                    environment={"PATH": os.environ.get("PATH", "")},
+                    timeout_seconds=0.5,
+                    max_total_output_bytes=1024,
+                )
+            self.assertTrue(spawned.exists(), "parent did not launch the descendant before timeout")
+            time.sleep(1.2)
+            self.assertFalse(marker.exists(), "descendant process survived its bounded parent command")
+
     def test_successful_leader_does_not_leave_descendants_running(self):
         marker = self.root / "orphan-survived"
         spawned = self.root / "orphan-spawned"

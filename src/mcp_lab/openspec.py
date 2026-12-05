@@ -1,13 +1,13 @@
 """Bounded native OpenSpec lifecycle operations for registered workspaces."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 import os
 from pathlib import Path
 import re
-from typing import Sequence
+import stat
 
-from mcp_lab._process import ProcessRunnerError, run_bounded_process
+from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status
 from mcp_lab.state import WorkspaceResolutionError, resolve_workspace
 
@@ -21,13 +21,6 @@ class OpenSpecError(RuntimeError):
     """A bounded native OpenSpec operation could not be completed safely."""
 
 
-@dataclass(frozen=True, slots=True)
-class OpenSpecResult:
-    returncode: int
-    stdout: str
-    stderr: str
-
-
 def _validate_item_name(value: str) -> str:
     if not isinstance(value, str) or not _ITEM_NAME.fullmatch(value):
         raise OpenSpecError("OpenSpec item names must be lowercase kebab-case without paths or options")
@@ -39,10 +32,36 @@ def _workspace_root(workspace_id: str) -> Path:
         _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc)) from exc
-    openspec_dir = root / "openspec"
-    if openspec_dir.is_symlink() or not openspec_dir.is_dir():
-        raise OpenSpecError(f"workspace has no safe openspec/ directory: {root}")
     return root
+
+
+def _directory_identity(path: Path, label: str) -> tuple[int, int]:
+    try:
+        metadata = path.lstat()
+    except OSError as exc:
+        raise OpenSpecError(f"{label} is missing or unsafe") from exc
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise OpenSpecError(f"{label} is missing or unsafe")
+    return metadata.st_dev, metadata.st_ino
+
+
+def _revalidate_workspace_root(
+    root: Path,
+    *,
+    required_change: str | None = None,
+) -> tuple[tuple[int, int], ...]:
+    """Capture real-directory identities to reject symlink or inode replacement."""
+    paths = [
+        (root, "registered workspace root"),
+        (root / "openspec", "workspace openspec/ directory"),
+    ]
+    if required_change is not None:
+        changes_dir = root / "openspec" / "changes"
+        paths.extend([
+            (changes_dir, "OpenSpec changes directory"),
+            (changes_dir / required_change, f"active OpenSpec change {required_change}"),
+        ])
+    return tuple(_directory_identity(path, label) for path, label in paths)
 
 
 def _child_environment() -> dict[str, str]:
@@ -74,17 +93,12 @@ def _run_native(
     arguments: Sequence[str],
     *,
     cwd: Path,
-    environment: dict[str, str],
+    environment: Mapping[str, str],
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     max_output_bytes: int = _MAX_OUTPUT_BYTES,
-) -> OpenSpecResult:
-    if not arguments or any(not isinstance(item, str) or "\x00" in item for item in arguments):
-        raise OpenSpecError("invalid native OpenSpec argument vector")
-    if timeout_seconds <= 0 or max_output_bytes <= 0:
-        raise OpenSpecError("OpenSpec timeout and output limits must be positive")
-
+) -> ProcessResult:
     try:
-        result = run_bounded_process(
+        return run_bounded_process(
             [str(executable), *arguments],
             cwd=cwd,
             environment=environment,
@@ -102,8 +116,6 @@ def _run_native(
             raise OpenSpecError(f"could not start the pinned OpenSpec executable: {exc}") from exc
         raise OpenSpecError(f"OpenSpec process failed: {exc}") from exc
 
-    return OpenSpecResult(result.returncode, result.stdout, result.stderr)
-
 
 def _run(
     project_root: Path,
@@ -112,7 +124,10 @@ def _run(
     *,
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
-) -> OpenSpecResult:
+    required_change: str | None = None,
+) -> ProcessResult:
+    root = _workspace_root(workspace_id)
+    initial_identity = _revalidate_workspace_root(root, required_change=required_change)
     executable = component_install_status(
         project_root,
         "openspec",
@@ -123,14 +138,17 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
-    # Resolve after binary verification so the selected root is checked as close
-    # as possible to process creation; archive_change also checks its target first.
-    root = _workspace_root(workspace_id)
+    environment = _child_environment()
+    current_identity = _revalidate_workspace_root(root, required_change=required_change)
+    if current_identity != initial_identity:
+        raise OpenSpecError(
+            "registered workspace or active OpenSpec change was replaced during executable resolution"
+        )
     return _run_native(
         executable,
         arguments,
         cwd=root,
-        environment=_child_environment(),
+        environment=environment,
         timeout_seconds=timeout_seconds,
     )
 
@@ -142,7 +160,7 @@ def list_items(
     specs: bool = False,
     sort: str = "recent",
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if sort not in {"recent", "name"}:
         raise OpenSpecError("OpenSpec sort must be recent or name")
     arguments = ["list", "--json", "--sort", sort]
@@ -158,7 +176,7 @@ def show_item(
     *,
     item_type: str | None = None,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     if item_type not in {None, "change", "spec"}:
         raise OpenSpecError("OpenSpec type must be change or spec")
@@ -174,7 +192,7 @@ def validate_item(
     item: str,
     *,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     return _run(
         project_root,
@@ -191,23 +209,17 @@ def archive_change(
     *,
     confirmed: bool,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if not confirmed:
         raise OpenSpecError(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
         )
     name = _validate_item_name(change)
-    root = _workspace_root(workspace_id)
-    changes_dir = root / "openspec" / "changes"
-    if changes_dir.is_symlink() or not changes_dir.is_dir():
-        raise OpenSpecError("OpenSpec changes directory is missing or unsafe")
-    change_dir = changes_dir / name
-    if change_dir.is_symlink() or not change_dir.is_dir():
-        raise OpenSpecError(f"active OpenSpec change does not exist: {name}")
     return _run(
         project_root,
         workspace_id,
         ["archive", name, "--yes"],
         manifest_path=manifest_path,
         timeout_seconds=_ARCHIVE_TIMEOUT_SECONDS,
+        required_change=name,
     )

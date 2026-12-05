@@ -4,8 +4,9 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** refactor/shared-bounded-process-runner  
-**Stacked review:** shared bounded process runner, based on PR #29 (CI pending)
+**Current working branch:** feat/openspec-managed-lifecycle-shared-runner-rebased-20261205  
+**Stacked review:** PR #88 — registered-workspace OpenSpec lifecycle on PR #69 (shared bounded process runner)  
+**Parallel review:** PR #71 — exact Scout coverage-response contract; PR #66 → #67 → #84 artifact performance; PR #72 lazy server imports; PR #79 generated-file ignores; PR #80 dependency lock
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -20,7 +21,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap and STDIO server startup.
 - The project-local artifact installer verifies exact pinned release byte sizes and SHA-256 digests, rejects untrusted redirects and unsafe archive members, and copies only allowlisted executables into project-local state.
 - The canonical component manifest is packaged into the Python wheel; the installed CLI can run without a source checkout.
-- The current MCP tools are lab_status, developer_components, workspace_list and workspace_register; the CLI provides explicit workspace add/list operations.
+- The current MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace; the CLI provides explicit workspace add/list operations.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
 - Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
 - Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 remains pending.
@@ -46,16 +47,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- **Process foundation:** PR #69 adds the private `mcp_lab._process` runner on the current optimized CLI base. Codebase Memory now delegates generic subprocess supervision to it while retaining fixed argv, explicit workspace cwd, its 2 MiB per-stream output cap, environment policy and domain-specific errors.
-- **Bounds and cleanup:** the runner validates argv, environment, finite deadlines and positive output budgets; drains stdout/stderr concurrently; and sends SIGTERM to the complete process group with a one-second grace period before SIGKILL. It always reaps the original child.
-- **Focused tests:** 10 process-runner tests cover output capture, nonzero exit preservation, total/per-stream output limits, required bounds, invalid argv/environment, timeout, descendants after successful leader exit and graceful descendant shutdown.
-- **No architectural weight:** the shared runner adds no third-party dependency, daemon, container, network hop or MCP tool. Adapter-specific workspace and operation policy remains outside it.
-- **Exact-head verification:** PR #69 head `f3703020784e5cb91374548a2d5aa03a31a53fdd9a1ead2fd76fbade69870af2` received CI run 47498136846 and Secret Scan run 47498136842, both failing before any job step (`steps=null`). No tests or secret scanning executed on this head; keep PR #69 Draft.
-- **OpenSpec stacking:** PR #73 is the intended child of PR #69, but its base SHA still points to the previous PR #69 head and GitHub reports it non-mergeable. Rebase it before review. PRs #75/#83 are an alternate process/OpenSpec stack; avoid merging both competing foundations.
-- **ADR numbering:** OpenSpec lifecycle and Python dependency-lock branches currently both claim ADR 0019. Resolve this numbering collision before either branch is merged.
-- The old OpenSpec PR #37 is non-mergeable and contains stale CLI/Codebase files; do not merge it as-is.
-
-- **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` now records the shared runner's bounded argv, timeout, output and process-group guarantees; implementation, Codebase Memory routing and focused unit tests are complete, while full-suite/strict-validation and exact-head hosted CI/Secret Scan remain pending.
+- PR #69 is the canonical shared bounded process runner. It centralizes argv/environment/timeout/output validation, concurrent pipe draining and process-group cleanup without a daemon or new runtime dependency.
+- PR #88 layers the registered-workspace OpenSpec lifecycle onto PR #69. OpenSpec and Codebase Memory share `state.resolve_workspace`; OpenSpec returns the shared `ProcessResult` directly and checks root/openspec/changes/active-change directory identity both before and after binary resolution.
+- PR #71 is the exact Scout coverage-response child: exact totals, no continuation, one-to-one requested/returned paths and duplicate-request rejection before native process launch. It will be stacked on PR #88 so both Codebase Memory and OpenSpec share the same workspace resolver.
+- OpenSpec exposes only fixed list/show/strict-validate and explicitly confirmed archive operations. The CI smoke registers a disposable workspace and archives only its copy.
+- PR #66 → #67 → #84 optimize artifact imports, manifest validation and component evidence; PR #72 defers server domain adapters until tool invocation; PR #79 handles generated-file ignores; PR #80 tracks reproducible Python dependency locking.
+- PR #65, #73, #75, #77, #81, #82, #83, #87 and #91 were superseded or consolidated to avoid parallel implementations of the same workspace/process boundary.
+- Current hosted CI/Secret Scan remain blocked by runner provisioning failures (`runner_id=0`, zero steps and no logs). Do not infer a test pass from an unassigned job.
 
 ## Implemented
 
