@@ -71,11 +71,13 @@ terminal event is allowed: `session_interrupted`, `session_completed`,
 output, progress, usage and diagnostics are nonterminal. A child terminal event
 is held from consumers until the host has stopped/reaped the process group.
 
-`session_completed` is successful only when the child event says exit code 0,
-the actual process exits 0, and the result digest matches the canonical digest
-of `{"exit_code": 0, "artifacts": [...]}` with each artifact containing exactly `path`, `sha256`, `size_bytes` and `media_type`. Other terminal outcomes require the
-matching stop event and confirmed process-group cleanup. `LOST` / `UNKNOWN` are
-session/reconciliation states, not `ExecutorResult` outcomes.
+`session_completed` is successful only when the child event says integer exit
+code 0, the actual process exits 0, and the result digest matches the canonical
+digest of `{"exit_code": 0, "artifacts": [...]}`. Each artifact contains exactly
+`path`, `sha256`, `size_bytes` and `media_type`. A stop acknowledgement must
+match its host operation ID; every terminal result is withheld until the host
+confirms process-group cleanup. `LOST` / `UNKNOWN` are session/reconciliation
+states, not `ExecutorResult` outcomes.
 
 ## Event delivery and storage boundary
 
@@ -100,11 +102,13 @@ and sandbox profile. Missing, expired or mismatched authorization fails closed.
 
 `CliExecutorAdapter` refuses to start unless a host-provided `ProcessLauncher`
 reports the requested sandbox profile qualified. There is deliberately no
-unsandboxed production fallback. The launcher must apply the OS sandbox, use
-argv with `shell=False`, close unrelated file descriptors and create a dedicated
-process group. The adapter independently bounds wall time, stdout/stderr,
-frame size and unacknowledged event storage, drains both output pipes, and
-terminates/reaps the whole process group on cancel/timeout or protocol failure.
+unsandboxed production fallback. The launcher receives the complete
+`WorktreeContext` (including allowed paths), applies the OS sandbox and path
+scope, uses argv with `shell=False`, closes unrelated file descriptors and
+creates a dedicated session with process-group ID equal to the child PID. The
+adapter independently bounds wall time, stdout/stderr, frame size and
+unacknowledged event storage, drains both output pipes, and terminates/reaps the
+whole process group on cancel/timeout or protocol failure.
 
 The adapter passes only its configured environment; it rejects common secret,
 credential, HOME and SSH-auth environment keys. The child receives no host
