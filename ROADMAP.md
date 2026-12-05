@@ -54,13 +54,14 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- PR #75 supplies the shared bounded process runner; PR #92 centralizes registered workspace resolution; PR #95 adds the bounded OpenSpec lifecycle.
-- PR #104 adds an exact one-to-one Codebase Memory Scout coverage contract: matching generation, complete hash records, exact totals, no continuation, and one unique response row for every requested path.
-- Codebase Memory and OpenSpec share one registered-workspace resolver and one bounded process supervisor; adapters retain their own allowlists, validation and domain errors.
-- PR #113 is the bounded OpenSpec archive-scan child on the PR #95 branch; it is a sibling of this Codebase coverage PR.
-- PR #97 carries root-scoped generated-artifact ignore rules; PR #107 adds prompt cleanup of pipe-holding process descendants on the PR #75 stack.
-- PR #106 is the single artifact-inventory/evidence optimization child of this exact Scout coverage contract; stale parallel variants were closed to avoid duplicate ADR and code changes.
-- Latest exact-head CI and Secret Scan runs still fail before runner assignment (zero steps); no test or scan pass is claimed until jobs actually execute.
+- PR #75 is the canonical shared bounded process runner. It centralizes argv/environment/timeout/output validation, concurrent pipe draining and process-group cleanup without a daemon or new runtime dependency; the 10 focused process tests remain unexecuted on the exact head.
+- PR #92 adds one registered-workspace resolver in state.py and makes Codebase Memory reuse it; workspace registration remains metadata-only and never scans project contents.
+- PR #95 adds the bounded OpenSpec lifecycle on registered workspace IDs. It uses fixed native commands, explicit archive confirmation, symlink/hardlink protections and a disposable-copy archive smoke; 29 adapter tests are committed. PR #113 adds the bounded scan and fixes the missing fixture roots, bringing that suite to 31 test methods.
+- ADR numbering: ADR #0019 is reserved for the Python dependency-lock decision (PR #80); the shared process runner is ADR #0021; the OpenSpec lifecycle is ADR #0022.
+- PR #104 is the exact Scout coverage-response child, stacked on the current PR #95: exact totals, no continuation, one-to-one requested/returned paths and duplicate-request rejection before native process launch.
+- PR #106 is the dedicated artifact-import, cached-manifest-validation and component-evidence optimization child of PR #104; PR #72 defers server domain adapters until tool invocation; PR #97 handles generated-file ignores; PR #80 tracks reproducible Python dependency locking.
+- Path-based OpenSpec variants and alternate runner branches are superseded; do not merge PR #37/#55/#69/#73/#77/#81/#82/#83/#87/#88/#91/#93 alongside this stack.
+- Current hosted CI/Secret Scan remain blocked by runner provisioning failures (`runner_id=0`, zero steps and no logs). PRs #104/#106/#113 have no exact-head test or scan pass. Do not infer a test pass from an unassigned job.
 
 ## Implemented
 
