@@ -46,6 +46,13 @@ def _parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="read fixed host and state-directory indicators without initializing state")
     doctor.set_defaults(handler="doctor")
 
+    backup = commands.add_parser("backup", help="create, verify or restore MCP Lab state")
+    backup_commands = backup.add_subparsers(dest="backup_action", required=True)
+    for action in ("create", "verify", "restore"):
+        command = backup_commands.add_parser(action)
+        command.add_argument("path", type=Path)
+        command.set_defaults(handler="backup")
+
     components = commands.add_parser("components", help="inspect or install upstream components")
     component_commands = components.add_subparsers(dest="component_action", required=True)
     component_list = component_commands.add_parser("list", help="list pinned components and local installation state")
@@ -239,6 +246,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
+        if args.handler == "backup":
+            from mcp_lab.backup import create_backup, restore_backup, verify_backup
+
+            if args.backup_action == "verify":
+                _print_json(verify_backup(args.path))
+            else:
+                operation = create_backup if args.backup_action == "create" else restore_backup
+                _print_json({"path": str(operation(args.path))})
+            return 0
         if args.command == "project":
             from mcp_lab.projects import attach_project, get_project, inspect_github_project, list_projects
 

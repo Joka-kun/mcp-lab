@@ -55,6 +55,32 @@ class WorkspaceRegistryTests(unittest.TestCase):
             local.mkdir(parents=True)
             self.assertEqual(default_state_dir(), local)
 
+    def test_backup_restores_registry_and_artifacts_and_rejects_corruption(self):
+        from mcp_lab.backup import create_backup, restore_backup, verify_backup
+        from mcp_lab.state import private_state_dir
+
+        workspace = register_workspace("backup proof", self.root)
+        state = private_state_dir()
+        runs = state / "runs"
+        runs.mkdir(mode=0o700)
+        artifact = runs / "proof.txt"
+        artifact.touch(mode=0o600)
+        artifact.write_text("verified patch")
+        bundle = create_backup(self.root / "backup")
+        verify_backup(bundle)
+        with self.assertRaisesRegex(ValueError, "move the current state"):
+            restore_backup(bundle)
+        state.rename(self.root / "rollback")
+        backup_artifact = bundle / "state" / "runs" / artifact.name
+        backup_artifact.write_text("damaged patch")
+        with self.assertRaisesRegex(ValueError, "checksums"):
+            restore_backup(bundle)
+        self.assertFalse(state.exists())
+        backup_artifact.write_text("verified patch")
+        restore_backup(bundle)
+        self.assertEqual(list_workspaces(), [workspace])
+        self.assertEqual(artifact.read_text(), "verified patch")
+
     def test_maintenance_barrier_blocks_registry_operations_across_processes(self):
         import subprocess
         import sys

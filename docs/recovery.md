@@ -16,3 +16,10 @@ MCP Lab stores its workspace registry, workflow records and attempt history in S
 4. To roll back a restore, stop writers again and put back the pre-restore state and Beads backup. Verify the original run status before restarting.
 
 The [Docker host acceptance script](../scripts/ci/accept_workflow.sh) exercises this procedure in disposable Local and Hybrid repositories with a prepared worker image and its bundled binaries.
+
+
+## Managed MCP Lab state snapshot
+
+Run `mcp-lab backup create /absolute/new-backup` to capture SQLite and workflow artifacts under the maintenance lock. The command reports a busy state when an operation already holds the lock. Run `mcp-lab backup verify /absolute/new-backup` to check the file manifest and SQLite integrity. Use the Beads backup procedure above for its independent database.
+
+For a restore, stop MCP Lab and move the current state directory aside for rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run `mcp-lab backup restore /absolute/new-backup`. The command verifies and stages the snapshot before placing it at the original path. Retain the previous directory until the restored registry and runs have been checked.
