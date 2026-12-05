@@ -48,12 +48,14 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - PR #91 is stacked on PR #92 (registered workspace resolver), which is stacked on PR #75 (shared bounded process runner) and PR #29 (CLI lazy imports).
 - Codebase Memory and OpenSpec use one internal process supervisor and one registered-workspace resolver; there is no duplicate subprocess supervisor or workspace-root resolver.
+- CI now validates the complete six-tool MCP STDIO surface and isolates MCP Lab state under the runner temp directory; the stale two-tool inventory expectation was corrected.
 - OpenSpec operations accept registered `workspace_id` values, fixed native argv, an environment allowlist and explicit confirmation for archive.
 - Archive validates the active change, archive directory and delta-spec merge targets before lookup and again after pinned-binary lookup immediately before launch; symlinked and hard-linked targets are rejected.
 - The stacked shared process suite contains 11 focused tests, including a timeout case where a descendant inherits open output pipes. The OpenSpec adapter suite contains 20 scenarios; generic process lifecycle tests remain centralized.
-- Recent exact-head attempts: CI run #938 failed before runner assignment (`runner_id=0`, no steps); Gitleaks run #1914 remains queued with `runner_id=0` and no steps. No code tests or secret scan executed. Do not mark this stack verified until tests, strict OpenSpec validation, scratch archive smoke and Secret Scan finish successfully.
+- Hosted CI and Secret Scan attempts continue to fail or remain queued before runner assignment (`runner_id=0`, no steps); no code tests or scan results are available. The corrected full six-tool MCP STDIO smoke and registered-workspace OpenSpec archive smoke still need an assigned runner. Do not mark this stack verified until tests, strict validation, archive smoke and Secret Scan finish successfully.
 - Superseded OpenSpec branches/PRs #37, #73, #78, #82, #83, #87, #88, #90 and #93 are closed. The canonical review stack is #75 → #92 → #91; historical branches remain available for reference.
 - PR #94 independently rebases the generated-artifact/local-state ignore policy onto PR #75; it changes only `.gitignore` and the roadmap, with no source-file deletion.
+- PR #94 independently carries the generated-artifact/local-state ignore policy on PR #75; it changes no runtime source and deletes no files.
 - ADR numbering is reconciled: ADR 0019 is reserved for the Python dependency-lock decision (PR #80); OpenSpec lifecycle uses ADR 0020; shared bounded process supervision remains ADR 0021.
 
 ## Implemented
