@@ -51,6 +51,18 @@ class CodebaseReceiptTests(unittest.TestCase):
     def identity(self):
         return self.binary, "0.12.1", ARTIFACT_SHA, BINARY_SHA
 
+    def git_snapshot_runner(self, status="", identity=None):
+        identity = identity if identity is not None else f"{self.workspace}{os.linesep}{HEAD}"
+
+        def run(argv, *_args):
+            if "rev-parse" in argv:
+                return identity
+            if "status" in argv:
+                return status
+            raise AssertionError(f"unexpected Git operation: {argv}")
+
+        return run
+
     def fake_call(self, binary, workspace, env, tool, arguments, timeout=90):
         if tool == "index_repository":
             return json.dumps({"project": arguments["name"], "status": "indexed"})
@@ -80,6 +92,71 @@ class CodebaseReceiptTests(unittest.TestCase):
         return (
             self.product / ".state" / "codebase-memory" / "receipts"
             / f"{project_id}.json"
+        )
+
+    def test_git_snapshot_uses_two_processes_and_preserves_clean_digest(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=self.git_snapshot_runner(),
+        ) as run:
+            snapshot = _git_snapshot(self.workspace)
+
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(
+            run.call_args_list[0].args[0],
+            ["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", "HEAD"],
+        )
+        self.assertEqual(
+            run.call_args_list[1].args[0],
+            ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal"],
+        )
+        self.assertEqual(snapshot["head_sha"], HEAD)
+        self.assertTrue(snapshot["clean"])
+        self.assertEqual(snapshot["status_sha256"], STATUS_SHA)
+
+    def test_git_snapshot_rejects_untracked_directory_without_enumerating_files(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=self.git_snapshot_runner("?? build/"),
+        ) as run:
+            snapshot = _git_snapshot(self.workspace)
+
+        self.assertEqual(run.call_count, 2)
+        self.assertFalse(snapshot["clean"])
+        self.assertEqual(snapshot["status_preview"], "?? build/")
+
+    def test_git_snapshot_ignores_only_blank_lines_in_combined_identity(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=self.git_snapshot_runner(identity=f"\n{self.workspace}\n{HEAD}\n"),
+        ):
+            snapshot = _git_snapshot(self.workspace)
+        self.assertEqual(snapshot["head_sha"], HEAD)
+
+    def test_git_snapshot_rejects_malformed_combined_identity(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch("mcp_lab.codebase._run", return_value=str(self.workspace)):
+            with self.assertRaisesRegex(CodebaseMemoryError, "invalid repository identity"):
+                _git_snapshot(self.workspace)
+
+    def test_git_snapshot_disables_repository_fsmonitor(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=self.git_snapshot_runner(),
+        ) as run:
+            _git_snapshot(self.workspace)
+
+        self.assertTrue(
+            all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in run.call_args_list)
         )
 
     def test_index_writes_private_receipt_outside_workspace(self):

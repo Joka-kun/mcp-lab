@@ -153,14 +153,26 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
         "GIT_CONFIG_GLOBAL": os.devnull, "GIT_OPTIONAL_LOCKS": "0",
         "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
     }
-    top = _run(["git", "rev-parse", "--show-toplevel"], workspace, env, 10, "Git root")
-    if Path(top).resolve(strict=True) != workspace:
+    # Resolve root and HEAD together. Explicitly disable repository fsmonitor
+    # helpers so status checks never execute project-configured commands.
+    identity = _run(
+        ["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", "HEAD"],
+        workspace, env, 10, "Git repository identity",
+    )
+    identity_lines = [line.strip() for line in identity.splitlines() if line.strip()]
+    if len(identity_lines) != 2:
+        raise CodebaseMemoryError("Git returned an invalid repository identity")
+    top, head = identity_lines
+    try:
+        git_root = Path(top).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise CodebaseMemoryError("Git repository root cannot be resolved safely") from exc
+    if git_root != workspace:
         raise CodebaseMemoryError("select the Git repository root, not a nested directory")
-    head = _run(["git", "rev-parse", "HEAD"], workspace, env, 10, "Git revision")
     if not _GIT_SHA.fullmatch(head):
         raise CodebaseMemoryError("Git returned an invalid HEAD revision")
     status = _run(
-        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+        ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal"],
         workspace, env, 20, "Git working tree",
     )
     return {
@@ -168,7 +180,6 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
         "status_sha256": hashlib.sha256(status.encode()).hexdigest(),
         "status_preview": status[:2000],
     }
-
 
 def _installed_binary(product: Path) -> tuple[Path, str, str, str]:
     manifest_path = product / "versions" / "components.lock.json"
