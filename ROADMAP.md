@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
-**Current working branch:** `fix/codebase-coverage-contract-after-openspec-scan-20261205` (PR #131, stacked on PR #128 → PR #127 → PR #124 → PR #92 → PR #75).  
-**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128 and #131; artifact hot-path work will be stacked on #131; installer hardening remains PR #48 → #57.  
-**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128 and #131; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.  
-**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #131 — exact Scout coverage (child of #128). Artifact hot-path optimization is the next child of #131.
+**Current working branch:** `perf/artifact-inventory-final-current-stack-20261205` (PR #130, stacked on PR #133 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).  
+**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #130, #131, #132 and #133; installer hardening remains PR #48 → #57.  
+**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #130, #131, #132 and #133; hosted jobs have repeatedly failed before the first workflow step. No exact-head test or scan pass is claimed.  
+**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — process descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #133 — exact Scout coverage (child of #128); #130 — artifact inventory/evidence (child of #133); #131 — single-pass inventory metadata (child of #130); #132 — empty script-package marker cleanup (child of #131).
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -53,6 +53,12 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Repository hygiene audit of the current PR #95 base found 75 tracked files (405,629 bytes), including two empty Python package markers (`scripts/__init__.py` and `scripts/benchmarks/__init__.py`), which are retained. No tracked caches, databases, logs, downloaded binaries or build outputs were found; no deletion was justified. PR #97 adds preventive ignore rules without deleting files.
 
 ## Current engineering cycle
+
+- PR #133 is the canonical exact Scout coverage-response contract on PR #128; older coverage variants #122 and #129 are superseded.
+- PR #130 consolidates lazy installer imports, one manifest-validation boundary, shared verified installation evidence and explicitly labelled reduced-assurance status. Full hashing remains on operator CLI component inventory and Codebase Memory evidence.
+- PR #131 adds one no-follow `lstat` per component-state path segment and one bounded 1 MiB I/O chunk constant; same-host benchmarks remain required before any speedup claim.
+- PR #132 removes only two empty `scripts` package markers; namespace-package behavior and repository-only script packaging are its acceptance boundary.
+
 
 - PR #75 is the canonical shared bounded process runner; PR #92 centralizes registered-workspace resolution on that runner.
 - PR #124 is stacked after PR #92 and promptly terminates descendants that retain inherited output pipes after the native CLI leader exits.
