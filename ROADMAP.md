@@ -4,11 +4,11 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
+**Integration anchor:** `refactor/shared-bounded-process-runner-current` (PR #75; exact-head hosted CI and Secret Scan remain blocked before runner assignment).  
 **Current working branch:** `chore/reconcile-generated-artifact-ignores-on-pr75-current` (stacked on PR #75).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
-**Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #95 — generated-artifact/local-state ignore policy, rebased onto PR #75.
+**Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #101 (exact Scout coverage), #105 (artifact hot-path optimization), #48 → #57 (installer hardening).  
+**Unverified heads:** PRs #75, #92, #95, #97, #101 and #105; latest hosted CI and Secret Scan attempts ended before runner assignment (runner_id=0, zero steps). No tests or secret scanning ran on those exact heads.  
+**Draft PRs:** #75 — shared process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle; #97 — generated-artifact/local-state ignore policy; #101 — exact Scout coverage; #105 — artifact hot-path optimization.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -46,13 +46,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. The bounded OpenSpec adapter exists on stale PR #37, but it is not integrated into the current Core and its latest branch is not mergeable. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
-- Repository hygiene audit of the current 52-file tree found no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #62 now ignores explicit local-state/build/cache artifacts while keeping generic product directories and shared editor configuration trackable.
+- The latest selected PR #75 hygiene audit found 66 tracked files and no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #97 adds narrowly scoped local-state/build/cache ignore rules while keeping generic product directories, test fixtures and shared editor configuration trackable.
 
 ## Current engineering cycle
 
 - PR #75 is the selected shared process-runner base; it uses selector readiness/deadline waiting, bounded graceful shutdown and no periodic polling wakeups.
 - PR #92 centralizes registered workspace resolution for Codebase Memory and OpenSpec; PR #96 is the OpenSpec lifecycle child on that resolver and the shared runner.
-- PR #94 (current branch) rebases the generated-artifact/local-state ignore policy onto the selected PR #75 base. It changes only `.gitignore` and this roadmap; ignore rules are preventive and do not delete files. Database/log/key exclusions are directory-scoped so legitimate test fixtures remain trackable.
+- PR #97 rebases the generated-artifact/local-state ignore policy onto the selected PR #75 base. It changes only `.gitignore` and this roadmap; ignore rules are preventive and do not delete files. Database/log/key exclusions are directory-scoped so legitimate test fixtures remain trackable.
 - The selected PR #75 tree contains 66 tracked files (340,012 bytes), including two empty Python package markers (`scripts/__init__.py`, `scripts/benchmarks/__init__.py`). They are retained. No tracked caches, databases, logs, downloaded binaries or build outputs were found; no deletion was justified.
 - ADR #0019 is reserved for the separate reproducible Python dependency-lock decision (PR #80); OpenSpec uses ADR #0020; the shared process runner uses ADR #0021.
 - Hosted CI and Secret Scan on the selected stack repeatedly fail or remain queued before runner assignment (`runner_id=0`, no steps); no tests or secret scanning are claimed. Keep PRs Draft until exact-head checks execute.
