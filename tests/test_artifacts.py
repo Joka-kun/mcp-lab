@@ -180,6 +180,71 @@ class ArtifactInstallerTests(unittest.TestCase):
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
 
+    def test_concurrent_installs_share_one_verified_candidate(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from mcp_lab import artifacts as artifact_module
+
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        download_started = Event()
+        release_download = Event()
+        second_waiting_for_lock = Event()
+        lock_calls = 0
+        original_download = artifact_module._download_verified
+        original_lock = artifact_module._component_install_lock
+
+        def slow_download(*args, **kwargs):
+            download_started.set()
+            if not release_download.wait(5):
+                raise TimeoutError("test did not release the first installer")
+            return original_download(*args, **kwargs)
+
+        def observed_lock(*args, **kwargs):
+            nonlocal lock_calls
+            lock_calls += 1
+            if lock_calls == 2:
+                second_waiting_for_lock.set()
+            return original_lock(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)) as opener,
+                patch("mcp_lab.artifacts._download_verified", side_effect=slow_download) as download,
+                patch("mcp_lab.artifacts._component_install_lock", side_effect=observed_lock),
+            ):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    first = pool.submit(
+                        install_component, root, "beads", system="Linux", machine="x86_64"
+                    )
+                    self.assertTrue(download_started.wait(5))
+                    second = pool.submit(
+                        install_component, root, "beads", system="Linux", machine="x86_64"
+                    )
+                    try:
+                        self.assertTrue(second_waiting_for_lock.wait(5))
+                    finally:
+                        release_download.set()
+                    first_binary = first.result(timeout=10)
+                    second_binary = second.result(timeout=10)
+
+            self.assertEqual(first_binary, second_binary)
+            self.assertEqual(download.call_count, 1)
+            opener.assert_called_once()
+
+    def test_component_install_lock_rejects_symlink(self):
+        from mcp_lab.artifacts import _component_install_lock
+
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            version_root = Path(temporary)
+            lock_path = version_root / ".install-linux_amd64.lock"
+            lock_path.symlink_to(Path(outside) / "outside-lock")
+            with self.assertRaisesRegex(ArtifactError, "securely open"):
+                with _component_install_lock(version_root, "linux/amd64"):
+                    self.fail("symlinked install lock must not be opened")
+
     def test_fast_inventory_skips_binary_hash_and_marks_integrity_unverified(self):
         archive = make_archive()
         manifest = beads_manifest(archive)

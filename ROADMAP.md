@@ -132,6 +132,10 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Startup, RSS, idle CPU, MCP latency, indexing time and concurrency baselines.
 - [ ] Independent security and architecture review.
 
+## Parallel review branches
+
+- PR #51 — serialize component/version/architecture installs with a private no-follow flock; prevent duplicate downloads and concurrent publish races (stacked on PR #27).
+
 ## Cleanup policy
 
 - Keep only files with an active implementation, test, CI, product, architecture, security or operational purpose.
