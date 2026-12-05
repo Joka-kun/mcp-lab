@@ -23,15 +23,17 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.16"
-      - name: Install MCP Lab and pinned MCP SDK
-        run: python -m pip install --disable-pip-version-check --no-input -e .
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check --no-input "uv==0.10.0"
+      - name: Sync locked MCP Lab environment
+        run: uv sync --locked --no-dev
       - name: Verify installed MCP Lab CLI
         env:
           MCP_LAB_ROOT: ${{ github.workspace }}
         run: |
-          mcp-lab --version
-          mcp-lab status > "$RUNNER_TEMP/mcp-lab-status.json"
-          mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
+          uv run --locked mcp-lab --version
+          uv run --locked mcp-lab status > "$RUNNER_TEMP/mcp-lab-status.json"
+          uv run --locked mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
           python -m json.tool "$RUNNER_TEMP/mcp-lab-status.json" > /dev/null
           python -m json.tool "$RUNNER_TEMP/mcp-lab-components.json" > /dev/null
       - name: Verify self-contained wheel and packaged manifest
@@ -40,11 +42,14 @@ jobs:
           wheel_dir="$RUNNER_TEMP/mcp-lab-wheel"
           venv="$RUNNER_TEMP/mcp-lab-wheel-venv"
           mkdir -p "$wheel_dir"
-          python -m pip wheel --disable-pip-version-check --no-deps --no-input --wheel-dir "$wheel_dir" .
-          python -m venv "$venv"
+          uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file "$RUNNER_TEMP/mcp-lab-runtime-requirements.txt"
+          uv build --wheel --out-dir "$wheel_dir" .
+          uv venv "$venv" --python 3.12.16
           wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name 'mcp_lab-*.whl' -print -quit)"
           test -n "$wheel"
-          "$venv/bin/python" -m pip install --disable-pip-version-check --no-input "$wheel"
+          uv pip install --python "$venv/bin/python" --no-deps "$wheel"
+          uv pip install --python "$venv/bin/python" --require-hashes -r "$RUNNER_TEMP/mcp-lab-runtime-requirements.txt"
+          uv pip check --python "$venv/bin/python"
           test -f "$venv/share/mcp-lab/versions/components.lock.json"
           (
             cd "$RUNNER_TEMP"
@@ -55,19 +60,19 @@ jobs:
           python -m json.tool "$RUNNER_TEMP/wheel-status.json" > /dev/null
           python -m json.tool "$RUNNER_TEMP/wheel-components.json" > /dev/null
       - name: Validate component pins
-        run: python scripts/validate_components.py
+        run: uv run --locked python scripts/validate_components.py
       - name: Run unit and MCP integration tests
-        run: python -m unittest discover -s tests -v
+        run: uv run --locked python -m unittest discover -s tests -v
       - name: Compile Python source and tests
-        run: python -m compileall -q src tests scripts
+        run: uv run --locked python -m compileall -q src tests scripts
       - name: Validate JSON manifest
         run: python -m json.tool versions/components.lock.json > /dev/null
       - name: Bootstrap pinned Developer Ecosystem through MCP Lab
         run: |
           set -euo pipefail
-          mcp-lab --root "$GITHUB_WORKSPACE" bootstrap --profile developer
+          uv run --locked mcp-lab --root "$GITHUB_WORKSPACE" bootstrap --profile developer
           components_json="$RUNNER_TEMP/mcp-lab-components-after-bootstrap.json"
-          mcp-lab --root "$GITHUB_WORKSPACE" components list > "$components_json"
+          uv run --locked mcp-lab --root "$GITHUB_WORKSPACE" components list > "$components_json"
           mapfile -t component_bins < <(python - "$components_json" "$GITHUB_WORKSPACE" <<'PY'
           import json
           import os
@@ -93,7 +98,7 @@ jobs:
           "$OPENSPEC_BIN" --version
           "$BEADS_BIN" version
           "$CBM_BIN" --version
-          mcp-lab --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json"
+          uv run --locked mcp-lab --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json"
           python - "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json" <<'PY'
           import json
           import sys
@@ -117,11 +122,11 @@ jobs:
           BD_DISABLE_METRICS: "1"
         run: bash scripts/ci/smoke_beads.sh
       - name: Exercise Codebase Memory index and scout MCP profile
-        run: python scripts/ci/smoke_codebase_memory.py
+        run: uv run --locked python scripts/ci/smoke_codebase_memory.py
       - name: Smoke-test repeatable performance benchmark
         run: |
           report="$RUNNER_TEMP/mcp-lab-performance.json"
-          python scripts/benchmarks/benchmark_core.py --iterations 3 --warmups 1 --output "$report" > /dev/null
+          uv run --locked python scripts/benchmarks/benchmark_core.py --iterations 3 --warmups 1 --output "$report" > /dev/null
           python - "$report" <<'PY'
           import json
           import sys
