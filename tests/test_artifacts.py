@@ -10,7 +10,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab import components as component_module
-from mcp_lab.artifacts import ArtifactError, component_inventory, install_component, linux_architecture
+from mcp_lab.artifacts import (
+    ArtifactError,
+    component_install_evidence,
+    component_inventory,
+    install_component,
+    linux_architecture,
+)
 from mcp_lab.components import load_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +98,39 @@ class ArtifactInstallerTests(unittest.TestCase):
                 superpowers = next(item for item in inventory if item["id"] == "superpowers")
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
+
+    def test_component_install_evidence_reuses_the_validated_receipt(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        manifest_path = ROOT / "versions" / "components.lock.json"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest) as loader,
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(
+                    root, "beads", manifest_path=manifest_path,
+                    system="Linux", machine="x86_64",
+                )
+                loader.reset_mock()
+                evidence = component_install_evidence(
+                    root, "beads", manifest_path=manifest_path,
+                    system="Linux", machine="x86_64",
+                )
+            loader.assert_called_once_with(manifest_path)
+            self.assertIsNotNone(evidence)
+            self.assertEqual(evidence.binary, binary)
+            self.assertEqual(evidence.version, "1.3.4")
+            beads = next(item for item in manifest["components"] if item["id"] == "beads")
+            self.assertEqual(
+                evidence.artifact_sha256,
+                beads["artifacts"]["linux/amd64"]["sha256"],
+            )
+            self.assertEqual(
+                evidence.binary_sha256,
+                hashlib.sha256(binary.read_bytes()).hexdigest(),
+            )
 
     def test_fast_inventory_skips_binary_hash_and_marks_integrity_unverified(self):
         archive = make_archive()
