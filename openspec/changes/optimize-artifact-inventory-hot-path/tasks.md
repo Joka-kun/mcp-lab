@@ -8,3 +8,5 @@
 - [x] Consolidate duplicate 1 MiB download/hash chunk constants into one shared I/O constant.
 - [ ] Run full unit/MCP integration suite and strict OpenSpec validation on the exact head.
 - [ ] Record same-host before/after status, component-inventory and cold-import benchmarks; make no percentage claim before those measurements.
+- [x] Extend the repeatable benchmark with cold artifact/status imports and MCP Developer inventory timing.
+- [ ] Record same-host before/after status and component-inventory benchmarks; make no percentage claim before those measurements.

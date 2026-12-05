@@ -102,14 +102,18 @@ async def _mcp_sample(
                 started = time.perf_counter()
                 tools = await session.list_tools()
                 timings["tools_list"] = (time.perf_counter() - started) * 1000
-                if "lab_status" not in {tool.name for tool in tools.tools}:
-                    raise RuntimeError("MCP server did not expose lab_status")
+                tool_names = {tool.name for tool in tools.tools}
+                required_tools = {"lab_status", "developer_components"}
+                missing_tools = required_tools - tool_names
+                if missing_tools:
+                    raise RuntimeError(f"MCP server is missing benchmark tools: {sorted(missing_tools)}")
 
-                started = time.perf_counter()
-                result = await session.call_tool("lab_status", arguments={})
-                timings["lab_status_call"] = (time.perf_counter() - started) * 1000
-                if result.is_error:
-                    raise RuntimeError("MCP lab_status tool returned an error")
+                for tool_name in ("lab_status", "developer_components"):
+                    started = time.perf_counter()
+                    result = await session.call_tool(tool_name, arguments={})
+                    timings[f"{tool_name}_call"] = (time.perf_counter() - started) * 1000
+                    if result.is_error:
+                        raise RuntimeError(f"MCP {tool_name} tool returned an error")
 
                 timings["session_total"] = (time.perf_counter() - total_started) * 1000
     return timings
@@ -191,6 +195,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         environment["MCP_LAB_STATE_DIR"] = state_directory
         cli = [sys.executable, "-m", "mcp_lab.cli", "--root", str(root)]
         cli_measurements = {
+            "artifact_import": _measure_command(
+                [sys.executable, "-S", "-c", "import mcp_lab.artifacts"],
+                root=root,
+                environment=environment,
+                iterations=args.iterations,
+                warmups=args.warmups,
+            ),
+            "status_import": _measure_command(
+                [sys.executable, "-S", "-c", "import mcp_lab.status"],
+                root=root,
+                environment=environment,
+                iterations=args.iterations,
+                warmups=args.warmups,
+            ),
             "status": _measure_command(
                 [*cli, "status"],
                 root=root,

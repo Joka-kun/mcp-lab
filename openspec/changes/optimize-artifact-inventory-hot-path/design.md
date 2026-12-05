@@ -24,3 +24,7 @@
 - The shared CLI/MCP status summary and MCP developer-component inventory may skip full hashing only when explicitly requested; receipt schema, binary type, size, executable metadata and installation layout remain checked. The summary reports `component_integrity_status="not_checked"`; component rows report `integrity_verified=false`. Operator CLI `components list` and Codebase Memory evidence retain full hashing.
 - No mutable cached manifest object is exposed to callers.
 - State-directory traversal remains no-follow and rejects symlinks and non-directory path segments.
+
+## Performance verification
+
+The repeatable benchmark records fresh-process artifact/status imports, CLI status and full CLI component inventory, plus MCP `lab_status` and `developer_components` calls. Compare base and head on the same host with identical Python/dependency versions and filesystem-cache policy; retain raw JSON reports outside the repository and make no percentage claim without measurements.

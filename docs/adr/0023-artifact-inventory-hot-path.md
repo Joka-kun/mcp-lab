@@ -34,3 +34,13 @@ Codebase Memory also needs the installed component version and artifact/binary d
 - Existing inventory directory traversal performs one no-follow metadata lookup per path segment, reducing redundant filesystem calls without weakening symlink checks.
 - Download, extraction and digest streaming share one bounded I/O chunk size.
 - Same-host benchmarks are required before quantifying performance improvement.
+
+## Performance verification
+
+Run the benchmark on the same host, Python version and dependency lock at the PR base and head:
+
+```sh
+python scripts/benchmarks/benchmark_core.py --iterations 30 --warmups 5 --output /tmp/mcp-lab-benchmark.json
+```
+
+Compare the recorded revision, platform and Python version, plus first-process and steady-state median/p95 for artifact/status imports, CLI status, CLI component listing, MCP `lab_status` and MCP `developer_components`. The report records that filesystem caches are not flushed. Do not claim a percentage improvement until both revisions have been measured under the same conditions.
