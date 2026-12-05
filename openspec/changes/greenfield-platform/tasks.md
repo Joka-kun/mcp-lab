@@ -47,7 +47,7 @@
 - [ ] 4.5 Validate install, developer workflows, update and recovery on a clean host with no Home Lab installed or reachable.
 ## 5. Core coverage-response contract
 
-- [x] 5.1 Require exact Codebase Memory path totals, a complete non-paginated response and one-to-one requested/returned path rows; reject duplicate, malformed, missing, unrequested and mismatched rows, with regression tests (PR #96; hosted verification pending).
+- [x] 5.1 Require exact Codebase Memory path totals, a complete non-paginated response and one-to-one requested/returned path rows; reject duplicate, malformed, missing, unrequested and mismatched rows, with regression tests (PR #101; hosted verification pending).
 ## 6. Artifact inventory and installation evidence hot path
 
-- [x] 6.1 Defer installer-only archive/HTTP/tempfile imports, remove repeated cached-manifest validation, and centralize verified component install evidence for Codebase Memory and status callers (PR #102; hosted verification pending).
+- [x] 6.1 Defer installer-only archive/HTTP/tempfile imports, remove repeated cached-manifest validation, and centralize verified component install evidence for Codebase Memory and status callers (PR #103; hosted verification pending).
