@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `refactor/shared-bounded-process-runner-current` (stacked on PR #29).  
+**Current working branch:** `feat/openspec-registered-workspace-lifecycle` (stacked on PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
+**Draft PR:** #91 — registered-workspace OpenSpec lifecycle on the shared process runner (stacked on PR #75).
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -50,12 +50,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- The active branch `refactor/shared-bounded-process-runner-current` is based on the latest PR #29 head, not the older pre-rebase CLI commit.
-- Codebase Memory's duplicated subprocess implementation is being replaced by one internal `mcp_lab._process` runner for concurrent pipe draining, deadlines, per-stream/total output limits and process-group cleanup.
-- The Codebase adapter keeps its existing 2 MiB per-stream budget and domain-specific errors; the shared helper adds no dependency, daemon, container or network hop.
-- Tests cover concurrent stdout/stderr capture, native exit codes, per-stream and total limits, invalid inputs and descendant cleanup after the original process exits. A new regression test also verifies that descendants receive time to complete SIGTERM handlers before forced termination.
-- PR #75 hosted CI and Secret Scan attempts failed before runner assignment (`runner_id=0`, empty runner name, zero steps); no suite or scan ran on this exact head. Eight focused process-runner checks were reported for the earlier head; the graceful-shutdown regression is newly added and still requires execution.
-- The OpenSpec lifecycle from PR #37 will be ported separately onto the current Core after the shared process runner is reviewed.
+- PR #75 is the selected shared process-runner base; it uses selector readiness/deadline waiting, bounded graceful shutdown and no periodic polling wakeups.
+- PR #91 (current branch) consolidates the strongest OpenSpec lifecycle work onto PR #75: registered workspace IDs, shared `resolve_workspace`, fixed native argv, strict validation, explicit archive confirmation and disposable-copy archive smoke that verifies delta requirements are merged.
+- Codebase Memory and OpenSpec now share the same workspace resolver and bounded process runner; Codebase Memory no longer duplicates workspace lookup/canonical-path validation.
+- OpenSpec result values reuse the shared `ProcessResult`; generic process tests stay in `tests/test_process.py`, while OpenSpec tests cover adapter-specific errors, workspace validation and archive symlink replacement after binary lookup.
+- ADR #0019 is reserved for the separate reproducible Python dependency-lock decision (PR #80); OpenSpec uses ADR #0020 and the shared runner remains ADR #0021.
+- The generated-artifact ignore policy is rebased independently in PR #79; the tracked tree audit found no generated/cache/database/log/build artifacts and retained empty package marker files.
+- Hosted CI/Secret Scan remain blocked before runner assignment on the current stack (`runner_id=0`, no steps); PR #91 remains Draft until exact-head tests and scan execute successfully.
 
 ## Implemented
 
