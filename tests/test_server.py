@@ -140,7 +140,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
                 clear=False,
             ):
-                with patch("mcp_lab.server.component_inventory", return_value=[
+                with patch("mcp_lab.status.component_inventory", return_value=[
                     {
                         "qualification": "pending",
                         "installed": False,

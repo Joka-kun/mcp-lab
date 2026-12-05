@@ -12,10 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab import __version__
-from mcp_lab.artifacts import component_inventory, install_component
-from mcp_lab.server import create_server, lab_status_snapshot
-from mcp_lab.state import list_workspaces, register_workspace
-
 _BOOTSTRAP_COMPONENTS = ("beads", "openspec", "codebase-memory")
 
 
@@ -103,18 +99,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.handler == "status":
+            from mcp_lab.status import lab_status_snapshot
+
             snapshot = lab_status_snapshot()
-            print(snapshot.model_dump_json(indent=2))
-            return 0 if snapshot.state_status == "ready" else 1
+            _print_json(snapshot)
+            return 0 if snapshot["state_status"] == "ready" else 1
         if args.handler == "components_list":
+            from mcp_lab.artifacts import component_inventory
+
             _print_json(component_inventory(project_root, manifest_path=manifest_path))
             return 0
         if args.handler == "components_install":
+            from mcp_lab.artifacts import install_component
+
             binary = install_component(project_root, args.component, manifest_path=manifest_path)
             print(f"Installed candidate: {args.component} -> {binary}")
             print("The candidate is not activated or qualified by installation alone.")
             return 0
         if args.handler == "bootstrap":
+            from mcp_lab.artifacts import install_component
+
             installed = []
             for component_id in _BOOTSTRAP_COMPONENTS:
                 binary = install_component(project_root, component_id, manifest_path=manifest_path)
@@ -125,9 +129,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Installation does not imply native qualification or activation.")
             return 0
         if args.handler == "workspace_list":
+            from mcp_lab.state import list_workspaces
+
             _print_json([asdict(item) for item in list_workspaces()])
             return 0
         if args.handler == "workspace_add":
+            from mcp_lab.state import register_workspace
+
             _print_json(asdict(register_workspace(args.name, args.path)))
             return 0
         if args.handler == "codebase_index":
@@ -157,6 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             return 0
         if args.handler == "server_run":
+            from mcp_lab.server import create_server
+
             create_server().run(transport="stdio")
             return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:

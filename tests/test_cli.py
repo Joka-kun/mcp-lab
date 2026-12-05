@@ -84,6 +84,7 @@ class CLITests(unittest.TestCase):
                 "import sys; from mcp_lab.cli import main; "
                 "result = main(['status']); "
                 "assert 'mcp_lab.codebase' not in sys.modules; "
+                "assert 'mcp_lab.server' not in sys.modules; "
                 "raise SystemExit(result)"
             )
             completed = subprocess.run(
@@ -98,7 +99,7 @@ class CLITests(unittest.TestCase):
 
     def test_status_returns_failure_when_local_state_is_unavailable(self):
         output = StringIO()
-        with patch("mcp_lab.server.list_workspaces", side_effect=PermissionError("private state")):
+        with patch("mcp_lab.status.list_workspaces", side_effect=PermissionError("private state")):
             with redirect_stdout(output):
                 code = main(["status"])
         payload = json.loads(output.getvalue())
@@ -139,10 +140,57 @@ class CLITests(unittest.TestCase):
 
     def test_server_run_starts_canonical_stdio_server(self):
         server = Mock()
-        with patch("mcp_lab.cli.create_server", return_value=server):
+        with patch("mcp_lab.server.create_server", return_value=server):
             code = main(["server", "run"])
         self.assertEqual(code, 0)
         server.run.assert_called_once_with(transport="stdio")
+
+    def test_importing_cli_does_not_import_command_adapters(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            environment = os.environ.copy()
+            environment["PYTHONPATH"] = str(ROOT / "src")
+            environment["MCP_LAB_STATE_DIR"] = str(Path(temporary) / "state")
+            script = (
+                "import sys; import mcp_lab.cli; "
+                "forbidden = {'mcp_lab.server', 'mcp_lab.artifacts', 'mcp_lab.codebase', "
+                "'mcp_lab.state', 'mcp_lab.status'}; "
+                "assert not (forbidden & set(sys.modules)), forbidden & set(sys.modules)"
+            )
+            completed = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ROOT,
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_workspace_list_does_not_import_artifact_or_server_adapters(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            environment = os.environ.copy()
+            environment.update({
+                "PYTHONPATH": str(ROOT / "src"),
+                "MCP_LAB_ROOT": str(ROOT),
+                "MCP_LAB_STATE_DIR": temporary,
+            })
+            script = (
+                "import sys; from mcp_lab.cli import main; "
+                "result = main(['workspace', 'list']); "
+                "assert 'mcp_lab.artifacts' not in sys.modules; "
+                "assert 'mcp_lab.server' not in sys.modules; "
+                "assert 'mcp_lab.codebase' not in sys.modules; "
+                "raise SystemExit(result)"
+            )
+            completed = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ROOT,
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_version_option_reports_installed_version(self):
         output = StringIO()
