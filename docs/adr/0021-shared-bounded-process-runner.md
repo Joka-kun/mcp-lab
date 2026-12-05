@@ -23,3 +23,4 @@ Codebase Memory owns its graph and native CLI, while MCP Lab owns workspace vali
 - Adapters retain independent security policies and operation allowlists.
 - The change adds no runtime dependency, daemon, container or network hop.
 - Future native adapters can reuse the same primitive without copying process lifecycle code.
+- The selector waits for pipe readiness or the monotonic deadline; it does not wake periodically on a polling interval.
