@@ -13,7 +13,7 @@ These paths add avoidable import work, validation work and filesystem I/O to com
 - Add an immutable `ComponentInstallEvidence` result for callers that need the verified executable, version and digests.
 - Preserve the existing `component_install_status() -> Path | None` API.
 - Make Codebase Memory reuse the validated evidence instead of reopening the receipt.
-- Use reduced-assurance inventory only for read-only MCP status/developer-component listing; retain full hashing for operator CLI and Codebase Memory evidence and mark fast inventory results `integrity_verified=false`.
+- Use reduced-assurance inventory for the read-only CLI/MCP status summary and MCP developer-component listing; disclose `component_integrity_status=not_checked` in the summary and `integrity_verified=false` on component rows. Retain full hashing for operator `components list` and Codebase Memory evidence.
 
 ## Capabilities
 
