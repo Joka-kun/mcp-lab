@@ -1,6 +1,6 @@
 # ADR 0019 — Reproducible Python dependency lock
 
-**Status:** Accepted  
+**Status:** Accepted
 **Date:** 2026-12-05
 
 ## Context
