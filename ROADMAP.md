@@ -4,11 +4,11 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current documentation branch:** `docs/architecture-record-consistency` (PR #55).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
-**Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
+**Integration anchor:** `perf/cli-lazy-server-imports` (PR #29; current base for PR #72).  
+**Current working branch:** `perf/lazy-server-domain-imports-rebased` (PR #72).  
+**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #56 (Codebase Memory process cleanup), #62 (generated-artifact ignore rules), #72 (MCP server lazy imports).  
+**Unverified heads:** PRs #29, #48, #56, #57, #62 and #72; recent hosted jobs for #29 and the superseded #63 ended before runner assignment (runner_id=0, no steps).  
+**Draft PR:** #72 — defer MCP domain adapter imports until tool invocation (stacked on PR #29).
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -183,3 +183,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## Update policy
 
 After every project-changing request/session, update the exact branch baseline, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
+
+## 2026-12-05 — Rebased lazy MCP server domain imports (PR #72)
+
+- Rebased the work onto the current PR #29 head `45c74122fedc06df01f55043e6f456d0a013e07bbd60e41f093a0bbaf828a1af`; the previous PR #63 was based on an outdated parent and is superseded.
+- Removed eager artifact-installer and workspace-registry imports from `mcp_lab.server`; each tool imports only the adapter it invokes.
+- Kept `mcp_lab.status` lightweight; SQLite, artifact inventory and workspace registry are imported only when a status snapshot is requested.
+- Preserved the lazy Codebase Memory imports and added a clean-subprocess regression test for MCP initialize and `tools/list`.
+- Updated the performance notes with the exact import boundaries. No new latency or RSS improvement is claimed until measured.
+- Hosted CI and Secret Scan are pending for PR #72. Latest attempts on PR #29 and superseded PR #63 failed before runner assignment (`runner_id=0`, no steps); this is not a test result or a secret-scan finding.
+- Cleanup review found no confirmed dead/generated tracked files; no source files were deleted. PR #62 separately covers generated/local-state ignores.
