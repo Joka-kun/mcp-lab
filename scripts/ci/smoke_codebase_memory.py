@@ -118,6 +118,16 @@ def structured_payload(result: Any) -> dict[str, Any]:
 
 def assert_exact_coverage_response(payload: dict[str, Any], requested_path: str) -> None:
     expected_count = 1
+    metadata = payload.get("metadata")
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("generation_matches") is not True
+        or metadata.get("hash_records_complete") is not True
+    ):
+        raise RuntimeError(
+            "coverage response did not confirm matching generation and complete hash records: "
+            + json.dumps(payload, ensure_ascii=False)[:3000]
+        )
     if (
         type(payload.get("path_total")) is not int
         or payload.get("path_total") != expected_count
