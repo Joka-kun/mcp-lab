@@ -78,7 +78,7 @@ def _run_native(
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     max_output_bytes: int = _MAX_OUTPUT_BYTES,
 ) -> OpenSpecResult:
-    if not arguments or any(not isinstance(item, str) or "\\x00" in item for item in arguments):
+    if not arguments or any(not isinstance(item, str) or "\x00" in item for item in arguments):
         raise OpenSpecError("invalid native OpenSpec argument vector")
     if timeout_seconds <= 0 or max_output_bytes <= 0:
         raise OpenSpecError("OpenSpec timeout and output limits must be positive")
