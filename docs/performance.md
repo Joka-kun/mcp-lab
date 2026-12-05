@@ -80,6 +80,18 @@ The rebased CLI path now defers each adapter until the selected command handler 
 
 Subprocess regression tests assert the import boundaries. The CI benchmark smoke is retained to measure fresh-process CLI and MCP latency on the hosted runner. The historical measurements above predate this deeper command-scoped split; no additional speedup is claimed until the rebased head produces a new report.
 
+## Lazy MCP server domain adapters
+
+The canonical MCP server now defers optional domain adapters to the tool handlers that need them:
+
+- Importing `mcp_lab.server`, constructing the server, completing MCP initialize and listing tools do not import the artifact installer, workspace registry or Codebase Memory adapter.
+- `developer_components` imports the artifact inventory only when called.
+- `workspace_list` and `workspace_register` import the workspace registry only when called.
+- `codebase_search` and `codebase_trace` retain their existing lazy Codebase Memory imports.
+- `lab_status` loads the artifact inventory and workspace registry when the status snapshot is requested; the lightweight status module itself imports neither at module load time.
+
+A clean-subprocess regression test exercises MCP initialize and `tools/list` and asserts these adapters remain absent from `sys.modules`. Hosted CI and repeatable before/after latency and RSS measurements are required before claiming a performance gain.
+
 ## Current acceptance gaps
 
 The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent throughput, indexing duration or recovery time. Add those only when the product has a concrete lifecycle path and a reproducible measurement method. No performance target is considered met until it has a recorded baseline and a repeatable comparison.
