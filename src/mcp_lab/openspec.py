@@ -32,7 +32,6 @@ def _workspace_root(workspace_id: str) -> Path:
         _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc)) from exc
-    _directory_identity(root / "openspec", "workspace openspec/ directory")
     return root
 
 
@@ -137,45 +136,45 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
     while pending:
         source_dir, target_dir = pending.pop()
         try:
-            entries = list(os.scandir(source_dir))
+            with os.scandir(source_dir) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        raise OpenSpecError("active OpenSpec change specs/ tree contains a symlink")
+                    source = Path(entry.path)
+                    target = target_dir / entry.name
+                    source_info = entry.stat(follow_symlinks=False)
+                    try:
+                        target_info = target.lstat()
+                    except FileNotFoundError:
+                        target_info = None
+                    except OSError as exc:
+                        raise OpenSpecError("OpenSpec destination spec target is unsafe") from exc
+
+                    if entry.is_dir(follow_symlinks=False):
+                        identities.append((str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink))
+                        if target_info is not None:
+                            if not stat.S_ISDIR(target_info.st_mode):
+                                raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
+                            identities.append((str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink))
+                        else:
+                            identities.append((str(target), 0, 0, 0))
+                        pending.append((source, target))
+                    elif entry.is_file(follow_symlinks=False):
+                        if source_info.st_nlink > 1:
+                            raise OpenSpecError("active OpenSpec source spec file is hard-linked elsewhere")
+                        identities.append((str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink))
+                        if target_info is not None and (
+                            not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink > 1
+                        ):
+                            raise OpenSpecError("OpenSpec destination spec file is not a private regular file")
+                        if target_info is None:
+                            identities.append((str(target), 0, 0, 0))
+                        else:
+                            identities.append((str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink))
+                    else:
+                        raise OpenSpecError("active OpenSpec change specs/ tree contains an unsupported file")
         except OSError as exc:
             raise OpenSpecError("active OpenSpec change specs/ tree cannot be inspected safely") from exc
-        for entry in entries:
-            if entry.is_symlink():
-                raise OpenSpecError("active OpenSpec change specs/ tree contains a symlink")
-            source = Path(entry.path)
-            target = target_dir / entry.name
-            source_info = entry.stat(follow_symlinks=False)
-            try:
-                target_info = target.lstat()
-            except FileNotFoundError:
-                target_info = None
-            except OSError as exc:
-                raise OpenSpecError("OpenSpec destination spec target is unsafe") from exc
-
-            if entry.is_dir(follow_symlinks=False):
-                identities.append((str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink))
-                if target_info is not None:
-                    if not stat.S_ISDIR(target_info.st_mode):
-                        raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
-                    identities.append((str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink))
-                else:
-                    identities.append((str(target), 0, 0, 0))
-                pending.append((source, target))
-            elif entry.is_file(follow_symlinks=False):
-                if source_info.st_nlink > 1:
-                    raise OpenSpecError("active OpenSpec source spec file is hard-linked elsewhere")
-                identities.append((str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink))
-                if target_info is not None and (
-                    not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink > 1
-                ):
-                    raise OpenSpecError("OpenSpec destination spec file is not a private regular file")
-                if target_info is None:
-                    identities.append((str(target), 0, 0, 0))
-                else:
-                    identities.append((str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink))
-            else:
-                raise OpenSpecError("active OpenSpec change specs/ tree contains an unsupported file")
     return tuple(identities)
 
 
@@ -190,10 +189,6 @@ def _workspace_identity(root: Path, *, required_change: str | None = None) -> tu
     if required_change is not None:
         identities.extend(_archive_target_identity(root, required_change))
     return tuple(identities)
-
-
-def _validate_archive_target(root: Path, change: str) -> None:
-    _workspace_identity(root, required_change=change)
 
 
 def _run(
