@@ -9,7 +9,7 @@ from typing import Sequence
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status
-from mcp_lab.state import WorkspaceResolutionError, resolve_registered_workspace
+from mcp_lab.state import WorkspaceResolutionError, resolve_workspace
 
 _ITEM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _MAX_OUTPUT_BYTES = 1_000_000
@@ -29,7 +29,7 @@ def _validate_item_name(value: str) -> str:
 
 def _workspace_root(workspace_id: str) -> Path:
     try:
-        _, root = resolve_registered_workspace(workspace_id)
+        _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc)) from exc
     _require_real_directory(root / "openspec", "workspace openspec/ directory")

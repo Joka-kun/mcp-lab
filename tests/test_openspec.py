@@ -112,9 +112,9 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
-    @patch("mcp_lab.openspec.resolve_registered_workspace")
+    @patch("mcp_lab.openspec.resolve_workspace")
     def test_archive_requires_confirmation_before_workspace_or_process_access(
-        self, resolve_registered_workspace, install_status, run_native
+        self, resolve_workspace, install_status, run_native
     ):
         with self.assertRaisesRegex(OpenSpecError, "pass --confirm"):
             archive_change(
@@ -123,7 +123,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
                 "add-feature",
                 confirmed=False,
             )
-        resolve_registered_workspace.assert_not_called()
+        resolve_workspace.assert_not_called()
         install_status.assert_not_called()
         run_native.assert_not_called()
 
