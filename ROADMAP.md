@@ -36,6 +36,8 @@ The queue admits one worker process per state directory. SQLite exposes queued D
 
 The workflow database indexes workspace request keys and pending Docker runs. Existing SQLite databases upgrade automatically. See [the query benchmark](docs/performance.md#workflow-queue-indexes).
 
+Recovery clears abandoned attempt checkouts while retaining logs and patches. Successful Docker commands rely on automatic container removal.
+
 ## Remaining orchestrator work
 
 | Work | Acceptance | Earlier records |

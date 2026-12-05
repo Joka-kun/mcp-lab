@@ -266,6 +266,15 @@ def retry_run(run_id: str) -> dict[str, Any]:
         return run
 
 
+def _remove_interrupted_checkout(directory: Path, attempt_number: int) -> None:
+    attempt = directory / f"attempt-{attempt_number}"
+    if attempt.is_symlink() or not attempt.is_dir():
+        return
+    for scratch in attempt.glob("checkout-*"):
+        if scratch.is_dir() and not scratch.is_symlink():
+            shutil.rmtree(scratch)
+
+
 def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover: bool = False) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
         if recover and run["status"] not in {"queued", "running"}:
@@ -277,6 +286,8 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover
             if not revising or (patch is None and executor is None):
                 return run
         attempts = run["attempts"]
+        if run["status"] == "running" and attempts:
+            _remove_interrupted_checkout(directory, len(attempts))
         if len(attempts) >= _MAX_ATTEMPTS:
             if recover and run["status"] == "running":
                 attempts[-1]["status"] = "interrupted"

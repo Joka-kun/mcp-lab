@@ -6,9 +6,10 @@ import re
 import shutil
 import tempfile
 import uuid
+from contextlib import suppress
 from pathlib import Path
 
-from mcp_lab._process import ProcessResult, run_bounded_process
+from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
 _BOOT = """
@@ -69,14 +70,19 @@ def launch(image: str, argv: list[str], workspace: Path, home: Path, variables: 
         ]
         for key in variables:
             options.extend(("--env", f"{key}=/inputs/{key}"))
+        result = None
         try:
-            return run_bounded_process(
+            result = run_bounded_process(
                 [*command, "run", *options, "--entrypoint", "/usr/bin/timeout", image, "--kill-after=5", "165",
                  "/usr/local/bin/python", "-c", _BOOT, *argv],
                 cwd=home, environment=environment, timeout_seconds=180, max_total_output_bytes=2 * 1024 * 1024,
             )
+            return result
         finally:
-            run_bounded_process(
-                [*command, "rm", "-f", container],
-                cwd=home, environment=environment, timeout_seconds=10, max_total_output_bytes=4096,
-            )
+            # Successful runs are already removed by Docker's --rm.
+            if result is None or result.returncode:
+                with suppress(ProcessRunnerError):
+                    run_bounded_process(
+                        [*command, "rm", "-f", container],
+                        cwd=home, environment=environment, timeout_seconds=10, max_total_output_bytes=4096,
+                    )

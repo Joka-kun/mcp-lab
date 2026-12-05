@@ -140,10 +140,23 @@ class LocalWorkflowTests(unittest.TestCase):
         with patch("mcp_lab.orchestrator._verify", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.call("resume", run_id, "--patch", str(self.patch))
-        self.assertEqual(self.call("status", run_id)[1]["status"], "running")
+        interrupted = self.call("status", run_id)[1]
+        self.assertEqual(interrupted["status"], "running")
+        attempt = Path(interrupted["attempts"][0]["directory"])
+        stale_checkout = attempt / "checkout-abandoned"
+        stale_checkout.mkdir()
+        (stale_checkout / "temporary").write_text("discard")
+        evidence = attempt / "check.stderr.txt"
+        evidence.write_text("retain")
+        unrelated = self.root / "unrelated"
+        unrelated.mkdir()
+        (attempt / "checkout-symlink").symlink_to(unrelated, target_is_directory=True)
         code, run = self.call("resume", run_id)
         self.assertEqual(code, 0)
         self.assertEqual([attempt["status"] for attempt in run["attempts"]], ["interrupted", "verified"])
+        self.assertFalse(stale_checkout.exists())
+        self.assertTrue(unrelated.is_dir())
+        self.assertEqual(evidence.read_text(), "retain")
 
     def test_legacy_run_is_imported_once_and_retains_its_history(self):
         run_id, run = self.verified()

@@ -8,6 +8,7 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 
 - **WHEN** a queued attempt loses its local coordinator process
 - **THEN** a restarted worker can recover the run and record a new attempt without changing the source checkout
+- **AND** abandoned temporary copies are cleaned up while run evidence is retained
 
 #### Scenario: A client retries a queued submission
 
