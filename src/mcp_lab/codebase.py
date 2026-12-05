@@ -350,9 +350,6 @@ def _coverage_status_map(
     return verified
 
 
-def _coverage_path(
-
-
 def _coverage_path(workspace: Path, value: str) -> str:
     if not isinstance(value, str) or not value.strip() or "\x00" in value or "\\" in value:
         raise CodebaseMemoryError("coverage paths must be repository-relative")
