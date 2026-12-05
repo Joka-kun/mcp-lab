@@ -28,11 +28,11 @@ class CodebaseMemoryError(RuntimeError):
     """A managed Codebase Memory operation failed or lacked trustworthy evidence."""
 
 
-def _root(path: Path) -> Path:
+def _root(path: Path | str) -> Path:
     try:
-        root = path.expanduser().resolve(strict=True)
-    except OSError as exc:
-        raise CodebaseMemoryError("selected root does not exist") from exc
+        root = Path(path).expanduser().resolve(strict=True)
+    except (OSError, TypeError, ValueError) as exc:
+        raise CodebaseMemoryError("selected root does not exist or is not a valid path") from exc
     if not root.is_dir():
         raise CodebaseMemoryError("selected root is not a directory")
     return root
