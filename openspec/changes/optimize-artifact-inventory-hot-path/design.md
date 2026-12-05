@@ -5,6 +5,7 @@
 1. `mcp_lab.artifacts` imports `tarfile`, `tempfile`, `shutil` and `urllib.request` at module import even when a caller only asks for status or inventory.
 2. `load_manifest` calls the cached, validating loader and returns a detached copy; artifact callers then call `validate_manifest` again on that already validated copy.
 3. Codebase Memory calls `component_install_status`, which verifies the install receipt and binary digest, then opens and parses the same receipt again to recover version and digests.
+4. Component-state traversal checks symlink, existence and directory type separately for each path segment, causing repeated metadata lookups on the inventory hot path. Download, archive-copy and hash loops also carry duplicate 1 MiB chunk constants.
 
 ## Design
 
@@ -13,6 +14,8 @@
 - Make the internal binary verifier return the verified binary and parsed receipt together. A frozen, slotted `ComponentInstallEvidence` exposes only the verified path, version and digests.
 - Keep `component_install_status` as a compatibility wrapper returning only the path.
 - Have Codebase Memory consume `ComponentInstallEvidence` directly; do not duplicate receipt parsing or weaken full binary digest verification.
+- Inspect each existing state-path segment with one `lstat`, classify its mode without following symlinks, stop at the first missing segment and fail closed on symlinks, non-directories or other I/O errors.
+- Use one shared 1 MiB chunk-size constant for download, archive copy and binary hashing.
 
 ## Security invariants
 
@@ -20,3 +23,4 @@
 - Receipt schema, binary size, executable bit and SHA-256 checks remain unchanged on the secure path.
 - The shared CLI/MCP status summary and MCP developer-component inventory may skip full hashing only when explicitly requested; receipt schema, binary type, size, executable metadata and installation layout remain checked. The summary reports `component_integrity_status="not_checked"`; component rows report `integrity_verified=false`. Operator CLI `components list` and Codebase Memory evidence retain full hashing.
 - No mutable cached manifest object is exposed to callers.
+- Inventory path inspection reduces metadata syscalls without caching state or weakening no-follow checks.
