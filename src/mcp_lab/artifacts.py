@@ -6,6 +6,7 @@ versioned project-local directory and writes an installation receipt.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -269,6 +270,110 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _open_directory_at(
+    path: Path,
+    *,
+    name: str | None = None,
+    dir_fd: int | None = None,
+) -> int | None:
+    """Open one real directory without following its final path component."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        if dir_fd is None:
+            descriptor = os.open(path, flags)
+        else:
+            if name is None:
+                raise ValueError("a relative directory name is required with dir_fd")
+            descriptor = os.open(name, flags, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            try:
+                if dir_fd is None:
+                    info = path.lstat()
+                else:
+                    if name is None:
+                        return None
+                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                return None
+            if stat.S_ISLNK(info.st_mode):
+                raise ArtifactError(
+                    f"refusing symlink inside component installation: {path}"
+                ) from exc
+        return None
+    try:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            return descriptor
+    except OSError:
+        pass
+    os.close(descriptor)
+    return None
+
+
+def _open_regular_file_at(
+    name: str,
+    path: Path,
+    dir_fd: int,
+    *,
+    metadata_only: bool = False,
+) -> tuple[int, os.stat_result] | None:
+    """Open one regular file relative to a validated directory without following symlinks."""
+    flags = os.O_NOFOLLOW | os.O_CLOEXEC
+    if metadata_only and hasattr(os, "O_PATH"):
+        flags |= os.O_PATH
+    else:
+        flags |= os.O_RDONLY | os.O_NONBLOCK
+    try:
+        descriptor = os.open(name, flags, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            try:
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                return None
+            if stat.S_ISLNK(info.st_mode):
+                raise ArtifactError(
+                    f"refusing symlink inside component installation: {path}"
+                ) from exc
+        return None
+    try:
+        info = os.fstat(descriptor)
+    except OSError:
+        os.close(descriptor)
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        os.close(descriptor)
+        raise ArtifactError(f"refusing symlink inside component installation: {path}")
+    if not stat.S_ISREG(info.st_mode):
+        os.close(descriptor)
+        return None
+    return descriptor, info
+
+
+def _read_fd_bounded(descriptor: int, limit: int) -> bytes:
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    result = bytearray()
+    while len(result) <= limit:
+        chunk = os.read(descriptor, min(_IO_CHUNK_BYTES, limit + 1 - len(result)))
+        if not chunk:
+            break
+        result.extend(chunk)
+    return bytes(result)
+
+
+def _sha256_fd(descriptor: int) -> str:
+    """Hash the already-open regular file instead of reopening its pathname."""
+    digest = hashlib.sha256()
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    while chunk := os.read(descriptor, _IO_CHUNK_BYTES):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _installed_binary(
     target: Path,
     component_id: str,
@@ -278,49 +383,91 @@ def _installed_binary(
     *,
     verify_integrity: bool = True,
 ) -> tuple[Path, dict[str, Any]] | None:
-    if target.is_symlink():
-        raise ArtifactError(f"refusing symlinked component installation: {target}")
-    if not target.exists():
-        return None
-    binary_name = _CANONICAL_EXECUTABLE[component_id]
-    binary_dir = target / "bin"
-    binary = binary_dir / binary_name
-    receipt = target / "install.json"
-    if binary_dir.is_symlink() or binary.is_symlink() or receipt.is_symlink():
-        raise ArtifactError(f"refusing symlink inside component installation: {target}")
-    if not binary_dir.is_dir() or not receipt.is_file():
+    target_fd = _open_directory_at(target)
+    if target_fd is None:
         return None
     try:
-        if receipt.stat().st_size > _MAX_RECEIPT_BYTES:
+        binary_dir = target / "bin"
+        binary_dir_fd = _open_directory_at(binary_dir, name="bin", dir_fd=target_fd)
+        if binary_dir_fd is None:
             return None
-        data = json.loads(receipt.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    expected = {
-        "schema_version": 2,
-        "component_id": component_id,
-        "version": version,
-        "platform": architecture,
-        "artifact_sha256": artifact["sha256"],
-        "binary_path": f"bin/{binary_name}",
-    }
-    if any(data.get(key) != value for key, value in expected.items()):
-        return None
-    if not binary.is_file() or not os.access(binary, os.X_OK):
-        return None
-    binary_size = binary.stat().st_size
-    if binary_size <= 0 or binary_size > _MAX_BINARY_BYTES:
-        raise ArtifactError(f"installed binary has an invalid size: {binary}")
-    if data.get("binary_size_bytes") != binary_size:
-        raise ArtifactError(f"installed binary size does not match its receipt: {binary}")
-    expected_binary_sha = data.get("binary_sha256")
-    if not isinstance(expected_binary_sha, str) or not _SHA256.fullmatch(expected_binary_sha):
-        return None
-    if verify_integrity and _sha256_file(binary) != expected_binary_sha:
-        raise ArtifactError(f"installed binary SHA-256 mismatch: {binary}")
-    return binary, data
+        try:
+            receipt_path = target / "install.json"
+            opened_receipt = _open_regular_file_at(
+                "install.json", receipt_path, target_fd
+            )
+            if opened_receipt is None:
+                return None
+            receipt_fd, receipt_info = opened_receipt
+            try:
+                if receipt_info.st_size > _MAX_RECEIPT_BYTES:
+                    return None
+                try:
+                    raw_receipt = _read_fd_bounded(receipt_fd, _MAX_RECEIPT_BYTES)
+                except OSError:
+                    return None
+                if len(raw_receipt) > _MAX_RECEIPT_BYTES:
+                    return None
+                try:
+                    data = json.loads(raw_receipt.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    return None
+            finally:
+                os.close(receipt_fd)
+
+            if not isinstance(data, dict):
+                return None
+            binary_name = _CANONICAL_EXECUTABLE[component_id]
+            binary = binary_dir / binary_name
+            expected = {
+                "schema_version": 2,
+                "component_id": component_id,
+                "version": version,
+                "platform": architecture,
+                "artifact_sha256": artifact["sha256"],
+                "binary_path": f"bin/{binary_name}",
+            }
+            if any(data.get(key) != value for key, value in expected.items()):
+                return None
+
+            opened_binary = _open_regular_file_at(
+                binary_name,
+                binary,
+                binary_dir_fd,
+                metadata_only=not verify_integrity,
+            )
+            if opened_binary is None:
+                return None
+            binary_fd, binary_info = opened_binary
+            try:
+                if not os.access(
+                    binary_name,
+                    os.X_OK,
+                    dir_fd=binary_dir_fd,
+                    follow_symlinks=False,
+                ):
+                    return None
+                binary_size = binary_info.st_size
+                if binary_size <= 0 or binary_size > _MAX_BINARY_BYTES:
+                    raise ArtifactError(f"installed binary has an invalid size: {binary}")
+                if data.get("binary_size_bytes") != binary_size:
+                    raise ArtifactError(
+                        f"installed binary size does not match its receipt: {binary}"
+                    )
+                expected_binary_sha = data.get("binary_sha256")
+                if not isinstance(expected_binary_sha, str) or not _SHA256.fullmatch(
+                    expected_binary_sha
+                ):
+                    return None
+                if verify_integrity and _sha256_fd(binary_fd) != expected_binary_sha:
+                    raise ArtifactError(f"installed binary SHA-256 mismatch: {binary}")
+                return binary, data
+            finally:
+                os.close(binary_fd)
+        finally:
+            os.close(binary_dir_fd)
+    finally:
+        os.close(target_fd)
 
 
 def component_install_evidence(
