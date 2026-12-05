@@ -15,7 +15,7 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 2. Resolve every request through an explicitly registered workspace ID. Do not accept arbitrary filesystem paths from an agent.
 3. Before each graph operation, verify the MCP Lab receipt against the registered canonical workspace root, project identity, exact Git HEAD, clean working tree/status digest, installed Codebase Memory version, artifact SHA-256, binary SHA-256 and requested `metadata_match` coverage.
 4. Use the upstream `scout` tool profile for `index_status`, `check_index_coverage`, `search_graph` and `trace_path`. Keep `index_repository` in the explicit operator/CLI lifecycle only; never expose it as an MCP tool.
-5. Constrain `codebase_search` with an anchored, regex-escaped file pattern derived only from validated receipt-covered paths. Bound query length, result count and coverage-path count.
+5. Run `codebase_search` with bounded arguments, then post-filter its structured rows by the exact file-path column against the validated receipt-covered path set. Fail closed if the upstream result has no supported row/file schema. Bound query length, result count and coverage-path count.
 6. Mark `codebase_trace` results as navigation-only. Resolve any source file used as evidence through `codebase_search` with explicit verified coverage.
 7. Fail closed on stale/missing receipts, dirty workspaces, binary mismatch, missing coverage or unknown workspace IDs. Never silently reindex or repair a workspace in response to a graph query.
 8. Keep subprocess execution structured: fixed executable, fixed operation allowlist, JSON arguments, explicit workspace cwd, bounded timeout and output limits.

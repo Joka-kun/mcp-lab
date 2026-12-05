@@ -71,7 +71,18 @@ class CodebaseReceiptTests(unittest.TestCase):
         if tool == "check_index_coverage":
             return f"{arguments['paths'][0]} metadata_match"
         if tool == "search_graph":
-            return json.dumps({"results": [{"name": "component_summaries", "file": "src/mcp_lab/components.py"}]})
+            return json.dumps({
+                "cols": ["qn", "label", "file", "lines", "rank"],
+                "rows": [
+                    ["mcp_lab.components.component_summaries", "component_summaries", "src/mcp_lab/components.py", "1-4", 1],
+                    ["mcp_lab.server.other", "other", "src/mcp_lab/server.py", "5-9", 2],
+                ],
+                "total": 2,
+                "returned": 2,
+                "count": 2,
+                "has_more": False,
+                "truncated": False,
+            })
         if tool == "trace_path":
             return json.dumps({"function": "component_summaries", "callers": {"groups": []}})
         raise AssertionError(f"unexpected Codebase Memory operation: {tool}")
@@ -131,7 +142,11 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(len(graph_calls), 1)
         arguments = graph_calls[0].args[4]
         self.assertEqual(arguments["project"], receipt["project_id"])
-        self.assertEqual(arguments["file_pattern"], r"^(?:src/mcp_lab/components\.py)$")
+        self.assertNotIn("file_pattern", arguments)
+        graph_result = result["graph_result"]
+        self.assertEqual(len(graph_result["rows"]), 1)
+        self.assertEqual(graph_result["rows"][0][2], "src/mcp_lab/components.py")
+        self.assertTrue(graph_result["verified_only"])
 
     def test_graph_trace_is_navigation_only(self):
         self.index_once()

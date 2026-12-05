@@ -694,7 +694,6 @@ def query_graph(
         arguments.update({
             "query": query,
             "limit": limit,
-            "file_pattern": "^(?:" + "|".join(re.escape(path) for path in paths) + ")$",
         })
     else:
         arguments.update({
@@ -711,6 +710,41 @@ def query_graph(
         raise CodebaseMemoryError(f"Codebase Memory {operation} returned invalid JSON") from exc
     if not isinstance(result, dict):
         raise CodebaseMemoryError(f"Codebase Memory {operation} returned an invalid result")
+    if operation == "search_graph":
+        columns = result.get("cols")
+        rows = result.get("rows")
+        if not isinstance(columns, list) or not isinstance(rows, list):
+            raise CodebaseMemoryError("Codebase Memory search returned an unsupported row schema")
+        file_column = next((name for name in ("file", "file_path", "path") if name in columns), None)
+        if file_column is None:
+            raise CodebaseMemoryError("Codebase Memory search result has no file-path column")
+        file_index = columns.index(file_column)
+        allowed = set(paths)
+        verified_rows = []
+        for row in rows:
+            if not isinstance(row, list) or len(row) <= file_index or not isinstance(row[file_index], str):
+                continue
+            candidate = Path(row[file_index])
+            if candidate.is_absolute():
+                try:
+                    relative = candidate.relative_to(workspace).as_posix()
+                except ValueError:
+                    continue
+            else:
+                relative = candidate.as_posix().removeprefix("./")
+            if relative in allowed:
+                verified_rows.append(row)
+        result["unfiltered_total"] = result.get("total")
+        result["unfiltered_has_more"] = result.get("has_more")
+        result["rows"] = verified_rows
+        result["total"] = len(verified_rows)
+        result["returned"] = len(verified_rows)
+        result["count"] = len(verified_rows)
+        result["total_relation"] = "eq"
+        result["has_more"] = False
+        result["truncated"] = False
+        result["verified_only"] = True
+        result["verified_results_complete"] = not bool(result["unfiltered_has_more"])
     return {
         "workspace_id": workspace_id,
         "project_id": receipt["project_id"],
