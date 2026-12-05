@@ -20,7 +20,7 @@ def current_project_root() -> Path:
 
 
 def lab_status_snapshot() -> dict[str, Any]:
-    """Build the fast, non-hashing Core, local-state and Developer status snapshot."""
+    """Build a non-hashing status snapshot with explicit integrity disclosure."""
     components = component_inventory(current_project_root(), verify_integrity=False)
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
@@ -41,6 +41,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "developer_profile_status": "pending" if qualified != len(components) else "qualified",
         "developer_component_count": len(components),
         "installed_developer_component_count": installed,
+        "component_integrity_status": "not_checked",
         "agent_side_developer_component_count": agent_side,
         "qualified_developer_component_count": qualified,
         "registered_workspace_count": workspace_count,
