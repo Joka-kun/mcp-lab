@@ -21,7 +21,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
 
     def run_python(self, source: str, **limits):
         return run_bounded_process(
-            [sys.executable, "-c", source],
+            [sys.executable, "-I", "-S", "-c", source],
             cwd=self.root,
             environment=self.environment,
             timeout_seconds=3,
@@ -57,6 +57,16 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 max_stream_output_bytes=100,
             )
 
+    def test_timeout_is_enforced(self):
+        with self.assertRaisesRegex(ProcessRunnerError, "timed out"):
+            run_bounded_process(
+                [sys.executable, "-I", "-S", "-c", "import time; time.sleep(5)"],
+                cwd=self.root,
+                environment=self.environment,
+                timeout_seconds=0.1,
+                max_total_output_bytes=1024,
+            )
+
     def test_output_budget_is_required(self):
         with self.assertRaisesRegex(ProcessRunnerError, "at least one output limit"):
             self.run_python("print('bounded')")
@@ -79,12 +89,12 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         )
         parent = (
             "import subprocess,sys; "
-            "subprocess.Popen([sys.executable, '-c', sys.argv[1]], "
+            "subprocess.Popen([sys.executable, '-I', '-S', '-c', sys.argv[1]], "
             "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
             "open(sys.argv[2], 'w').write('spawned')"
         )
         result = run_bounded_process(
-            [sys.executable, "-c", parent, child, str(spawned)],
+            [sys.executable, "-I", "-S", "-c", parent, child, str(spawned)],
             cwd=self.root,
             environment=self.environment,
             timeout_seconds=3,
