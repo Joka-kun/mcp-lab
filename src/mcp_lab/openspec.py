@@ -32,7 +32,7 @@ def _workspace_root(workspace_id: str) -> Path:
         _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc)) from exc
-    _require_real_directory(root / "openspec", "workspace openspec/ directory")
+    _directory_identity(root / "openspec", "workspace openspec/ directory")
     return root
 
 
