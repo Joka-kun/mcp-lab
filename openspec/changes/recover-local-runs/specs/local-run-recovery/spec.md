@@ -38,6 +38,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** the CLI uses the title and description only if Beads reports that exact task as ready
 - **AND** a repeated submission uses the original run and the existing submission checks
 
+#### Scenario: An operator selects the next ready Beads task
+
+- **WHEN** an operator requests the next Beads task for one workspace
+- **THEN** MCP Lab selects the highest-priority ready task without an existing run and queues one run
+- **AND** equal priorities are ordered by task ID and an exhausted ready list reports idle
+
 #### Scenario: An operator cancels waiting work
 
 - **WHEN** an operator cancels a waiting run before a worker claims it

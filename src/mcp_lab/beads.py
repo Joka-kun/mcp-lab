@@ -5,6 +5,8 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -15,14 +17,12 @@ TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
 
 
-def _read_task(
-    project_root: Path, workspace_id: str, task_id: str, *,
-    manifest_path: Path | None, ready: bool = False,
-) -> dict[str, Any]:
+@contextmanager
+def _reader(
+    project_root: Path, workspace_id: str, manifest_path: Path | None,
+) -> Iterator[Callable[..., Any]]:
     from mcp_lab.artifacts import component_install_status
 
-    if not TASK_ID.fullmatch(task_id):
-        raise ValueError("use a valid Beads task ID")
     _, root = resolve_workspace(workspace_id)
     store = root / ".beads"
     if store.is_symlink() or not store.is_dir():
@@ -43,23 +43,56 @@ def _read_task(
                 max_total_output_bytes=1024 * 1024,
             )
             if result.returncode:
-                raise ValueError(f"Beads could not read task {task_id} (exit {result.returncode})")
+                raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
             return json.loads(result.stdout)
 
-        if ready:
-            # Beads 1.3.4 rejects combining its ready query with an ID filter.
-            eligible = read("ready", "--brief", "--limit", "0", "--json")
-            if not isinstance(eligible, list):
-                raise ValueError("Beads did not return a ready task list")
-            if not any(isinstance(item, dict) and item.get("id") == task_id for item in eligible):
-                raise ValueError(f"Beads task {task_id} is missing or not ready")
-        records = read("show", task_id, "--json", "--brief-deps")
+        yield read
+
+
+def _ready(read: Callable[..., Any]) -> list[dict[str, Any]]:
+    # Beads 1.3.4 rejects combining its ready query with an ID filter.
+    rows = read("ready", "--brief", "--limit", "0", "--json")
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("id"), str) and TASK_ID.fullmatch(row["id"])
+        for row in rows
+    ):
+        raise ValueError("Beads did not return a valid ready task list")
+    return rows
+
+
+def _exact_task(read: Callable[..., Any], task_id: str) -> dict[str, Any]:
+    records = read("show", task_id, "--json", "--brief-deps")
     if (
         not isinstance(records, list) or len(records) != 1
         or not isinstance(records[0], dict) or records[0].get("id") != task_id
     ):
         raise ValueError("Beads did not return the exact requested task ID")
     return records[0]
+
+
+def _request(task: dict[str, Any]) -> str:
+    title = task.get("title")
+    description = task.get("description") or ""
+    if not isinstance(title, str) or not title.strip() or not isinstance(description, str):
+        raise ValueError("Beads did not return a valid task title and description")
+    return "\n\n".join(part for part in (title.strip(), description.strip()) if part)
+
+
+def next_request(
+    project_root: Path, workspace_id: str, *, manifest_path: Path | None = None,
+) -> tuple[str, str] | None:
+    from mcp_lab.run_store import submitted_keys
+
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        tasks = _ready(read)
+        known = submitted_keys(workspace_id, [f"beads:{task['id']}" for task in tasks])
+        candidates = [task for task in tasks if f"beads:{task['id']}" not in known]
+        if not candidates:
+            return None
+        if not all(type(task.get("priority")) is int for task in candidates):
+            raise ValueError("Beads did not return numeric task priorities")
+        task_id = min(candidates, key=lambda task: (task["priority"], task["id"]))["id"]
+        return task_id, _request(_exact_task(read, task_id))
 
 
 def ready_request(
@@ -74,12 +107,10 @@ def ready_request(
         # A reply may have been lost and the task may have since left the ready list.
         # start_run still verifies the rest of the original submission.
         return previous["request"]
-    task = _read_task(project_root, workspace_id, task_id, manifest_path=manifest_path, ready=True)
-    title = task.get("title")
-    description = task.get("description") or ""
-    if not isinstance(title, str) or not title.strip() or not isinstance(description, str):
-        raise ValueError("Beads did not return a valid task title and description")
-    return "\n\n".join(part for part in (title.strip(), description.strip()) if part)
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        if not any(item["id"] == task_id for item in _ready(read)):
+            raise ValueError(f"Beads task {task_id} is missing or not ready")
+        return _request(_exact_task(read, task_id))
 
 
 def inspect_task(
@@ -87,7 +118,10 @@ def inspect_task(
 ) -> dict[str, Any]:
     from mcp_lab.run_store import find_submission
 
-    entry = _read_task(project_root, workspace_id, task_id, manifest_path=manifest_path)
+    if not TASK_ID.fullmatch(task_id):
+        raise ValueError("use a valid Beads task ID")
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        entry = _exact_task(read, task_id)
     task = {field: entry[field] for field in _TASK_FIELDS if field in entry}
     record = find_submission(workspace_id, f"beads:{task_id}")
     run = None

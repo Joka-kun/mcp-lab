@@ -155,3 +155,6 @@ Read an existing task and its execution status using `mcp-lab --root /path/to/mc
 
 
 For a queued call, replace `--request` with `--from-beads --beads-task TASK-ID` to take the request title and description from Beads. MCP Lab checks readiness for that exact ID before creating a new run. If the run already exists, SQLite supplies the original request for replay validation.
+
+
+For one automatic selection, use `--next-beads --queue --worker-image IMAGE --executor /path/in/image` with the project and check arguments. The command chooses a ready task without an existing run, ordered by Beads priority and then task ID. It queues at most one run per invocation and reports `{"status":"idle"}` when no candidate remains.

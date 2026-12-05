@@ -350,6 +350,33 @@ class LocalWorkflowTests(unittest.TestCase):
             reader.side_effect = AssertionError("replay queried Beads again")
             self.assertEqual(self.call(*arguments)[1], run)
 
+    def test_next_beads_respects_priority_and_skips_submitted_tasks(self):
+        (self.repo / ".beads").mkdir()
+        arguments = [
+            "start", "--workspace-id", self.workspace, "--next-beads",
+            "--worker-image", "fixture", "--queue", "--executor", "/opt/fixture",
+            "--check", "/usr/local/bin/python",
+        ]
+        rows = [
+            {"id": "mcplab-late", "priority": 2},
+            {"id": "mcplab-b", "priority": 1},
+            {"id": "mcplab-a", "priority": 1},
+        ]
+
+        def read(argv, **kwargs):
+            result = rows if "ready" in argv else [{"id": argv[4], "title": "Work"}]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(result))
+
+        with (
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path(sys.executable)),
+            patch("mcp_lab.beads.run_bounded_process", side_effect=read) as native,
+        ):
+            self.assertEqual(self.call(*arguments)[1]["beads_task"], "mcplab-a")
+            self.assertEqual(self.call(*arguments)[1]["beads_task"], "mcplab-b")
+            self.assertEqual(self.call(*arguments)[1]["beads_task"], "mcplab-late")
+            self.assertEqual(self.call(*arguments), (0, {"status": "idle"}))
+            self.assertEqual(native.call_count, 7)
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 

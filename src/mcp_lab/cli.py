@@ -135,6 +135,7 @@ def _parser() -> argparse.ArgumentParser:
     workflow_request = workflow_start.add_mutually_exclusive_group(required=True)
     workflow_request.add_argument("--request")
     workflow_request.add_argument("--from-beads", action="store_true", help="use the title and description of a ready Beads task")
+    workflow_request.add_argument("--next-beads", action="store_true", help="select the highest-priority ready Beads task without a run")
     initial_candidate = workflow_start.add_mutually_exclusive_group()
     initial_candidate.add_argument("--patch", type=Path)
     initial_candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
@@ -206,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
 
     manifest_path = None
-    if args.command in {"components", "bootstrap", "openspec"} or args.handler == "workflow_task" or getattr(args, "from_beads", False):
+    if args.command in {"components", "bootstrap", "openspec"} or args.handler == "workflow_task" or getattr(args, "from_beads", False) or getattr(args, "next_beads", False):
         checkout_manifest = project_root / "versions" / "components.lock.json"
         if checkout_manifest.is_file():
             manifest_path = checkout_manifest
@@ -266,11 +267,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if not args.queue or args.beads_task is None:
                         raise ValueError("--from-beads requires --queue and --beads-task")
                     request = ready_request(project_root, workspace_id, args.beads_task, manifest_path=manifest_path)
+                beads_task = args.beads_task
+                if args.next_beads:
+                    from mcp_lab.beads import next_request
+
+                    if not args.queue or not args.worker_image or not args.executor:
+                        raise ValueError("--next-beads requires --queue, --worker-image and --executor")
+                    if args.beads_task is not None or args.request_key is not None:
+                        raise ValueError("--next-beads selects the Beads task and request key")
+                    selected = next_request(project_root, workspace_id, manifest_path=manifest_path)
+                    if selected is None:
+                        _print_json({"status": "idle"})
+                        return 0
+                    beads_task, request = selected
                 run = start_run(
                     workspace_id, request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
                     executor=args.executor, request_key=args.request_key,
-                    beads_task=args.beads_task, spec_change=args.spec_change,
+                    beads_task=beads_task, spec_change=args.spec_change,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)

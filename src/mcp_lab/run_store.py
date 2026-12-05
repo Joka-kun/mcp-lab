@@ -91,6 +91,23 @@ def find_submission(workspace_id: str, request_key: str) -> dict[str, Any] | Non
         return _submission(db, workspace_id, request_key)
 
 
+def submitted_keys(workspace_id: str, keys: list[str]) -> set[str]:
+    if not keys:
+        return set()
+    with _database() as db:
+        return {
+            row["key"] for row in db.execute(
+                """SELECT requested.value AS key
+                   FROM json_each(?) AS requested
+                   CROSS JOIN workflow_runs AS runs
+                   WHERE json_extract(runs.payload, '$.workspace_id') = ?
+                     AND json_extract(runs.payload, '$.request_key') = requested.value
+                     AND json_type(runs.payload, '$.request_key') = 'text'""",
+                (json.dumps(keys), workspace_id),
+            )
+        }
+
+
 def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
     """Insert a queued run or return the existing receipt for its workspace key."""
     with _database() as db:
