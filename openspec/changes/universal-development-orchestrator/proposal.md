@@ -26,7 +26,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - Require an approved exact base revision, isolated task workspace and explicit operator approval.
 - Keep planning/inspection available when the write-enabled execution security boundary is not qualified; do not fall back to unconfined writes.
 - Define pause, resume, cancel, recovery, honest progress reporting, deterministic verification and fresh independent review.
-- Define the delivery sequence: local verification and independent review precede commit and Draft PR creation; exact-head GitHub Actions verification follows PR creation. A Draft PR with CI pending is not yet review-ready.
+- Define the delivery gates: local verification and fresh independent review must both pass for the same exact candidate revision before remote push and Draft PR creation; exact-head GitHub Actions verification follows PR creation. The commit, review receipt, PR head and CI evidence must bind to that revision. A Draft PR with CI pending is not yet review-ready. Commit-versus-review ordering remains an architecture decision.
 - Provide the MVP operator workflow through the existing CLI and canonical MCP surface; a web GUI is not required.
 
 ## Capabilities
@@ -77,7 +77,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 
 1. The operator approves a bounded plan before task creation or execution.
 2. An approved, unblocked task runs only against its approved workspace, exact base SHA and isolated task worktree.
-3. Required local verification and fresh independent review must pass for the exact candidate revision before commit/push and Draft PR creation.
+3. Required local verification and fresh independent review must both pass for the same exact candidate revision before remote push and Draft PR creation. The commit, review receipt, PR head and exact-head CI evidence must all bind to that revision; commit-versus-review ordering is an architecture decision.
 4. The Draft PR links the GitHub Task ID and OpenSpec change and records exact base/head SHAs, scope, acceptance criteria, checks actually executed, review outcome, limitations and risks.
 5. After the Draft PR is opened, MCP Lab collects GitHub Actions evidence for that exact head SHA. A job with no runner or no executed steps is unverified/blocked, not a pass and not a code-test failure.
 6. Only after required exact-head CI checks actually execute and pass may the run be described as technically accepted or ready for human review. The PR remains Draft until a human decides otherwise.

@@ -301,8 +301,9 @@ MCP Lab MUST allow an operator to pause, resume or cancel a run without losing i
 #### Scenario: Pause a run
 
 - **WHEN** the operator pauses a run
-- **THEN** MCP Lab interrupts or safely suspends the active operation as supported by the adapter
-- **AND** reports the paused state and last durable progress
+- **THEN** MCP Lab requests adapter interruption and reconciles any in-flight host-side effect
+- **AND** reports PAUSED only after adapter acknowledgement/inspection confirms the session is interrupted and the outcome is known
+- **AND** reports blocked/escalated rather than PAUSED if interruption or effect outcome cannot be proven
 
 #### Scenario: Resume an interrupted run
 
@@ -314,15 +315,22 @@ MCP Lab MUST allow an operator to pause, resume or cancel a run without losing i
 #### Scenario: Cancel a run
 
 - **WHEN** the operator cancels a run
-- **THEN** MCP Lab stops the active execution within the adapter's supported cancellation boundary
+- **THEN** MCP Lab requests cancellation and reconciles in-flight host-side effects
+- **AND** reports terminal CANCELLED only after session stop/reap and safe lease release are proven
 - **AND** preserves the GitHub Issue, branch, worktree and user changes
 - **AND** does not silently close or delete them
 
-### Requirement: Deterministic local verification precedes commit and review handoff
+#### Scenario: Cancellation cannot be proven
+
+- **WHEN** the adapter cannot prove the session has stopped/reaped or a host-side effect remains unknown
+- **THEN** MCP Lab reports an escalated/unknown condition rather than terminal CANCELLED
+- **AND** preserves the worktree and prevents a replacement run or cleanup until reconciliation
+
+### Requirement: Deterministic local verification gates candidate review and publication
 
 **Priority:** P0
 
-MCP Lab MUST establish required local verification evidence for the exact candidate revision before commit, push or Draft PR creation.
+MCP Lab MUST establish required local verification evidence for the exact candidate revision before independent review or remote publication.
 
 #### Scenario: Run the approved local verification plan
 
@@ -333,7 +341,7 @@ MCP Lab MUST establish required local verification evidence for the exact candid
 #### Scenario: A required local check fails
 
 - **WHEN** a required local check fails
-- **THEN** the candidate is not committed or presented as review-ready
+- **THEN** the candidate is not eligible for independent review or remote publication
 - **AND** the operator sees the failed check, evidence and next action
 - **AND** any retry remains bounded by the approved policy
 
@@ -343,11 +351,11 @@ MCP Lab MUST establish required local verification evidence for the exact candid
 - **THEN** MCP Lab keeps the candidate unverified
 - **AND** does not advance it to independent review or PR handoff
 
-### Requirement: Fresh independent review precedes commit and Draft PR
+### Requirement: Fresh independent review gates Draft PR creation
 
 **Priority:** P0
 
-MCP Lab MUST obtain a fresh independent review of the actual candidate diff and acceptance criteria before commit and Draft PR creation.
+MCP Lab MUST obtain a fresh independent review of the actual candidate revision, diff and acceptance criteria before remote push and Draft PR creation. The review receipt MUST identify the exact candidate revision.
 
 #### Scenario: Review a locally verified candidate
 
@@ -359,7 +367,7 @@ MCP Lab MUST obtain a fresh independent review of the actual candidate diff and 
 
 - **WHEN** the reviewer identifies a blocking issue or unmet acceptance criterion
 - **THEN** the candidate returns to a bounded correction and local-verification cycle or is escalated
-- **AND** is not committed or presented as review-ready
+- **AND** is not pushed or presented as review-ready
 
 #### Scenario: Independent review is unavailable
 
@@ -371,12 +379,12 @@ MCP Lab MUST obtain a fresh independent review of the actual candidate diff and 
 
 **Priority:** P0
 
-MCP Lab MUST create a Draft PR only after local verification and independent review pass, then qualify the exact PR head with executed GitHub Actions evidence before calling the change ready for human review.
+MCP Lab MUST create a Draft PR only after local verification and independent review pass for the same exact candidate revision, then qualify the exact PR head with executed GitHub Actions evidence before calling the change ready for human review.
 
 #### Scenario: Create a Draft PR after local gates pass
 
 - **WHEN** the exact candidate revision passes required local checks and fresh independent review
-- **THEN** MCP Lab commits and presents/creates one Draft PR linked to the GitHub Task ID and OpenSpec change
+- **THEN** MCP Lab creates exactly one Draft PR linked to the GitHub Task ID and OpenSpec change, with its head matching the reviewed candidate revision
 - **AND** the PR records exact base/head SHAs, scope, acceptance criteria, checks actually executed, review outcome, limitations and risks
 - **AND** the run reports that the Draft PR is open with remote CI pending, not yet technically accepted
 
