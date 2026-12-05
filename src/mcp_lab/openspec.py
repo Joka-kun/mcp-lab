@@ -74,8 +74,8 @@ def _child_environment() -> dict[str, str]:
 
 
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    if process.poll() is not None:
-        return
+    # The leader may have exited while a descendant still holds stdout/stderr open.
+    # Signal the process group even when poll() already reports the leader as exited.
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -83,10 +83,19 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     try:
         process.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        pass
+
+    # Reap any surviving descendants after the grace period, including the case
+    # where the original process has already exited.
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    if process.poll() is None:
         process.wait()
 
 
@@ -171,8 +180,7 @@ def _run_native(
         for _, stream in streams:
             if stream is not None and not stream.closed:
                 stream.close()
-        if process.poll() is None:
-            _terminate_process_group(process)
+        _terminate_process_group(process)
 
 
 def _run(

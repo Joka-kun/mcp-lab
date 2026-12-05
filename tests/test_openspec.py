@@ -193,6 +193,29 @@ class OpenSpecAdapterTests(unittest.TestCase):
                 max_output_bytes=1024,
             )
 
+    def test_native_runner_kills_descendant_after_leader_exits(self):
+        marker = self.root / "orphan-survived"
+        spawned = self.root / "orphan-spawned"
+        child_code = f"import time; time.sleep(1.0); open({str(marker)!r}, 'w').write('alive')"
+        parent_code = (
+            f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+            f"open({str(spawned)!r}, 'w').write('spawned')"
+        )
+        with self.assertRaisesRegex(OpenSpecError, "deadline"):
+            _run_native(
+                Path(sys.executable),
+                ["-c", parent_code],
+                cwd=self.root,
+                environment={"PATH": os.environ.get("PATH", "")},
+                timeout_seconds=0.5,
+                max_output_bytes=1024,
+            )
+        self.assertTrue(spawned.exists(), "parent did not launch the descendant before timeout")
+        import time
+
+        time.sleep(1.2)
+        self.assertFalse(marker.exists(), "descendant process survived its bounded parent command")
+
 
 if __name__ == "__main__":
     unittest.main()
