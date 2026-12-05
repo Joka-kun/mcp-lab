@@ -32,6 +32,7 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 - Delegate concurrent stdout/stderr draining, deadlines, output bounds and process-group cleanup to `mcp_lab._process.run_bounded_process`.
 - Preserve native exit status and output.
 - Require `--confirm` before invoking native archive with `--yes`; always retain native validation.
+- Stream the archive delta-spec path scan, reject more than 4,096 entries or 32 directory levels, and sort the bounded identity set before comparing snapshots.
 - In CI, list/show/validate the actual active change through a temporary registered workspace and archive a copied fixture through a second disposable registered workspace.
 
 ## Security and failure behavior
