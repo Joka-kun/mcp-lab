@@ -56,3 +56,9 @@ MCP Lab MUST expose the pinned native OpenSpec lifecycle through fixed, bounded 
 - **WHEN** an active change directory or delta-spec destination is replaced with a different real directory or regular file during pinned-binary lookup
 - **THEN** MCP Lab detects the changed filesystem identity
 - **AND** rejects the archive before native execution
+
+#### Scenario: Archive delta tree exceeds inspection budget
+
+- **WHEN** an archive change contains more than 4,096 delta-tree entries or exceeds 32 directory levels
+- **THEN** MCP Lab rejects the archive before binary lookup or native execution
+- **AND** does not materialize an unbounded directory listing
