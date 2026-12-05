@@ -11,15 +11,11 @@ import json
 import os
 import platform
 import re
-import shutil
-import tarfile
-import tempfile
-from pathlib import Path, PurePosixPath
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 
-from mcp_lab.components import load_manifest, validate_manifest
+from mcp_lab.components import load_manifest
 
 _ARCHITECTURES = {
     "x86_64": "linux/amd64",
@@ -53,6 +49,16 @@ _CHUNK_SIZE = 1024 * 1024
 
 class ArtifactError(RuntimeError):
     """A pinned artifact could not be installed safely."""
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentInstallEvidence:
+    """Validated executable identity and integrity digests for one component."""
+
+    binary: Path
+    version: str
+    artifact_sha256: str
+    binary_sha256: str
 
 
 def linux_architecture(system: str | None = None, machine: str | None = None) -> str:
@@ -134,6 +140,8 @@ def _artifact_for(component: dict[str, Any], architecture: str) -> dict[str, Any
 
 
 def _validate_release_url(url: str) -> None:
+    from urllib.parse import urlsplit
+
     parsed = urlsplit(url)
     if (
         parsed.scheme != "https"
@@ -151,6 +159,9 @@ def _download_verified(
     expected_sha256: str,
     destination: Path,
 ) -> None:
+    from urllib.parse import urlsplit
+    from urllib.request import Request, urlopen
+
     _validate_release_url(url)
     if expected_size > _MAX_ARCHIVE_BYTES:
         raise ArtifactError("pinned archive exceeds the installer size limit")
@@ -210,7 +221,10 @@ def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: i
 
 
 def _extract_executable(archive_path: Path, destination: Path, allowed_names: tuple[str, ...]) -> None:
-    matches: list[tarfile.TarInfo] = []
+    import tarfile
+    from pathlib import PurePosixPath
+
+    matches: list[Any] = []
     try:
         with tarfile.open(archive_path, mode="r:gz") as archive:
             for index, member in enumerate(archive):
@@ -258,7 +272,7 @@ def _installed_binary(
     artifact: dict[str, Any],
     *,
     verify_integrity: bool = True,
-) -> Path | None:
+) -> tuple[Path, dict[str, Any]] | None:
     if target.is_symlink():
         raise ArtifactError(f"refusing symlinked component installation: {target}")
     if not target.exists():
@@ -301,19 +315,19 @@ def _installed_binary(
         return None
     if verify_integrity and _sha256_file(binary) != expected_binary_sha:
         raise ArtifactError(f"installed binary SHA-256 mismatch: {binary}")
-    return binary
+    return binary, data
 
 
-def component_install_status(
+def component_install_evidence(
     project_root: Path,
     component_id: str,
     *,
     manifest_path: Path | None = None,
     system: str | None = None,
     machine: str | None = None,
-) -> Path | None:
+) -> ComponentInstallEvidence | None:
+    """Return validated executable identity and digests for one installed component."""
     manifest = load_manifest(manifest_path)
-    validate_manifest(manifest)
     component = _component(manifest, component_id)
     _safe_segment(component_id)
     _safe_segment(component["version"])
@@ -326,7 +340,35 @@ def component_install_status(
     if version_root is None:
         return None
     target = version_root / architecture.replace("/", "_")
-    return _installed_binary(target, component_id, component["version"], architecture, artifact)
+    installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
+    if installed is None:
+        return None
+    binary, receipt = installed
+    return ComponentInstallEvidence(
+        binary=binary,
+        version=component["version"],
+        artifact_sha256=artifact["sha256"],
+        binary_sha256=receipt["binary_sha256"],
+    )
+
+
+def component_install_status(
+    project_root: Path,
+    component_id: str,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> Path | None:
+    """Return the installed executable path after full receipt and binary verification."""
+    evidence = component_install_evidence(
+        project_root,
+        component_id,
+        manifest_path=manifest_path,
+        system=system,
+        machine=machine,
+    )
+    return evidence.binary if evidence is not None else None
 
 
 def install_component(
@@ -338,8 +380,10 @@ def install_component(
     machine: str | None = None,
 ) -> Path:
     """Install one verified candidate without activating or qualifying it."""
+    import shutil
+    import tempfile
+
     manifest = load_manifest(manifest_path)
-    validate_manifest(manifest)
     component = _component(manifest, component_id)
     _safe_segment(component_id)
     _safe_segment(component["version"])
@@ -354,7 +398,7 @@ def install_component(
     target = version_root / architecture.replace("/", "_")
     existing = _installed_binary(target, component_id, component["version"], architecture, artifact)
     if existing is not None:
-        return existing
+        return existing[0]
     if target.exists() or target.is_symlink():
         raise ArtifactError(
             f"installation path has no valid integrity receipt; refusing to overwrite: {target}"
@@ -400,7 +444,7 @@ def install_component(
     installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
     if installed is None:
         raise ArtifactError("installed candidate failed its post-install receipt check")
-    return installed
+    return installed[0]
 
 
 def component_inventory(
@@ -412,7 +456,6 @@ def component_inventory(
     verify_integrity: bool = True,
 ) -> list[dict[str, Any]]:
     manifest = load_manifest(manifest_path)
-    validate_manifest(manifest)
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
     inventory: list[dict[str, Any]] = []
@@ -428,7 +471,7 @@ def component_inventory(
             )
             if version_root is not None:
                 target = version_root / architecture.replace("/", "_")
-                binary = _installed_binary(
+                installed = _installed_binary(
                     target,
                     component_id,
                     component["version"],
@@ -436,6 +479,7 @@ def component_inventory(
                     artifact,
                     verify_integrity=verify_integrity,
                 )
+                binary = installed[0] if installed is not None else None
         inventory.append({
             "id": component_id,
             "name": component["name"],
