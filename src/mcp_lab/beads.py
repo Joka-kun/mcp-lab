@@ -49,6 +49,75 @@ def _reader(
         yield read
 
 
+
+def complete_run(run_id: str) -> dict[str, Any]:
+    """Close the originating task with a retry-safe reviewed run receipt."""
+    from mcp_lab.artifacts import component_install_status
+    from mcp_lab.orchestrator import _locked_run, _save
+
+    with _locked_run(run_id) as (directory, run):
+        admission = run.get("beads_admission")
+        task_id = run.get("beads_task")
+        review = run.get("review") or {}
+        if not admission or not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
+            raise ValueError("the run was not admitted from a Beads task")
+        if run["status"] != "verified" or review.get("decision") != "approved":
+            raise ValueError("the Beads outcome requires verification and an approved review")
+        tree = review.get("verified_tree")
+        if not isinstance(tree, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+            raise ValueError("the approved review does not identify a valid tree")
+        attempts = run.get("attempts") or []
+        if not attempts or attempts[-1].get("verified_tree") != tree:
+            raise ValueError("the review does not match the latest verified tree")
+        reason = f"MCP Lab run {run_id} tree {tree}"
+        receipt = {"task_id": task_id, "reason": reason}
+        previous = run.get("beads_outcome")
+        if previous is not None and previous != receipt:
+            raise ValueError("the run already has a different Beads outcome")
+
+        project_root = Path(admission["root"])
+        manifest = Path(admission["manifest"]) if admission["manifest"] else None
+        _, workspace = resolve_workspace(run["workspace_id"])
+        if str(workspace) != run["workspace_path"]:
+            raise ValueError("registered workspace path changed after the run started")
+        store = workspace / ".beads"
+        if store.is_symlink() or not store.is_dir():
+            raise ValueError("the workspace needs an existing local .beads directory")
+        executable = component_install_status(project_root, "beads", manifest_path=manifest)
+        if executable is None:
+            raise ValueError("pinned Beads is not installed; run components install beads")
+
+        with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
+            environment = {
+                "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
+                "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
+                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            }
+
+            def command(*arguments: str) -> Any:
+                result = run_bounded_process(
+                    [str(executable), "--sandbox", *arguments],
+                    cwd=workspace, environment=environment, timeout_seconds=30,
+                    max_total_output_bytes=1024 * 1024,
+                )
+                if result.returncode:
+                    raise ValueError(f"Beads {arguments[0]} failed (exit {result.returncode})")
+                return json.loads(result.stdout) if "--json" in arguments else None
+
+            task = _exact_task(command, task_id)
+            if task.get("status") == "closed":
+                if task.get("close_reason") != reason:
+                    raise ValueError("Beads task was closed with a different outcome")
+            else:
+                command("close", task_id, "--reason", reason)
+                task = _exact_task(command, task_id)
+                if task.get("status") != "closed" or task.get("close_reason") != reason:
+                    raise RuntimeError("Beads did not confirm the requested outcome")
+        if previous is None:
+            run["beads_outcome"] = receipt
+            _save(directory, run)
+        return run
+
 def _ready(read: Callable[..., Any]) -> list[dict[str, Any]]:
     # Beads 1.3.4 rejects combining its ready query with an ID filter.
     rows = read("ready", "--brief", "--limit", "0", "--json")

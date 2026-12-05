@@ -96,3 +96,13 @@ The coordinator SHALL support explicitly bounded parallel verification without r
 - **WHEN** a worker scans a large queue
 - **THEN** it reads ready IDs in row order through bounded pages and releases SQLite before running a job
 - **AND** newly inserted runs beyond the scan boundary wait for the next scan
+
+### Requirement: Verified Beads outcome
+
+MCP Lab SHALL allow a verified run and its approved exact-tree review to close the originating Beads task through an explicit operator command.
+
+#### Scenario: The Beads update succeeds but the receipt is interrupted
+
+- **WHEN** the operator retries the same outcome
+- **THEN** MCP Lab SHALL find the exact task already closed with the same run and tree receipt
+- **AND** SHALL record that outcome without closing another task or producing a duplicate

@@ -163,6 +163,9 @@ def _parser() -> argparse.ArgumentParser:
     task_scope.add_argument("--project-id")
     task_scope.add_argument("--workspace-id")
     workflow_task.set_defaults(handler="workflow_task")
+    workflow_complete = workflow_commands.add_parser("complete-task", help="record a reviewed workflow outcome in Beads")
+    workflow_complete.add_argument("run_id")
+    workflow_complete.set_defaults(handler="workflow_complete")
     workflow_resume = workflow_commands.add_parser("resume", help="apply and verify a local candidate")
     workflow_resume.add_argument("run_id")
     candidate = workflow_resume.add_mutually_exclusive_group()
@@ -323,6 +326,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     manifest_path=manifest_path,
                 )
                 return work_queue(once=args.once, admit=admit, jobs=args.jobs)
+            elif args.handler == "workflow_complete":
+                from mcp_lab.beads import complete_run
+
+                run = complete_run(args.run_id)
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
             elif args.handler == "workflow_cancel":

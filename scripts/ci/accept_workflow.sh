@@ -145,6 +145,31 @@ cp -a "$root/backup" "$MCP_LAB_STATE_DIR"
 cli workflow worker --jobs 2 --once
 cli workflow review "$first" --reviewer /tmp/work/reviewer > "$root/first.json"
 cli workflow review "$second" --reviewer /tmp/work/reviewer > "$root/second.json"
+# Model a lost response after Beads commits but before SQLite stores its receipt.
+python3 - "$first" <<'PYFIX'
+import sys
+from unittest.mock import patch
+from mcp_lab.beads import complete_run
+from mcp_lab.orchestrator import get_run
+
+with patch("mcp_lab.orchestrator._save", side_effect=RuntimeError("simulated lost response")):
+    try:
+        complete_run(sys.argv[1])
+    except RuntimeError as error:
+        assert str(error) == "simulated lost response"
+    else:
+        raise AssertionError("fault injection was not reached")
+assert "beads_outcome" not in get_run(sys.argv[1])
+PYFIX
+cli workflow complete-task "$first" > "$root/completed.json"
+cli workflow complete-task "$first" > "$root/completed-again.json"
+cmp "$root/completed.json" "$root/completed-again.json"
+(
+    cd "$repo"
+    "$BEADS_BIN" show "$local_task" --json --brief-deps | python3 -c 'import json,sys; task=json.load(sys.stdin)[0]; assert task["status"]=="closed" and "MCP Lab run " in task["close_reason"]'
+)
+echo "PASS: Beads outcome recovered after a lost response and repeated without duplication"
+
 python3 - "$root" "$local_task" "$hybrid_task" <<'PY'
 import json
 from pathlib import Path
