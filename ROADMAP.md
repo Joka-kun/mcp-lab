@@ -19,7 +19,7 @@ The Docker image carries pinned Beads, OpenSpec and Codebase Memory executables 
 
 The [local-first workflow](docs/architecture.md#12-development-workflow) runs on the coordinator. The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
 
-- Local, GitHub and Hybrid attachments support arbitrary Git projects.
+- Local, GitHub and Hybrid attachments support arbitrary Git projects. GitHub inspection can request smaller result sets directly from the API.
 - The CLI inspects checks against the recorded PR revision and supports passing Beads and OpenSpec references through the execution record and draft PR.
 - Durable GitHub reconciliation, project-local Compose data and additional worker qualification remain open.
 

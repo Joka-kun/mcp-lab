@@ -89,6 +89,25 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("needs a local checkout", error)
 
+    def test_github_limits_rows_at_the_remote_request(self):
+        _, project = self.cli("project", "attach", "Remote", "--repo", "owner/project")
+        with (
+            patch("mcp_lab.projects._github", return_value=[
+                {"name": "main"}, {"name": "extra"},
+            ]) as request,
+            patch("mcp_lab.projects.shutil.which", return_value=sys.executable),
+        ):
+            status, rows = self.cli("project", "github", project["id"], "--section", "branches", "--limit", "1")
+            self.assertEqual(status, 0)
+            self.assertEqual(rows, [{"name": "main"}])
+            self.assertEqual(request.call_args.args[3:], (
+                "--method", "GET", "repos/owner/project/branches", "-f", "per_page=1",
+            ))
+            status, error = self.cli("project", "github", project["id"], "--limit", "21")
+            self.assertEqual(status, 1)
+            self.assertIn("between 1 and 20", error)
+            request.assert_called_once()
+
     def test_hybrid_promotes_remote_attachment_and_rechecks_remote_without_network(self):
         self.git("remote", "add", "origin", "git@github.com:Owner/Project.git")
         with patch("mcp_lab.projects._github", side_effect=AssertionError("unexpected network")):

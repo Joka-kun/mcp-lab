@@ -85,6 +85,8 @@ def _parser() -> argparse.ArgumentParser:
         default="repository",
     )
 
+    project_github.add_argument("--limit", type=int, default=20, help="maximum remote rows to request, from 1 to 20")
+
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
     codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
@@ -236,7 +238,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.project_action == "show":
                 result = asdict(get_project(args.project_id))
             else:
-                result = inspect_github_project(args.project_id, args.section)
+                result = inspect_github_project(args.project_id, args.section, limit=args.limit)
             _print_json(result)
             return 0
         if args.command == "workflow":

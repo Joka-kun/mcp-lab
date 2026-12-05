@@ -146,7 +146,9 @@ def resolve_local_project(project_id: str) -> Project:
     return project
 
 
-def inspect_github_project(project_id: str, section: str) -> Any:
+def inspect_github_project(project_id: str, section: str, *, limit: int = 20) -> Any:
+    if not 1 <= limit <= 20:
+        raise ValueError("--limit must be between 1 and 20")
     project = get_project(project_id)
     if project.repository is None:
         raise ValueError("this project has no GitHub connection")
@@ -162,7 +164,7 @@ def inspect_github_project(project_id: str, section: str) -> Any:
     with tempfile.TemporaryDirectory(prefix="github-", dir=private_state_dir()) as temporary:
         data = _github(
             executable, Path(temporary), _github_environment(executable),
-            "--method", "GET", endpoint, *(("-f", "per_page=20") if section != "repository" else ()),
+            "--method", "GET", endpoint, *(("-f", f"per_page={limit}") if section != "repository" else ()),
         )
     if section == "repository":
         rows = [data]
@@ -173,7 +175,7 @@ def inspect_github_project(project_id: str, section: str) -> Any:
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("unexpected GitHub project response")
     public_rows = []
-    for row in rows:
+    for row in rows[:limit]:
         if section == "issues" and "pull_request" in row:
             continue
         selected = {field: row[field] for field in _GITHUB_FIELDS[section] if field in row}

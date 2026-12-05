@@ -26,7 +26,7 @@ MCP Lab includes:
 
 The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace. The roadmap and OpenSpec track MCP Lab development.
 
-The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. The wider workflow is tracked under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150).
+The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
 Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
@@ -62,7 +62,20 @@ mcp-lab project list
 
 The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
 
-Run `mcp-lab project github <project-id> --section issues` to explicitly read GitHub through an authenticated `gh`. Other sections include repository, pulls, branches, commits, actions and releases. An attached local or hybrid project can start the workflow using `--project-id` in place of `--workspace-id`. GitHub-only projects need a local checkout before running local development.
+### Connect GitHub from the operator host
+
+Use the GitHub CLI on the same host as the MCP Lab operator CLI. Log in with `gh auth login --hostname github.com --web` if you do not already have an authenticated session. To inspect the MCP Lab repository:
+
+~~~sh
+mcp-lab project attach mcp-lab-github --repo Joka-kun/mcp-lab
+mcp-lab project github PROJECT_ID --section repository
+mcp-lab project github PROJECT_ID --section pulls --limit 5
+~~~
+
+Use the ID returned by the attach command. The first read verifies repository access. Use `--limit` to request fewer rows directly from GitHub for lists such as pull requests or Actions. Attach a checkout with `--path` and the same project name to enable local workflow runs.
+
+GitHub authentication stays with `gh` on the operator host. The offline MCP Compose service and ChatGPT tunnel remain available separately. A host CLI uses its own SQLite registry unless explicitly configured to share a compatible state location.
+
 
 ### Verify a local change
 
