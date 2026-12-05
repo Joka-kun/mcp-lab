@@ -54,7 +54,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - Approved immutable base SHA and isolated task worktree.
 - Host-qualified write-execution isolation and trusted, action-bound operator approval.
 - Deterministic local checks, independent review, Draft PR handoff and exact-head CI evidence.
-- Pause/resume/cancel, recoverable status and no duplicate remote side effects.
+- Pause/resume/cancel, recoverable status, bounded safe retries, explicit escalation and no duplicate remote side effects.
 
 ### P1 — later, only when separately justified
 

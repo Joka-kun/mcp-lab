@@ -497,6 +497,7 @@ MCP Lab MUST report progress using observable workflow stages and evidence, whil
 - **WHEN** a run is blocked, interrupted or failed
 - **THEN** MCP Lab identifies the stage, cause, preserved work and smallest actionable recovery step
 - **AND** distinguishes product/check failure from missing external infrastructure evidence
+- **AND** distinguishes BLOCKED, BLOCKED_INFRA, RETRY_WAIT, ESCALATED and FAILED, showing next eligible time and remaining retry budget when applicable
 
 #### Scenario: Report a Draft PR with pending CI
 
@@ -515,6 +516,25 @@ MCP Lab MUST recover interrupted runs without duplicating authoritative tasks or
 - **WHEN** the orchestrator or executor stops unexpectedly
 - **THEN** MCP Lab identifies the last durable run event and associated Task ID, workspace, worktree and candidate revision
 - **AND** reports state that cannot be safely reconciled rather than guessing
+
+#### Scenario: Safe transient failure enters bounded retry wait
+
+- **WHEN** a transient failure is classified as side-effect-safe and the retry budget remains
+- **THEN** MCP Lab reports RETRY_WAIT with the next eligible time and remaining retry budget
+- **AND** does not dispatch another attempt before the backoff and fresh preconditions are satisfied
+
+#### Scenario: Retry budget is exhausted
+
+- **WHEN** the bounded retry budget is exhausted
+- **THEN** MCP Lab escalates the run with the failure and attempt evidence
+- **AND** does not continue retrying without an explicit operator decision
+
+#### Scenario: An ambiguous side effect is not retried blindly
+
+- **WHEN** an Issue create/update, push, Draft PR creation or executor start has an unknown outcome
+- **THEN** MCP Lab reconciles the stable effect/session identity
+- **AND** reports ESCALATED/UNKNOWN if the outcome cannot be proven
+- **AND** does not repeat the side effect or start another attempt blindly
 
 #### Scenario: Resume after unexpected interruption
 
