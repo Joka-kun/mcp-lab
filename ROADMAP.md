@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; hosted verification pending).  
-**Current working branch:** `fix/codebase-coverage-contract` (PR #70; stacked on PR #56).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules), #70 (exact Codebase Memory coverage contract).  
-**Unverified heads:** PR #70 coverage-response tests pending hosted CI/Secret Scan; PRs #55, #56, #57 and #62 have recent attempts that ended before the first workflow step.  
-**Draft PR:** #70 — enforce exact Codebase Memory coverage responses.
+**Current working branch:** `fix/codebase-coverage-contract` (PR #71; stacked on PR #56).  
+**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules), #71 (exact Codebase Memory coverage contract).  
+**Unverified heads:** PR #71 coverage-response tests pending hosted CI/Secret Scan; PRs #55, #56, #57 and #62 have recent attempts that ended before the first workflow step.  
+**Draft PR:** #71 — enforce exact Codebase Memory coverage responses.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -47,7 +47,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 - Repository hygiene audit of the current 52-file tree found no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #62 now ignores explicit local-state/build/cache artifacts while keeping generic product directories and shared editor configuration trackable.
-- PR #70 — exact Codebase Memory coverage-response validation requires exact path totals, a complete non-paginated response and one-to-one requested/returned paths; regression tests cover duplicate, malformed, missing, unrequested and mismatched rows. Hosted verification pending.
+- PR #71 — exact Codebase Memory coverage-response validation requires exact path totals, a complete non-paginated response and one-to-one requested/returned paths; regression tests cover duplicate, malformed, missing, unrequested and mismatched rows. Hosted verification pending.
 
 ## Implemented
 
@@ -92,7 +92,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #37 — bounded OpenSpec native lifecycle adapter; code-equivalent CI/Secret Scan passed (84 tests), but the latest PR head needs base/conflict reconciliation and fresh hosted verification.
 - PR #55 — documentation-only architecture/roadmap reconciliation; latest CI and Secret Scan attempts and targeted job reruns ended before any workflow step, so the exact head remains unverified.
 - PR #62 — align .gitignore with generated/local-state policy. Direct audit of its head found 52 tracked files (295,586 bytes), no zero-byte files, duplicate basenames or generated/cache/database/log/build/local-state artifacts; no tracked files were deleted. Latest CI/Secret Scan attempts and targeted reruns ended before any workflow step.
-- PR #70 — exact upstream Codebase Memory coverage contract; unit regressions and an OpenSpec task added; hosted CI/Secret Scan pending.
+- PR #71 — exact upstream Codebase Memory coverage contract; unit regressions and an OpenSpec task added; hosted CI/Secret Scan pending.
 - PR #58 — validate coverage paths once and reuse one allowlisted environment; the latest hosted CI and Secret Scan attempts ended before any job step or log was produced, so the new assertion is not yet verified.
 - PR #60 — add a no-follow `lstat` root recheck before receipt access; latest hosted jobs ended before any step/log, so the regression test remains unverified.
 - PR #51 — preserve Scout pagination completeness after verified-path filtering; latest hosted jobs ended before any step/log, so the regression tests remain unverified.
@@ -107,7 +107,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
 - [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #37, #48, #55, #56, #57, #58, #60, #51 and #62 before marking their changes verified. Targeted reruns for #55, #56, #57 and #62 also ended before the first workflow step; this is infrastructure evidence, not a code test or a secret-scan result.
-- [ ] Obtain executable hosted CI and Secret Scan evidence for PR #70; no tests or security scan are considered passed until the jobs execute their steps.
+- [ ] Obtain executable hosted CI and Secret Scan evidence for PR #71; no tests or security scan are considered passed until the jobs execute their steps.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -139,7 +139,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Recheck the resolved workspace root with a no-follow `lstat` before receipt access (PR #60; hosted verification pending).
 - [ ] Preserve the upstream Scout pagination signal after exact verified-path filtering (PR #51; hosted verification pending).
 - [ ] Terminate the full Codebase Memory process group on timeout, output-limit failure and adapter exit (PR #56; hosted verification pending).
-- [ ] Require exact upstream coverage totals, complete non-paginated responses and one-to-one requested/returned path rows; reject malformed, duplicate, missing, unrequested and mismatched rows (PR #70; hosted verification pending).
+- [ ] Require exact upstream coverage totals, complete non-paginated responses and one-to-one requested/returned path rows; reject malformed, duplicate, missing, unrequested and mismatched rows (PR #71; hosted verification pending).
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
