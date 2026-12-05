@@ -12,6 +12,7 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
+from mcp_lab import run_store
 from mcp_lab._process import run_bounded_process
 from mcp_lab.state import (
     _assert_owned_private, default_state_dir, maintenance_lock, private_state_dir, resolve_workspace,
@@ -33,6 +34,25 @@ def _check_database(path: Path) -> None:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise ValueError("backup SQLite integrity check failed")
+
+
+def _copy_runs(source: Path, destination: Path, snapshot: Path) -> None:
+    _inventory(source, hash_files=False)
+    pending = tuple(source.glob(run_store.SUBMISSION_PREFIX + "*"))
+    if pending:
+        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as db:
+            for marker in pending:
+                run_id = marker.name.removeprefix(run_store.SUBMISSION_PREFIX)
+                if not run_store.RUN_ID.fullmatch(run_id) or not marker.is_file():
+                    continue
+                directory = source / run_id
+                legacy = directory / "run.json"
+                if directory.is_dir() and not legacy.exists():
+                    row = db.execute("SELECT 1 FROM workflow_runs WHERE id = ?", (run_id,)).fetchone()
+                    if row is None:
+                        shutil.rmtree(directory)
+                marker.unlink()
+    shutil.copytree(source, destination)
 
 
 def _copy_beads_backup(source: Path, destination: Path) -> None:
@@ -127,9 +147,6 @@ def create_backup(
                 raise ValueError("Beads did not confirm backup sync")
         source_db = source / "state.sqlite3"
         _assert_owned_private(source_db, directory=False)
-        if (source / "runs").exists() or (source / "runs").is_symlink():
-            _inventory(source / "runs", hash_files=False)
-            shutil.copytree(source / "runs", content / "runs")
         target_db = content / source_db.name
         target_db.touch(mode=0o600)
         with (
@@ -138,6 +155,9 @@ def create_backup(
         ):
             original.backup(snapshot)
         _check_database(target_db)
+        runs = source / "runs"
+        if runs.exists() or runs.is_symlink():
+            _copy_runs(runs, content / "runs", target_db)
         manifest = {"schema": 1, "state_dir": str(source), "files": _inventory(content)}
         if managed_beads is not None:
             manifest["beads_workspace"] = {"id": workspace_id, "path": str(workspace)}

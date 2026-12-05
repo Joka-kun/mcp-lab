@@ -19,3 +19,9 @@ Process-death evidence (base cf60875f): the coordinator tests send SIGKILL
 after staging a replacement and before SQLite commits the attempt, then after
 checks and before SQLite commits completion. Recovery retains the committed
 input, publishes one verified result and leaves the source checkout unchanged.
+
+
+Submission process-death evidence (base d5bb8d58): SIGKILL before and after
+queue commit leaves two pending markers. Backup removes only the abandoned
+staging, preserves the committed candidate and a legacy receipt, and a
+submission retry returns the original run ID.

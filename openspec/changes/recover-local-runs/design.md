@@ -33,3 +33,11 @@ committed attempt and removes uncommitted staging when reusing the next
 number. Verification publishes the candidate file through the SQLite result
 receipt, eliminating a second write for the verified patch. Legacy run-level
 candidate and result paths remain readable.
+
+
+Submission cleanup (base d5bb8d58) creates a pending marker before writing
+input files. The backup operation uses the copied SQLite database under the
+exclusive maintenance barrier to resolve surviving markers. It removes
+uncommitted staging before copying workflow artifacts and preserves recorded
+runs, legacy receipts and directories from versions without markers. Queue
+polling does not walk the filesystem for cleanup.

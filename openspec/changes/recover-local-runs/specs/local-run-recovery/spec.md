@@ -22,6 +22,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** it returns the existing run and its status
 - **AND** a submission with different inputs under that key is rejected
 
+#### Scenario: Submission stops before or after queue commit
+
+- **WHEN** a process stops during submission and an operator creates a backup
+- **THEN** MCP Lab removes marked submission staging that has no committed run
+- **AND** it preserves committed inputs and legacy run records
+
 #### Scenario: Another local queue worker is active
 
 - **WHEN** a second queue worker starts with the same state directory

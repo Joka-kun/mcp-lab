@@ -7,7 +7,9 @@ MCP Lab stores its workspace registry, workflow records and attempt history in S
 Run `mcp-lab backup create /absolute/new-bundle` to capture SQLite and workflow
 artifacts under the maintenance lock. An active operation can make backup
 report that the state is busy. Run `mcp-lab backup verify /absolute/new-bundle`
-to check file checksums and SQLite integrity.
+to check file checksums and SQLite integrity. Backup maintenance also removes
+marked submission files with no committed SQLite run. Recorded runs and
+legacy receipts remain in the snapshot.
 
 Before restoring, stop MCP Lab and move the current state directory aside for
 rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run

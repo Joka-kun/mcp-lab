@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from mcp_lab.state import _database
+
+RUN_ID = re.compile(r"[0-9a-f]{32}")
+SUBMISSION_PREFIX = ".submission-"
 
 
 def _attempt_id(run: dict[str, Any]) -> str | None:

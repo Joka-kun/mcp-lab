@@ -212,6 +212,61 @@ with patch.object(run_store, "save", side_effect=interrupt):
         self.assertEqual(Path(recovered["result_patch"]).read_text(), _PATCH)
         self.assertEqual((self.repo / "value.txt").read_text(), "before\n")
 
+    def test_backup_cleans_uncommitted_submissions_after_process_death(self):
+        from mcp_lab.backup import create_backup, verify_backup
+
+        script = """
+import os
+import signal
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from mcp_lab import run_store
+from mcp_lab.orchestrator import start_run
+
+enqueue = run_store.enqueue_once
+def interrupt(run):
+    if sys.argv[3] == "after":
+        enqueue(run)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+with patch.object(run_store, "enqueue_once", side_effect=interrupt):
+    start_run(sys.argv[1], "Update the value", ["/usr/local/bin/python"],
+              worker_image="fixture", queue=True, patch=Path(sys.argv[2]),
+              request_key="one-change")
+"""
+        runs = self.root / "state" / "runs"
+        for boundary in ("before", "after"):
+            killed = subprocess.run(
+                [sys.executable, "-c", script, self.workspace, str(self.patch), boundary],
+                check=False, timeout=15,
+            )
+            self.assertEqual(killed.returncode, -9)
+
+        committed = run_store.find_submission(self.workspace, "one-change")
+        self.assertIsNotNone(committed)
+        markers = list(runs.glob(".submission-*"))
+        self.assertEqual(len(markers), 2)
+        abandoned = next(marker.name.removeprefix(".submission-") for marker in markers
+                         if not marker.name.endswith(committed["id"]))
+        legacy = runs / ("a" * 32)
+        legacy.mkdir(mode=0o700)
+        (legacy / "run.json").touch(mode=0o600)
+        # A legacy receipt remains protected even if a pending marker is present.
+        (runs / (".submission-" + legacy.name)).touch(mode=0o600)
+
+        bundle = create_backup(self.root / "backup")
+        files = verify_backup(bundle)["files"]
+        self.assertIn(f"runs/{committed['id']}/candidate.patch", files)
+        self.assertIn(f"runs/{legacy.name}/run.json", files)
+        self.assertFalse((runs / abandoned).exists())
+        self.assertFalse(list(runs.glob(".submission-*")))
+        self.assertEqual(
+            start_run(self.workspace, "Update the value", ["/usr/local/bin/python"],
+                      worker_image="fixture", queue=True, patch=self.patch, request_key="one-change"),
+            committed,
+        )
+
     def test_legacy_run_is_imported_once_and_retains_its_history(self):
         run_id, run = self.verified()
         state = self.root / "state"

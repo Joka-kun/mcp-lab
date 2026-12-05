@@ -19,7 +19,6 @@ from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, run_bounded_process
 from mcp_lab.state import guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
 
-_RUN_ID = re.compile(r"[0-9a-f]{32}")
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _MAX_PATCH = 2 * 1024 * 1024
 _MAX_ATTEMPTS = 3
@@ -53,7 +52,7 @@ def _save(directory: Path, run: dict[str, Any]) -> None:
 
 
 def _directory(run_id: str) -> Path:
-    if not _RUN_ID.fullmatch(run_id):
+    if not run_store.RUN_ID.fullmatch(run_id):
         raise ValueError("invalid run ID")
     runs = private_state_dir() / "runs"
     runs.mkdir(mode=0o700, exist_ok=True)
@@ -171,6 +170,8 @@ def start_run(
         raise RuntimeError("could not capture the workspace commit")
     run_id = uuid.uuid4().hex
     directory = _directory(run_id)
+    pending = directory.with_name(run_store.SUBMISSION_PREFIX + run_id)
+    pending.touch(mode=0o600, exist_ok=False)
     directory.mkdir(mode=0o700)
     run = {
         "id": run_id, "workspace_id": workspace_id, "workspace_path": str(root),
@@ -207,9 +208,11 @@ def start_run(
         previous = run_store.enqueue_once(run)
         if previous is not None:
             shutil.rmtree(directory)
+            pending.unlink()
             return _match_submission(previous, fingerprint)
     else:
         _save(directory, run)
+    pending.unlink()
     return run
 
 
