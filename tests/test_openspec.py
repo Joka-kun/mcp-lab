@@ -197,6 +197,27 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_hardlinked_spec_destination_file(self, install_status, run_native):
+        source = self.change / "specs" / "capability"
+        source.mkdir(parents=True)
+        (source / "spec.md").write_text("# Capability\\n", encoding="utf-8")
+        destination = self.workspace / "openspec" / "specs" / "capability"
+        destination.mkdir(parents=True)
+        outside = self.root / "outside-spec.md"
+        outside.write_text("# External\\n", encoding="utf-8")
+        os.link(outside, destination / "spec.md")
+        with self.assertRaisesRegex(OpenSpecError, "not a private regular file"):
+            archive_change(
+                self.project_root,
+                self.workspace,
+                "add-feature",
+                confirmed=True,
+            )
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
     def test_archive_rejects_symlinked_source_spec_tree(self, install_status, run_native):
         outside = self.root / "outside-source-specs"
         outside.mkdir()

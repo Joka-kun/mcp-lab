@@ -81,19 +81,19 @@ def _validate_archive_spec_targets(change_dir: Path, specs_root: Path) -> None:
             source = Path(entry.path)
             target = target_dir / entry.name
             try:
-                target_mode = target.lstat().st_mode
+                target_info = target.lstat()
             except FileNotFoundError:
-                target_mode = None
+                target_info = None
             except OSError as exc:
                 raise OpenSpecError("OpenSpec destination spec target is unsafe") from exc
 
             if entry.is_dir(follow_symlinks=False):
-                if target_mode is not None and not stat.S_ISDIR(target_mode):
+                if target_info is not None and not stat.S_ISDIR(target_info.st_mode):
                     raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
                 pending.append((source, target))
             elif entry.is_file(follow_symlinks=False):
-                if target_mode is not None and (
-                    not stat.S_ISREG(target_mode) or target.stat().st_nlink > 1
+                if target_info is not None and (
+                    not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink > 1
                 ):
                     raise OpenSpecError("OpenSpec destination spec file is not a private regular file")
             else:
