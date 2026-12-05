@@ -46,7 +46,8 @@ def tree_digest(root: Path) -> str:
             digest.update(b"\\0D")
         elif path.is_file():
             digest.update(b"\\0F")
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
+            with path.open("rb") as source:
+                digest.update(hashlib.file_digest(source, "sha256").digest())
         else:
             raise RuntimeError(f"unsupported file in OpenSpec smoke tree: {path}")
     return digest.hexdigest()
@@ -64,6 +65,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-state-") as state:
         os.environ["MCP_LAB_STATE_DIR"] = str(Path(state) / "state")
         workspace_id = register_workspace("openspec-smoke", ROOT)
+        active_repo_change = ROOT / "openspec" / "changes" / "greenfield-platform"
+        active_repo_digest = tree_digest(active_repo_change)
         listed = json.loads(run("openspec", "list", "--workspace-id", workspace_id))
         shown = json.loads(
             run("openspec", "show", "greenfield-platform", "--workspace-id", workspace_id)
@@ -74,8 +77,6 @@ def main() -> int:
         if not isinstance(listed, (dict, list)) or not isinstance(shown, dict) or not isinstance(validated, dict):
             raise RuntimeError("OpenSpec JSON contract returned an unexpected shape")
 
-        active_repo_change = ROOT / "openspec" / "changes" / "greenfield-platform"
-        active_repo_digest = tree_digest(active_repo_change)
         source = ROOT / "openspec"
         with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-archive-") as temporary:
             scratch = Path(temporary)
