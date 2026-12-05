@@ -19,6 +19,8 @@ Research of BMad Loop identified useful patterns: deterministic state transition
 
 Add a bounded Development Orchestrator domain inside the existing MCP Lab Core and invoke it through the existing canonical CLI/MCP surfaces. Use a local foreground worker runtime. Do not introduce a network service, message broker, agent framework, distributed worker fleet or second server for MVP.
 
+The short-lived CLI remains request/response: `start` persists and returns the actual RunSnapshot but does not execute the worker loop. A distinct `worker run` command delegates to the in-process foreground runtime through a narrow application port; CLI owns parsing/rendering, not scheduler polling or process supervision. The runtime is scoped to an explicit approved PlanId and its already-bound TaskRefs, enforces `max_active` 1..2 and the host-wide cap of two, handles cooperative cancellation/graceful shutdown/restart reconciliation, and cannot approve grants. No daemon or service is added.
+
 ### 2. Make orchestration deterministic and provider-neutral
 
 The engine owns legal RunState transitions, scheduling decisions, idempotency, retry budgets, pause/escalation and completion gates. LLMs and executors may propose plans/code and emit normalized events; they cannot set authoritative state, approve themselves, extend permissions or self-certify completion.
