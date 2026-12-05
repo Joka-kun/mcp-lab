@@ -29,7 +29,15 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {
+                            "lab_status",
+                            "developer_components",
+                            "workspace_list",
+                            "workspace_register",
+                            "codebase_status",
+                            "codebase_search",
+                            "codebase_trace",
+                        },
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -62,6 +70,23 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                     updated_status = await client.call_tool("lab_status", {})
                     self.assertEqual(unwrap_result(updated_status)["registered_workspace_count"], 1)
+
+                    codebase_status = await client.call_tool(
+                        "codebase_status", {"workspace_id": workspace_data["id"]}
+                    )
+                    freshness = unwrap_result(codebase_status)
+                    self.assertEqual(freshness["status"], "missing")
+                    self.assertFalse(freshness["fresh"])
+
+                    blocked_search = await client.call_tool(
+                        "codebase_search",
+                        {
+                            "workspace_id": workspace_data["id"],
+                            "query": "component_summaries",
+                            "coverage_paths": ["src/main.py"],
+                        },
+                    )
+                    self.assertTrue(blocked_search.is_error)
 
     def test_status_snapshot_uses_fast_receipt_inventory(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -98,7 +123,15 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {
+                            "lab_status",
+                            "developer_components",
+                            "workspace_list",
+                            "workspace_register",
+                            "codebase_status",
+                            "codebase_search",
+                            "codebase_trace",
+                        },
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)
