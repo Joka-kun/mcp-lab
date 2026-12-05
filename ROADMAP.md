@@ -8,7 +8,7 @@
 **Current working branch:** `refactor/shared-bounded-process-runner-current` (stacked on PR #29).  
 **Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Current review:** shared bounded native process supervision; PR creation and fresh hosted verification pending.
+**Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -54,7 +54,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory's duplicated subprocess implementation is being replaced by one internal `mcp_lab._process` runner for concurrent pipe draining, deadlines, per-stream/total output limits and process-group cleanup.
 - The Codebase adapter keeps its existing 2 MiB per-stream budget and domain-specific errors; the shared helper adds no dependency, daemon, container or network hop.
 - Tests cover concurrent stdout/stderr capture, native exit codes, per-stream and total limits, invalid inputs and descendant cleanup after the original process exits.
-- This branch has not yet received hosted CI or Secret Scan results. Do not treat the tests as passed until the current head runs successfully.
+- PR #75 CI run 47497425322 and Secret Scan run 47497425309 failed with no workflow steps; reruns also failed before the first step. No test suite or secret scan ran on this exact head. Eight focused local process-runner checks passed.
 - The OpenSpec lifecycle from PR #37 will be ported separately onto the current Core after the shared process runner is reviewed.
 
 ## Implemented
