@@ -80,6 +80,8 @@ The rebased CLI path now defers each adapter until the selected command handler 
 
 Subprocess regression tests assert the import boundaries. The CI benchmark smoke is retained to measure fresh-process CLI and MCP latency on the hosted runner. The historical measurements above predate this deeper command-scoped split; no additional speedup is claimed until the rebased head produces a new report.
 
+The MCP server now follows the same use-boundary rule: server import, MCP initialize and `tools/list` do not import the artifact installer, workspace registry or Codebase Memory adapter. The artifact and workspace modules load only when their corresponding tools are called; the status snapshot loads the modules it needs only when `lab_status` is invoked. A fresh-subprocess regression test covers initialize/tools-list. Hosted verification and new latency measurements are still pending, so no additional speedup is claimed.
+
 ## Current acceptance gaps
 
 The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent throughput, indexing duration or recovery time. Add those only when the product has a concrete lifecycle path and a reproducible measurement method. No performance target is considered met until it has a recorded baseline and a repeatable comparison.
