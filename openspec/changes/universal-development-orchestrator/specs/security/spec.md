@@ -121,11 +121,19 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **WHEN** approval is attempted from a pipe, non-interactive process, automatic yes flag, remote request or executor context
 - **THEN** the approval is refused without issuing a grant.
 
+#### Scenario: PLAN consent does not authorize side effects
+
+- **WHEN** the operator consents to the exact RequestId, PlanId, canonical plan digest and scope digest
+- **THEN** consent authorizes only that approved plan outcome and scope
+- **AND** it does not create or update an Issue, create a Run/worktree, start an executor, push a branch or create a PR
+- **AND** each side effect requires its own applicable PLAN_ITEM_ACTION or ACTION grant.
+
 #### Scenario: Operator approves an exact action
 
 - **WHEN** the operator uses the state-owner UID and an interactive TTY to confirm the displayed action and argument digest
 - **THEN** the broker issues a short-lived single-use grant bound to TaskRef, RunId, workspace/worktree, repository, branch, base/head SHA where applicable, action, canonical argument digest, risk tier, policy version, approver UID and nonce
-- **AND** the broker atomically consumes the grant immediately before the side effect.
+- **AND** the broker atomically consumes the grant immediately before the side effect
+- **AND** ACTION is unavailable until both TaskRef and RunId are bound.
 
 #### Scenario: Issue is created before TaskRef and RunId exist
 
@@ -133,6 +141,7 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **THEN** the one-time issue.create grant is bound to RequestId, approved PlanId and plan/scope digest, canonical repository identity, deterministic plan_item_key, canonical work-item digest, exact create arguments and provider idempotency key
 - **AND** the absence of TaskRef/RunId is an explicit pre-binding scope, not a wildcard
 - **AND** the host provider records the resulting GitHub Issue number and TaskRef in the operation receipt
+- **AND** the grant authorizes only this exact issue.create, not issue.update, push or PR creation
 - **AND** an ambiguous/lost create response is reconciled using the same effect identity and is never blindly replayed.
 
 #### Scenario: Pre-Run Issue action approval requires operator TTY
@@ -143,11 +152,19 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **AND** plan consent, MCP requests and executor events cannot substitute for this action approval
 - **AND** if the pre-Run approval path is unavailable, the Issue-create side effect remains blocked.
 
-#### Scenario: Issue is updated before a RunId exists
+#### Scenario: ACTION is denied before TaskRef and RunId are both bound
 
-- **WHEN** an existing GitHub Issue must be updated after TaskRef binding but before RunId creation
-- **THEN** the action grant binds the exact existing TaskRef and canonical update arguments
-- **AND** RunId may be absent, but TaskRef is mandatory and cannot be a wildcard.
+- **WHEN** a post-binding host action is requested while either TaskRef or RunId is absent
+- **THEN** the broker denies the operation without issuing or consuming a grant
+- **AND** no Issue update, push, PR creation or other side effect occurs
+- **AND** a missing RunId is never treated as a wildcard.
+
+#### Scenario: Issue.update is denied before RunId exists
+
+- **WHEN** an existing GitHub Issue is requested to be updated after TaskRef binding but before RunId creation
+- **THEN** the broker denies the update and no remote mutation occurs
+- **AND** the update remains blocked until RunId exists and a new ACTION grant binds the exact TaskRef, RunId, workspace/worktree, repository/revision, update arguments and lease/fencing token
+- **AND** PLAN_ITEM_ACTION cannot be reused for issue.update.
 
 #### Scenario: Approval is stale, replayed or mismatched
 
