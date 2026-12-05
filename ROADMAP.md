@@ -29,11 +29,12 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Latest verification findings
 
-- Pull-request CI run 47448720104 and secret-scan run 47448719953 passed on workspace-registry commit 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70.
-- All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed in 1.019s.
-- Separate bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
-- Performance baseline PR #28 passed CI run 47448600295 and secret scan 47448600286; 55 tests passed, and the benchmark recorded CLI status 729.7 ms median and MCP lab_status 8.0 ms median on the hosted runner.
-- Lazy-import optimization PR #29 implementation commit 118a78e2210fc5667047afebe5ae91b00d88b75fd9a368a8f40416b15b4d4a4f passed CI run 47449312407 and secret scan 47449312556; all 56 tests passed in 1.401s. Benchmark medians: CLI status 86.0 ms (-88.2%) and components list 489.1 ms (-56.7%) versus PR #28. Documentation-only follow-up d608e2c90989836cf716231571a35ad81cbc4fa488724362002ddceb765a1985 is awaiting CI.
+- Pull-request CI run 47448720104 and secret-scan run 47448719953 passed on workspace-registry commit 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70; all 68 tests passed in 1.019s.
+- Workspace-registry documentation follow-up passed CI run 47449876289 and secret scan 47449876372.
+- Bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
+- Post-bootstrap MCP smoke PR #25 passed CI run 47450554818 and secret scan 47450554887; the required Codebase Memory scout project_id argument is now supplied.
+- Performance baseline PR #28 passed CI run 47450904538 and secret scan 47450904508; all 71 tests passed in 1.181s. Hosted-runner medians: CLI status 834.9 ms, components list 1,178.6 ms and MCP lab_status 8.30 ms.
+- Lazy-import optimization PR #29 passed CI run 47451002058 and secret scan 47451002072; all 72 tests passed in 1.070s. Latest hosted-runner medians: CLI status 78.9 ms (-90.6%) and components list 427.7 ms (-63.7%) versus PR #28. Documentation-only follow-up 28ca6ac8f973978103c847450d51b75a277c0dfea07aa44c692f952202584c3b is awaiting CI.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -68,8 +69,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
 - PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
-- PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
-- PR #29 — lazy MCP server imports: implementation CI and secret scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
+- PR #25 — post-bootstrap MCP smoke: CI and secret scan pass; scout MCP smoke now supplies the required project_id.
+- PR #28 — performance baseline: benchmark harness and CI smoke run pass; 71 tests pass, no latency thresholds asserted.
+- PR #29 — lazy MCP server imports: CI and secret scan pass, 72 tests; CLI status improves 90.6% and components list 63.7%; documentation-only follow-up CI is pending.
 
 ## P0 — Reliable CI and security signal
 
