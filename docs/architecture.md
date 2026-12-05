@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018, ADR 0021 and ADR 0022.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022 and ADR 0023.
 
 ## 1. Objective
 
@@ -66,9 +66,11 @@ Workspace registration stores only a canonical path and small metadata record. I
 
 The project-local artifact installer downloads only pinned GitHub release assets, checks the expected byte size and SHA-256, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable into a versioned state directory. A receipt records the installed artifact and binary identity. Downloading is not activation or qualification; each component remains a candidate until its native workflow passes.
 
+Routine status and component-inventory imports defer `urllib.request`, archive parsing, temporary-directory and cleanup modules until install/download/extract operations execute. The MCP developer-component list uses an explicit reduced-assurance mode: receipt, layout, binary type/size and executable checks remain, full binary hashing is skipped, and `integrity_verified=false` is returned. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification. The validated manifest cache is the sole schema-validation boundary; callers do not repeat validation on cached data. A typed `ComponentInstallEvidence` carries the executable and verified digests from the same receipt check into Codebase Memory, avoiding a second receipt read.
+
 ## 6. Bounded adapter contract
 
-Every native CLI adapter must use a fixed executable and operation-to-argv mapping, an explicit registered workspace ID, environment allowlist, bounded timeout, output cap and cancellation. Codebase Memory and OpenSpec share the internal mcp_lab._process runner for concurrent stdout/stderr draining, deadlines, output caps and process-group cleanup. If a native CLI leader exits while a descendant retains an inherited pipe, the runner terminates the remaining process group immediately rather than waiting for the full operation deadline. Canonical workspace-ID resolution is centralized in mcp_lab.state.resolve_workspace; adapters must not duplicate canonical-root or symlink checks. Adapters retain their own argument validation, environment policy, timeout budgets, output limits and domain-specific errors. The shared runner is not a shell API or a separate service. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes.
+Every native CLI adapter must use a fixed executable and operation-to-argv mapping, an explicit registered workspace ID, environment allowlist, bounded timeout, output cap and cancellation. Codebase Memory and OpenSpec share the internal mcp_lab._process runner for concurrent stdout/stderr draining, deadlines, output caps and process-group cleanup. Canonical workspace-ID resolution is centralized in mcp_lab.state.resolve_workspace; adapters must not duplicate canonical-root or symlink checks. Adapters retain their own argument validation, environment policy, timeout budgets, output limits and domain-specific errors. The shared runner is not a shell API or a separate service. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes.
 
 ## 7. State ownership
 
