@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018, ADR 0021 and ADR 0022.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018, ADR 0021, ADR 0022 and ADR 0023.
 
 ## 1. Objective
 
@@ -106,6 +106,9 @@ Start with read-only diagnostics and SSH to explicitly configured hosts. Docker 
 Measure the real product: cold startup, MCP initialize/list/call latency, RSS, idle CPU, native CLI startup/call overhead, indexing duration/freshness, concurrent agents, tunnel deadlines and recovery. Do not use legacy migration scan metrics as product performance evidence.
 
 The shared bounded process runner removes duplicate subprocess-supervision code without adding a runtime dependency, daemon or process.
+
+Routine status and component-inventory imports defer HTTP, archive parsing, temporary-directory and cleanup modules until install/download/extract operations execute. The MCP developer-component list uses an explicit reduced-assurance mode: receipt schema, installation layout, binary type/size and executable checks remain, full binary SHA-256 hashing is skipped, and each row reports `integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification. `components.load_manifest` is the single schema-validation boundary; its path-keyed cache validates on a miss and returns detached copies, so callers must not validate the copy again. A frozen, slotted `ComponentInstallEvidence` carries the verified binary path, component version, pinned artifact digest and verified binary digest from one receipt check into Codebase Memory, avoiding a second receipt read while preserving the Path-returning status API.
+
 
 The workspace registry uses the Python standard-library SQLite driver, indexed uniqueness constraints and short transactions. It avoids an extra service, network hop and third-party persistence dependency. The database is opened per operation with a bounded busy timeout and closed immediately; no long-lived connection pool or background watcher is required.
 
