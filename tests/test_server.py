@@ -35,8 +35,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                             "workspace_list",
                             "workspace_register",
                             "codebase_status",
-                            "codebase_search",
-                            "codebase_trace",
+                            "codebase_search_graph",
+                            "codebase_trace_path",
                         },
                     )
 
@@ -79,7 +79,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(freshness["fresh"])
 
                     blocked_search = await client.call_tool(
-                        "codebase_search",
+                        "codebase_search_graph",
                         {
                             "workspace_id": workspace_data["id"],
                             "query": "component_summaries",
@@ -129,8 +129,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                             "workspace_list",
                             "workspace_register",
                             "codebase_status",
-                            "codebase_search",
-                            "codebase_trace",
+                            "codebase_search_graph",
+                            "codebase_trace_path",
                         },
                     )
                     result = await session.call_tool("lab_status", arguments={})
