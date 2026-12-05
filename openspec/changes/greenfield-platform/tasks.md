@@ -48,4 +48,4 @@
 
 ## 5. Core coverage-response contract
 
-- [x] 5.1 Require exact Codebase Memory path totals, a complete non-paginated response and one-to-one requested/returned path rows; reject duplicate, malformed, missing, unrequested and mismatched rows, with regression tests (PR #120; hosted verification pending).
+- [x] 5.1 Require exact Codebase Memory path totals, a complete non-paginated response and one-to-one requested/returned path rows; reject duplicate, malformed, missing, unrequested and mismatched rows, with regression tests (PR #135; hosted verification pending).
