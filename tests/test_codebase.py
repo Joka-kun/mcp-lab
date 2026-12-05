@@ -169,6 +169,66 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(graph_result["rows"][0][2], "src/mcp_lab/components.py")
         self.assertTrue(graph_result["verified_only"])
 
+    def test_graph_search_preserves_incomplete_pagination_after_path_filtering(self):
+        self.index_once()
+
+        def paginated_call(binary, workspace, env, tool, arguments, timeout=90):
+            if tool != "search_graph":
+                return self.fake_call(binary, workspace, env, tool, arguments, timeout)
+            result = json.loads(self.fake_call(binary, workspace, env, tool, arguments, timeout))
+            result["total"] = 42
+            result["has_more"] = True
+            return json.dumps(result)
+
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=paginated_call),
+        ):
+            result = query_graph(
+                self.product,
+                self.workspace_id,
+                operation="search_graph",
+                query="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=5,
+            )
+
+        graph = result["graph_result"]
+        self.assertEqual(graph["returned"], 1)
+        self.assertEqual(graph["unfiltered_total"], 42)
+        self.assertTrue(graph["unfiltered_has_more"])
+        self.assertTrue(graph["has_more"])
+        self.assertTrue(graph["truncated"])
+        self.assertEqual(graph["total_relation"], "gte")
+        self.assertFalse(graph["verified_results_complete"])
+
+    def test_graph_search_rejects_missing_pagination_metadata(self):
+        self.index_once()
+
+        def malformed_call(binary, workspace, env, tool, arguments, timeout=90):
+            if tool != "search_graph":
+                return self.fake_call(binary, workspace, env, tool, arguments, timeout)
+            result = json.loads(self.fake_call(binary, workspace, env, tool, arguments, timeout))
+            result.pop("has_more")
+            return json.dumps(result)
+
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=malformed_call),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "pagination metadata"):
+                query_graph(
+                    self.product,
+                    self.workspace_id,
+                    operation="search_graph",
+                    query="component_summaries",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                )
+
     def test_graph_trace_is_navigation_only(self):
         self.index_once()
         with (
