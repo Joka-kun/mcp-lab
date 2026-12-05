@@ -22,10 +22,13 @@ The greenfield branch includes:
 - A wheel that includes the canonical component manifest and can run without a source checkout.
 - An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
 - Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
+- A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
 The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
 The CLI provides explicit Codebase Memory index/status commands. The Core exposes only read-only Scout graph search/trace tools: each call resolves an explicitly registered workspace and verifies the exact Git revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to those verified files. Trace is navigation-only; resolve source citations through codebase_search. The Core never indexes automatically and never exposes upstream maintenance or mutation tools.
+
+The CLI also provides bounded OpenSpec list/show/strict-validate/archive operations. Every operation requires a registered workspace ID; archive additionally requires `--confirm`. OpenSpec remains the specification engine, while MCP Lab reuses its shared workspace resolver and bounded native-process runner.
 
 The greenfield Core and workspace-registry baseline passed GitHub CI and Secret Scan; all 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. An earlier same-runner CLI benchmark recorded 90.6% lower status latency and 63.7% lower component-list latency after removing eager MCP server imports; the deeper command-scoped import changes are awaiting a fresh measurement. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
@@ -37,12 +40,14 @@ Register workspaces explicitly:
 
 ~~~sh
 mcp-lab workspace add my-project /absolute/path/to/project
-mcp-lab workspace list
-mcp-lab status
-mcp-lab workspace add my-project /path/to/repo
 mcp-lab workspace list  # copy the registered workspace ID
+mcp-lab status
 mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
 mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
+mcp-lab --root /path/to/mcp-lab openspec list --workspace-id <workspace-id>
+mcp-lab --root /path/to/mcp-lab openspec show greenfield-platform --workspace-id <workspace-id>
+mcp-lab --root /path/to/mcp-lab openspec validate greenfield-platform --workspace-id <workspace-id>
+mcp-lab --root /path/to/mcp-lab openspec archive completed-change --workspace-id <workspace-id> --confirm
 ~~~
 
 MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
@@ -72,9 +77,10 @@ The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to std
 
 - One small MCP Core; no generic gateway or second tool registry.
 - Native upstream interfaces for Beads, OpenSpec and Codebase Memory.
+- One shared bounded process runner and registered-workspace resolver for native adapters.
 - Superpowers remains an agent-side plugin/skills package, not a daemon.
 - Explicitly selected workspaces; no automatic registration of historical projects.
 - No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
 
-See docs/architecture.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.
+See docs/architecture.md, docs/openspec.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.
