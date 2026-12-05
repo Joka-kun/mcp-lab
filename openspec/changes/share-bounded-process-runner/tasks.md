@@ -1,0 +1,7 @@
+## 1. Shared process boundary
+
+- [x] Add the shared bounded process runner with fixed argv, explicit cwd/environment, concurrent stream draining, deadline and process-group cleanup.
+- [x] Preserve Codebase Memory's per-stream output limit and OpenSpec's aggregate output limit.
+- [x] Replace duplicated low-level runners while retaining adapter-specific error/exit behavior.
+- [x] Add direct tests for stream capture, output budgets, invalid command strings, timeout and descendant cleanup.
+- [ ] Run strict OpenSpec validation and the complete CI suite on the rebased branch.

@@ -28,7 +28,10 @@ async def main() -> None:
             await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            expected_tools = {"lab_status", "developer_components"}
+            expected_tools = {
+                "lab_status", "developer_components", "workspace_list",
+                "workspace_register", "codebase_search", "codebase_trace",
+            }
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")
 
@@ -36,10 +39,12 @@ async def main() -> None:
             if status_result.is_error:
                 raise RuntimeError("lab_status failed over the canonical MCP endpoint")
             status = unwrap(status_result)
-            if status.get("installed_developer_component_count") != 3:
-                raise RuntimeError(f"expected three installed candidates, got: {status}")
-            if status.get("agent_side_developer_component_count") != 1:
-                raise RuntimeError(f"expected one agent-side component, got: {status}")
+            if status.get("product") != "MCP Lab" or status.get("core_status") != "ready":
+                raise RuntimeError(f"MCP Lab Core is not ready: {status}")
+            if status.get("developer_component_count") != 4:
+                raise RuntimeError(f"expected four Developer components, got: {status}")
+            if status.get("state_status") != "ready" or status.get("registered_workspace_count") != 0:
+                raise RuntimeError(f"unexpected initial MCP Lab state: {status}")
 
             components_result = await session.call_tool("developer_components", arguments={})
             if components_result.is_error:
@@ -61,7 +66,7 @@ async def main() -> None:
                     if item["installation_model"] != "agent-side" or item["installed"]:
                         raise RuntimeError("Superpowers must remain an agent-side integration")
 
-    print("MCP Lab post-bootstrap MCP inventory: 3 installed candidates, 1 agent-side integration: PASS")
+    print("MCP Lab post-bootstrap MCP inventory: six-tool Core and four Developer components: PASS")
 
 
 if __name__ == "__main__":
