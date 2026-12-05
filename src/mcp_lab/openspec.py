@@ -238,7 +238,7 @@ def validate_item(
     item: str,
     *,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     return _run(
         project_root,
