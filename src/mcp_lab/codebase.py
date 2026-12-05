@@ -597,15 +597,14 @@ def index_workspace(
         return receipt
 
 
-def _index_status(
-    product_root: Path,
-    workspace_id: str,
+def _index_status_for_workspace(
+    product: Path,
+    workspace: Path,
     *,
     coverage_paths: tuple[str, ...] = (),
+    coverage_paths_are_validated: bool = False,
 ) -> tuple[dict[str, Any], Path | None]:
-    """Return freshness status and the once-verified binary path for internal callers."""
-    product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+    """Check a pre-resolved workspace without repeating registry or path resolution."""
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
@@ -642,7 +641,11 @@ def _index_status(
     if receipt.get("working_tree_status_sha256") != snapshot["status_sha256"]:
         reasons.append("working_tree_state_mismatch")
 
-    requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
+    requested = (
+        coverage_paths
+        if coverage_paths_are_validated
+        else tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
+    )
     if len(requested) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
     if not reasons:
@@ -662,6 +665,23 @@ def _index_status(
         "reasons": reasons,
         "receipt": receipt,
     }, binary
+
+
+
+def _index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], Path | None]:
+    """Resolve a workspace once, then verify its receipt and requested coverage."""
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
+    return _index_status_for_workspace(
+        product,
+        workspace,
+        coverage_paths=coverage_paths,
+    )
 
 
 def index_status(
@@ -701,7 +721,7 @@ def query_graph(
 ) -> dict[str, Any]:
     """Run a bounded read-only Scout query against a fresh registered workspace."""
     product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+    workspace_record, workspace = _registered_workspace(workspace_id)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, item) for item in coverage_paths))
     if not paths or len(paths) > 8:
         raise CodebaseMemoryError("one to eight verified coverage paths are required")
@@ -727,7 +747,12 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary = _index_status(product, workspace_id, coverage_paths=paths)
+    status, binary = _index_status_for_workspace(
+        product,
+        workspace,
+        coverage_paths=paths,
+        coverage_paths_are_validated=True,
+    )
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
@@ -792,6 +817,7 @@ def query_graph(
         result["verified_results_complete"] = not bool(result["unfiltered_has_more"])
     return {
         "workspace_id": workspace_id,
+        "workspace_name": workspace_record.name,
         "project_id": receipt["project_id"],
         "git_head_sha": receipt["git_head_sha"],
         "verified_coverage": list(paths),

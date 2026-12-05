@@ -128,6 +128,34 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.workspace / ".state").exists())
 
+    def test_graph_query_resolves_workspace_and_coverage_paths_once(self):
+        self.index_once()
+        from mcp_lab.codebase import _coverage_path, _root
+        from mcp_lab.state import get_workspace
+
+        with (
+            patch("mcp_lab.codebase._root", wraps=_root) as root,
+            patch("mcp_lab.codebase.get_workspace", wraps=get_workspace) as get,
+            patch("mcp_lab.codebase._coverage_path", wraps=_coverage_path) as coverage_path,
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            result = query_graph(
+                self.product,
+                self.workspace_id,
+                operation="search_graph",
+                query="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=5,
+            )
+
+        root.assert_called_once_with(self.product)
+        get.assert_called_once_with(self.workspace_id)
+        coverage_path.assert_called_once_with(self.workspace, "src/mcp_lab/components.py")
+        self.assertEqual(result["workspace_name"], "workspace")
+
     def test_graph_search_is_freshness_gated_and_scoped_to_verified_files(self):
         receipt = self.index_once()
         with (

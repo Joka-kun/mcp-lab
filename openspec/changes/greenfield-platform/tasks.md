@@ -36,6 +36,7 @@
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
 - [x] 3.8 Enforce the freshness gate on every agent-facing graph call through the canonical Core-level Codebase Memory Scout adapter; search is restricted to exact verified paths and trace is explicitly navigation-only.
 - [x] 3.9 Batch exact Codebase Memory coverage checks for indexing and graph freshness into one bounded native call (maximum 128 paths), avoiding per-path subprocess overhead (PR #44).
+- [x] 3.10 Resolve the canonical workspace and requested coverage paths once per graph request; reuse that context across receipt verification and Scout execution (PR #45).
 
 ## 4. Self-hosted product ownership
 

@@ -78,6 +78,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     workspace_id = unwrap_result(registered)["id"]
                     expected = {
                         "workspace_id": workspace_id,
+                        "workspace_name": "example",
                         "project_id": "mcp-lab-test",
                         "git_head_sha": "a" * 40,
                         "verified_coverage": ["src/main.py"],
