@@ -82,6 +82,70 @@ def result_text(result: dict[str, Any]) -> str:
     return "\n".join(chunks)
 
 
+def structured_payload(result: Any) -> dict[str, Any]:
+    """Return one structured MCP tool payload from either client or CLI result."""
+    if isinstance(result, dict):
+        envelope = result
+    elif hasattr(result, "model_dump"):
+        envelope = result.model_dump(by_alias=True)
+    else:
+        envelope = {}
+
+    structured = envelope.get("structuredContent")
+    if isinstance(structured, dict):
+        if isinstance(structured.get("result"), dict):
+            structured = structured["result"]
+        return structured
+
+    blocks = envelope.get("content", []) or getattr(result, "content", [])
+    chunks = []
+    for block in blocks:
+        if isinstance(block, dict) and block.get("type") == "text":
+            chunks.append(block.get("text", ""))
+        elif getattr(block, "type", None) == "text":
+            chunks.append(getattr(block, "text", ""))
+    raw = "\n".join(chunk for chunk in chunks if chunk)
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"coverage tool did not return structured JSON: {raw[-3000:]}") from exc
+    if isinstance(payload, dict) and isinstance(payload.get("result"), dict):
+        payload = payload["result"]
+    if not isinstance(payload, dict):
+        raise RuntimeError("coverage tool returned an unexpected structured result")
+    return payload
+
+
+def assert_exact_coverage_response(payload: dict[str, Any], requested_path: str) -> None:
+    expected_count = 1
+    if (
+        type(payload.get("path_total")) is not int
+        or payload.get("path_total") != expected_count
+        or type(payload.get("path_returned")) is not int
+        or payload.get("path_returned") != expected_count
+        or payload.get("path_has_more") is not False
+    ):
+        raise RuntimeError(
+            "coverage response did not confirm exact, complete path totals: "
+            + json.dumps(payload, ensure_ascii=False)[:3000]
+        )
+    rows = payload.get("paths")
+    if not isinstance(rows, list) or len(rows) != expected_count:
+        raise RuntimeError("coverage response did not return exactly one requested path row")
+    row = rows[0]
+    if (
+        not isinstance(row, dict)
+        or row.get("requested_path") != requested_path
+        or row.get("path") != requested_path
+        or row.get("status") != "no_recorded_issue"
+        or row.get("freshness") != "metadata_match"
+    ):
+        raise RuntimeError(
+            "coverage response did not exactly match the requested fresh source path: "
+            + json.dumps(payload, ensure_ascii=False)[:3000]
+        )
+
+
 async def verify_scout_mcp(
     binary: Path, repo: Path, env: dict[str, str], expected_head_sha: str, project_id: str
 ) -> None:
@@ -153,18 +217,10 @@ async def verify_scout_mcp(
         )
         if coverage.is_error:
             raise RuntimeError("Codebase Memory MCP check_index_coverage failed")
-        coverage_text = "\n".join(
-            block.text for block in coverage.content if hasattr(block, "text")
+        assert_exact_coverage_response(
+            structured_payload(coverage),
+            "src/mcp_lab/components.py",
         )
-        if "src/mcp_lab/components.py" not in coverage_text:
-            raise RuntimeError(
-                f"MCP coverage response did not include the requested source file: {coverage_text[:2000]}"
-            )
-        if "metadata_match" not in coverage_text:
-            raise RuntimeError(
-                "MCP coverage did not confirm that the indexed source metadata matches the checkout: "
-                f"{coverage_text[:3000]}"
-            )
 
         search = await asyncio.wait_for(
             client.call_tool(
@@ -425,11 +481,10 @@ def main() -> int:
         search_text = result_text(search)
         if "component_summaries" not in search_text:
             raise RuntimeError("one-shot search_graph did not find component_summaries")
-        coverage_text = result_text(coverage)
-        if "src/mcp_lab/components.py" not in coverage_text or "metadata_match" not in coverage_text:
-            raise RuntimeError(
-                f"one-shot coverage did not confirm the requested fresh source file: {coverage_text[:3000]}"
-            )
+        assert_exact_coverage_response(
+            structured_payload(coverage),
+            "src/mcp_lab/components.py",
+        )
 
         asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before, project_id))
         asyncio.run(verify_mcp_lab_gateway(repo, env, workspace_id, git_head_before))
