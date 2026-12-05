@@ -416,14 +416,16 @@ def install_component(
     )
     target = version_root / architecture.replace("/", "_")
     with _component_install_lock(version_root, architecture):
-        existing = _installed_binary(target, component_id, component["version"], architecture, artifact)
+        existing = _installed_binary(
+            target, component_id, component["version"], architecture, artifact
+        )
         if existing is not None:
             return existing
         if target.exists() or target.is_symlink():
             raise ArtifactError(
                 f"installation path has no valid integrity receipt; refusing to overwrite: {target}"
             )
-    
+
         stage = Path(tempfile.mkdtemp(prefix=".install-", dir=version_root))
         try:
             archive_path = stage / "artifact.tar.gz"
