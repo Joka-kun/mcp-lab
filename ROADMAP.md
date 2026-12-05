@@ -4,11 +4,11 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current documentation branch:** `docs/architecture-record-consistency` (PR #55).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
-**Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
+**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; hosted verification pending).  
+**Current working branch:** `build/reproducible-python-dependencies` (dependency-lock implementation; hosted verification pending).  
+**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules), #71 (exact Codebase Memory coverage contract).  
+**Unverified heads:** PR #71 and current dependency-lock work require executable hosted CI/Secret Scan runs; several older PR heads also have zero-step runner failures.  
+**Draft PR:** dependency-lock work — pinned uv toolchain, universal Python lock and locked CI installation.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -45,7 +45,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
-- No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
+- The dependency-lock branch adds `uv.lock` with 30 pinned registry package entries (including `mcp==2.3.0`, `mcp-types==2.3.0` and the complete runtime closure), registry artifact hashes, Python 3.12–3.13 scope and uv 0.10.0 enforcement. CI now uses `uv sync --locked` and exports the same hashed runtime graph for isolated wheel verification; hosted execution is pending.
 - Repository hygiene audit of the current 52-file tree found no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #62 now ignores explicit local-state/build/cache artifacts while keeping generic product directories and shared editor configuration trackable.
 
 ## Implemented
@@ -105,10 +105,12 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
 - [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #37, #48, #55, #56, #57, #58, #60, #51 and #62 before marking their changes verified. Targeted reruns for #55, #56, #57 and #62 also ended before the first workflow step; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore GitHub-hosted runner assignment for the current dependency-lock PR; a zero-step job is not evidence that uv or application tests passed.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
-- [ ] Generate a hash-locked transitive Python dependency lock for supported platforms.
+- [x] Add `uv.lock` with pinned transitive runtime packages and artifact hashes; pin uv 0.10.0 and move source-checkout CI to `uv sync --locked` (dependency-lock PR; hosted verification pending).
+- [ ] Verify `uv lock --check`, locked sync, wheel dependency export and the full test suite on an executable hosted runner.
 - [ ] Implement a minimal self-hosted runtime and Docker Compose packaging; do not import the old Home Lab runtime or its service topology.
 - [ ] Execute the project-local bootstrap, initialize the canonical Beads workspace and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
