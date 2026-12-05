@@ -9,7 +9,7 @@ from typing import Sequence
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status
-from mcp_lab.state import WorkspaceResolutionError, resolve_workspace
+from mcp_lab.state import WorkspaceResolutionError, resolve_registered_workspace
 
 _ITEM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _MAX_OUTPUT_BYTES = 1_000_000
@@ -21,7 +21,6 @@ class OpenSpecError(RuntimeError):
     """A bounded native OpenSpec operation could not be completed safely."""
 
 
-OpenSpecResult = ProcessResult
 def _validate_item_name(value: str) -> str:
     if not isinstance(value, str) or not _ITEM_NAME.fullmatch(value):
         raise OpenSpecError("OpenSpec item names must be lowercase kebab-case without paths or options")
@@ -30,12 +29,10 @@ def _validate_item_name(value: str) -> str:
 
 def _workspace_root(workspace_id: str) -> Path:
     try:
-        _, root = resolve_workspace(workspace_id)
+        _, root = resolve_registered_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc)) from exc
-    openspec_dir = root / "openspec"
-    if openspec_dir.is_symlink() or not openspec_dir.is_dir():
-        raise OpenSpecError(f"workspace has no safe openspec/ directory: {root}")
+    _require_real_directory(root / "openspec", "workspace openspec/ directory")
     return root
 
 
@@ -158,6 +155,9 @@ def _validate_archive_target(root: Path, change: str) -> None:
                     raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
                 pending.append((Path(entry.path), target))
             elif entry.is_file(follow_symlinks=False):
+                source_info = entry.stat(follow_symlinks=False)
+                if source_info.st_nlink > 1:
+                    raise OpenSpecError("active OpenSpec source spec file is hard-linked elsewhere")
                 if target_info is not None and (
                     not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink > 1
                 ):
@@ -222,7 +222,7 @@ def show_item(
     *,
     item_type: str | None = None,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     if item_type not in {None, "change", "spec"}:
         raise OpenSpecError("OpenSpec type must be change or spec")
@@ -256,7 +256,7 @@ def archive_change(
     confirmed: bool,
     manifest_path: Path | None = None,
 ) -> ProcessResult:
-    if not confirmed:
+    if confirmed is not True:
         raise OpenSpecError(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
         )

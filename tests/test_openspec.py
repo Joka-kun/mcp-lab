@@ -81,6 +81,12 @@ class OpenSpecAdapterTests(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 2)
         run_native.assert_not_called()
 
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_unregistered_workspace_is_rejected_before_binary_lookup(self, install_status):
+        with self.assertRaisesRegex(OpenSpecError, "workspace is not registered"):
+            list_items(self.project_root, "missing-workspace")
+        install_status.assert_not_called()
+
     def test_registered_workspace_replaced_by_symlink_is_rejected(self):
         moved = self.root / "workspace-original"
         self.workspace.rename(moved)
@@ -106,9 +112,9 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
-    @patch("mcp_lab.openspec.resolve_workspace")
+    @patch("mcp_lab.openspec.resolve_registered_workspace")
     def test_archive_requires_confirmation_before_workspace_or_process_access(
-        self, resolve_workspace, install_status, run_native
+        self, resolve_registered_workspace, install_status, run_native
     ):
         with self.assertRaisesRegex(OpenSpecError, "pass --confirm"):
             archive_change(
@@ -117,7 +123,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
                 "add-feature",
                 confirmed=False,
             )
-        resolve_workspace.assert_not_called()
+        resolve_registered_workspace.assert_not_called()
         install_status.assert_not_called()
         run_native.assert_not_called()
 
@@ -211,6 +217,19 @@ class OpenSpecAdapterTests(unittest.TestCase):
         outside.write_text("# External\\n", encoding="utf-8")
         os.link(outside, destination / "spec.md")
         with self.assertRaisesRegex(OpenSpecError, "not a private regular file"):
+            archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_hardlinked_source_spec_file(self, install_status, run_native):
+        source = self.change / "specs" / "capability"
+        source.mkdir(parents=True)
+        external = self.root / "external-source.md"
+        external.write_text("# External\\n", encoding="utf-8")
+        os.link(external, source / "spec.md")
+        with self.assertRaisesRegex(OpenSpecError, "source spec file is hard-linked"):
             archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
         install_status.assert_not_called()
         run_native.assert_not_called()
