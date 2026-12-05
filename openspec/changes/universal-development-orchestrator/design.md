@@ -603,6 +603,12 @@ CHAT 11 owns 34 run-level cross-interface scenarios. XID-04 (incomplete/unavaila
 
 Architecture is considered complete when the design and ADR are committed on the coordinator-approved base and one Draft PR contains only the two CHAT 04-owned paths.
 
+The complete OpenSpec change (proposal, user-workflow spec, design and security spec) must pass:
+~~~text
+openspec validate universal-development-orchestrator --strict --json --no-interactive
+~~~
+The current CI strict-validation allowlist does not yet include universal-development-orchestrator. CHAT 02 identified this in #150; the coordinator must assign the workflow allowlist update to its CI owner after all change artifacts are present. CHAT 04 does not edit .github/workflows/ci.yml or claim native strict validation passed.
+
 Implementation is considered complete only when ORCH-001 acceptance criteria in #150 are met with exact commit, verification, independent-review and CI evidence. An agent completion claim or zero-step CI job is not acceptance.
 
 No implementation branch may be created from an unapproved or moved base. No merge, force-push, branch deletion, issue closure, release or deployment is authorized by this design.
