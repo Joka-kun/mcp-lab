@@ -398,6 +398,30 @@ class CodebaseReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(CodebaseMemoryError, "workspace is not registered"):
                 index_status(self.product, "not-registered")
 
+    def test_workspace_replaced_by_symlink_after_resolution_is_rejected(self):
+        from mcp_lab.codebase import _registered_workspace
+
+        self.index_once()
+        original_resolver = _registered_workspace
+
+        def resolve_then_replace(workspace_id):
+            record, root = original_resolver(workspace_id)
+            original = root.with_name("workspace-original")
+            root.rename(original)
+            replacement = root.parent / "replacement"
+            replacement.mkdir()
+            root.symlink_to(replacement, target_is_directory=True)
+            return record, root
+
+        with (
+            patch("mcp_lab.codebase._registered_workspace", side_effect=resolve_then_replace) as resolver,
+            patch("mcp_lab.codebase._cbm", side_effect=AssertionError("replaced workspace must not be queried")),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "no longer a real directory"):
+                index_status(self.product, self.workspace_id)
+
+        resolver.assert_called_once_with(self.workspace_id)
+
     def test_registered_workspace_replaced_by_symlink_is_rejected(self):
         original = self.workspace.with_name("workspace-original")
         self.workspace.rename(original)

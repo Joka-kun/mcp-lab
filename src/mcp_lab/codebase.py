@@ -604,6 +604,12 @@ def _index_status_resolved(
     coverage_paths: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], Path | None, dict[str, str] | None]:
     """Check a previously resolved workspace without reopening the registry or resolving paths again."""
+    try:
+        root_info = workspace.lstat()
+    except OSError as exc:
+        raise CodebaseMemoryError("registered workspace path changed or is no longer available") from exc
+    if not stat.S_ISDIR(root_info.st_mode):
+        raise CodebaseMemoryError("registered workspace path changed or is no longer a real directory")
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
