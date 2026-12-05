@@ -45,3 +45,6 @@
 - [x] 4.4.1 Implement the MCP Lab-owned local workspace registry with explicit registration/listing, canonical paths, duplicate protection and owner-only embedded SQLite state.
 - [ ] 4.4.2 Implement profiles, product configuration and independent component lifecycle.
 - [ ] 4.5 Validate install, developer workflows, update and recovery on a clean host with no Home Lab installed or reachable.
+## 5. Core coverage-response contract
+
+- [x] 5.1 Require exact Codebase Memory path totals, a complete non-paginated response and one-to-one requested/returned path rows; reject duplicate, malformed, missing, unrequested and mismatched rows, with regression tests (PR #96; hosted verification pending).
