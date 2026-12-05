@@ -5,7 +5,7 @@
 
 ## Context
 
-Codebase Memory owns its graph and native CLI, while MCP Lab owns workspace validation, freshness receipts and access gating. The Codebase Memory adapter already has a bounded subprocess runner with concurrent pipe draining and process-group cleanup. OpenSpec also needs the same process-safety guarantees. Maintaining independent implementations creates duplicated lifecycle code and allows timeout, output-limit and descendant-cleanup behavior to drift.
+Codebase Memory owns its graph and native CLI, while MCP Lab owns workspace validation, freshness receipts and access gating. The Codebase Memory adapter contains bounded subprocess supervision for concurrent pipe draining, deadlines, output limits and process-group cleanup. Future native adapters, including the planned OpenSpec lifecycle adapter, need the same guarantees. Copying this lifecycle code into every adapter would create drift.
 
 ## Decision
 
@@ -19,7 +19,7 @@ Codebase Memory owns its graph and native CLI, while MCP Lab owns workspace vali
 
 ## Consequences
 
-- Codebase Memory and OpenSpec share one tested implementation of process supervision.
-- Adapters retain independent security policies and operation allowlists.
+- Codebase Memory now uses one tested internal implementation of process supervision.
+- Future native adapters can reuse the same primitive while retaining independent security policies and operation allowlists.
 - The change adds no runtime dependency, daemon, container or network hop.
 - Future native adapters can reuse the same primitive without copying process lifecycle code.
