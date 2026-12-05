@@ -157,6 +157,32 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(graph_result["rows"][0][2], "src/mcp_lab/components.py")
         self.assertTrue(graph_result["verified_only"])
 
+    def test_graph_query_resolves_product_and_workspace_context_once(self):
+        self.index_once()
+        from mcp_lab.codebase import _registered_workspace, _root
+
+        with (
+            patch("mcp_lab.codebase._root", wraps=_root) as root,
+            patch(
+                "mcp_lab.codebase._registered_workspace",
+                wraps=_registered_workspace,
+            ) as resolve_workspace,
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            query_graph(
+                self.product,
+                self.workspace_id,
+                operation="search_graph",
+                query="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=5,
+            )
+        self.assertEqual(root.call_count, 1)
+        self.assertEqual(resolve_workspace.call_count, 1)
+
     def test_graph_trace_is_navigation_only(self):
         self.index_once()
         with (

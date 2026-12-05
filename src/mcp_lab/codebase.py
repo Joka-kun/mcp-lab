@@ -608,15 +608,12 @@ def index_workspace(
         return receipt
 
 
-def _index_status(
-    product_root: Path,
-    workspace_id: str,
-    *,
-    coverage_paths: tuple[str, ...] = (),
+def _index_status_for_workspace(
+    product: Path,
+    workspace: Path,
+    requested: tuple[str, ...],
 ) -> tuple[dict[str, Any], Path | None]:
-    """Return freshness status and the once-verified binary path for internal callers."""
-    product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+    """Check freshness using an already resolved product/workspace context."""
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
@@ -653,9 +650,6 @@ def _index_status(
     if receipt.get("working_tree_status_sha256") != snapshot["status_sha256"]:
         reasons.append("working_tree_state_mismatch")
 
-    requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
-    if len(requested) > 128:
-        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
     if not reasons:
         env = _env(product, workspace)
         for path in requested:
@@ -673,6 +667,20 @@ def _index_status(
         "reasons": reasons,
         "receipt": receipt,
     }, binary
+
+def _index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], Path | None]:
+    """Resolve the request context once, then evaluate its freshness receipt."""
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
+    requested = tuple(dict.fromkeys(_coverage_path(workspace, path) for path in coverage_paths))
+    if len(requested) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    return _index_status_for_workspace(product, workspace, requested)
 
 
 def index_status(
@@ -738,7 +746,7 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary = _index_status(product, workspace_id, coverage_paths=paths)
+    status, binary = _index_status_for_workspace(product, workspace, paths)
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
