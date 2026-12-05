@@ -282,15 +282,20 @@ def _open_directory_at(
         if dir_fd is None:
             descriptor = os.open(path, flags)
         else:
+            if name is None:
+                raise ValueError("a relative directory name is required with dir_fd")
             descriptor = os.open(name, flags, dir_fd=dir_fd)
     except FileNotFoundError:
         return None
     except OSError as exc:
         if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
             try:
-                info = path.lstat() if dir_fd is None else os.stat(
-                    name, dir_fd=dir_fd, follow_symlinks=False
-                )
+                if dir_fd is None:
+                    info = path.lstat()
+                else:
+                    if name is None:
+                        return None
+                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
             except OSError:
                 return None
             if stat.S_ISLNK(info.st_mode):
