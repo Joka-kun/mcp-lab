@@ -13,7 +13,7 @@ MCP Lab integrates and manages these tools. It does not create a second task dat
 
 ## Current implementation
 
-The greenfield branch includes:
+MCP Lab includes:
 
 - One canonical MCP server using the official MCP Python SDK 2.3.0.
 - An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup.
@@ -56,10 +56,11 @@ MCP Lab never automatically imports old project registrations or scans the files
 
 ## Install and run
 
-Requires Python 3.12 or 3.13.
+Source installation requires Python 3.12 or 3.13 and uv 0.10.0. Use the checked-in dependency lock to reproduce the runtime.
 
 ~~~sh
-python -m pip install .
+uv sync --locked --no-dev
+. .venv/bin/activate
 mcp-lab --version
 mcp-lab status
 mcp-lab components list
@@ -73,7 +74,17 @@ mcp-lab server run
 
 The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
-The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to stderr. Docker Compose packaging, the official OpenAI tunnel integration, full component lifecycle and infrastructure tools remain in progress.
+The server uses MCP stdio. Protocol messages go to stdout and diagnostics go to stderr.
+
+### Isolated Docker Compose runtime
+
+~~~sh
+docker compose build mcp
+docker compose run --rm -T mcp status
+docker compose run --rm -T mcp server run
+~~~
+
+Use the last command as the MCP client's stdio transport. The container runs as UID 65532 with a read-only filesystem, a dedicated state volume, no network and no exposed ports. The default profile can report status and persist the registry without any external service. Native components and repository mounts require an explicit operator configuration. The source-install route above supports component installation and local workspaces.
 
 ## Architecture
 

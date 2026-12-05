@@ -50,6 +50,13 @@ MCP Lab MUST maintain its own local workspace registry without relying on an ext
 
 MCP Lab MUST provide one coherent self-hosted product for AI-assisted software development and controlled infrastructure operations.
 
+#### Scenario: Isolated container install
+
+- **WHEN** an operator builds the standalone runtime and starts the MCP stdio service
+- **THEN** the runtime uses the locked Python dependency set and starts as a non-root user
+- **AND** the workspace registry persists in a dedicated state volume across invocations
+- **AND** the default container has no network access, host volumes, published ports or Docker control socket
+
 #### Scenario: Operator checks product readiness
 
 - **WHEN** an operator requests MCP Lab status

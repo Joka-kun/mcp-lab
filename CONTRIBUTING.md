@@ -25,6 +25,8 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 ## Local validation
 
 ~~~bash
+uv sync --locked --no-dev
+. .venv/bin/activate
 python scripts/validate_components.py
 python -m unittest discover -s tests -v
 python -m compileall -q src tests scripts
@@ -32,4 +34,4 @@ python -m pip check
 git diff --check
 ~~~
 
-CI must pass before merge. Production deployment is a separate, explicitly approved operation.
+Record the exact revision and successful checks before merge. When hosted jobs do not start, use an isolated runner and report the checks it actually executed. Production deployment is a separate, explicitly approved operation.

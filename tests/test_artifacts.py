@@ -8,7 +8,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -166,6 +169,93 @@ assert not unexpected, sorted(unexpected)
                 hashlib.sha256(binary.read_bytes()).hexdigest(),
             )
 
+    def test_concurrent_installs_share_one_verified_download(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        download_count = 0
+        count_lock = threading.Lock()
+        start = threading.Barrier(2)
+
+        def delayed_download(request, timeout=60):
+            nonlocal download_count
+            with count_lock:
+                download_count += 1
+            time.sleep(0.1)
+            return FakeResponse(archive)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", side_effect=delayed_download),
+            ):
+                def install():
+                    start.wait(timeout=5)
+                    return install_component(root, "beads", system="Linux", machine="x86_64")
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    first = pool.submit(install)
+                    second = pool.submit(install)
+                    binaries = [first.result(timeout=10), second.result(timeout=10)]
+
+            self.assertEqual(download_count, 1)
+            self.assertEqual(binaries[0], binaries[1])
+            self.assertTrue(binaries[0].is_file())
+            self.assertEqual(
+                json.loads((binaries[0].parent.parent / "install.json").read_text())["binary_sha256"],
+                hashlib.sha256(binaries[0].read_bytes()).hexdigest(),
+            )
+
+    def test_symlinked_install_lock_is_rejected_before_download(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            version_root = root / ".state" / "components" / "beads" / "1.3.4"
+            version_root.mkdir(parents=True)
+            lock_path = version_root / ".linux_amd64.install.lock"
+            external_file = Path(outside) / "external"
+            external_file.write_text("not a lock")
+            lock_path.symlink_to(external_file)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen") as opener,
+            ):
+                with self.assertRaisesRegex(ArtifactError, "component installation lock"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            opener.assert_not_called()
+
+    def test_install_lock_with_hard_link_is_rejected(self):
+        from mcp_lab.artifacts import _installation_lock
+
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            target = root / "linux_amd64"
+            lock_path = root / ".linux_amd64.install.lock"
+            lock_path.touch(mode=0o600)
+            os.link(lock_path, Path(outside) / "linked-lock")
+            with self.assertRaisesRegex(ArtifactError, "unsafe ownership or permissions"):
+                with _installation_lock(target):
+                    self.fail("hard-linked install lock must be rejected")
+
+    def test_install_lock_with_broad_permissions_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            version_root = root / ".state" / "components" / "beads" / "1.3.4"
+            version_root.mkdir(parents=True)
+            lock_path = version_root / ".linux_amd64.install.lock"
+            lock_path.write_text("")
+            lock_path.chmod(0o644)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen") as opener,
+            ):
+                with self.assertRaisesRegex(ArtifactError, "unsafe ownership or permissions"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            opener.assert_not_called()
+
     def test_fast_inventory_skips_binary_hash_and_marks_integrity_unverified(self):
         archive = make_archive()
         manifest = beads_manifest(archive)
@@ -236,6 +326,31 @@ assert not unexpected, sorted(unexpected)
                 inventory = component_inventory(root, system="Linux", machine="x86_64")
             beads = next(item for item in inventory if item["id"] == "beads")
             self.assertFalse(beads["installed"])
+
+    def test_archive_expansion_limit_includes_unselected_members(self):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, payload in (
+                ("docs/unused.bin", b"x" * 20),
+                ("docs/another.bin", b"y" * 20),
+            ):
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+        compressed = buffer.getvalue()
+        manifest = beads_manifest(compressed)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts._MAX_ARCHIVE_EXPANSION_BYTES", 32),
+                patch("urllib.request.urlopen", return_value=FakeResponse(compressed)),
+            ):
+                with self.assertRaisesRegex(ArtifactError, "expanded size"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            version_root = root / ".state" / "components" / "beads" / "1.3.4"
+            self.assertFalse((version_root / "linux_amd64").exists())
+            self.assertEqual(list(version_root.glob(".install-*")), [])
 
     def test_bad_digest_does_not_create_installation(self):
         archive = make_archive()

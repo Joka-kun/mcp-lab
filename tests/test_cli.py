@@ -125,7 +125,7 @@ class CLITests(unittest.TestCase):
 
     def test_status_returns_failure_when_local_state_is_unavailable(self):
         output = StringIO()
-        with patch("mcp_lab.status.list_workspaces", side_effect=PermissionError("private state")):
+        with patch("mcp_lab.state.list_workspaces", side_effect=PermissionError("private state")):
             with redirect_stdout(output):
                 code = main(["status"])
         payload = json.loads(output.getvalue())

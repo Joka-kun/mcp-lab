@@ -1,0 +1,18 @@
+services:
+  mcp:
+    build:
+      context: .
+    init: true
+    stdin_open: true
+    tty: false
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    volumes:
+      - state:/var/lib/mcp-lab/.state
+
+volumes:
+  state:

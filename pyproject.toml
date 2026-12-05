@@ -9,6 +9,9 @@ description = "Self-hosted AI developer and infrastructure platform"
 requires-python = ">=3.12,<3.14"
 dependencies = ["mcp==2.3.0"]
 
+[tool.uv]
+required-version = "==0.10.0"
+
 [project.scripts]
 mcp-lab = "mcp_lab.cli:main"
 

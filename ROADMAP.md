@@ -3,12 +3,9 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** GitHub Issues (coordination issue #148)\
-**Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
-**Current working branch:** `perf/artifact-inventory-rebased-current-20261205` (PR #142, child of PR #136 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).
-**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142; installer hardening remains PR #48 → #57.
-**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #136 and #142; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.
-**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #136 — exact Scout coverage; #142 — artifact inventory/evidence child of #136. PR #97 is preventive repository hygiene; PR #114 tracks dependency locking.
+**Integration branch:** `main`
+
+The integration combines the Greenfield stack through #142 with #173. It also brings in the locked Python environment, lazy MCP domain imports, concurrent install locking and archive size limits from the related branches. The tag `archive/pre-main-only-20261205` contains the original branch heads and PR mappings.
 
 Track individual tasks, dependencies and owners in GitHub Issues. Use this roadmap for milestones and qualification evidence.
 
@@ -48,7 +45,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Beads ARM64 execution and remote sync qualification remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
-- No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
+- Source development, the wheel check and the container build use the checked-in Python dependency lock.
 - Repository hygiene audit of the current PR #142 head found 82 tracked files. The two zero-byte `scripts` package markers are intentionally retained as explicit package boundaries; no tracked caches, databases, logs, downloaded binaries or build outputs were found, so no generated-file deletion was justified.
 
 ## Current engineering cycle
@@ -84,7 +81,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Add the MCP Lab-owned SQLite workspace registry with explicit CLI/MCP registration, owner-only state and concurrency/path tests (ADR 0014).
 - [x] Add checksum-verified project-local installation of pinned Beads, OpenSpec and Codebase Memory binaries with safe archive handling and binary integrity receipts.
 
-## Parallel review branches
+## Historical PR evidence
 
 - PR #23 — workspace registry and managed Codebase Memory lifecycle: CI and secret scan pass on commit 317c854; 68 tests pass.
 - PR #24 — bootstrap hardening: CI and secret scan pass, 56 tests pass.
@@ -118,12 +115,12 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore automatic GitHub CI scheduling. GitHub annotated hosted job failures with an account payment or spending-limit block. The independent mini-PC checks report their own results on the tested commits.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
-- [ ] Generate a hash-locked transitive Python dependency lock for supported platforms.
-- [ ] Implement a minimal self-hosted runtime and Docker Compose packaging; do not import the old Home Lab runtime or its service topology.
+- [x] Generate a hash-locked transitive Python dependency lock for supported platforms.
+- [x] Build a standalone non-root MCP stdio container with a read-only filesystem, persistent state and network access disabled by default.
 - [ ] Execute product bootstrap in a clean environment and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [x] Implement the MCP Lab-owned workspace registry with explicit registration/listing and owner-only embedded SQLite state.

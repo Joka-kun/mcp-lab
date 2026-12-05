@@ -13,7 +13,7 @@
 
 ## 2. Bootstrap native Developer Ecosystem
 
-- [ ] 2.1 Record GitHub Issues as MCP Lab’s engineering task registry in coordination issue #148.
+- [x] 2.1 Record GitHub Issues as MCP Lab's engineering task registry in coordination issue #148.
 - [x] 2.2 Verify the Beads 1.3.4 amd64 artifact and isolated init/create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI without modifying AGENTS.md.
 - [ ] 2.3 Verify local embedded-Dolt lifecycle and remote sync in a disposable workspace and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.

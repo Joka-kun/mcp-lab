@@ -1,14 +1,15 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
 
-from mcp_lab.artifacts import component_inventory
-from mcp_lab.state import Workspace, list_workspaces, register_workspace
 from mcp_lab.status import current_project_root, lab_status_snapshot as _lab_status_snapshot
+
+if TYPE_CHECKING:
+    from mcp_lab.state import Workspace
 
 
 class LabStatus(BaseModel):
@@ -83,6 +84,8 @@ def create_server() -> MCPServer:
     @server.tool()
     def developer_components() -> list[DeveloperComponent]:
         """List upstream Developer components, installation state and qualification evidence."""
+        from mcp_lab.artifacts import component_inventory
+
         return [
             DeveloperComponent(**item)
             for item in component_inventory(current_project_root(), verify_integrity=False)
@@ -91,11 +94,15 @@ def create_server() -> MCPServer:
     @server.tool()
     def workspace_list() -> list[WorkspaceInfo]:
         """List explicitly registered MCP Lab workspaces; this does not scan the host."""
+        from mcp_lab.state import list_workspaces
+
         return [_workspace_info(item) for item in list_workspaces()]
 
     @server.tool()
     def workspace_register(name: str, path: str) -> WorkspaceInfo:
         """Register one operator-selected existing absolute directory; no project files are read."""
+        from mcp_lab.state import register_workspace
+
         return _workspace_info(register_workspace(name, path))
 
     @server.tool()
