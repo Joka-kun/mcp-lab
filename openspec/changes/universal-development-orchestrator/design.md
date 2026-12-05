@@ -592,8 +592,8 @@ CHAT 11 owns 34 run-level cross-interface scenarios. XID-04 (incomplete/unavaila
 
 - **Adopt BMad Loop directly:** rejected. It is an early open-beta research source, uses BMAD-specific work-source/deferred-work semantics and does not provide MCP Lab's GitHub Issue authority or remote PR/exact-head CI lifecycle. Reuse deterministic state transitions, fresh review sessions, artifact verification, journal/recovery, adapter-registry and worktree-preservation patterns only.
 - **Vendor-specific orchestration engine:** rejected because it couples domain state and UX to one provider.
-- **Use MCP as the agent-session protocol:** rejected. MCP is the tools/context integration surface, not a universal long-running coding-agent lifecycle.
-- **Make ACP v2 mandatory:** rejected for MVP because it is versioned/unstable and must be qualified against each implementation. It remains a later experiment.
+- **Use MCP as the agent-session protocol:** rejected. MCP is the tools/context integration surface, not a universal long-running coding-agent lifecycle. The Tasks extension (SEP-2663) is Final, but it models long-running MCP tool calls with cooperative cancellation; it does not define the complete coding-agent workspace/session/review/Git lifecycle.
+- **Make ACP v2 mandatory:** rejected for MVP. The official v2 announcement labels it Preview; current v2 transport docs specify stdio, with remote Streamable HTTP tracked separately in an RFD. A retry of `session/new` may create a duplicate session; `session/resume` is idempotent; `session/prompt` accepts `idempotencyKey`, but a successful response confirms message insertion, not agent completion. ACP remains an adapter-specific qualification experiment, not a domain-engine dependency.
 - **Use the existing one-shot process runner for agent sessions:** rejected because it has no live session, event cursor, caller cancellation or durable resume contract.
 - **Create a separate orchestrator service/message broker:** rejected until a proven process/privilege/scale boundary requires it.
 - **Create a local task database or use Beads:** rejected. GitHub Issues is canonical; SQLite stores execution state only.
