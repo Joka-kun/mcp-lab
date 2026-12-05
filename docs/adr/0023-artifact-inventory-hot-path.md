@@ -1,4 +1,4 @@
-# ADR 0023: Keep component inventory on a lightweight verified path
+# ADR 0023: Keep inventory lightweight and installation evidence verified
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
@@ -18,12 +18,14 @@ Codebase Memory also needs the installed component version and artifact/binary d
 3. Return a frozen, slotted `ComponentInstallEvidence` containing the verified binary path, component version, pinned artifact SHA-256 and verified binary SHA-256.
 4. Preserve `component_install_status` as a path-only compatibility API implemented through the evidence function.
 5. Make Codebase Memory consume the shared evidence and remove its duplicate receipt read.
-6. Preserve full receipt and binary SHA-256 verification. Do not add a digest cache or weaken the default integrity path.
+6. Preserve full receipt and binary SHA-256 verification on the secure evidence path. Do not add a digest cache or weaken the default integrity path.
+7. Use `verify_integrity=False` only for the routine MCP developer-component list. Receipt schema, binary type, size, executable metadata and installation layout remain checked; skip only the full binary hash and return `integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full hashing.
 
 ## Consequences
 
 - Routine status/inventory imports avoid installer-only module loading.
 - Cached manifest validation is performed once per cache miss, not once per caller.
 - Codebase Memory avoids duplicate receipt I/O and JSON parsing.
+- The routine MCP component list avoids repeated full binary hashing and explicitly exposes the reduced assurance level; the CLI and Codebase Memory secure path remain fully verified.
 - No third-party dependency, daemon, network hop or public MCP tool is added.
 - Same-host benchmarks are required before quantifying performance improvement.
