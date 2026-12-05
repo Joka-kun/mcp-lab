@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -140,7 +141,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
                 clear=False,
             ):
-                with patch("mcp_lab.status.component_inventory", return_value=[
+                with patch("mcp_lab.artifacts.component_inventory", return_value=[
                     {
                         "qualification": "pending",
                         "installed": False,
@@ -149,6 +150,40 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 ]) as inventory:
                     lab_status_snapshot()
             inventory.assert_called_once_with(ROOT, verify_integrity=False)
+
+    def test_server_initialize_and_tools_list_defer_domain_adapter_imports(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            script = """
+import asyncio
+import sys
+from mcp import Client
+from mcp_lab.server import create_server
+
+async def main():
+    async with Client(create_server()) as client:
+        await client.list_tools()
+
+asyncio.run(main())
+eager = sorted(
+    name for name in ("mcp_lab.artifacts", "mcp_lab.state", "mcp_lab.codebase")
+    if name in sys.modules
+)
+if eager:
+    raise SystemExit(f"domain adapters imported during initialize/tools/list: {eager}")
+"""
+            environment = dict(os.environ)
+            environment["PYTHONPATH"] = str(ROOT / "src")
+            environment["MCP_LAB_STATE_DIR"] = state_dir
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ROOT,
+                env=environment,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_real_stdio_initialize_list_and_call(self):
         with tempfile.TemporaryDirectory() as state_dir:
