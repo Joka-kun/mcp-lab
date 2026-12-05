@@ -28,3 +28,5 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 - Qualify component activation and updates, configurable profiles and Codebase Memory reindex/recovery.
 - Verify Superpowers discovery in a supported agent harness and exercise the developer workflow end to end.
 - Compare used Home Lab operations with the standalone implementation before switching production clients.
+
+ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs and an offline worker option. Concurrent access on one coordinator uses the per-run process lock and attempt IDs. Multi-host leases and durable GitHub effects remain follow-ups.

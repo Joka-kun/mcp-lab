@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from mcp_lab import run_store
 from mcp_lab.cli import main
 from mcp_lab.orchestrator import _git
 from mcp_lab.state import register_workspace
@@ -130,6 +132,43 @@ class LocalWorkflowTests(unittest.TestCase):
         code, run = self.call("resume", run_id)
         self.assertEqual(code, 0)
         self.assertEqual([attempt["status"] for attempt in run["attempts"]], ["interrupted", "verified"])
+
+    def test_legacy_run_is_imported_once_and_retains_its_history(self):
+        run_id, run = self.verified()
+        state = self.root / "state"
+        legacy = state / "runs" / run_id / "run.json"
+        legacy.write_text(json.dumps(run))
+        with sqlite3.connect(state / "state.sqlite3") as db:
+            db.execute("DELETE FROM workflow_events")
+            db.execute("DELETE FROM workflow_runs")
+        self.assertEqual(self.call("status", run_id)[1], run)
+        legacy.unlink()
+        self.assertEqual(self.call("status", run_id)[1], run)
+        with sqlite3.connect(state / "state.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 1)
+
+    def test_docker_queue_recovers_attempt_and_rejects_stale_completion(self):
+        code, queued = self.call(
+            "start", "--workspace-id", self.workspace, "--request", "Update the value",
+            "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
+            "--check", "/usr/local/bin/python", "-c", "print('checked')",
+        )
+        self.assertEqual((code, queued["status"]), (0, "queued"))
+        with patch("mcp_lab.orchestrator._verify", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                main(["workflow", "worker", "--once"])
+        stale = self.call("status", queued["id"])[1]
+        with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+            stdout="", stderr="", returncode=0,
+        )):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+        verified = self.call("status", queued["id"])[1]
+        self.assertEqual([row["status"] for row in verified["attempts"]], ["interrupted", "verified"])
+        self.assertNotEqual(verified["attempts"][0]["id"], verified["attempts"][1]["id"])
+        stale["status"] = "verified"
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            run_store.save(stale, completing=stale["attempts"][0]["id"])
+        self.assertEqual(self.call("status", queued["id"])[1], verified)
 
     def test_successful_check_that_changes_tracked_files_is_rejected(self):
         run_id = self.start("from pathlib import Path; Path('value.txt').write_text('unexpected')")

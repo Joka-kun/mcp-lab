@@ -1,0 +1,82 @@
+"""Run an executable in an offline Docker container with disposable inputs."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
+
+from mcp_lab._process import ProcessResult, run_bounded_process
+
+_IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
+_BOOT = """
+import os
+import shutil
+import subprocess
+import sys
+
+shutil.copytree('/source', '/tmp/work', symlinks=True)
+os.chdir('/tmp/work')
+def git(*args):
+    return subprocess.check_output([
+        '/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', *args,
+    ])
+
+def snapshot():
+    return (
+        git('rev-parse', 'HEAD'), git('write-tree'),
+        git('status', '--porcelain', '--untracked-files=normal'),
+    )
+
+before = snapshot()
+result = subprocess.run(sys.argv[1:])
+if result.returncode == 0 and (before != snapshot() or git('diff', '--name-only', '--')):
+    print('worker changed the candidate checkout', file=sys.stderr)
+    sys.exit(1)
+sys.exit(result.returncode)
+"""
+
+
+def launch(image: str, argv: list[str], workspace: Path, home: Path, variables: dict[str, str]) -> ProcessResult:
+    if not _IMAGE.fullmatch(image):
+        raise ValueError("invalid Docker worker image reference")
+    docker = shutil.which("docker", path=os.defpath)
+    if docker is None:
+        raise ValueError("Docker CLI is required for isolated execution on the coordinator host")
+    if os.getuid() == 0:
+        raise ValueError("run the Docker coordinator as a non-root user")
+    container = f"mcp-lab-worker-{uuid.uuid4().hex}"
+    command = [docker, "--host", "unix:///var/run/docker.sock"]
+    environment = {"PATH": os.defpath, "HOME": str(home), "DOCKER_CONFIG": str(home)}
+    with tempfile.TemporaryDirectory(prefix="worker-inputs-", dir=home) as temporary:
+        inputs = Path(temporary)
+        for key, path in variables.items():
+            shutil.copyfile(path, inputs / key)
+        if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
+            raise ValueError("Docker worker bind source contains unsupported characters")
+        options = [
+            "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
+            "--memory=512m", "--cpus=1", "--pids-limit=64",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=256m",
+            "--mount", f"type=bind,source={workspace},target=/source,readonly",
+            "--mount", f"type=bind,source={inputs},target=/inputs,readonly",
+            "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", "--env", "GIT_CONFIG_GLOBAL=/dev/null",
+            "--env", "GIT_CONFIG_NOSYSTEM=1", "--env", "GIT_ALLOW_PROTOCOL=file",
+        ]
+        for key in variables:
+            options.extend(("--env", f"{key}=/inputs/{key}"))
+        try:
+            return run_bounded_process(
+                [*command, "run", *options, "--entrypoint", "/usr/bin/timeout", image, "--kill-after=5", "165",
+                 "/usr/local/bin/python", "-c", _BOOT, *argv],
+                cwd=home, environment=environment, timeout_seconds=180, max_total_output_bytes=2 * 1024 * 1024,
+            )
+        finally:
+            run_bounded_process(
+                [*command, "rm", "-f", container],
+                cwd=home, environment=environment, timeout_seconds=10, max_total_output_bytes=4096,
+            )

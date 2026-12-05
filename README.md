@@ -133,3 +133,16 @@ For a private ChatGPT connection, run the official `tunnel-client` on the host a
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
 
 See the [architecture](docs/architecture.md), [OpenSpec CLI guide](docs/openspec.md), [product vision](docs/product-vision.md) and [performance notes](docs/performance.md).
+
+### Recoverable offline Docker runs
+
+Build a local worker image with `docker build -t mcp-lab-worker:local .`. Run the coordinator CLI as a non-root user on the Docker host with access to the local Docker daemon. Commands and their dependencies must be available inside the worker image or in the checked-out project. The queue and logs live under `MCP_LAB_STATE_DIR`.
+
+```sh
+mcp-lab workflow start --project-id PROJECT_ID --request 'Verify this change' \
+  --worker-image mcp-lab-worker:local --queue --patch /path/to/change.patch \
+  --check /usr/local/bin/python -m unittest discover
+mcp-lab workflow worker
+```
+
+Restart the worker command against the same state directory to recover an interrupted run. It retries the saved patch, or reruns the recorded executor if interruption occurred before it emitted a patch. `workflow worker --once` consumes one scan of the queue. An explicit `workflow review` for a Docker run also uses the chosen image. Build a worker image containing the reviewer or point to its executable in the checkout. The coordinator retains control of the Git source, artifacts and database. Each executable stage gets a disposable copy of the checkout inside a resource-limited container without network access.

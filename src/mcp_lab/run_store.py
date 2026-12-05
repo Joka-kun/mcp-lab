@@ -1,0 +1,76 @@
+"""Transactional workflow state and transition history."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from mcp_lab.state import _database
+
+
+def _attempt_id(run: dict[str, Any]) -> str | None:
+    attempts = run["attempts"]
+    return attempts[-1].get("id") if attempts else None
+
+
+def load(directory: Path) -> dict[str, Any]:
+    with _database() as db:
+        row = db.execute("SELECT payload FROM workflow_runs WHERE id = ?", (directory.name,)).fetchone()
+        if row is not None:
+            return json.loads(row["payload"])
+        try:
+            run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise ValueError("unknown local run") from exc
+        if run["id"] != directory.name:
+            raise ValueError("legacy workflow ID does not match its directory")
+        db.execute("BEGIN IMMEDIATE")
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO workflow_runs VALUES (?, ?, ?, ?)",
+            (run["id"], run["status"], _attempt_id(run), json.dumps(run)),
+        )
+        if inserted.rowcount:
+            _event(db, run)
+        row = db.execute("SELECT payload FROM workflow_runs WHERE id = ?", (directory.name,)).fetchone()
+        db.commit()
+        return json.loads(row["payload"])
+
+
+def _event(db, run: dict[str, Any]) -> None:
+    db.execute(
+        "INSERT INTO workflow_events(run_id, status, attempt_id) VALUES (?, ?, ?)",
+        (run["id"], run["status"], _attempt_id(run)),
+    )
+
+
+def save(run: dict[str, Any], *, completing: str | None = None) -> None:
+    values = (run["status"], _attempt_id(run), json.dumps(run))
+    with _database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if completing is None:
+            db.execute(
+                """INSERT INTO workflow_runs(status, attempt_id, payload, id) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET status=excluded.status,
+                     attempt_id=excluded.attempt_id, payload=excluded.payload""",
+                (*values, run["id"]),
+            )
+        else:
+            updated = db.execute(
+                """UPDATE workflow_runs SET status=?, attempt_id=?, payload=?
+                   WHERE id=? AND status='running' AND attempt_id=?""",
+                (*values, run["id"], completing),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("workflow attempt is no longer current")
+        _event(db, run)
+        db.commit()
+
+
+def recoverable_ids() -> list[str]:
+    with _database() as db:
+        return [
+            row["id"] for row in db.execute(
+                """SELECT id FROM workflow_runs WHERE status IN ('queued', 'running')
+                   ORDER BY rowid"""
+            )
+        ]

@@ -17,7 +17,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _MAX_WORKSPACE_NAME = 80
 
 
@@ -103,7 +103,7 @@ def _open_database() -> sqlite3.Connection:
     connection.execute("PRAGMA synchronous = FULL")
 
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-    if version in (0, 1):
+    if version in (0, 1, 2):
         connection.execute("BEGIN IMMEDIATE")
         try:
             # Re-read after acquiring the write lock: another process may have
@@ -135,6 +135,19 @@ def _open_database() -> sqlite3.Connection:
                     )
                     """
                 )
+            if version in (0, 1, 2):
+                connection.execute(
+                    """CREATE TABLE workflow_runs (
+                        id TEXT PRIMARY KEY, status TEXT NOT NULL, attempt_id TEXT, payload TEXT NOT NULL
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE workflow_events (
+                        sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+                        status TEXT NOT NULL, attempt_id TEXT, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )"""
+                )
+                connection.execute("CREATE INDEX workflow_ready ON workflow_runs(status)")
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                 version = _SCHEMA_VERSION
             connection.commit()

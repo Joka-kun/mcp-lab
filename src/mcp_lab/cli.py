@@ -136,6 +136,8 @@ def _parser() -> argparse.ArgumentParser:
     initial_candidate = workflow_start.add_mutually_exclusive_group()
     initial_candidate.add_argument("--patch", type=Path)
     initial_candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
+    workflow_start.add_argument("--worker-image", help="prebuilt local Docker image for isolated execution")
+    workflow_start.add_argument("--queue", action="store_true", help="persist the candidate for workflow worker")
     workflow_start.add_argument("--check", nargs=argparse.REMAINDER, required=True, help="absolute executable followed by arguments; place last")
     workflow_start.set_defaults(handler="workflow_start")
     workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
@@ -147,6 +149,9 @@ def _parser() -> argparse.ArgumentParser:
     candidate.add_argument("--patch", type=Path)
     candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
     workflow_resume.set_defaults(handler="workflow_resume")
+    workflow_worker = workflow_commands.add_parser("worker", help="consume and recover queued Docker runs")
+    workflow_worker.add_argument("--once", action="store_true", help="scan the queue once and exit")
+    workflow_worker.set_defaults(handler="workflow_worker")
     workflow_review = workflow_commands.add_parser("review", help="review a verified candidate in a fresh checkout")
     workflow_review.add_argument("run_id")
     workflow_review.add_argument("--reviewer", required=True, help="absolute executable that emits a JSON verdict")
@@ -207,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json(result)
             return 0
         if args.command == "workflow":
-            from mcp_lab.orchestrator import get_run, resume_run, review_run, start_run
+            from mcp_lab.orchestrator import get_run, resume_run, review_run, start_run, work_queue
 
             if args.handler == "workflow_start":
                 workspace_id = args.workspace_id
@@ -215,9 +220,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     from mcp_lab.projects import resolve_local_project
 
                     workspace_id = resolve_local_project(args.project_id).workspace_id
-                run = start_run(workspace_id, args.request, args.check, project_id=args.project_id)
+                if args.queue and (not args.worker_image or (args.patch is None and args.executor is None)):
+                    raise ValueError("--queue requires --worker-image and a patch or executor")
+                run = start_run(
+                    workspace_id, args.request, args.check, project_id=args.project_id,
+                    worker_image=args.worker_image,
+                )
                 if args.patch is not None or args.executor is not None:
-                    run = resume_run(run["id"], args.patch, args.executor)
+                    run = resume_run(run["id"], args.patch, args.executor, enqueue=args.queue)
+            elif args.handler == "workflow_worker":
+                work_queue(once=args.once)
+                return 0
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
             elif args.handler == "workflow_review":

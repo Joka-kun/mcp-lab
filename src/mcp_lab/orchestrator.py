@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, run_bounded_process
 from mcp_lab.state import private_state_dir, resolve_workspace
 
@@ -36,7 +39,7 @@ def _write(path: Path, content: bytes) -> None:
 
 
 def _save(directory: Path, run: dict[str, Any]) -> None:
-    _write(directory / "run.json", (json.dumps(run, ensure_ascii=False, indent=2) + "\n").encode())
+    run_store.save(run)
 
 
 def _directory(run_id: str) -> Path:
@@ -56,11 +59,7 @@ def _directory(run_id: str) -> Path:
 
 
 def _read(directory: Path) -> dict[str, Any]:
-    try:
-        return json.loads((directory / "run.json").read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise ValueError("unknown local run") from exc
-
+    return run_store.load(directory)
 
 def get_run(run_id: str) -> dict[str, Any]:
     return _read(_directory(run_id))
@@ -104,13 +103,13 @@ def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None =
     return result.stdout.removesuffix("\n")
 
 
-def start_run(workspace_id: str, request: str, check: list[str], *, project_id: str | None = None) -> dict[str, Any]:
+def start_run(workspace_id: str, request: str, check: list[str], *, project_id: str | None = None, worker_image: str | None = None) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
         raise ValueError("request must contain 1–16000 characters")
     if not check or any("\0" in argument for argument in check):
         raise ValueError("a verification executable and optional arguments are required")
-    check = [_executable(check[0]), *check[1:]]
+    check = [_workflow_executable(check[0], worker_image), *check[1:]]
     _, root = resolve_workspace(workspace_id)
     home = private_state_dir()
     if home.is_relative_to(root):
@@ -131,6 +130,8 @@ def start_run(workspace_id: str, request: str, check: list[str], *, project_id: 
     }
     if project_id is not None:
         run["project_id"] = project_id
+    if worker_image is not None:
+        run["worker_image"] = worker_image
     _write(directory / "request.txt", (request + "\n").encode())
     _save(directory, run)
     return run
@@ -148,11 +149,29 @@ def _read_patch(path: Path) -> bytes:
     return content
 
 
-def _launch(argv: list[str], workspace: Path, home: Path, **variables: str) -> ProcessResult:
+def _workflow_executable(value: str, image: str | None) -> str:
+    if image is None:
+        return _executable(value)
+    if not Path(value).is_absolute() or Path(value).name in _SHELLS:
+        raise ValueError("choose a trusted absolute executable in the worker image")
+    return value
+
+
+def _launch(
+    argv: list[str], workspace: Path, home: Path, *, image: str | None = None, **variables: str,
+) -> ProcessResult:
+    if image is not None:
+        from mcp_lab.docker_worker import launch
+
+        return launch(image, argv, workspace, home, variables)
     return run_bounded_process(
         argv, cwd=workspace, environment=_environment(home) | variables,
         timeout_seconds=180, max_total_output_bytes=_MAX_PATCH,
     )
+
+
+class RunBusyError(ValueError):
+    """An operation already holds the run lock."""
 
 
 @contextmanager
@@ -166,42 +185,67 @@ def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("a workflow operation is already running") from exc
+            raise RunBusyError("a workflow operation is already running") from exc
         yield directory, _read(directory)
 
 
-def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[str, Any]:
+def resume_run(run_id: str, patch: Path | None, executor: str | None, *, enqueue: bool = False, recover: bool = False) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
+        if recover and run["status"] not in {"queued", "running"}:
+            return run
         if run["status"] == "verified":
             revising = run.get("review", {}).get("decision") == "changes_requested"
             if not revising or (patch is None and executor is None):
                 return run
         attempts = run["attempts"]
         if len(attempts) >= _MAX_ATTEMPTS:
+            if recover and run["status"] == "running":
+                attempts[-1]["status"] = "interrupted"
+                run["status"] = "failed"
+                run["error"] = "attempt limit reached after interruption"
+                _save(directory, run)
+                return run
             raise ValueError("attempt limit reached; retained evidence is available through status")
         if patch is not None and executor is not None:
             raise ValueError("choose either a patch or an executor")
-        selected_executor = _executable(executor) if executor is not None else None
+        selected_executor = _workflow_executable(executor, run.get("worker_image")) if executor is not None else None
         candidate = _read_patch(patch) if patch is not None else None
         if candidate is None and selected_executor is None:
             saved = directory / "candidate.patch"
-            if not saved.exists():
+            if saved.exists():
+                candidate = _read_patch(saved)
+            elif run.get("executor"):
+                selected_executor = _workflow_executable(run["executor"], run.get("worker_image"))
+            else:
                 raise ValueError("provide --patch or --executor for the first attempt")
-            candidate = _read_patch(saved)
         _, root = resolve_workspace(run["workspace_id"])
         if str(root) != run["workspace_path"] or directory.is_relative_to(root):
             raise ValueError("registered workspace path changed after the run started")
         if run["status"] == "running":
             attempts[-1]["status"] = "interrupted"
+        if candidate is not None:
+            _write(directory / "candidate.patch", candidate)
+            run.pop("executor", None)
+        elif selected_executor is not None:
+            (directory / "candidate.patch").unlink(missing_ok=True)
+            run["executor"] = selected_executor
+        if enqueue:
+            if not run.get("worker_image"):
+                raise ValueError("queued execution requires --worker-image")
+            run["status"] = "queued"
+            run.pop("review", None)
+            run.pop("result_patch", None)
+            run.pop("result_sha256", None)
+            _save(directory, run)
+            return run
         attempt_dir = directory / f"attempt-{len(attempts) + 1}"
         attempt_dir.mkdir(mode=0o700, exist_ok=True)
-        attempt = {"status": "running", "directory": str(attempt_dir)}
+        attempt = {"id": uuid.uuid4().hex, "status": "running", "directory": str(attempt_dir)}
         attempts.append(attempt)
         run.pop("review", None)
         run.pop("result_patch", None)
+        run.pop("result_sha256", None)
         run["status"] = "running"
-        if candidate is not None:
-            _write(directory / "candidate.patch", candidate)
         _save(directory, run)
         try:
             with tempfile.TemporaryDirectory(prefix="checkout-", dir=attempt_dir) as scratch:
@@ -209,7 +253,7 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[st
         except (OSError, ValueError, RuntimeError) as exc:
             attempt.update(status="failed", error=str(exc))
         run["status"] = attempt["status"]
-        _save(directory, run)
+        run_store.save(run, completing=attempt["id"])
         return run
 
 
@@ -242,15 +286,18 @@ def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, 
     tree = run["attempts"][-1]["verified_tree"]
     checkout, home = _checkout(root, stage, run["base_commit"])
     patch = stage / "verified.patch"
-    _write(patch, _read_patch(directory / "result.patch"))
+    result = _read_patch(directory / "result.patch")
+    if "result_sha256" in run and run["result_sha256"] != hashlib.sha256(result).hexdigest():
+        raise ValueError("the verified patch checksum changed")
+    _write(patch, result)
     _git(checkout, home, "apply", "--index", "--", str(patch))
     _require_checkout(checkout, home, tree, run["base_commit"])
     return checkout, home, patch, tree
 
 
 def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
-    reviewer = _executable(reviewer)
     with _locked_run(run_id) as (directory, run):
+        reviewer = _workflow_executable(reviewer, run.get("worker_image"))
         if run.get("delivery"):
             raise ValueError("review is locked after publication starts")
         if run["status"] != "verified":
@@ -264,7 +311,7 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
                 checkout, home, patch, tree = _snapshot(directory, Path(scratch), run)
                 verified_patch = _read_patch(patch)
                 result = _launch(
-                    [reviewer], checkout, home,
+                    [reviewer], checkout, home, image=run.get("worker_image"),
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),
                 )
@@ -297,7 +344,7 @@ def _verify(
 ) -> None:
     checkout, home = _checkout(root, scratch, run["base_commit"])
     if executor is not None:
-        generated = _launch([executor], checkout, home, MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
+        generated = _launch([executor], checkout, home, image=run.get("worker_image"), MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
         if generated.returncode:
             raise RuntimeError(f"local executor exited with status {generated.returncode}")
@@ -316,7 +363,7 @@ def _verify(
     expected_tree = _git(checkout, home, "write-tree")
     if expected_tree == _git(checkout, home, "rev-parse", "HEAD^{tree}"):
         raise ValueError("candidate does not change the recorded Git tree")
-    result = _launch(run["check"], checkout, home)
+    result = _launch(run["check"], checkout, home, image=run.get("worker_image"))
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())
     attempt["check_exit_code"] = result.returncode
@@ -326,3 +373,21 @@ def _verify(
     _write(directory / "result.patch", candidate)
     attempt.update(status="verified", verified_tree=expected_tree)
     run["result_patch"] = str(directory / "result.patch")
+    run["result_sha256"] = hashlib.sha256(candidate).hexdigest()
+
+
+def work_queue(*, once: bool = False) -> None:
+    """Recover persisted Docker runs after the previous local owner releases its lock."""
+    import sys
+
+    while True:
+        for run_id in run_store.recoverable_ids():
+            try:
+                if get_run(run_id).get("worker_image"):
+                    resume_run(run_id, None, None, recover=True)
+            except (OSError, ValueError, RuntimeError) as exc:
+                if not isinstance(exc, RunBusyError):
+                    print(f"{run_id}: {exc}", file=sys.stderr)
+        if once:
+            return
+        time.sleep(1)
