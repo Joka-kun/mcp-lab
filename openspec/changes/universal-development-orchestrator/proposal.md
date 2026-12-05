@@ -14,7 +14,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - **Git owns source history; GitHub owns remote collaboration and Actions evidence.**
 - **Executors are replaceable.** The workflow must not privilege a model, vendor, agent CLI, prompt syntax, transcript format or transport protocol.
 - **Plan approval is pre-binding.** A side-effect-free ephemeral PlanPreview is approved before any TaskRef/RunId exists. RequestId/PlanId are correlation only; there is no local plan/task table. After approval, OpenSpec artifacts and linked GitHub Issues represent the plan. Each RunId is created for exactly one bound TaskRef; one PlanId may correlate multiple RunIds.
-- **Plan consent is not an action grant.** Each remote Issue create/update, push and Draft PR creation requires its own separate, one-time host-broker action approval; plan approval alone authorizes no remote write.
+- **Plan consent is not an action grant.** PLAN consent approves the exact PlanId + canonical plan/scope digest. A separate, one-time pre-Run `PLAN_ITEM_ACTION` grant authorizes only one `Issue.create` for a plan item and binds RequestId + PlanId + canonical repository + plan_item_key + item/action digest + stable effect identity before TaskRef/RunId exist. Post-binding `ACTION` grants authorize Issue updates, pushes and Draft PR creation: an Issue update requires an exact existing TaskRef (RunId may be absent before a run exists), while push/Draft PR actions bind the TaskRef + RunId + workspace/revision + exact action/target/argument digest. Plan consent never authorizes a remote write.
 - **BMad Loop is research-only.** Its useful control-loop patterns may inform the design; MCP Lab does not adopt BMad Loop, its BMAD work source, ticket tree, plugin framework or runtime dependency.
 
 ## What Changes
@@ -22,7 +22,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - Define workspace-scoped request intake and clarification.
 - Search GitHub Issues and relevant open PRs/active branches for duplicate or overlapping work before creating a Task ID.
 - Present a bounded, reviewable plan before creating tasks or dispatching execution.
-- Create one GitHub Issue per independently owned work item only after plan approval; link it to its OpenSpec change.
+- Create one GitHub Issue per independently owned work item only after plan consent and its distinct pre-Run `PLAN_ITEM_ACTION` grant; link it to its OpenSpec change.
 - Respect GitHub dependencies and serialize conflicting work. Limit the MVP to at most two active implementation workers per host.
 - Define one provider-neutral execution experience across configured executor adapters.
 - Require an approved exact base revision, isolated task workspace and explicit operator approval.
@@ -52,7 +52,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - Dependency/conflict-aware scheduling, one accountable owner per task and a maximum of two active implementation workers per host.
 - Provider-neutral executor lifecycle and truthful capability checks.
 - Approved immutable base SHA and isolated task worktree.
-- Host-qualified write-execution isolation and trusted, action-bound operator approval.
+- Host-qualified write-execution isolation and trusted, action-bound operator approval for pre-Run Issue creation and post-binding remote writes.
 - Deterministic local checks, independent review, Draft PR handoff and exact-head CI evidence.
 - Pause/resume/cancel, recoverable status, bounded safe retries, explicit escalation and no duplicate remote side effects.
 
@@ -77,15 +77,17 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 
 ## Delivery and status contract
 
-1. The operator approves a bounded plan before task creation or execution.
-2. An approved, unblocked task runs only against its approved workspace, exact base SHA and isolated task worktree.
-3. Each bound TaskRef has its own RunId; a PlanId may correlate multiple independent TaskRefs/RunIds and is not a local task hierarchy.
-4. Required deterministic local verification passes for the exact candidate tree before the host creates an immutable commit and verifies the resulting commit/tree identity.
-5. A fresh independent read-only reviewer reviews that immutable commit SHA. The host-attested review receipt proves a fresh session distinct from the implementation session, read-only access and no implementation transcript. If those facts cannot be attested, review is invalid. Any rework/new commit invalidates the previous review receipt and requires fresh local verification and review.
-6. Only after the review receipt passes may the host perform separately approved push and Draft PR creation. The Draft PR head must equal the reviewed commit SHA and link the GitHub Task ID/OpenSpec change.
-7. After the Draft PR is opened, MCP Lab collects GitHub Actions evidence for that exact head SHA. A job with no runner or no executed steps is unverified/blocked, not a pass and not a code-test failure.
-8. Only after required exact-head CI checks actually execute and pass may the run be described as technically accepted or ready for human review. The PR remains Draft until a human decides otherwise.
-9. Merge, issue closure, release and deployment remain separate human-authorized actions.
+1. The operator approves a bounded PlanPreview before task creation or execution. Consent is bound to the exact PlanId and canonical plan/scope digest; it creates no Issue and is not an action grant.
+2. Before each GitHub Issue is created, the trusted host broker requires a one-time pre-Run `PLAN_ITEM_ACTION` grant bound to RequestId, PlanId, canonical repository, deterministic plan_item_key, canonical item/action digest and stable effect/idempotency identity. TaskRef and RunId do not yet exist; without a valid grant, Issue creation remains blocked.
+3. MCP Lab reconciles every uncertain Issue-create outcome using the same stable effect identity. Exactly one matching Issue becomes the TaskRef; a retry is allowed only after proven absence and with the same effect identity plus a still-valid/re-authorized grant. Ambiguous or multiple matches are UNKNOWN/ESCALATED and are never blindly replayed.
+4. Only after a TaskRef is confirmed is its RunId created. Each TaskRef has exactly one RunId; a PlanId may correlate multiple independently owned TaskRefs/RunIds and is not a local task hierarchy.
+5. An approved, unblocked task runs only against its approved workspace, exact base SHA and isolated task worktree.
+6. Required deterministic local verification passes for the exact candidate tree before the host creates an immutable commit and verifies the resulting commit/tree identity.
+7. A fresh independent read-only reviewer reviews that immutable commit SHA. The host-attested review receipt proves a fresh session distinct from the implementation session, read-only access and no implementation transcript. If those facts cannot be attested, review is invalid. Any rework/new commit invalidates the previous review receipt and requires fresh local verification and review.
+8. After TaskRef binding, every Issue update requires its own one-time post-binding `ACTION` grant bound to the exact TaskRef and canonical update arguments; RunId may be absent before a run exists, but TaskRef is mandatory. After independent review passes, push and Draft PR creation each require a separate `ACTION` grant bound to TaskRef + RunId + workspace/worktree + repository/branch/revision + exact action/target/argument digest.
+9. The Draft PR head must equal the reviewed commit SHA and link the GitHub Task ID/OpenSpec change. After it is opened, MCP Lab collects GitHub Actions evidence for that exact head SHA. A job with no runner or no executed steps is unverified/blocked, not a pass and not a code-test failure.
+10. Only after required exact-head CI checks actually execute and pass may the run be described as technically accepted or ready for human review. The PR remains Draft until a human decides otherwise.
+11. Merge, issue closure, release and deployment remain separate human-authorized actions.
 
 ## Impact
 
