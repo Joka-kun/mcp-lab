@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 06cf7e1224ee5e516e4bc57ef9b7a7cbd4df925b0f39007a1f813fa630c96d83  
 **Current working branch:** feat/codebase-freshness-gated-mcp  
-**Draft PR:** #37 — expose freshness-gated Codebase Memory scout tools (stacked on PR #36)
+**Draft PR:** #40 — expose freshness-gated Codebase Memory scout tools (stacked on PR #36)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -20,7 +20,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap and STDIO server startup.
 - The project-local artifact installer verifies exact pinned release byte sizes and SHA-256 digests, rejects untrusted redirects and unsafe archive members, and copies only allowlisted executables into project-local state.
 - The canonical component manifest is packaged into the Python wheel; the installed CLI can run without a source checkout.
-- The current MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_status, codebase_search and codebase_trace; graph tools require a fresh MCP Lab receipt and use only the read-only Codebase Memory scout profile.
+- The current MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_status, codebase_search_graph and codebase_trace_path; graph tools require a fresh MCP Lab receipt and use only the read-only Codebase Memory scout profile.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
 - Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
 - Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 remains pending.
