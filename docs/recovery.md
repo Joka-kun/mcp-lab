@@ -57,3 +57,21 @@ and bundle capture.
 
 The [Docker host acceptance script](../scripts/ci/accept_workflow.sh) exercises
 these recovery checks in disposable Local and Hybrid repositories.
+
+## Rehearse a Docker upgrade
+
+Build the candidate from the revision you intend to deploy. On the Docker
+host, run the rehearsal with the installed image and the locally built image:
+
+```sh
+MCP_LAB_BASELINE_IMAGE=installed-image \
+MCP_LAB_CANDIDATE_IMAGE=candidate-image \
+  scripts/ci/accept_upgrade.sh
+```
+
+The rehearsal pins both local image IDs, creates a disposable volume, and
+uses the installed image to verify a fixture run. It snapshots the stopped
+baseline state, starts the candidate offline on the same volume, checks the
+existing receipt and validates a candidate backup. It then restores the
+baseline state and verifies that the installed image sees the original run
+without the candidate's new run. The temporary volume is removed on exit.
