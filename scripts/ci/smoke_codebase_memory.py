@@ -215,7 +215,7 @@ async def verify_scout_mcp(
 async def verify_mcp_lab_proxy(
     repo: Path, env: dict[str, str], workspace_id: str, expected_head_sha: str
 ) -> None:
-    """Exercise the canonical MCP Lab tools against the freshly indexed upstream graph."""
+    """Exercise the canonical MCP Lab tools against the fresh graph and stale-worktree gate."""
     params = StdioServerParameters(
         command="mcp-lab",
         args=["--root", str(repo), "server", "run"],
@@ -235,18 +235,14 @@ async def verify_mcp_lab_proxy(
 
     def result_data(result: Any) -> dict[str, Any]:
         data = getattr(result, "structured_content", None) or {}
-        if (
-            isinstance(data, dict)
-            and "freshness" not in data
-            and isinstance(data.get("result"), dict)
-        ):
+        if isinstance(data, dict) and isinstance(data.get("result"), dict) and "git_head_sha" not in data:
             data = data["result"]
         return data if isinstance(data, dict) else {}
 
     async with Client(params) as client:
         listing = await asyncio.wait_for(client.list_tools(), timeout=60)
         names = {tool.name for tool in listing.tools}
-        required = {"codebase_status", "codebase_search", "codebase_trace"}
+        required = {"codebase_status", "codebase_search_graph", "codebase_trace_path"}
         if not required.issubset(names):
             raise RuntimeError(f"MCP Lab Core is missing freshness-gated tools: {sorted(required - names)}")
 
@@ -266,7 +262,7 @@ async def verify_mcp_lab_proxy(
 
         search = await asyncio.wait_for(
             client.call_tool(
-                "codebase_search",
+                "codebase_search_graph",
                 {
                     **arguments,
                     "query": "component_summaries",
@@ -276,17 +272,17 @@ async def verify_mcp_lab_proxy(
             timeout=120,
         )
         if search.is_error:
-            raise RuntimeError("MCP Lab freshness-gated codebase_search failed")
+            raise RuntimeError("MCP Lab freshness-gated codebase_search_graph failed")
         search_text = result_text(search)
         search_data = result_data(search)
         if "component_summaries" not in search_text:
-            raise RuntimeError(f"MCP Lab codebase_search did not find the indexed symbol: {search_text[:3000]}")
-        if search_data.get("freshness", {}).get("git_head_sha") != expected_head_sha:
-            raise RuntimeError("MCP Lab codebase_search did not return the verified Git revision")
+            raise RuntimeError(f"MCP Lab codebase_search_graph did not find the indexed symbol: {search_text[:3000]}")
+        if search_data.get("git_head_sha") != expected_head_sha:
+            raise RuntimeError("MCP Lab codebase_search_graph did not return the verified Git revision")
 
         trace = await asyncio.wait_for(
             client.call_tool(
-                "codebase_trace",
+                "codebase_trace_path",
                 {
                     **arguments,
                     "function_name": "component_summaries",
@@ -298,13 +294,38 @@ async def verify_mcp_lab_proxy(
             timeout=120,
         )
         if trace.is_error:
-            raise RuntimeError("MCP Lab freshness-gated codebase_trace failed")
+            raise RuntimeError("MCP Lab freshness-gated codebase_trace_path failed")
         trace_text = result_text(trace)
         trace_data = result_data(trace)
         if "component_summaries" not in trace_text:
-            raise RuntimeError(f"MCP Lab codebase_trace did not return the indexed symbol: {trace_text[:3000]}")
-        if trace_data.get("freshness", {}).get("git_head_sha") != expected_head_sha:
-            raise RuntimeError("MCP Lab codebase_trace did not return the verified Git revision")
+            raise RuntimeError(f"MCP Lab codebase_trace_path did not return the indexed symbol: {trace_text[:3000]}")
+        if trace_data.get("git_head_sha") != expected_head_sha:
+            raise RuntimeError("MCP Lab codebase_trace_path did not return the verified Git revision")
+
+        probe = repo / "src" / "mcp_lab" / "_mcp_lab_stale_index_probe.py"
+        if probe.exists() or probe.is_symlink():
+            raise RuntimeError(f"stale-index smoke probe path already exists: {probe}")
+        probe.write_text("# temporary stale-index probe\n", encoding="utf-8")
+        try:
+            stale = await asyncio.wait_for(
+                client.call_tool(
+                    "codebase_search_graph",
+                    {
+                        **arguments,
+                        "query": "component_summaries",
+                        "limit": 5,
+                    },
+                ),
+                timeout=90,
+            )
+            if not stale.is_error:
+                raise RuntimeError("MCP Lab Core allowed a graph query against a dirty workspace")
+            stale_text = result_text(stale).lower()
+            if "working_tree_dirty" not in stale_text and "stale" not in stale_text:
+                raise RuntimeError(f"stale-index rejection lacked a useful reason: {stale_text[:2000]}")
+        finally:
+            probe.unlink(missing_ok=True)
+
 
 
 def main() -> int:
