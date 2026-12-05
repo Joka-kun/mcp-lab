@@ -131,12 +131,33 @@ jobs:
           "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-openspec-cli-lifecycle --strict --json --no-interactive
           "$OPENSPEC_BIN" validate optimize-artifact-inventory-hot-path --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate recover-local-runs --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate repository-developer-profile --strict --json --no-interactive
       - name: Exercise bounded OpenSpec lifecycle through registered scratch workspaces
         run: python scripts/ci/smoke_openspec.py
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:
           BD_DISABLE_METRICS: "1"
         run: bash scripts/ci/smoke_beads.sh
+      - name: Verify repository-managed Beads bootstrap
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          git archive HEAD | tar -xf - -C "$fixture"
+          (
+            cd "$fixture"
+            export BD_DISABLE_METRICS=1
+            git init -q
+            git add .
+            git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base
+            MCP_LAB_COMPONENTS_ROOT="$GITHUB_WORKSPACE" bash scripts/init-beads.sh
+            "$BEADS_BIN" show mcplab-accept --json > /dev/null
+            "$BEADS_BIN" close mcplab-accept --reason "Verify bootstrap preserves existing task state"
+            MCP_LAB_COMPONENTS_ROOT="$GITHUB_WORKSPACE" bash scripts/init-beads.sh
+            "$BEADS_BIN" show mcplab-accept --json | python -c 'import json,sys; assert json.load(sys.stdin)[0]["status"] == "closed"'
+            test -z "$(git status --porcelain)"
+          )
       - name: Exercise Codebase Memory index and scout MCP profile
         run: python scripts/ci/smoke_codebase_memory.py
       - name: Smoke-test repeatable performance benchmark

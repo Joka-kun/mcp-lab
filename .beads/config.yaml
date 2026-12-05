@@ -1,0 +1,5 @@
+issue-prefix: mcplab
+import:
+  path: bootstrap.jsonl
+export:
+  auto: false

@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-This roadmap records project milestones. OpenSpec owns specifications. Beads is the planned engineering task authority once its repository workflow is qualified. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
+This roadmap records project milestones. OpenSpec owns specifications. Beads owns engineering tasks in the designated writable checkout. Its configuration and initial backlog are versioned here. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
 
 ## Shipped on main
 
@@ -51,4 +51,4 @@ Recovery clears abandoned attempt checkouts while retaining logs and patches. Su
 | GitHub delivery | Persist approved remote operations, reconcile after connection loss and retain checks bound to the published SHA |
 | Release acceptance | Repeat the end-to-end scenario on disposable local and Hybrid projects before switching any existing instance |
 
-Qualify Beads as the task authority for MCP Lab with a disposable repository first. The operator CLI reads an existing Beads task and its linked SQLite run. The CLI can enqueue a selected ready task using its Beads title and description. The operator can also pick the highest-priority ready task without a run. New Beads-admitted runs recheck readiness before claiming an attempt. An operator-configured worker can pull one ready Beads task when SQLite has no runnable work. Task lifecycle updates still need qualification. Build an operator view on the verified task and run interfaces.
+Qualify the repository-managed backup and restore workflow for the designated Beads checkout. The operator CLI reads an existing Beads task and its linked SQLite run. The CLI can enqueue a selected ready task using its Beads title and description. The operator can also pick the highest-priority ready task without a run. New Beads-admitted runs recheck readiness before claiming an attempt. An operator-configured worker can pull one ready Beads task when SQLite has no runnable work. Task lifecycle updates still need qualification. Build an operator view on the verified task and run interfaces.

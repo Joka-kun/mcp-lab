@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   Product: MCP Lab, a self-hosted AI developer and infrastructure platform.
-  GitHub Issues tracks this repository. Managed projects can use local work items.
+  Beads owns engineering tasks in the designated MCP Lab checkout. Managed projects select their own task provider.
   OpenSpec owns specifications, Codebase Memory owns its
   derived code graph, and Superpowers owns agent skills. MCP Lab owns integration,
   access control, lifecycle, diagnostics and recovery.

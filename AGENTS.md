@@ -2,7 +2,7 @@
 
 ## Source-of-truth ownership
 
-- **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads is the planned authority for engineering tasks. Qualify its workspace, dependency handling and backup in disposable fixtures before using it as the active project tracker. SQLite owns execution history.
+- **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads owns engineering tasks in the designated writable checkout. The repository ships its configuration and initial backlog. SQLite owns execution history.
 - **OpenSpec** owns significant requirements, proposals, design decisions and change lifecycle.
 - **Codebase Memory** owns its derived code index. Its results are trusted only after a successful index for the exact Git revision and coverage verification.
 - **Superpowers** supplies the selected agent's engineering skills and methodology.

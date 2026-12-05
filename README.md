@@ -148,6 +148,20 @@ mcp-lab workflow worker
 Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow retry <run-id>` to requeue a failed Docker run within its original attempt limit. Use `mcp-lab workflow list` to see recent runs and `workflow status <run-id>` to inspect one. Queued runs become visible after their inputs are saved. Add `--request-key` to make repeated submissions in the same workspace return the original run. Reusing the key with different inputs fails. Each state directory admits one queue worker process at a time. Restart the worker command against the same state directory to recover an interrupted run. It retries the saved patch, or reruns the recorded executor if interruption occurred before it emitted a patch. `workflow worker --once` consumes one scan of the Docker queue and returns a nonzero exit code if any processed run fails. An explicit `workflow review` for a Docker run also uses the chosen image. Build a worker image containing the reviewer or point to its executable in the checkout. The coordinator retains control of the Git source, artifacts and database. Each executable stage gets a disposable copy of the checkout inside a resource-limited container without network access.
 
 
+### Repository-managed developer profile
+
+[`versions/components.lock.json`](versions/components.lock.json) pins Beads, OpenSpec, Codebase Memory and Superpowers. The native binaries are downloaded and verified by the installer. Superpowers is configured in the selected agent harness using the source revision from the lock file. BMad Loop evaluation is tracked in Beads until a qualification run supports an adoption decision.
+
+From the MCP Lab Git checkout, after installing the CLI:
+
+```bash
+mcp-lab --root "$PWD" bootstrap --profile developer
+mcp-lab --root "$PWD" components list
+bash scripts/init-beads.sh
+```
+
+The last command initializes the checkout's [.beads policy](.beads/config.yaml) and imports the [initial engineering backlog](.beads/bootstrap.jsonl) once. Run it in the designated writable engineering checkout. Beads retains subsequent task changes in its local Dolt store. See [the Beads repository notes](.beads/README.md).
+
 ### Beads tasks
 
 Register a workspace with an existing local Beads store and install the pinned Beads component into the MCP Lab root. A queued workflow can use a Beads ID as its workspace-scoped request key. Run receipts and confirmed draft PRs carry the task ID and any supplied OpenSpec change.

@@ -9,7 +9,7 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 3. Confirm the change does not expose secrets or runtime data.
 4. Define observable behavior and tests before implementation.
 5. Keep Beads, OpenSpec, Codebase Memory and Superpowers as the native owners of their respective domains; do not create replacement subsystems.
-6. Track MCP Lab engineering work in GitHub Issues. Use one issue per task and link its branch, pull request and verification evidence.
+6. Track MCP Lab engineering work in the designated Beads store. Record requirements in OpenSpec and link the Beads task ID to the pull request and verification evidence.
 
 ## Pull requests
 
