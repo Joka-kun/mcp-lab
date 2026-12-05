@@ -632,7 +632,7 @@ def fresh_scout_context(
     workspace_id: str,
     *,
     coverage_paths: tuple[str, ...],
-) -> tuple[Path, Path, dict[str, str], str]:
+) -> tuple[Path, Path, dict[str, str], str, dict[str, Any]]:
     """Resolve a verified read-only Codebase Memory runtime without repeating binary checks."""
     if not coverage_paths:
         raise CodebaseMemoryError("at least one verified coverage path is required for graph queries")
@@ -642,7 +642,7 @@ def fresh_scout_context(
     if not result["fresh"] or context is None:
         reasons = result.get("reasons") or ["scout_runtime_unavailable"]
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(reasons))
-    return context
+    return (*context, result["receipt"])
 
 
 def require_fresh_index(
