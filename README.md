@@ -54,7 +54,7 @@ MCP Lab never automatically imports old project registrations or scans the files
 
 ## Install and run
 
-Requires Python 3.12 or later.
+Requires Python 3.12 or 3.13.
 
 ~~~sh
 python -m pip install .
