@@ -61,6 +61,8 @@ python -m pip install .
 mcp-lab --version
 mcp-lab status
 mcp-lab components list
+
+Routine `mcp-lab status` and MCP `lab_status` summaries skip full binary hashing and explicitly report `component_integrity_status=not_checked`. MCP `developer_components` rows report `integrity_verified=false` on the same reduced-assurance path. The operator `mcp-lab components list` command and Codebase Memory evidence retain full SHA-256 verification.
 mcp-lab bootstrap --profile developer
 mcp-lab workspace add my-project /path/to/repo
 mcp-lab workspace list  # copy the registered workspace ID
