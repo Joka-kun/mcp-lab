@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
-**Current working branch:** `fix/codebase-coverage-contract-on-current-openspec-20261205` (PR #129, stacked on PR #127 → PR #124 → PR #92 → PR #75).  
-**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128 and #129; installer hardening remains PR #48 → #57.  
-**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128 and #129; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.  
-**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #129 — exact Scout coverage. PR #128 is OpenSpec archive hardening; PR #97 is repository hygiene; PR #114 tracks dependency locking.
+**Current working branch:** `perf/artifact-inventory-rebased-current-20261205` (PR #142, stacked on PR #136 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).  
+**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142; installer hardening remains PR #48 → #57.  
+**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #136 and #142; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.  
+**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #136 — exact Scout coverage; #142 — artifact inventory/evidence. PR #97 is repository hygiene; PR #114 tracks dependency locking.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -39,9 +39,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #29 — CLI lazy-import optimization: an earlier equivalent revision passed CI run 47451002058 and Secret Scan run 47451002072 (72 tests). Same-runner medians improved CLI status from 834.9 ms to 78.9 ms (-90.6%) and component listing from 1,178.6 ms to 427.7 ms (-63.7%). The rebased current head adds stricter command-level import regression tests and a repeatable benchmark smoke; fresh hosted CI is pending.
 - PR #95 — bounded OpenSpec lifecycle adapter using registered workspace IDs and the shared process runner. It includes archive/source/destination symlink and hard-link checks plus a scratch smoke that verifies merged delta requirements; exact-head hosted qualification remains pending.
 - PR #95 now defines explicit `changes/` and `specs/` fixture roots for its OpenSpec regression tests. PR #113 adds bounded archive preflight: it streams the delta-spec tree, rejects more than 4,096 entries or 32 directory levels, and sorts the bounded filesystem-identity snapshot. The stacked adapter suite contains 31 test methods, but they have not executed on this exact head.
-- PR #104 — exact Scout coverage contract requires matching generation, complete hash records, exact path totals, no continuation, and one unique row matching each requested path; malformed, missing, duplicate, unrequested and mismatched rows fail closed.
-- PR #106 — installer hot-path optimization defers download/archive imports, removes repeated cached-manifest validation, and shares typed verified component evidence so Codebase Memory no longer reparses its install receipt. MCP inventory may skip only the binary hash when it explicitly marks integrity_verified=false; CLI and Codebase Memory retain full verification. No performance percentage is claimed without same-host measurements.
-- ADR numbering: ADR #0019 is reserved for the separate reproducible Python dependency-lock decision (PR #80); the shared process runner is ADR #0021; the OpenSpec lifecycle is ADR #0022.
+- PR #136 — current exact Scout coverage rebase requires matching generation, complete hash records, exact path totals, no continuation, and one unique row matching each requested path; malformed, missing, duplicate, unrequested and mismatched rows fail closed. Its live smoke parses structured MCP and CLI responses.
+- PR #142 — current artifact hot-path rebase defers installer-only imports, reuses validated manifest/evidence, and removes duplicate receipt parsing. Shared CLI/MCP status and MCP component inventory explicitly report reduced assurance while CLI component inventory and Codebase Memory retain full SHA-256 verification. It also reduces state-directory traversal to one no-follow lstat per reached segment. No performance percentage is claimed without same-host measurements.
+- ADR numbering: ADR #0019 is reserved for the separate reproducible Python dependency-lock decision (PR #80); the shared process runner is ADR #0021; the OpenSpec lifecycle is ADR #0022; artifact inventory/evidence is ADR #0023.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -50,18 +50,18 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
-- Repository hygiene audit of the current PR #95 base found 75 tracked files (405,629 bytes), including two empty Python package markers (`scripts/__init__.py` and `scripts/benchmarks/__init__.py`), which are retained. No tracked caches, databases, logs, downloaded binaries or build outputs were found; no deletion was justified. PR #97 adds preventive ignore rules without deleting files.
+- Repository hygiene audit of the current PR #128 head found 82 tracked files (442,135 bytes), including two zero-byte Python package markers (`scripts/__init__.py` and `scripts/benchmarks/__init__.py`). No tracked caches, databases, logs, downloaded binaries or build outputs were found. The empty markers are being removed in a separate cleanup review because scripts are not distributed from `src` and the benchmark test uses Python namespace-package imports.
 
 ## Current engineering cycle
 
-- PR #75 is the canonical shared bounded process runner; PR #92 centralizes registered-workspace resolution on that runner.
-- PR #124 adds prompt descendant cleanup after a native CLI leader exits. PR #127 layers the registered-workspace OpenSpec lifecycle on that runner.
-- PR #128 adds streaming, deterministic OpenSpec archive preflight with hard limits of 4,096 entries and 32 directory levels.
-- PR #129 enforces the exact Codebase Memory Scout coverage response: matching generation, complete hash records, exact totals, no continuation and one unique row matching each requested path. Its live smoke parses both MCP STDIO and CLI structured results.
-- The artifact hot-path optimization is being restacked as a child of PR #129 so its evidence API and Codebase Memory adapter reuse this exact coverage contract.
-- PR #114 contains the hash-locked Python dependency work on the process stack. PR #97 keeps generated/local-state ignore rules separate from runtime changes.
-- PR #72 defers server domain adapters until tool invocation. PR #48 → #57 retain separate installer-hardening work.
-- No performance percentage is claimed without a same-runner benchmark. Hosted CI and Secret Scan still fail before runner assignment on the current stack; no exact-head test or scan pass is claimed.
+- **Foundation:** PR #75 is the canonical bounded process runner; PR #92 centralizes registered-workspace resolution; PR #124 promptly reaps descendants that retain inherited pipes after a native CLI leader exits.
+- **OpenSpec:** PR #127 adds the registered-workspace lifecycle; PR #128 adds streaming deterministic archive preflight, capped at 4,096 entries and 32 directory levels, before binary lookup/native execution.
+- **Scout correctness:** PR #136 is rebased directly on PR #128 and requires exact generation, complete hash records, exact totals, no continuation and one unique requested/normalized path row per requested path. Its live smoke validates structured MCP and CLI responses.
+- **Artifact hot path:** PR #142 is rebased on PR #136. It defers installer-only imports, uses the validated manifest boundary, shares typed verified installation evidence with Codebase Memory, and makes reduced-assurance status explicit without caching integrity results. CLI component inventory and Codebase Memory still verify full binary SHA-256.
+- **Filesystem efficiency:** PR #142 uses one no-follow `lstat` per reached component-state directory segment and one shared 1 MiB I/O chunk constant; exact call-count and path-classification regression tests are included.
+- **Parallel work:** PR #114 tracks hash-locked dependencies; PR #97 handles generated/local-state ignores; PR #72 defers server adapters until tool invocation; PR #48 → #57 retain installer hardening.
+- **Superseded coverage/artifact branches:** PRs #129 and #130 were based on an older lifecycle/coverage stack; use #136 and #142 for the current rebased implementation.
+- **Verification:** hosted CI/Secret Scan on the implementation stack have failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries. No exact-head test or scan pass is claimed. No latency/RSS percentage is claimed without same-host measurements.
 
 ## Implemented
 
@@ -118,7 +118,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128 and #129 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment or any workflow step; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries; this is infrastructure evidence, not a code test or a secret-scan result.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -199,13 +199,3 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## Update policy
 
 After every project-changing request/session, update the exact branch baseline, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
-
-## Current engineering cycle — OpenSpec single-pass workspace validation
-
-- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_workspace`.
-- Codebase Memory now delegates to the shared resolver and maps its typed error into CodebaseMemoryError; no duplicate path-resolution policy remains in that adapter.
-- The resolver reads only one registered ID, never scans or auto-registers directories, and rejects missing, non-canonical and symlink-replaced roots.
-- PR #95 consumes this resolver for every OpenSpec operation; every operation requires a registered `workspace_id`, and raw filesystem paths are not accepted.
-- Repeated PR #95 exact-head CI, Secret Scan and push-scan attempts have failed before runner assignment (`runner_id=0`, no steps), including retries. No tests or secret scanning ran on these heads. The workflow is active and parses; hosted runner provisioning remains blocked.
-- CI's MCP STDIO smoke validates all six canonical tools with a runner-local state directory; the previous two-tool expectation was stale and has been corrected.
-- The OpenSpec adapter resolves the workspace once, snapshots workspace, changes/specs roots and archive-target identities, then rechecks them after binary lookup without a second registry/realpath resolution. PR #113 adds streaming bounded archive traversal (4,096 entries, 32 directory levels) and deterministic identity snapshots; the child process uses a fixed system PATH and a regression test ensures caller PATH/secrets are not inherited. Its 31 adapter tests, state/Codebase tests, strict OpenSpec validation and scratch archive smoke still need an assigned hosted runner.
