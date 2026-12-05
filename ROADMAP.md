@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `perf/artifact-evidence-hot-path-20261205` (PR #102, stacked on PR #101 → PR #95 → PR #92 → PR #75).  
-**Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #101 (exact Scout coverage contract), #102 (artifact evidence/import hot path), #48 → #57 (installer hardening).  
-**Unverified heads:** PRs #75, #92, #95, #97, #101 and #102; latest CI/Secret Scan attempts on the implementation stack ended before runner assignment or before any workflow step. No exact-head tests or scans are claimed.  
-**Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #97 — generated-artifact ignore policy; #101 — exact Scout coverage contract; #102 — artifact evidence/import hot path.
+**Current working branch:** `perf/artifact-evidence-hot-path-20261205` (PR #105, stacked on PR #101 → PR #95 → PR #92 → PR #75).  
+**Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #101 (exact Scout coverage contract), #105 (artifact evidence/import hot path), #48 → #57 (installer hardening).  
+**Unverified heads:** PRs #75, #92, #95, #97, #101 and #105; latest CI/Secret Scan attempts on the implementation stack ended before runner assignment or before any workflow step. No exact-head tests or scans are claimed.  
+**Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #97 — generated-artifact ignore policy; #101 — exact Scout coverage contract; #105 — artifact evidence/import hot path.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -210,7 +210,7 @@ After every project-changing request/session, update the exact branch baseline, 
 
 ## Current engineering cycle — artifact evidence and status hot path
 
-- PR #102 is stacked on PR #101 and carries the artifact-only performance changes without importing stale README, workflow or roadmap edits from superseded PR #98.
+- PR #105 is stacked on PR #101 and carries the artifact-only performance changes without importing stale README, workflow or roadmap edits from superseded PR #98.
 - Artifact download, extraction, URL parsing and temporary-directory cleanup imports are deferred until installation; ordinary status/inventory imports remain lightweight.
 - load_manifest already validates and caches the canonical component manifest. Artifact functions now rely on that boundary instead of running the same schema validation again.
 - component_install_evidence returns the verified binary path, version and pinned artifact/binary digests from the same receipt validation. Codebase Memory consumes this evidence rather than reopening and reparsing install.json.
