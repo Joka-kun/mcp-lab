@@ -1,0 +1,189 @@
+"""Shared bounded process supervision for trusted upstream CLI adapters."""
+from __future__ import annotations
+
+import math
+import os
+import selectors
+import signal
+import subprocess
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessResult:
+    """Captured result of one bounded native process."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+class ProcessRunnerError(RuntimeError):
+    """A native process could not be started or exceeded its execution bounds."""
+
+    def __init__(self, message: str, *, kind: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Terminate descendants too, including when the original leader has exited."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+
+    try:
+        process.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return
+
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+    if process.poll() is None:
+        process.wait()
+
+
+def run_bounded_process(
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    environment: Mapping[str, str],
+    timeout_seconds: float,
+    max_total_output_bytes: int | None = None,
+    max_stream_output_bytes: int | None = None,
+) -> ProcessResult:
+    """Run fixed argv without a shell, draining both pipes under strict bounds.
+
+    The caller owns argument construction, workspace validation, environment
+    policy, domain-specific error mapping and the chosen output limits.
+    """
+    if isinstance(argv, (str, bytes)) or not argv or any(
+        not isinstance(argument, str) or "\x00" in argument for argument in argv
+    ):
+        raise ProcessRunnerError("invalid process argument vector", kind="invalid")
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ProcessRunnerError("timeout must be positive and finite", kind="invalid")
+    for name, limit in (
+        ("total output", max_total_output_bytes),
+        ("per-stream output", max_stream_output_bytes),
+    ):
+        if limit is not None and (type(limit) is not int or limit <= 0):
+            raise ProcessRunnerError(f"{name} limit must be a positive integer", kind="invalid")
+
+    selector = selectors.DefaultSelector()
+    try:
+        process = subprocess.Popen(
+            list(argv),
+            cwd=cwd,
+            env=dict(environment),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            close_fds=True,
+            start_new_session=True,
+            bufsize=0,
+        )
+    except OSError as exc:
+        selector.close()
+        raise ProcessRunnerError(
+            f"could not start process ({type(exc).__name__})",
+            kind="start",
+        ) from exc
+    except BaseException:
+        selector.close()
+        raise
+
+    streams = {"stdout": process.stdout, "stderr": process.stderr}
+    output = {"stdout": bytearray(), "stderr": bytearray()}
+    total_bytes = 0
+    deadline = time.monotonic() + timeout_seconds
+
+    try:
+        for name, stream in streams.items():
+            if stream is None:
+                raise ProcessRunnerError("process output pipe was not created", kind="pipe")
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
+
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ProcessRunnerError(
+                    f"timed out after {timeout_seconds:g}s",
+                    kind="timeout",
+                )
+
+            for key, _ in selector.select(remaining):
+                name = key.data
+                remaining_limits = []
+                if max_total_output_bytes is not None:
+                    remaining_limits.append(max_total_output_bytes - total_bytes)
+                if max_stream_output_bytes is not None:
+                    remaining_limits.append(max_stream_output_bytes - len(output[name]))
+                read_size = min(65536, min(remaining_limits) + 1) if remaining_limits else 65536
+
+                try:
+                    chunk = os.read(key.fd, read_size)
+                except BlockingIOError:
+                    continue
+
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+                    continue
+
+                output[name].extend(chunk)
+                total_bytes += len(chunk)
+                if max_total_output_bytes is not None and total_bytes > max_total_output_bytes:
+                    raise ProcessRunnerError("total output limit exceeded", kind="output_limit")
+                if (
+                    max_stream_output_bytes is not None
+                    and len(output[name]) > max_stream_output_bytes
+                ):
+                    raise ProcessRunnerError(
+                        f"{name} output limit exceeded",
+                        kind="output_limit",
+                    )
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ProcessRunnerError(
+                f"timed out after {timeout_seconds:g}s",
+                kind="timeout",
+            )
+        try:
+            returncode = process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            raise ProcessRunnerError(
+                f"timed out after {timeout_seconds:g}s",
+                kind="timeout",
+            ) from exc
+    finally:
+        for stream in streams.values():
+            if stream is not None and not stream.closed:
+                stream.close()
+        selector.close()
+        _terminate_process_group(process)
+
+    return ProcessResult(
+        returncode=returncode,
+        stdout=output["stdout"].decode("utf-8", errors="replace"),
+        stderr=output["stderr"].decode("utf-8", errors="replace"),
+    )

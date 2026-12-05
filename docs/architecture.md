@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017 and ADR 0018.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018 and ADR 0021.
 
 ## 1. Objective
 
@@ -68,7 +68,7 @@ The project-local artifact installer downloads only pinned GitHub release assets
 
 ## 6. Bounded adapter contract
 
-Every future CLI adapter must use a fixed executable and operation-to-argv mapping, explicit workspace cwd, environment allowlist, bounded timeout, output cap and cancellation. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes. Workspace registration is metadata only; every file/process operation must resolve a registered workspace ID and revalidate that its canonical root still exists and has not been replaced by a symlink.
+Every native CLI adapter must use a fixed executable and operation-to-argv mapping, explicit workspace cwd, environment allowlist, bounded timeout, output cap and cancellation. Codebase Memory uses the internal mcp_lab._process runner for concurrent stdout/stderr draining, deadlines, output caps and process-group cleanup. Future native adapters can reuse it while retaining their own argument validation, workspace policy, environment allowlist, timeouts, output budgets and domain-specific errors. The shared runner is not a shell API or a separate service. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes. Workspace registration is metadata only; every file/process operation must resolve a registered workspace ID and revalidate that its canonical root still exists and has not been replaced by a symlink.
 
 ## 7. State ownership
 
@@ -105,7 +105,7 @@ Start with read-only diagnostics and SSH to explicitly configured hosts. Docker 
 
 Measure the real product: cold startup, MCP initialize/list/call latency, RSS, idle CPU, native CLI startup/call overhead, indexing duration/freshness, concurrent agents, tunnel deadlines and recovery. Do not use legacy migration scan metrics as product performance evidence.
 
-The workspace registry uses the Python standard-library SQLite driver, indexed uniqueness constraints and short transactions. It avoids an extra service, network hop and third-party persistence dependency. The database is opened per operation with a bounded busy timeout and closed immediately; no long-lived connection pool or background watcher is required.
+The shared bounded process runner removes duplicate subprocess-supervision code without adding a runtime dependency, daemon or process. The workspace registry uses the Python standard-library SQLite driver, indexed uniqueness constraints and short transactions. It avoids an extra service, network hop and third-party persistence dependency. The database is opened per operation with a bounded busy timeout and closed immediately; no long-lived connection pool or background watcher is required.
 
 ## 11. Current implementation boundary
 
