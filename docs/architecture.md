@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018, ADR 0021 and ADR 0022.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018, ADR 0021, ADR 0022 and ADR 0023.
 
 ## 1. Objective
 
@@ -65,6 +65,8 @@ Workspace registration stores only a canonical path and small metadata record. I
 - **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
 
 The project-local artifact installer downloads only pinned GitHub release assets, checks the expected byte size and SHA-256, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable into a versioned state directory. A receipt records the installed artifact and binary identity. Downloading is not activation or qualification; each component remains a candidate until its native workflow passes.
+
+Routine status and component-inventory imports defer installer-only HTTP, archive, temporary-directory and cleanup modules until the corresponding install/download/extract operation executes. The shared CLI/MCP status snapshot and MCP developer-component list use explicit reduced-assurance inventory: receipt/layout/type/size/executable metadata remain checked, full binary hashing is skipped and the response reports `not_checked`/`integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification. The validated manifest cache is the sole schema-validation boundary; a typed `ComponentInstallEvidence` carries the verified executable and digests into Codebase Memory without a second receipt read. Existing component-state directory traversal uses one no-follow `lstat` per reached path segment, avoiding redundant filesystem metadata calls without weakening symlink checks.
 
 ## 6. Bounded adapter contract
 
