@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** 108442a19f7dce17e934713a0116a7df1cdc7d8de4e3332b28d1dc7b491622da  
+**Latest verified implementation commit:** 6aadf60efb29263bf083d06ab6eb42f5a50a735623c11d9acb4803b7eab8be69  
 **Current working branch:** perf/codebase-single-workspace-resolution-20261205  
 **Draft PR:** #45 — resolve registered workspace once per Codebase Memory graph request (stacked on PR #44)
 
@@ -81,7 +81,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI run 47458830046 and secret scan 47458830025 pass.
-- PR #45 — resolve the registered workspace and MCP Lab product root once per graph request, removing redundant SQLite lookup and path canonicalization; CI pending.
+- PR #45 — resolve the registered workspace and MCP Lab product root once per graph request, removing redundant SQLite lookup and path canonicalization; CI run 47491940814 passed (94 tests in 1.607s) and secret scan 47491940669 passed; native Beads and Codebase Memory smoke tests passed.
 
 ## P0 — Reliable CI and security signal
 
