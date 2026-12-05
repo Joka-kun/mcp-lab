@@ -1,4 +1,4 @@
-# ADR 0016: Use a bounded native OpenSpec lifecycle adapter
+# ADR 0019: Use a bounded native OpenSpec lifecycle adapter
 
 - **Status:** Accepted
 - **Date:** 2026-12-05

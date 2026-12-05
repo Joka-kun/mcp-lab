@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014 and ADR 0016.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018 and ADR 0019.
 
 ## 1. Objective
 
@@ -58,7 +58,7 @@ Workspace registration stores only a canonical path and small metadata record. I
 ## 5. Native Developer Ecosystem and artifact lifecycle
 
 - **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
-- **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. MCP Lab's bounded CLI adapter exposes list/show/strict-validate and explicitly confirmed archive with fixed argv, an environment allowlist and process limits. Do not install Node solely for OpenSpec when using the official standalone binary. See [the OpenSpec adapter guide](openspec.md) and ADR 0016.
+- **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. MCP Lab's bounded CLI adapter exposes list/show/strict-validate and explicitly confirmed archive with fixed argv, an environment allowlist and process limits. Do not install Node solely for OpenSpec when using the official standalone binary. See [the OpenSpec adapter guide](openspec.md) and ADR 0019.
 - **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Codebase Memory 0.12.1 verbose index_status reports live Git context, not the persisted SHA that produced the graph. MCP Lab stores a small atomic receipt (canonical workspace root, indexed Git SHA, clean-tree state, installed CBM version and artifact identity, index mode/time and verified coverage paths) under its own ignored .state/. The CLI freshness check rejects graph evidence when the current checkout or installed binary no longer matches. Do not duplicate the graph database. The Core-level proxy that enforces this gate on every agent-facing graph call remains a separate task.
 - **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
 
