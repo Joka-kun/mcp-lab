@@ -543,19 +543,19 @@ def index_workspace(
         return receipt
 
 
-def index_status(
+def _index_status_context(
     product_root: Path,
     workspace_id: str,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], tuple[Path, Path, dict[str, str], str] | None]:
     """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
 
     reasons: list[str] = []
     try:
@@ -589,6 +589,7 @@ def index_status(
         reasons.append("working_tree_state_mismatch")
 
     requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
+    context = None
     if not reasons:
         env = _env(product, workspace)
         for path in requested:
@@ -600,13 +601,48 @@ def index_status(
             })
             if path not in result_text or "metadata_match" not in result_text:
                 reasons.append(f"coverage_stale:{path}")
+        if not reasons and binary is not None:
+            context = (binary, workspace, env, project_id)
 
     return {
         "status": "fresh" if not reasons else "stale",
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
-    }
+    }, context
+
+
+
+
+def index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+    result, _ = _index_status_context(
+        product_root, workspace_id, coverage_paths=coverage_paths
+    )
+    return result
+
+
+def fresh_scout_context(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...],
+) -> tuple[Path, Path, dict[str, str], str]:
+    """Resolve a verified read-only Codebase Memory runtime without repeating binary checks."""
+    if not coverage_paths:
+        raise CodebaseMemoryError("at least one verified coverage path is required for graph queries")
+    result, context = _index_status_context(
+        product_root, workspace_id, coverage_paths=coverage_paths
+    )
+    if not result["fresh"] or context is None:
+        reasons = result.get("reasons") or ["scout_runtime_unavailable"]
+        raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(reasons))
+    return context
 
 
 def require_fresh_index(
