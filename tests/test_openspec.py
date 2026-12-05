@@ -14,6 +14,7 @@ from mcp_lab.openspec import (
     OpenSpecError,
     OpenSpecResult,
     _run_native,
+    _workspace_root,
     archive_change,
     list_items,
     show_item,
@@ -61,6 +62,21 @@ class OpenSpecAdapterTests(unittest.TestCase):
             run_native.call_args.args[1],
             ["show", "add-feature", "--json", "--no-interactive", "--type", "change"],
         )
+
+    @patch("mcp_lab.openspec._run_native")
+    def test_cli_read_operations_require_explicit_workspace(self, run_native):
+        for command in (("list",), ("show", "add-feature"), ("validate", "add-feature")):
+            with self.subTest(command=command), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    main(["--root", str(self.project_root), "openspec", *command])
+                self.assertEqual(raised.exception.code, 2)
+        run_native.assert_not_called()
+
+    def test_workspace_symlink_loop_is_rejected(self):
+        loop = self.root / "workspace-loop"
+        loop.symlink_to(loop)
+        with self.assertRaisesRegex(OpenSpecError, "cannot be resolved safely"):
+            _workspace_root(loop)
 
     def test_item_name_rejects_paths_and_option_injection(self):
         for value in ("../secret", "-y", "Feature_Name", "a/b", ""):

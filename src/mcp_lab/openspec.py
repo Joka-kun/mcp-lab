@@ -39,8 +39,8 @@ def _validate_item_name(value: str) -> str:
 def _workspace_root(value: Path) -> Path:
     try:
         root = value.expanduser().resolve(strict=True)
-    except OSError as exc:
-        raise OpenSpecError(f"OpenSpec workspace does not exist: {value}") from exc
+    except (OSError, RuntimeError) as exc:
+        raise OpenSpecError(f"OpenSpec workspace does not exist or cannot be resolved safely: {value}") from exc
     if not root.is_dir():
         raise OpenSpecError(f"OpenSpec workspace is not a directory: {root}")
     openspec_dir = root / "openspec"
