@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _root, _run, index_status, index_workspace, query_graph
-from mcp_lab.state import get_workspace, register_workspace
+from mcp_lab.state import WorkspaceResolutionError, register_workspace, resolve_workspace
 
 HEAD = "a" * 40
 STATUS_SHA = hashlib.sha256(b"").hexdigest()
@@ -133,7 +133,7 @@ class CodebaseReceiptTests(unittest.TestCase):
         receipt = self.index_once()
         with (
             patch("mcp_lab.codebase._root", wraps=_root) as root_check,
-            patch("mcp_lab.codebase.get_workspace", wraps=get_workspace) as workspace_lookup,
+            patch("mcp_lab.codebase.resolve_workspace", wraps=resolve_workspace) as workspace_lookup,
             patch("mcp_lab.codebase._coverage_path", wraps=_coverage_path) as coverage_check,
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
@@ -455,7 +455,7 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(result["status"], "missing")
 
     def test_unregistered_workspace_id_is_rejected(self):
-        with patch("mcp_lab.codebase.get_workspace", return_value=None):
+        with patch("mcp_lab.codebase.resolve_workspace", side_effect=WorkspaceResolutionError("workspace is not registered: not-registered")):
             with self.assertRaisesRegex(CodebaseMemoryError, "workspace is not registered"):
                 index_status(self.product, "not-registered")
 
