@@ -2,13 +2,10 @@
 
 - [x] Add fixed list/show/strict-validate/archive operations using the pinned binary.
 - [x] Require a registered workspace ID for every operation and explicit confirmation before archive.
-- [x] Reuse the shared workspace resolver and reject replaced/symlinked roots.
-- [x] Reuse the shared bounded process runner; remove duplicate selector and process-group supervision.
+- [x] Reuse `mcp_lab.state.resolve_registered_workspace` and reject missing, non-canonical or symlink-replaced roots.
+- [x] Reuse the shared bounded process runner and shared `ProcessResult`; keep generic subprocess lifecycle tests in the process-runner suite.
 - [x] Add unit tests for command construction, workspace/name validation, confirmation, timeout and output limits.
-- [x] Add a CI smoke script that uses temporary registered workspaces and archives only a disposable copy.
-- [ ] Run strict OpenSpec validation, hosted CI and Secret Scan successfully on the final rebased head.
-
-
-- [ ] Reject symlinked archive/source/destination paths and hard-linked destination spec files before native archive.
-- [ ] Revalidate the registered active change after binary lookup immediately before archive process creation.
-- [ ] Reuse the shared ProcessResult type and keep generic subprocess tests in the shared process-runner suite.
+- [x] Reject symlinked archive/source/destination paths and hard-linked source/destination spec files before native archive.
+- [x] Revalidate the registered active change and merge targets after binary lookup immediately before archive process creation.
+- [x] Add a CI smoke script that uses temporary registered workspaces, verifies the native delta merge and archives only a disposable copy.
+- [ ] Run strict OpenSpec validation, the complete unit suite, hosted CI and Secret Scan successfully on the final rebased head.

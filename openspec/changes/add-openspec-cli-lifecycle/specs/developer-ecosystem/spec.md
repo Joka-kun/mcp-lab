@@ -40,7 +40,7 @@ MCP Lab MUST expose the pinned native OpenSpec lifecycle through fixed, bounded 
 
 #### Scenario: Archive target paths are redirected
 
-- **WHEN** the active change contains symlinked delta specs, the archive directory is a symlink, or an existing destination spec path is a symlink or hard link
+- **WHEN** the active change contains symlinked or hard-linked delta specs, the archive directory is a symlink, or an existing destination spec path is a symlink or hard link
 - **THEN** MCP Lab rejects the archive request before starting the native OpenSpec process
 - **AND** no path outside the selected registered workspace is modified
 

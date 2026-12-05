@@ -24,7 +24,7 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 
 ## Technical approach
 
-- Resolve the registered workspace ID through `mcp_lab.state.resolve_workspace`; verify the canonical root and real `openspec/` directory.
+- Resolve the registered workspace ID through `mcp_lab.state.resolve_registered_workspace`; verify the canonical root and real `openspec/` directory.
 - Resolve the installed binary through the existing checksum/receipt verifier.
 - Construct a fixed argument vector for each supported operation.
 - Validate item names as lowercase kebab-case; for archive, also require an existing non-symlink active change directory.
@@ -47,4 +47,4 @@ Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec dire
 
 ## Archive target validation
 
-Before the native archive operation, MCP Lab validates the registered workspace, active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files and hard-linked destination files are rejected. The workspace and archive target are revalidated after pinned-binary lookup to close the gap between initial validation and process creation.
+Before the native archive operation, MCP Lab validates the registered workspace, active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files, hard-linked source delta files and hard-linked destination files are rejected. The workspace and archive target are revalidated after pinned-binary lookup to close the gap between initial validation and process creation.
