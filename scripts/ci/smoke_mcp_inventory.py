@@ -50,6 +50,8 @@ async def main() -> None:
             for key, expected in expected_status.items():
                 if status.get(key) != expected:
                     raise RuntimeError(f"lab_status {key} mismatch: {status}")
+            if status.get("component_integrity_status") != "not_checked":
+                raise RuntimeError("lab_status must disclose that summary binary integrity was not checked")
 
             components_result = await session.call_tool("developer_components", arguments={})
             if components_result.is_error:
