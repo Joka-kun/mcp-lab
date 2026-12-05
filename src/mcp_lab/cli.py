@@ -48,11 +48,17 @@ def _parser() -> argparse.ArgumentParser:
 
     backup = commands.add_parser("backup", help="create, verify or restore MCP Lab state")
     backup_commands = backup.add_subparsers(dest="backup_action", required=True)
-    for action in ("create", "verify", "restore"):
+    for action in ("create", "verify", "restore", "restore-beads"):
         command = backup_commands.add_parser(action)
         command.add_argument("path", type=Path)
         if action == "create":
-            command.add_argument("--beads-backup", type=Path, help="include a quiesced backup produced by bd")
+            options = command.add_mutually_exclusive_group()
+            options.add_argument("--beads-backup", type=Path, help="include a quiesced backup produced by bd")
+            options.add_argument("--sync-beads", nargs=2, metavar=("WORKSPACE_ID", "PRIVATE_BACKUP_DIR"))
+        if action == "restore-beads":
+            command.add_argument("--workspace-id", required=True)
+        if action in ("create", "restore-beads"):
+            command.add_argument("--beads-quiesced", action="store_true", help="confirm independent Beads writers are stopped")
         command.set_defaults(handler="backup")
 
     components = commands.add_parser("components", help="inspect or install upstream components")
@@ -249,12 +255,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.handler == "backup":
-            from mcp_lab.backup import create_backup, restore_backup, verify_backup
+            from mcp_lab.backup import create_backup, restore_backup, restore_beads, verify_backup
 
             if args.backup_action == "verify":
                 _print_json(verify_backup(args.path))
             elif args.backup_action == "create":
-                _print_json({"path": str(create_backup(args.path, beads_backup=args.beads_backup))})
+                managed = None
+                if args.sync_beads:
+                    if not args.beads_quiesced:
+                        raise ValueError("stop independent Beads writers and pass --beads-quiesced")
+                    workspace_id, directory = args.sync_beads
+                    managed = (project_root, workspace_id, Path(directory))
+                path = create_backup(args.path, beads_backup=args.beads_backup, managed_beads=managed)
+                _print_json({"path": str(path)})
+            elif args.backup_action == "restore-beads":
+                if not args.beads_quiesced:
+                    raise ValueError("stop independent Beads writers and pass --beads-quiesced to confirm replacement")
+                restore_beads(args.path, project_root=project_root, workspace_id=args.workspace_id)
+                _print_json({"workspace_id": args.workspace_id, "restored": True})
             else:
                 _print_json({"path": str(restore_backup(args.path))})
             return 0

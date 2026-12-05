@@ -106,3 +106,13 @@ MCP Lab SHALL allow a verified run and its approved exact-tree review to close t
 - **WHEN** the operator retries the same outcome
 - **THEN** MCP Lab SHALL find the exact task already closed with the same run and tree receipt
 - **AND** SHALL record that outcome without closing another task or producing a duplicate
+
+### Requirement: Managed local Beads recovery
+
+MCP Lab SHALL capture a selected registered workspace's Beads backup and the execution state under one maintenance window after the operator stops independent Beads writers.
+
+#### Scenario: An operator creates and restores a managed snapshot
+
+- **WHEN** the operator selects a workspace and its configured private local backup directory
+- **THEN** MCP Lab syncs the selected Beads store under the maintenance lock and includes its checked files in the bundle
+- **AND** an explicitly confirmed Beads restore verifies the bundle and matches the original workspace

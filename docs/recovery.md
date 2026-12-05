@@ -2,32 +2,56 @@
 
 MCP Lab stores its workspace registry, workflow records and attempt history in SQLite. The files under the same state directory include queued inputs, patches, logs and review receipts. Back them up together. Beads keeps task and dependency state in the registered repository's Dolt database. Use the bundled `bd backup` commands for that database. Retain the Git revisions and worker image referenced by pending runs. Keep deployment credentials in their existing separate secret store.
 
-## Backup
+## Execution state
 
-1. Stop the MCP server and all writers to the selected MCP Lab state directory. Suspend queue coordinators, reviews, delivery and registry changes for that state. Leave other state directories running.
-2. In each selected Beads workspace, configure a private backup location with `bd backup init /absolute/private/path` if needed and run `bd backup sync` using the pinned executable. Keep the backup outside the workspace.
-3. Copy the complete quiesced state directory with `cp -a` into a fresh private destination. This preserves SQLite companion files, workflow artifacts, owner and modes. Record the canonical state and workspace paths, the MCP Lab revision and the worker image reference.
+Run `mcp-lab backup create /absolute/new-bundle` to capture SQLite and workflow
+artifacts under the maintenance lock. An active operation can make backup
+report that the state is busy. Run `mcp-lab backup verify /absolute/new-bundle`
+to check file checksums and SQLite integrity.
 
-## Restore and rollback
+Before restoring, stop MCP Lab and move the current state directory aside for
+rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run
+`mcp-lab backup restore /absolute/new-bundle`. The command verifies and stages
+the snapshot before publishing it. Check the registry and `mcp-lab workflow
+status RUN_ID` before restarting the coordinator. Keep the previous state
+until the restored runs and artifacts have been checked.
 
-1. Keep writers stopped and retain the current database and artifacts separately. Move the state directory aside before copying the snapshot into its original canonical location. Preserve owner-only permissions. Existing workflow receipts and registered workspaces use absolute paths.
-2. Restore each Beads backup in the matching workspace using the same pinned `bd backup restore /absolute/private/path --force` command. The restore replaces database contents. Keep a pre-restore backup to reverse it.
-3. Verify task IDs and readiness in Beads and use `mcp-lab workflow status RUN_ID` to check the restored run. Start the coordinator against the restored directory to recover an interrupted attempt. Verify the resulting attempt history and artifact paths.
-4. To roll back a restore, stop writers again and put back the pre-restore state and Beads backup. Verify the original run status before restarting.
+## Managed Beads capture and restore
 
-The [Docker host acceptance script](../scripts/ci/accept_workflow.sh) exercises this procedure in disposable Local and Hybrid repositories with a prepared worker image and its bundled binaries.
+For a registered workspace with embedded Beads, configure its private local
+native backup directory once using the pinned `bd backup init`. Stop
+independent Beads writers and leave them stopped until the operation completes.
+Capture both stores from the MCP Lab CLI:
+
+```sh
+mcp-lab backup create /absolute/new-bundle \
+  --sync-beads WORKSPACE_ID /absolute/private-native-backup --beads-quiesced
+mcp-lab backup verify /absolute/new-bundle
+```
+
+MCP Lab checks that the directory matches Beads' local configuration, syncs its
+database under the exclusive maintenance lock, and records the originating
+workspace in the bundle. Keep both backup directories outside the project and
+active MCP Lab state. The operator confirmation covers any process that writes
+to Beads independently of MCP Lab.
+
+To restore both stores, stop writers and retain a fresh pre-restore backup of
+both stores for rollback. Restore MCP Lab state at its original path as above.
+Then restore Beads into the original registered workspace:
+
+```sh
+mcp-lab backup restore-beads /absolute/new-bundle \
+  --workspace-id WORKSPACE_ID --beads-quiesced
+```
+
+The two restores are separate steps. Resume writers after both are verified.
 
 
-## Managed MCP Lab state snapshot
+For a bundle made with an existing native export using
+`backup create --beads-backup DIRECTORY`, use the pinned
+`bd backup restore BUNDLE/beads --force` in the matching workspace after
+verifying the bundle. Keep both stores quiesced between the native export
+and bundle capture.
 
-Run `mcp-lab backup create /absolute/new-backup` to capture SQLite and workflow artifacts under the maintenance lock. The command reports a busy state when an operation already holds the lock. Run `mcp-lab backup verify /absolute/new-backup` to check the file manifest and SQLite integrity. Use the Beads backup procedure above for its independent database.
-
-For a restore, stop MCP Lab and move the current state directory aside for rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run `mcp-lab backup restore /absolute/new-backup`. The command verifies and stages the snapshot before placing it at the original path. Retain the previous directory until the restored registry and runs have been checked.
-
-
-To include Beads in the verified bundle, stop writers to the selected Beads store,
-run `bd backup sync` into a private directory, and pass that directory as
-`--beads-backup DIRECTORY` to `mcp-lab backup create`. Keep both stores quiesced
-between those commands. After verifying the bundle, use `bd backup restore
-BUNDLE/beads --force` in the matching Beads workspace. MCP Lab's restore command
-validates the included Beads files before restoring its own state.
+The [Docker host acceptance script](../scripts/ci/accept_workflow.sh) exercises
+these recovery checks in disposable Local and Hybrid repositories.

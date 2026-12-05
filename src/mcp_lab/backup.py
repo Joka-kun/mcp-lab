@@ -8,10 +8,14 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
-from mcp_lab.state import _assert_owned_private, default_state_dir, maintenance_lock, private_state_dir
+from mcp_lab._process import run_bounded_process
+from mcp_lab.state import (
+    _assert_owned_private, default_state_dir, maintenance_lock, private_state_dir, resolve_workspace,
+)
 
 
 def _inventory(root: Path, *, hash_files: bool = True) -> dict[str, str]:
@@ -42,16 +46,85 @@ def _copy_beads_backup(source: Path, destination: Path) -> None:
         path.chmod(0o700 if path.is_dir() else 0o600)
 
 
-def create_backup(destination: Path, *, beads_backup: Path | None = None) -> Path:
+def _beads_runner(project_root: Path, workspace: Path, temporary: str) -> Callable[..., dict]:
+    from mcp_lab.artifacts import component_install_status
+
+    store = workspace / ".beads"
+    if store.is_symlink() or not (store / "embeddeddolt").is_dir():
+        raise ValueError("the workspace needs an existing embedded Beads store")
+    for path in store.rglob("*"):
+        info = path.lstat()
+        if info.st_uid != os.getuid() or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("Beads store must contain only owned regular files and directories")
+    manifest = project_root / "versions" / "components.lock.json"
+    executable = component_install_status(
+        project_root, "beads", manifest_path=manifest if manifest.is_file() else None,
+    )
+    if executable is None:
+        raise ValueError("pinned Beads is not installed")
+
+    def command(*arguments: str) -> dict:
+        result = run_bounded_process(
+            [str(executable), "--sandbox", "backup", *arguments],
+            cwd=workspace,
+            environment={
+                "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
+                "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
+                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            },
+            timeout_seconds=120,
+            max_total_output_bytes=1024 * 1024,
+        )
+        if result.returncode:
+            raise ValueError(f"Beads backup {arguments[0]} failed (exit {result.returncode})")
+        if "--json" in arguments:
+            response = json.loads(result.stdout)
+            if not isinstance(response, dict):
+                raise ValueError("invalid Beads backup response")
+            return response
+        return {}
+
+    return command
+
+
+def create_backup(
+    destination: Path, *, beads_backup: Path | None = None,
+    managed_beads: tuple[Path, str, Path] | None = None,
+) -> Path:
     source = private_state_dir()
     destination = destination.parent.resolve(strict=True) / destination.name
     if destination.is_relative_to(source) or destination.exists() or destination.is_symlink():
         raise ValueError("choose a new backup destination outside the active state directory")
+    if managed_beads is not None:
+        if beads_backup is not None:
+            raise ValueError("choose either managed Beads capture or an existing Beads backup")
+        project_root, workspace_id, backup_dir = managed_beads
+        _, workspace = resolve_workspace(workspace_id)
+        _assert_owned_private(backup_dir, directory=True)
+        beads_backup = backup_dir.resolve(strict=True)
+        if any(
+            destination.is_relative_to(root)
+            or beads_backup.is_relative_to(root)
+            or root.is_relative_to(beads_backup)
+            for root in (source, workspace)
+        ):
+            raise ValueError("keep the native backup and bundle outside the workspace and active state")
+    if beads_backup is not None and destination.is_relative_to(beads_backup.resolve(strict=True)):
+        raise ValueError("choose a destination outside the Beads backup directory")
     with maintenance_lock(exclusive=True), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         bundle = Path(temp) / "bundle"
         bundle.mkdir(mode=0o700)
         content = bundle / "state"
         content.mkdir(mode=0o700)
+        if managed_beads is not None:
+            command = _beads_runner(project_root, workspace, temp)
+            status = command("status", "--json")
+            dolt = status.get("dolt")
+            if not isinstance(dolt, dict) or dolt.get("backup_url") != beads_backup.as_uri():
+                raise ValueError("Beads backup configuration must match the selected private local directory")
+            synced = command("sync", "--json")
+            if synced.get("synced") is not True:
+                raise ValueError("Beads did not confirm backup sync")
         source_db = source / "state.sqlite3"
         _assert_owned_private(source_db, directory=False)
         if (source / "runs").exists() or (source / "runs").is_symlink():
@@ -66,9 +139,9 @@ def create_backup(destination: Path, *, beads_backup: Path | None = None) -> Pat
             original.backup(snapshot)
         _check_database(target_db)
         manifest = {"schema": 1, "state_dir": str(source), "files": _inventory(content)}
+        if managed_beads is not None:
+            manifest["beads_workspace"] = {"id": workspace_id, "path": str(workspace)}
         if beads_backup is not None:
-            if destination.is_relative_to(beads_backup.resolve(strict=True)):
-                raise ValueError("choose a destination outside the Beads backup directory")
             _copy_beads_backup(beads_backup, bundle / "beads")
             manifest["beads_files"] = _inventory(bundle / "beads")
             if not manifest["beads_files"]:
@@ -127,3 +200,20 @@ def restore_backup(bundle: Path) -> Path:
         _check_database(staged / "state.sqlite3")
         staged.rename(destination)
     return destination
+
+
+def restore_beads(bundle: Path, *, project_root: Path, workspace_id: str) -> None:
+    _, workspace = resolve_workspace(workspace_id)
+    bundle = bundle.absolute()
+    with maintenance_lock(exclusive=True), tempfile.TemporaryDirectory(dir=private_state_dir()) as temp:
+        manifest = verify_backup(bundle)
+        if manifest.get("beads_workspace") != {"id": workspace_id, "path": str(workspace)}:
+            raise ValueError("Beads restore requires a managed backup for the original registered workspace")
+        if not manifest.get("beads_files"):
+            raise ValueError("the bundle does not contain a Beads backup")
+        staged = Path(temp) / "beads"
+        _copy_beads_backup(bundle / "beads", staged)
+        if _inventory(staged) != manifest["beads_files"]:
+            raise ValueError("Beads backup file checksums do not match")
+        command = _beads_runner(project_root, workspace, temp)
+        command("restore", str(staged), "--force")

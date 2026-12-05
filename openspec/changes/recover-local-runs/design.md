@@ -17,3 +17,11 @@ A Beads database can also be modified by a separate `bd` process, another checko
 Backups must be created in a private staging directory outside the source state and selected projects. The published snapshot requires an integrity manifest and atomic finalization. Restore must verify all content before making changes and retain the prior state for rollback. Existing receipts use absolute state and workspace paths, so restore at a different path requires explicit relocation or rejection. Credentials remain outside the snapshot unless explicitly selected.
 
 Qualification must cover normal entry points and direct adapters, concurrent submissions and review, process death at each persistence boundary, a failed Beads backup, corrupted archives and a complete restore on disposable state. It must not depend on network access or an existing Home Lab.
+
+
+Managed Beads capture (base 249190d3) supports one registered embedded store
+with an operator-configured private local destination. The CLI confirms the
+destination against native status, syncs it under the exclusive lock and
+records the workspace ID and canonical path. Restore checks both before
+running Beads. The external writer shutdown and the retained pre-restore
+backup remain operator responsibilities.

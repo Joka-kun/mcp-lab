@@ -133,17 +133,29 @@ cli workflow status "$first" > "$root/interrupted.json"
 test "$(field status < "$root/interrupted.json")" = running
 
 # The coordinator and all CLI writers are stopped here.
-(
-    cd "$repo"
-    "$BEADS_BIN" backup sync
-)
-cli backup create "$root/backup" --beads-backup "$root/beads-backup" >/dev/null
+workspace="$(cli project show "$local_id" | field workspace_id)"
+if cli backup create "$root/backup" --sync-beads "$workspace" "$root/beads-backup" >/dev/null 2>&1; then
+    echo "backup accepted without independent writer confirmation" >&2
+    exit 1
+fi
+mkdir -m 700 "$root/wrong-backup"
+if cli backup create "$root/backup" --sync-beads "$workspace" "$root/wrong-backup" --beads-quiesced >/dev/null 2>&1; then
+    echo "backup accepted a mismatched native destination" >&2
+    exit 1
+fi
+test ! -e "$root/backup"
+cli backup create "$root/backup" --sync-beads "$workspace" "$root/beads-backup" --beads-quiesced >/dev/null
 cli backup verify "$root/backup" >/dev/null
 (
     cd "$repo"
     "$BEADS_BIN" close "$local_task" --reason "simulate a later state"
-    "$BEADS_BIN" backup restore "$root/backup/beads" --force
 )
+other_workspace="$(cli project show "$hybrid_id" | field workspace_id)"
+if cli backup restore-beads "$root/backup" --workspace-id "$other_workspace" --beads-quiesced >/dev/null 2>&1; then
+    echo "backup restored to the wrong workspace" >&2
+    exit 1
+fi
+cli backup restore-beads "$root/backup" --workspace-id "$workspace" --beads-quiesced
 mv "$MCP_LAB_STATE_DIR" "$root/previous"
 artifact="$root/backup/state/runs/$first/request.txt"
 cp -p "$artifact" "$root/original-request"
