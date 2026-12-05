@@ -23,7 +23,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The current MCP tools are lab_status, developer_components, workspace_list and workspace_register; the CLI provides explicit workspace add/list operations.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
 - Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
-- Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 remains pending.
+- Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 is pinned to an exact upstream commit and exposed through an opt-in Codex marketplace; it remains agent-side, not a daemon.
 - The OpenAI tunnel-client 0.0.22 remains a candidate; no existing production tunnel or mini-PC service has been changed.
 - No Home Lab runtime, API, project registry, connector or daemon is imported or called by the MCP Lab runtime.
 
@@ -63,6 +63,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Add the local mcp-lab CLI and package the canonical component manifest in the wheel.
 - [x] Add the MCP Lab-owned SQLite workspace registry with explicit CLI/MCP registration, owner-only state and concurrency/path tests (ADR 0014).
 - [x] Add checksum-verified project-local installation of pinned Beads, OpenSpec and Codebase Memory binaries with safe archive handling and binary integrity receipts.
+- [x] Pin Superpowers 7.0.2 to an exact upstream commit and expose it through an opt-in Codex marketplace; validate the checkout and required skills in CI without installing it as a daemon.
 
 ## Parallel review branches
 
