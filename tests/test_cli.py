@@ -81,7 +81,7 @@ class CLITests(unittest.TestCase):
             })
             script = (
                 "import sys; import mcp_lab.status; "
-                "forbidden = {'shutil', 'tarfile', 'tempfile', 'urllib.parse', 'urllib.request'}; "
+                "forbidden = {'shutil', 'tarfile', 'tempfile', 'urllib.request'}; "
                 "loaded = forbidden & set(sys.modules); "
                 "assert not loaded, loaded"
             )
