@@ -11,9 +11,9 @@ import unittest
 from unittest.mock import patch
 
 from mcp_lab.cli import main
+from mcp_lab._process import ProcessResult
 from mcp_lab.openspec import (
     OpenSpecError,
-    OpenSpecResult,
     _run_native,
     _workspace_root,
     archive_change,
@@ -54,7 +54,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec._run_native")
     def test_list_uses_json_and_fixed_sort_arguments(self, run_native, install_status):
         install_status.return_value = self.binary
-        run_native.return_value = OpenSpecResult(0, "{}", "")
+        run_native.return_value = ProcessResult(0, "{}", "")
         result = list_items(self.project_root, self.workspace_id, sort="name")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(
@@ -67,7 +67,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec._run_native")
     def test_show_uses_fixed_json_noninteractive_arguments(self, run_native, install_status):
         install_status.return_value = self.binary
-        run_native.return_value = OpenSpecResult(0, "{}", "")
+        run_native.return_value = ProcessResult(0, "{}", "")
         show_item(self.project_root, self.workspace_id, "add-feature", item_type="change")
         self.assertEqual(
             run_native.call_args.args[1],
@@ -99,7 +99,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec._run_native")
     def test_validate_is_strict_and_noninteractive(self, run_native, install_status):
         install_status.return_value = self.binary
-        run_native.return_value = OpenSpecResult(0, "{}", "")
+        run_native.return_value = ProcessResult(0, "{}", "")
         validate_item(self.project_root, self.workspace_id, "add-feature")
         self.assertEqual(
             run_native.call_args.args[1],
@@ -146,7 +146,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec._run_native")
     def test_archive_uses_native_yes_only_after_explicit_confirmation(self, run_native, install_status):
         install_status.return_value = self.binary
-        run_native.return_value = OpenSpecResult(0, "archived", "")
+        run_native.return_value = ProcessResult(0, "archived", "")
         result = archive_change(
             self.project_root,
             self.workspace_id,
@@ -156,6 +156,27 @@ class OpenSpecAdapterTests(unittest.TestCase):
         self.assertEqual(result.stdout, "archived")
         self.assertEqual(run_native.call_args.args[1], ["archive", "add-feature", "--yes"])
         self.assertEqual(run_native.call_args.kwargs["timeout_seconds"], 120)
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_revalidates_change_after_binary_lookup(self, install_status, run_native):
+        outside = self.root / "outside"
+        outside.mkdir()
+
+        def replace_change_after_binary_lookup(*args, **kwargs):
+            self.change.rmdir()
+            self.change.symlink_to(outside, target_is_directory=True)
+            return self.binary
+
+        install_status.side_effect = replace_change_after_binary_lookup
+        with self.assertRaisesRegex(OpenSpecError, "active OpenSpec change"):
+            archive_change(
+                self.project_root,
+                self.workspace_id,
+                "add-feature",
+                confirmed=True,
+            )
+        run_native.assert_not_called()
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
