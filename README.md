@@ -149,3 +149,6 @@ Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow ret
 
 
 For an existing Beads task, add `--beads-task mcplab-abc --spec-change recover-local-runs` before `--check` in the queued workflow command. The Beads ID supplies the workspace-scoped request key. Repeating the same submission returns the existing run. Run status, the run list and a new confirmed draft PR carry the supplied task and specification references. The CLI currently accepts identifiers supplied by the operator. Task readiness and status remain in Beads.
+
+
+Read an existing task and its execution status using `mcp-lab --root /path/to/mcp-lab workflow task TASK-ID --project-id PROJECT_ID`. The workspace must already contain a local Beads store, and the MCP Lab installation must have the pinned Beads component. This view reads the task from Beads and looks up the linked run in SQLite by its existing request key.

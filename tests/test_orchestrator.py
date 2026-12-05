@@ -296,6 +296,31 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(self.call("list")[1][0]["beads_task"], "mcplab-abc")
         self.assertEqual(self.call("status", run["id"])[1]["spec_change"], "recover-local-runs")
 
+    def test_beads_task_view_requires_exact_id_and_returns_scoped_run(self):
+        (self.repo / ".beads").mkdir()
+        run = start_run(
+            self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+            queue=True, patch=self.patch, beads_task="mcplab-abc",
+        )
+        with (
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path(sys.executable)),
+            patch("mcp_lab.beads.run_bounded_process") as reader,
+        ):
+            reader.return_value = SimpleNamespace(
+                returncode=0, stdout=json.dumps([{"id": "mcplab-abc", "title": "Update", "status": "open"}]),
+            )
+            code, result = self.call("task", "mcplab-abc", "--workspace-id", self.workspace)
+            self.assertEqual(code, 0)
+            self.assertEqual(result["task"]["status"], "open")
+            self.assertEqual(result["run"]["id"], run["id"])
+            self.assertEqual(result["run"]["status"], "queued")
+            self.assertEqual(reader.call_args.args[0][1:5], ["--readonly", "--sandbox", "show", "mcplab-abc"])
+            self.assertEqual(reader.call_args.kwargs["environment"]["BEADS_DIR"], str(self.repo / ".beads"))
+            reader.return_value.stdout = '[{"id": "mcplab-other"}]'
+            with redirect_stderr(StringIO()) as stderr:
+                self.assertEqual(main(["workflow", "task", "mcplab-abc", "--workspace-id", self.workspace]), 1)
+            self.assertIn("exact requested task ID", stderr.getvalue())
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 

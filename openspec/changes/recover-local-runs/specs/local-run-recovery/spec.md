@@ -27,6 +27,11 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** they receive the same run
 - **AND** the task ID and any OpenSpec reference remain visible in workflow receipts and newly created draft PRs
 
+#### Scenario: An operator inspects an existing Beads task
+
+- **WHEN** an operator selects a registered workspace and the exact ID of a task in its Beads store
+- **THEN** the CLI reads the task and reports the associated SQLite run if it exists
+
 #### Scenario: An operator cancels waiting work
 
 - **WHEN** an operator cancels a waiting run before a worker claims it

@@ -149,6 +149,12 @@ def _parser() -> argparse.ArgumentParser:
     workflow_list = workflow_commands.add_parser("list", help="list recent persisted workflow runs")
     workflow_list.add_argument("--limit", type=int, default=20)
     workflow_list.set_defaults(handler="workflow_list")
+    workflow_task = workflow_commands.add_parser("task", help="show a Beads task and its queued run")
+    workflow_task.add_argument("task_id")
+    task_scope = workflow_task.add_mutually_exclusive_group(required=True)
+    task_scope.add_argument("--project-id")
+    task_scope.add_argument("--workspace-id")
+    workflow_task.set_defaults(handler="workflow_task")
     workflow_resume = workflow_commands.add_parser("resume", help="apply and verify a local candidate")
     workflow_resume.add_argument("run_id")
     candidate = workflow_resume.add_mutually_exclusive_group()
@@ -198,7 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
 
     manifest_path = None
-    if args.command in {"components", "bootstrap", "openspec"}:
+    if args.command in {"components", "bootstrap", "openspec"} or args.handler == "workflow_task":
         checkout_manifest = project_root / "versions" / "components.lock.json"
         if checkout_manifest.is_file():
             manifest_path = checkout_manifest
@@ -228,6 +234,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cancel_run, get_run, resume_run, retry_run, review_run, start_run, work_queue,
             )
 
+            if args.handler == "workflow_task":
+                from mcp_lab.beads import inspect_task
+
+                workspace_id = args.workspace_id
+                if args.project_id is not None:
+                    from mcp_lab.projects import resolve_local_project
+
+                    workspace_id = resolve_local_project(args.project_id).workspace_id
+                _print_json(inspect_task(project_root, workspace_id, args.task_id, manifest_path=manifest_path))
+                return 0
             if args.handler == "workflow_list":
                 from mcp_lab.run_store import recent_runs
 

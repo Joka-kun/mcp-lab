@@ -51,4 +51,4 @@ Recovery clears abandoned attempt checkouts while retaining logs and patches. Su
 | GitHub delivery | Persist approved remote operations, reconcile after connection loss and retain checks bound to the published SHA |
 | Release acceptance | Repeat the end-to-end scenario on disposable local and Hybrid projects before switching any existing instance |
 
-Qualify Beads as the task authority for MCP Lab with a disposable repository first. The next integration step reads existing tasks and readiness from Beads, then submits eligible work through the existing queue. Build an operator view on the verified task and run interfaces.
+Qualify Beads as the task authority for MCP Lab with a disposable repository first. The operator CLI reads an existing Beads task and its linked SQLite run. The next integration step uses Beads readiness to submit eligible tasks through the existing queue. Build an operator view on the verified task and run interfaces.

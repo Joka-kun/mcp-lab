@@ -127,7 +127,9 @@ def start_run(
     if queue and (not worker_image or (patch is None) == (executor is None)):
         raise ValueError("--queue requires --worker-image and exactly one patch or executor")
     if beads_task is not None:
-        if not queue or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", beads_task):
+        from mcp_lab.beads import TASK_ID
+
+        if not queue or not TASK_ID.fullmatch(beads_task):
             raise ValueError("--beads-task requires --queue and a valid Beads task ID")
         if request_key is not None:
             raise ValueError("the Beads task ID supplies the request key")
