@@ -189,6 +189,26 @@ class LocalWorkflowTests(unittest.TestCase):
             run_store.save(run, completing=run["attempts"][-1]["id"])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], before)
 
+    def test_v3_migration_preserves_queued_runs_and_their_request_keys(self):
+        def submit():
+            return start_run(
+                self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+                queue=True, patch=self.patch, request_key="external-42",
+            )
+
+        original = submit()
+        database = self.root / "state" / "state.sqlite3"
+        with sqlite3.connect(database) as db:
+            db.execute("DROP INDEX workflow_request_key")
+            db.execute("DROP INDEX workflow_ready")
+            db.execute("CREATE INDEX workflow_ready ON workflow_runs(status)")
+            db.execute("PRAGMA user_version=3")
+        self.assertEqual(submit(), original)
+        self.assertEqual(run_store.recoverable_ids(), [original["id"]])
+        with sqlite3.connect(database) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 1)
+
     def test_queued_intake_is_atomic_and_deduplicates_concurrent_retries(self):
         def submit(request):
             return start_run(

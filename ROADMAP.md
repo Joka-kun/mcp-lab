@@ -34,6 +34,8 @@ ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs an
 The queue admits one worker process per state directory. SQLite exposes queued Docker runs after saving their inputs, request keys deduplicate submission, repeated completion is idempotent, and `workflow worker --once` returns the status of the scan.
 
 
+The workflow database indexes workspace request keys and pending Docker runs. Existing SQLite databases upgrade automatically. See [the query benchmark](docs/performance.md#workflow-queue-indexes).
+
 ## Remaining orchestrator work
 
 | Work | Acceptance | Earlier records |

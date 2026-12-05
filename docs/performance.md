@@ -83,3 +83,7 @@ Subprocess regression tests assert the import boundaries. The CI benchmark smoke
 ## Current acceptance gaps
 
 The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent throughput, indexing duration or recovery time. Add those only when the product has a concrete lifecycle path and a reproducible measurement method. No performance target is considered met until it has a recorded baseline and a repeatable comparison.
+
+### Workflow queue indexes
+
+A local SQLite benchmark used 50,000 synthetic runs, including 500 queued runs and 5 queued Docker runs. Median warm query time over 50 reads in memory fell from 9.55 ms to 1.0 µs for request-key lookup and from 78.0 µs to 2.3 µs for the ready Docker queue. SQLite's query plan used the workspace/request-key index and the partial Docker queue index. These are query timings from the fixture, independent of Docker startup and application latency.

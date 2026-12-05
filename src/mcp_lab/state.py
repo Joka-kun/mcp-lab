@@ -17,7 +17,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _MAX_WORKSPACE_NAME = 80
 
 
@@ -103,7 +103,7 @@ def _open_database() -> sqlite3.Connection:
     connection.execute("PRAGMA synchronous = FULL")
 
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-    if version in (0, 1, 2):
+    if 0 <= version < _SCHEMA_VERSION:
         connection.execute("BEGIN IMMEDIATE")
         try:
             # Re-read after acquiring the write lock: another process may have
@@ -147,7 +147,19 @@ def _open_database() -> sqlite3.Connection:
                         status TEXT NOT NULL, attempt_id TEXT, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )"""
                 )
-                connection.execute("CREATE INDEX workflow_ready ON workflow_runs(status)")
+            if 0 <= version < 4:
+                connection.execute("DROP INDEX IF EXISTS workflow_ready")
+                connection.execute(
+                    """CREATE INDEX workflow_ready ON workflow_runs(status)
+                       WHERE status IN ('queued', 'running')
+                         AND json_type(payload, '$.worker_image') = 'text'"""
+                )
+                connection.execute(
+                    """CREATE UNIQUE INDEX workflow_request_key ON workflow_runs(
+                           json_extract(payload, '$.workspace_id'),
+                           json_extract(payload, '$.request_key')
+                       ) WHERE json_type(payload, '$.request_key') = 'text'"""
+                )
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                 version = _SCHEMA_VERSION
             connection.commit()

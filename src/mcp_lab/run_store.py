@@ -82,7 +82,8 @@ def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
         row = db.execute(
             """SELECT payload FROM workflow_runs
                WHERE json_extract(payload, '$.workspace_id') = ?
-                 AND json_extract(payload, '$.request_key') = ?""",
+                 AND json_extract(payload, '$.request_key') = ?
+                 AND json_type(payload, '$.request_key') = 'text'""",
             (run["workspace_id"], run["request_key"]),
         ).fetchone()
         if row is not None:
