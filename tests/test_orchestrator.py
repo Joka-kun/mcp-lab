@@ -218,7 +218,7 @@ class LocalWorkflowTests(unittest.TestCase):
             db.execute("CREATE INDEX workflow_ready ON workflow_runs(status)")
             db.execute("PRAGMA user_version=3")
         self.assertEqual(submit(), original)
-        self.assertEqual(run_store.recoverable_ids(), [original["id"]])
+        self.assertEqual(list(run_store.recoverable_ids()), [original["id"]])
         with sqlite3.connect(database) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 1)
@@ -471,6 +471,22 @@ class LocalWorkflowTests(unittest.TestCase):
                 work_queue(admit=admit)
         self.assertEqual(admit.call_count, 2)
         self.assertEqual(scan.call_count, 3)
+
+    def test_ready_pages_allow_writes_and_defer_new_runs_to_the_next_scan(self):
+        def queue(request):
+            return start_run(
+                self.workspace, request, ["/usr/local/bin/python"], worker_image="fixture",
+                queue=True, patch=self.patch,
+            )["id"]
+
+        first, second, third = (queue(name) for name in ("first", "second", "third"))
+        with patch("mcp_lab.run_store._READY_PAGE_SIZE", 1):
+            scan = run_store.recoverable_ids()
+            self.assertEqual(next(scan), first)
+            fourth = queue("new during scan")
+            self.assertEqual(self.call("cancel", second)[0], 0)
+            self.assertEqual(list(scan), [third])
+            self.assertEqual(list(run_store.recoverable_ids()), [first, third, fourth])
 
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue

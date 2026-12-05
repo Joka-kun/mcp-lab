@@ -555,7 +555,7 @@ def work_queue(
     """Process isolated runs under one coordinator with at most two local slots."""
     import sys
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-    from itertools import islice
+    from itertools import chain, islice
 
     if jobs not in (1, 2):
         raise ValueError("workflow worker supports one or two local slots")
@@ -580,17 +580,19 @@ def work_queue(
         next_admission = 0.0
         while True:
             failed = False
-            ready = run_store.recoverable_ids()
-            if not ready and admit is not None and time.monotonic() >= next_admission:
+            remaining = iter(run_store.recoverable_ids())
+            first = next(remaining, None)
+            if first is None and admit is not None and time.monotonic() >= next_admission:
                 try:
                     admitted = admit()
                     if admitted is not None:
-                        ready = [admitted["id"]]
+                        first = admitted["id"]
                 except (OSError, ValueError, RuntimeError) as exc:
                     failed = True
                     print(f"Beads intake: {exc}", file=sys.stderr)
-                if not ready:
+                if first is None:
                     next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
+            ready = chain((first,), remaining) if first is not None else ()
             if jobs == 1:
                 for run_id in ready:
                     failed |= execute(run_id)

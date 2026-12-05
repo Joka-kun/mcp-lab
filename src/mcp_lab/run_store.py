@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -125,17 +126,40 @@ def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
 
-def recoverable_ids() -> list[str]:
+_READY_PAGE_SIZE = 64
+_READY_FILTER = """
+    rowid > :after AND rowid <= :through
+    AND status IN ('queued', 'running')
+    AND json_type(payload, '$.worker_image') = 'text'
+    AND COALESCE(json_extract(payload, '$.dispatch_wait.retry_after'), 0) <= :cutoff
+"""
+# Merge two ordered index ranges so LIMIT can stop without sorting the backlog.
+_READY_PAGE = f"""
+    SELECT rowid, id FROM workflow_runs WHERE status = 'queued' AND {_READY_FILTER}
+    UNION ALL
+    SELECT rowid, id FROM workflow_runs WHERE status = 'running' AND {_READY_FILTER}
+    ORDER BY rowid LIMIT :size
+"""
+
+
+def recoverable_ids() -> Iterator[str]:
+    """Page the queue without keeping a SQLite reader open during execution."""
+    cutoff = int(time.time())
     with _database() as db:
-        return [
-            row["id"] for row in db.execute(
-                """SELECT id FROM workflow_runs WHERE status IN ('queued', 'running')
-                     AND json_type(payload, '$.worker_image') = 'text'
-                     AND COALESCE(json_extract(payload, '$.dispatch_wait.retry_after'), 0) <= ?
-                   ORDER BY rowid""",
-                (int(time.time()),),
-            )
-        ]
+        through = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM workflow_runs").fetchone()[0]
+    after = 0
+    while after < through:
+        with _database() as db:
+            page = db.execute(
+                _READY_PAGE, {"after": after, "through": through, "cutoff": cutoff, "size": _READY_PAGE_SIZE},
+            ).fetchall()
+        if not page:
+            break
+        for row in page:
+            yield row["id"]
+        after = page[-1]["rowid"]
+        if len(page) < _READY_PAGE_SIZE:
+            break
 
 
 def recent_runs(limit: int) -> list[dict[str, Any]]:

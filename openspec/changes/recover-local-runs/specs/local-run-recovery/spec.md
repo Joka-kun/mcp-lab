@@ -90,3 +90,9 @@ The coordinator SHALL support explicitly bounded parallel verification without r
 - **WHEN** a scan finds more ready runs than available local slots
 - **THEN** the coordinator submits only as many jobs as there are slots and fills freed slots from that scan
 - **AND** one slow run does not delay a new run starting in an otherwise free slot
+
+#### Scenario: The ready scan is paged
+
+- **WHEN** a worker scans a large queue
+- **THEN** it reads ready IDs in row order through bounded pages and releases SQLite before running a job
+- **AND** newly inserted runs beyond the scan boundary wait for the next scan
