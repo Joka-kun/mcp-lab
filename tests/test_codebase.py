@@ -235,6 +235,21 @@ class CodebaseReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(CodebaseMemoryError, "unsafe coverage path"):
                 index_workspace(self.product, self.workspace_id, coverage_paths=("../../outside",))
 
+    def test_receipt_reader_handles_short_reads(self):
+        from mcp_lab.codebase import _read_receipt
+
+        self.index_once()
+        read = os.read
+
+        def short_read(descriptor, size):
+            return read(descriptor, min(size, 11))
+
+        with patch("mcp_lab.codebase.os.read", side_effect=short_read):
+            receipt = _read_receipt(self.receipt_path())
+
+        self.assertEqual(receipt["git_head_sha"], HEAD)
+        self.assertEqual(receipt["coverage"], {"src/mcp_lab/components.py": "metadata_match"})
+
     def test_receipt_permissions_are_owner_only(self):
         self.index_once()
         path = self.receipt_path()

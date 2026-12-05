@@ -73,12 +73,12 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #27 — cached manifest hot-path optimization: CI and secret scan pass.
 - PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
 - PR #29 — lazy MCP server imports: implementation CI and secret scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
-- PR #31 — reduce Git snapshot process overhead: currently blocked by a workspace-ID API regression after retargeting; do not merge until the native Codebase Memory smoke passes.
+- PR #31 — reduce Git snapshot process overhead: CI run 47452815575 and secret scan 47452815160 pass after preserving registered-workspace and bounded-process guardrails; combines Git root and HEAD into one process.
 - PR #32 — pass project identity to the Codebase Memory scout smoke: CI and secret scan pass.
 - PR #33 — install pinned Superpowers through Codex Marketplace: CI and secret scan pass; real supported-harness skill discovery remains pending.
 - PR #34 — require managed Codebase Memory operations to use registered workspaces: CI and secret scan pass.
 - PR #35 — pass project identity to the Codebase Memory scout verifier: CI and secret scan pass.
-- PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47452549101 and secret scan 47452549053 pass; awaiting review/merge, stacked on PR #31.
+- PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47453613070 and secret scan 47453613147 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 
 ## P0 — Reliable CI and security signal
 
@@ -107,7 +107,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
-- [ ] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks and schema validation (PR #36; CI and secret scan pass, awaiting merge).
+- [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and secret scan pass).
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and enforce the freshness gate on every agent-facing graph call through the Core-level adapter/proxy.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.

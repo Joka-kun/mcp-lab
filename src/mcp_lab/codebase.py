@@ -379,7 +379,16 @@ def _read_receipt(path: Path) -> dict[str, Any] | None:
             raise CodebaseMemoryError("Codebase Memory receipt must have exact owner-only mode 0600")
         if info.st_size > _MAX_RECEIPT:
             raise CodebaseMemoryError("Codebase Memory receipt exceeds its size limit")
-        raw = os.read(descriptor, _MAX_RECEIPT + 1)
+        raw_buffer = bytearray()
+        while len(raw_buffer) <= _MAX_RECEIPT:
+            remaining = _MAX_RECEIPT + 1 - len(raw_buffer)
+            if remaining <= 0:
+                break
+            chunk = os.read(descriptor, min(65536, remaining))
+            if not chunk:
+                break
+            raw_buffer.extend(chunk)
+        raw = bytes(raw_buffer)
     finally:
         os.close(descriptor)
     if len(raw) > _MAX_RECEIPT:

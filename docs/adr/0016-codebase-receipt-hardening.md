@@ -11,7 +11,7 @@ The Codebase Memory receipt is an input to the freshness decision that controls 
 ## Decision
 
 - Create MCP Lab project-local state directories with owner-only mode 0700. Inspect directories through file descriptors opened with O_DIRECTORY and O_NOFOLLOW; verify they are directories owned by the current user. When creating state, harden an existing current-user-owned directory to 0700. Read-only status checks reject broader permissions rather than silently changing them.
-- Open receipt files with O_NOFOLLOW and O_NONBLOCK, then inspect the opened descriptor. Accept only regular files owned by the current user, with exact mode 0600 and size at or below the receipt limit. This also rejects FIFOs and other special files without blocking.
+- Open receipt files with O_NOFOLLOW and O_NONBLOCK, then inspect the opened descriptor. Accept only regular files owned by the current user, with exact mode 0600 and size at or below the receipt limit. Read to EOF in a bounded loop rather than assuming one read returns the entire file. This also rejects FIFOs and other special files without blocking.
 - Require the complete known schema-v1 field set. Validate the project identity, absolute canonical root, Git object ID, clean-tree digest, pinned component/artifact/binary digests, index mode, timezone-aware timestamp and repository-relative verified coverage paths. Unknown fields or malformed values fail closed.
 - Before replacing an existing receipt, require it to be a current-user-owned regular file with exact mode 0600. Write to a same-directory temporary file, fsync it, atomically replace the receipt and fsync the containing directory.
 - Protect the index lock with O_NOFOLLOW, O_NONBLOCK, descriptor type/owner checks and mode 0600.
