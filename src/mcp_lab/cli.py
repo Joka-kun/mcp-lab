@@ -19,6 +19,15 @@ def _print_json(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+def _emit_native_result(result: Any) -> int:
+    """Preserve native stdout/stderr and exit status for bounded upstream commands."""
+    if result.stdout:
+        sys.stdout.write(result.stdout)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    return result.returncode
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-lab",
@@ -71,6 +80,34 @@ def _parser() -> argparse.ArgumentParser:
     codebase_status.add_argument("--coverage-path", action="append", default=[])
     codebase_status.add_argument("--require-fresh", action="store_true")
     codebase_status.set_defaults(handler="codebase_status")
+
+    openspec = commands.add_parser(
+        "openspec",
+        help="inspect, validate and explicitly archive changes in a registered OpenSpec workspace",
+    )
+    openspec_commands = openspec.add_subparsers(dest="openspec_action", required=True)
+    openspec_list = openspec_commands.add_parser("list", help="list changes or specs as JSON")
+    openspec_list.add_argument("--workspace-id", required=True, help="ID returned by mcp-lab workspace add/list")
+    openspec_list.add_argument("--specs", action="store_true")
+    openspec_list.add_argument("--sort", choices=("recent", "name"), default="recent")
+    openspec_list.set_defaults(handler="openspec_list")
+    openspec_show = openspec_commands.add_parser("show", help="show one change or spec as JSON")
+    openspec_show.add_argument("item")
+    openspec_show.add_argument("--workspace-id", required=True, help="registered workspace ID")
+    openspec_show.add_argument("--type", choices=("change", "spec"))
+    openspec_show.set_defaults(handler="openspec_show")
+    openspec_validate = openspec_commands.add_parser("validate", help="strictly validate one change or spec")
+    openspec_validate.add_argument("item")
+    openspec_validate.add_argument("--workspace-id", required=True, help="registered workspace ID")
+    openspec_validate.set_defaults(handler="openspec_validate")
+    openspec_archive = openspec_commands.add_parser(
+        "archive",
+        help="archive a completed change after reviewing the registered workspace; requires --confirm",
+    )
+    openspec_archive.add_argument("change")
+    openspec_archive.add_argument("--workspace-id", required=True, help="registered workspace ID")
+    openspec_archive.add_argument("--confirm", action="store_true")
+    openspec_archive.set_defaults(handler="openspec_archive")
 
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
@@ -164,6 +201,56 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.require_fresh and not result["fresh"]:
                 return 2
             return 0
+        if args.handler == "openspec_list":
+            from mcp_lab.openspec import list_items
+
+            result = list_items(
+                project_root,
+                args.workspace_id,
+                specs=args.specs,
+                sort=args.sort,
+                manifest_path=manifest_path,
+            )
+            return _emit_native_result(result)
+        if args.handler == "openspec_show":
+            from mcp_lab.openspec import show_item
+
+            result = show_item(
+                project_root,
+                args.workspace_id,
+                args.item,
+                item_type=args.type,
+                manifest_path=manifest_path,
+            )
+            return _emit_native_result(result)
+        if args.handler == "openspec_validate":
+            from mcp_lab.openspec import validate_item
+
+            result = validate_item(
+                project_root,
+                args.workspace_id,
+                args.item,
+                manifest_path=manifest_path,
+            )
+            return _emit_native_result(result)
+        if args.handler == "openspec_archive":
+            if not args.confirm:
+                print(
+                    "mcp-lab: OpenSpec archive merges delta specs and moves the change; "
+                    "review the registered workspace and pass --confirm",
+                    file=sys.stderr,
+                )
+                return 2
+            from mcp_lab.openspec import archive_change
+
+            result = archive_change(
+                project_root,
+                args.workspace_id,
+                args.change,
+                confirmed=True,
+                manifest_path=manifest_path,
+            )
+            return _emit_native_result(result)
         if args.handler == "server_run":
             from mcp_lab.server import create_server
 
