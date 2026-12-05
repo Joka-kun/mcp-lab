@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab.github import _github, _github_environment, repository_name
-from mcp_lab.orchestrator import _git
+from mcp_lab.git import run_git as _git
 from mcp_lab.state import (
     _canonical_workspace_path, _database, _register_workspace, _validate_name,
     private_state_dir, resolve_workspace,
