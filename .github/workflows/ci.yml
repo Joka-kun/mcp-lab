@@ -112,6 +112,9 @@ jobs:
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
           "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate add-openspec-cli-lifecycle --strict --json --no-interactive
+      - name: Exercise OpenSpec lifecycle through MCP Lab CLI
+        run: python scripts/ci/smoke_openspec.py
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:
           BD_DISABLE_METRICS: "1"
