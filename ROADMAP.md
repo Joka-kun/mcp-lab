@@ -46,11 +46,16 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- The active review branch is refactor/shared-bounded-process-runner, stacked on the optimized CLI branch from PR #29.
-- Codebase Memory's duplicated subprocess supervision is being replaced by one internal bounded runner. The adapter retains its existing 2 MiB per-stream cap, fixed argv, explicit workspace cwd, environment policy and domain-specific errors.
-- The shared runner adds no runtime dependency, daemon, container or network hop.
-- The current branch has not yet received hosted CI/secret-scan results. Historical measurements and tests from earlier commits are not evidence for this new head.
-- The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files. Its OpenSpec feature will be ported separately onto the optimized current base rather than merged as-is.
+- **Process foundation:** PR #69 adds the private `mcp_lab._process` runner on the current optimized CLI base. Codebase Memory now delegates generic subprocess supervision to it while retaining fixed argv, explicit workspace cwd, its 2 MiB per-stream output cap, environment policy and domain-specific errors.
+- **Bounds and cleanup:** the runner validates argv, environment, finite deadlines and positive output budgets; drains stdout/stderr concurrently; and sends SIGTERM to the complete process group with a one-second grace period before SIGKILL. It always reaps the original child.
+- **Focused tests:** 10 process-runner tests cover output capture, nonzero exit preservation, total/per-stream output limits, required bounds, invalid argv/environment, timeout, descendants after successful leader exit and graceful descendant shutdown.
+- **No architectural weight:** the shared runner adds no third-party dependency, daemon, container, network hop or MCP tool. Adapter-specific workspace and operation policy remains outside it.
+- **Exact-head verification:** PR #69 head `f3703020784e5cb91374548a2d5aa03a31a53fdd9a1ead2fd76fbade69870af2` received CI run 47498136846 and Secret Scan run 47498136842, both failing before any job step (`steps=null`). No tests or secret scanning executed on this head; keep PR #69 Draft.
+- **OpenSpec stacking:** PR #73 is the intended child of PR #69, but its base SHA still points to the previous PR #69 head and GitHub reports it non-mergeable. Rebase it before review. PRs #75/#83 are an alternate process/OpenSpec stack; avoid merging both competing foundations.
+- **ADR numbering:** OpenSpec lifecycle and Python dependency-lock branches currently both claim ADR 0019. Resolve this numbering collision before either branch is merged.
+- The old OpenSpec PR #37 is non-mergeable and contains stale CLI/Codebase files; do not merge it as-is.
+
+- **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` now records the shared runner's bounded argv, timeout, output and process-group guarantees; implementation, Codebase Memory routing and focused unit tests are complete, while full-suite/strict-validation and exact-head hosted CI/Secret Scan remain pending.
 
 ## Implemented
 
