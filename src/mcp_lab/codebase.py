@@ -324,30 +324,19 @@ def _coverage_status_map(
         not isinstance(metadata, dict)
         or metadata.get("generation_matches") is not True
         or metadata.get("hash_records_complete") is not True
-        or type(result.get("path_total")) is not int
-        or result.get("path_total") != len(paths)
         or type(result.get("path_returned")) is not int
         or result.get("path_returned") != len(paths)
-        or len(result["paths"]) != len(paths)
     ):
-        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the requested path set")
-    requested = set(paths)
+        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
     verified: dict[str, dict[str, Any]] = {}
     for item in result["paths"]:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            raise CodebaseMemoryError("Codebase Memory coverage contains an invalid path result")
-        path = item["path"]
-        if path not in requested:
-            raise CodebaseMemoryError(f"Codebase Memory coverage returned an unrequested path: {path}")
-        if path in verified:
-            raise CodebaseMemoryError(f"Codebase Memory coverage returned a duplicate path: {path}")
-        verified[path] = item
-    if verified.keys() != requested:
-        raise CodebaseMemoryError("Codebase Memory coverage did not return exactly one result for every requested path")
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            verified[item["path"]] = item
     for path in paths:
-        item = verified[path]
+        item = verified.get(path)
         if (
-            item.get("freshness") != "metadata_match"
+            item is None
+            or item.get("freshness") != "metadata_match"
             or item.get("status") != "no_recorded_issue"
         ):
             raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")

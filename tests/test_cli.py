@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -70,6 +72,30 @@ class CLITests(unittest.TestCase):
             self.assertEqual(len(listed), 1)
             self.assertEqual(listed[0]["id"], added["id"])
 
+    def test_cli_status_does_not_import_codebase_adapter(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            environment = os.environ.copy()
+            environment.update({
+                "PYTHONPATH": str(ROOT / "src"),
+                "MCP_LAB_ROOT": str(ROOT),
+                "MCP_LAB_STATE_DIR": state_dir,
+            })
+            script = (
+                "import sys; from mcp_lab.cli import main; "
+                "result = main(['status']); "
+                "assert 'mcp_lab.codebase' not in sys.modules; "
+                "raise SystemExit(result)"
+            )
+            completed = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ROOT,
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     def test_status_returns_failure_when_local_state_is_unavailable(self):
         output = StringIO()
         with patch("mcp_lab.server.list_workspaces", side_effect=PermissionError("private state")):
@@ -82,7 +108,7 @@ class CLITests(unittest.TestCase):
     def test_codebase_index_uses_registered_workspace_id_and_coverage(self):
         workspace_id = "registered-workspace-id"
         receipt = {"schema_version": 1, "git_head_sha": "a" * 40}
-        with patch("mcp_lab.cli.index_workspace", return_value=receipt) as index:
+        with patch("mcp_lab.codebase.index_workspace", return_value=receipt) as index:
             code, output = self.run_cli([
                 "codebase", "index", workspace_id,
                 "--mode", "full", "--coverage-path", "src/main.py",
@@ -96,7 +122,7 @@ class CLITests(unittest.TestCase):
     def test_codebase_status_requires_fresh_receipt_and_coverage(self):
         workspace_id = "registered-workspace-id"
         stale = {"status": "stale", "fresh": False, "reasons": ["git_revision_mismatch"]}
-        with patch("mcp_lab.cli.index_status", return_value=stale):
+        with patch("mcp_lab.codebase.index_status", return_value=stale):
             code, output = self.run_cli([
                 "codebase", "status", workspace_id,
                 "--coverage-path", "src/mcp_lab/components.py", "--require-fresh",

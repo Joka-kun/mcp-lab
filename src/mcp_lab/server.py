@@ -11,7 +11,6 @@ from mcp.server import MCPServer
 
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory
-from mcp_lab.codebase import query_graph
 from mcp_lab.state import Workspace, list_workspaces, register_workspace
 
 
@@ -136,6 +135,8 @@ def create_server() -> MCPServer:
         limit: int = 20,
     ) -> dict[str, Any]:
         """Search the fresh Codebase Memory graph only within receipt-verified files."""
+        from mcp_lab.codebase import query_graph
+
         return query_graph(
             _current_project_root(),
             workspace_id,
@@ -155,6 +156,8 @@ def create_server() -> MCPServer:
         limit: int = 20,
     ) -> dict[str, Any]:
         """Trace graph relationships for navigation; resolve source paths with codebase_search before citing."""
+        from mcp_lab.codebase import query_graph
+
         return query_graph(
             _current_project_root(),
             workspace_id,
