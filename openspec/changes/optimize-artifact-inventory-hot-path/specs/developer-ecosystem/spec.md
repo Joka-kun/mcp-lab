@@ -60,3 +60,15 @@ MCP Lab MAY skip the full executable SHA-256 calculation only for the shared CLI
 - **AND** skips only the full executable SHA-256 calculation
 - **AND** returns `integrity_verified=false` for installed binaries
 - **AND** does not change the operator CLI's full-verification default or Codebase Memory's verified-evidence path
+
+
+### Requirement: Single-pass state directory inspection
+
+MCP Lab MUST inspect each existing component-state directory segment with one no-follow metadata lookup and MUST distinguish a missing path from a symlink, a non-directory path or an inspection error.
+
+#### Scenario: Inspect component inventory state
+
+- **WHEN** MCP Lab checks the versioned installation directory for component status or inventory
+- **THEN** it uses one no-follow metadata lookup for each path segment it reaches
+- **AND** rejects symlinked and non-directory segments without following them
+- **AND** stops at the first missing segment without probing deeper paths
