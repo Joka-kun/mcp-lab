@@ -4,5 +4,7 @@
 - [x] Make Codebase Memory reuse verified component evidence instead of reopening the installation receipt.
 - [x] Add regression tests for lazy imports, single manifest validation and shared evidence.
 - [x] Preserve archive, redirect, receipt and full binary-digest security checks; keep the reduced-assurance hash skip scoped to MCP inventory and label it explicitly.
+- [x] Replace repeated state-directory `is_symlink`/`exists`/`is_dir` checks with one no-follow `lstat` per reached path segment; add a call-count regression test.
+- [x] Consolidate duplicate 1 MiB download/hash chunk constants into one shared I/O constant.
 - [ ] Run full unit/MCP integration suite and strict OpenSpec validation on the exact head.
 - [ ] Record same-host before/after status, component-inventory and cold-import benchmarks; make no percentage claim before those measurements.
