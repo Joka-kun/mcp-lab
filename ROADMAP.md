@@ -4,10 +4,14 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; hosted verification pending).  
-**Current working branch:** `build/reproducible-python-dependencies` (PR #80; hosted verification pending).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #71 (exact Codebase Memory coverage contract), #80 (locked Python dependencies), #85 (generated/local-state ignore policy).  
-**Unverified heads:** PRs #55, #56, #57, #71, #80 and #85 require executable hosted CI/Secret Scan; the latest #71/#80/#85 jobs ended before runner assignment.  
+**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; hosted verification pending).
+
+**Current working branch:** `build/reproducible-python-dependencies` (PR #80; hosted verification pending).
+
+**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #71 (exact Codebase Memory coverage contract), #80 (locked Python dependencies), #85 (generated/local-state ignore policy).
+
+**Unverified heads:** PRs #55, #56, #57, #71, #80 and #85 require executable hosted CI/Secret Scan; the latest #71/#80/#85 jobs ended before runner assignment.
+
 **Draft PR:** #80 — pinned uv toolchain, universal Python lock and locked CI installation.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
