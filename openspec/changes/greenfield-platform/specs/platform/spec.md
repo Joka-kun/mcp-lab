@@ -68,6 +68,12 @@ MCP Lab MUST provide one coherent self-hosted product for AI-assisted software d
 
 The Developer profile MUST support Beads, OpenSpec, Codebase Memory and Superpowers as first-class upstream components. MCP Lab MUST NOT implement competing task, specification, code-graph or agent-methodology engines.
 
+#### Scenario: Repository task ownership
+
+- **WHEN** an operator records work or dependencies for MCP Lab
+- **THEN** GitHub Issues is the authoritative work-item store
+- **AND** Beads qualification runs in disposable fixtures with separate state
+
 #### Scenario: Developer profile readiness
 
 - **WHEN** the Developer profile is reported ready

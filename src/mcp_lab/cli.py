@@ -124,8 +124,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if configured_root:
         os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
 
-    checkout_manifest = project_root / "versions" / "components.lock.json"
-    manifest_path = checkout_manifest if checkout_manifest.is_file() else None
+    manifest_path = None
+    if args.command in {"components", "bootstrap", "openspec"}:
+        checkout_manifest = project_root / "versions" / "components.lock.json"
+        if checkout_manifest.is_file():
+            manifest_path = checkout_manifest
     if args.handler in {"components_install", "bootstrap"} and configured_root is None and manifest_path is None:
         print(
             "mcp-lab: component installation requires an MCP Lab checkout or an explicit --root",

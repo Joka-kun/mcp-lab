@@ -73,6 +73,13 @@ class CLITests(unittest.TestCase):
             self.assertEqual(len(listed), 1)
             self.assertEqual(listed[0]["id"], added["id"])
 
+    def test_workspace_list_does_not_probe_component_manifest(self):
+        with patch.object(Path, "is_file", autospec=True) as is_file:
+            code, output = self.run_cli(["workspace", "list"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), [])
+        is_file.assert_not_called()
+
     def test_status_import_does_not_load_installer_io_modules(self):
         with tempfile.TemporaryDirectory() as temporary:
             environment = os.environ.copy()

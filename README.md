@@ -26,13 +26,15 @@ MCP Lab includes:
 
 The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace. GitHub Issues tracks MCP Lab development.
 
+The [development workflow](docs/architecture.md#12-development-workflow-planned) is planned under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150). The current CLI and Core expose workspace and developer tools for operators and clients.
+
 Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
 The CLI provides explicit Codebase Memory index/status commands. The Core exposes only read-only Scout graph search/trace tools: each call resolves an explicitly registered workspace and verifies the exact Git revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to those verified files. Trace is navigation-only; resolve source citations through codebase_search. The Core never indexes automatically and never exposes upstream maintenance or mutation tools.
 
 The CLI also provides bounded OpenSpec list/show/strict-validate/archive operations. Every operation requires a registered workspace ID; archive additionally requires `--confirm`. OpenSpec remains the specification engine, while MCP Lab reuses its shared workspace resolver and bounded native-process runner.
 
-The greenfield Core and workspace-registry baseline passed GitHub CI and Secret Scan; all 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. An earlier same-runner CLI benchmark recorded 90.6% lower status latency and 63.7% lower component-list latency after removing eager MCP server imports; the deeper command-scoped import changes are awaiting a fresh measurement. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
+See the [roadmap](ROADMAP.md) for verified runs and remaining qualification.
 
 ## Local state and workspaces
 
@@ -43,16 +45,11 @@ Register workspaces explicitly:
 ~~~sh
 mcp-lab workspace add my-project /absolute/path/to/project
 mcp-lab workspace list  # copy the registered workspace ID
-mcp-lab status
 mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
 mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
-mcp-lab --root /path/to/mcp-lab openspec list --workspace-id <workspace-id>
-mcp-lab --root /path/to/mcp-lab openspec show greenfield-platform --workspace-id <workspace-id>
-mcp-lab --root /path/to/mcp-lab openspec validate greenfield-platform --workspace-id <workspace-id>
-mcp-lab --root /path/to/mcp-lab openspec archive completed-change --workspace-id <workspace-id> --confirm
 ~~~
 
-MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
+For specification commands and archive confirmation, see the [OpenSpec CLI guide](docs/openspec.md). MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
 
 ## Install and run
 
@@ -65,10 +62,6 @@ mcp-lab --version
 mcp-lab status
 mcp-lab components list
 mcp-lab bootstrap --profile developer
-mcp-lab workspace add my-project /path/to/repo
-mcp-lab workspace list  # copy the registered workspace ID
-mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
-mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
 mcp-lab server run
 ~~~
 
@@ -96,4 +89,4 @@ Use the last command as the MCP client's stdio transport. The container runs as 
 - No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
 
-See docs/architecture.md, docs/openspec.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.
+See the [architecture](docs/architecture.md), [OpenSpec CLI guide](docs/openspec.md), [product vision](docs/product-vision.md) and [performance notes](docs/performance.md).

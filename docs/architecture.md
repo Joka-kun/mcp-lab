@@ -25,16 +25,15 @@ Build the smallest self-hosted platform that provides one coherent MCP product s
                                      Superpowers (agent-side)
 ~~~
 
-This is a logical diagram, not a service decomposition. The default Core is one process. Split a process or container only for a real dependency, state or privilege boundary.
+This diagram includes planned connectivity. The shipped Core runs as one stdio process, with a standalone Compose package. Tunnel and remote-client acceptance are tracked in the roadmap. Split a process or container only for a real dependency, state or privilege boundary.
 
 ## 3. Product ownership and independence
 
 MCP Lab is its own self-hosted control plane and the complete replacement for the previous Home Lab product. It must install, configure, diagnose, update, back up and recover itself without a preinstalled Home Lab or another host-management product.
 
 Its authorities are explicit:
-- Git/GitHub own source history and remote collaboration.
+- Git owns source history. GitHub Issues owns work items and dependencies; GitHub also owns PRs, CI and releases.
 - MCP Lab owns installation state, workspace metadata, configuration, profiles, component lifecycle, policy, health, audit, backup and recovery.
-- Beads/Dolt own engineering tasks and dependencies after MCP Lab bootstraps its own workspace.
 - OpenSpec owns change specifications and lifecycle.
 - Codebase Memory owns its derived code graph; MCP Lab owns freshness receipts and access gating.
 - Superpowers provides agent-side skills and methodology.
@@ -59,7 +58,7 @@ Workspace registration stores only a canonical path and small metadata record. I
 
 ## 5. Native Developer Ecosystem and artifact lifecycle
 
-- **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
+- **Beads:** a pinned compatibility candidate exercised in disposable fixtures with embedded Dolt. MCP Lab engineering and the initial orchestrator workflow use GitHub Issues for task identity and dependencies.
 - **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. MCP Lab exposes bounded list/show/strict-validate and explicitly confirmed archive operations for a registered workspace ID; the upstream binary remains authoritative for schemas, delta merging and archive semantics. The adapter rejects symlinked `changes/` and `specs/` roots for read operations, rejects symlinked/hard-linked archive and delta-spec targets, streams and caps archive delta-tree inspection at 4,096 entries and 32 directory levels, and compares deterministic filesystem-identity snapshots before and after binary lookup. Do not install Node solely for OpenSpec when using the official standalone binary.
 - **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Managed indexing accepts only an ID from MCP Lab's workspace registry, re-resolves its canonical path on every operation, and rejects deleted or symlink-replaced roots. Codebase Memory 0.12.1 verbose index_status reports live Git context, not the persisted SHA that produced the graph. MCP Lab stores a small atomic receipt (canonical workspace root, indexed Git SHA, clean-tree state, installed CBM version and artifact identity, index mode/time and verified coverage paths) under its own ignored .state/. The CLI freshness check rejects graph evidence when the current checkout or installed binary no longer matches. Receipt and lock files are opened with no-follow descriptors and checked for current-user ownership, regular-file type, bounded size and exact 0600 mode. State directories are verified through O_DIRECTORY/O_NOFOLLOW descriptors and use exact owner-only mode 0700. The complete receipt schema, timestamps, digests and verified relative coverage paths are validated; unknown fields fail closed. Git snapshot commands disable repository-configured fsmonitor execution. Do not duplicate the graph database. The Core routes graph access through a read-only Scout adapter. Every request resolves a registered workspace and verifies the exact revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to exact verified paths; trace is navigation-only and cannot be used as source evidence without a follow-up search. Coverage requests are batched into one native `check_index_coverage` process for up to 128 paths during indexing and freshness validation, avoiding per-path subprocess overhead. Resolve each registered workspace once at the Core boundary and reuse its canonical identity for freshness checks; do not reopen the workspace registry in nested adapters. Import the adapter lazily for explicit indexing/graph calls so ordinary CLI status and MCP server initialization avoid loading it. Validate coverage paths once per graph request and reuse both the canonical path set and one prepared subprocess environment across freshness and graph operations.
 - **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
@@ -76,7 +75,8 @@ Every native CLI adapter must use a fixed executable and operation-to-argv mappi
 
 | State | Authority |
 |---|---|
-| Tasks/dependencies | Beads / Dolt |
+| Tasks/dependencies | GitHub Issues |
+| Orchestrator runs, attempts and approval evidence (planned) | Local execution journal and state |
 | Specs/change artifacts | OpenSpec files + Git |
 | Code graph/index | Codebase Memory |
 | Agent methodology | Superpowers |
@@ -113,6 +113,10 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 
 ## 11. Current implementation boundary
 
-Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with an atomic exact-revision receipt and coverage check; in-process, CLI and stdio tests.
+The Core, CLI, wheel and standalone Compose runtime ship on `main`. The workspace registry, bounded OpenSpec lifecycle and freshness-gated Codebase Memory Scout integration have native smoke coverage. See the roadmap for verification and remaining production acceptance.
 
-Not yet qualified as a complete production product: Beads ARM64 and remote sync qualification, OpenSpec archive lifecycle (registered-workspace CLI adapter and archive-target guards are implemented; exact-head scratch smoke/CI verification is pending), incremental reindex/rebuild/recovery, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.
+## 12. Development workflow (planned)
+
+[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) adds a workflow to the modular monolith, exposed through the operator interface. Given a user request, it records a GitHub work item and coordinates research, design, planning, implementation, verification and delivery. The BMad-inspired stages describe the process. GitHub Issues and OpenSpec remain authoritative for work items and specifications.
+
+The planned engine uses deterministic transitions and resumable run state. It dispatches bounded work to replaceable agent adapters, reuses Codebase Memory for verified context, and collects test and independent review evidence. Publication and deployment are separate approval gates. The Core supplies workspace, tool and privilege boundaries. The scheduler, execution journal, provider adapters and end-to-end command are pending; the workspace registry on `main` stores workspace metadata.

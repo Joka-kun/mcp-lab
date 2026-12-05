@@ -11,15 +11,11 @@ MCP Lab is intended to replace the installed Home Lab system, not extend it. A p
 ## Decision
 
 - MCP Lab is a standalone, self-hosted product with its own installer, runtime, project/workspace metadata, configuration/state, profiles, component lifecycle, health, access policy, audit, backup and recovery.
-- Git is authoritative for source history. OpenSpec owns change specifications. Beads/Dolt owns engineering tasks after MCP Lab bootstraps its own verified Beads workspace. Codebase Memory owns only its derived index. Superpowers remains agent-side.
+- Git is authoritative for source history. GitHub Issues owns engineering tasks. OpenSpec owns change specifications. Codebase Memory owns its derived index. Superpowers remains agent-side.
 - No installed Home Lab component is a product dependency, source of truth, bootstrap service or required control plane.
 - MCP Lab must initialize and operate on a clean host with no other home-lab platform installed or reachable.
 - Existing host-management systems may be used only as ordinary hosts or as explicit, optional migration sources. Migration must be scoped, reviewable and never required for normal operation.
 - MCP Lab should implement only the project/workspace registry, lifecycle and infrastructure capabilities required by this product. It must not recreate unrelated Home Lab features or import the legacy service topology.
-
-## Bootstrap rule
-
-The project must not deadlock because Beads is not initialized yet. Use MCP Lab's own checksum-pinned candidate installer, verify the upstream artifact digest, then initialize the canonical workspace with `bd init --skip-agents`. Until bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not fabricate Beads IDs or claim Beads is active.
 
 ## Consequences
 
