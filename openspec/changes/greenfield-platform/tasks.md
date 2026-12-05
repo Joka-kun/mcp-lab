@@ -21,7 +21,7 @@
 - [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; match the exact workflow Git SHA around a clean synchronous fast index; verify root/head context, metadata_match coverage, graph search, inbound trace_path and native STDIO scout-profile tests in CI.
 - [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; add incremental reindex and rebuild/recovery tests.
 - [x] 2.10 Implement an MCP Lab-owned atomic Codebase Memory receipt bound to an explicit workspace root, exact Git SHA, clean-tree state, installed binary identity and requested metadata_match coverage; add CLI status/fail-closed behavior and a real upstream CI smoke test.
-- [ ] 2.10.1 Harden receipt, lock and state-directory reads with no-follow descriptors, current-user ownership and exact 0700/0600 modes; validate the complete schema, timestamp, digest and coverage paths; disable repository fsmonitor during Git snapshot capture.
+- [x] 2.10.1 Harden receipt, lock and state-directory reads with no-follow descriptors, current-user ownership and exact 0700/0600 modes; validate the complete schema, timestamp, digest and coverage paths; disable repository fsmonitor during Git snapshot capture.
 - [ ] 2.8 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
 - [ ] 2.9 Exercise one end-to-end engineering change using all four components.
 
@@ -34,7 +34,7 @@
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
-- [ ] 3.8 Enforce the freshness gate on every agent-facing graph call through the eventual Core-level Codebase Memory adapter/proxy.
+- [x] 3.8 Expose Codebase Memory status, graph search and trace through the canonical MCP server; require registered workspace IDs, verified coverage and a fresh receipt before every graph call, and use only the upstream scout profile.
 
 ## 4. Self-hosted product ownership
 
