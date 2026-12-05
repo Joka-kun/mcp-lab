@@ -50,6 +50,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** it remains queued without consuming an attempt
 - **AND** the worker reports a retry time and can start the run once Beads reports it ready again
 
+#### Scenario: A configured worker has no runnable local work
+
+- **WHEN** a worker configured for Beads intake finds no runnable task in SQLite
+- **THEN** it can take the next ready Beads task and process that queued run
+- **AND** an empty or failed intake is retried with a delay while queued local work retains priority
+
 #### Scenario: An operator cancels waiting work
 
 - **WHEN** an operator cancels a waiting run before a worker claims it

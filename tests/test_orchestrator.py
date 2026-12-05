@@ -421,6 +421,56 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(waiting["dispatch_wait"]["reason"], "beads_unavailable")
         self.assertEqual(waiting["attempts"], [])
 
+    def test_worker_pulls_beads_only_after_existing_runnable_work(self):
+        _, project = self.call_project("attach", "queue-fixture", "--path", str(self.repo))
+        start_run(
+            self.workspace, "Queued locally", ["/usr/local/bin/python"], worker_image="fixture",
+            queue=True, patch=self.patch,
+        )
+        worker = [
+            "workflow", "worker", "--once", "--pull-beads", project["id"],
+            "--worker-image", "fixture", "--executor", "/opt/fixture",
+            "--check", "/usr/local/bin/python",
+        ]
+
+        def launch(image, argv, *args, **kwargs):
+            return SimpleNamespace(
+                stdout=_PATCH if argv[0] == "/opt/fixture" else "", stderr="", returncode=0,
+            )
+
+        with (
+            patch("mcp_lab.beads.next_request", side_effect=[("mcplab-abc", "Pull this task"), None]) as select,
+            patch("mcp_lab.beads.is_ready", return_value=True),
+            patch("mcp_lab.docker_worker.launch", side_effect=launch),
+        ):
+            self.assertEqual(main(worker), 0)
+            select.assert_not_called()
+            self.assertEqual(main(worker), 0)
+            self.assertEqual(self.call("list")[1][0]["beads_task"], "mcplab-abc")
+            self.assertEqual(self.call("list")[1][0]["status"], "verified")
+            self.assertEqual(main(worker), 0)
+            self.assertEqual(len(self.call("list")[1]), 2)
+
+    def call_project(self, *args):
+        output = StringIO()
+        with redirect_stdout(output):
+            code = main(["project", *args])
+        return code, json.loads(output.getvalue())
+
+    def test_idle_beads_worker_backs_off_without_delaying_sqlite_scans(self):
+        from mcp_lab.orchestrator import work_queue
+
+        with (
+            patch("mcp_lab.orchestrator.time.monotonic", side_effect=[100, 100, 101, 130, 130]),
+            patch("mcp_lab.orchestrator.time.sleep", side_effect=[None, None, KeyboardInterrupt]),
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[]) as scan,
+            patch("mcp_lab.beads.next_request", return_value=None) as admit,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                work_queue(admit=admit)
+        self.assertEqual(admit.call_count, 2)
+        self.assertEqual(scan.call_count, 3)
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 

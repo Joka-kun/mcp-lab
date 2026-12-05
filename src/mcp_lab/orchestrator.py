@@ -13,7 +13,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, run_bounded_process
@@ -530,14 +530,46 @@ def _verify(
     run["result_sha256"] = hashlib.sha256(candidate).hexdigest()
 
 
-def work_queue(*, once: bool = False) -> int:
+def enqueue_next_beads(
+    project_root: Path, workspace_id: str, check: list[str], *,
+    project_id: str | None, worker_image: str, executor: str,
+    spec_change: str | None = None, manifest_path: Path | None = None,
+) -> dict[str, Any] | None:
+    from mcp_lab.beads import next_request
+
+    selected = next_request(project_root, workspace_id, manifest_path=manifest_path)
+    if selected is None:
+        return None
+    task_id, request = selected
+    return start_run(
+        workspace_id, request, check, project_id=project_id, worker_image=worker_image,
+        queue=True, executor=executor, beads_task=task_id, spec_change=spec_change,
+        beads_root=project_root, beads_manifest=manifest_path,
+    )
+
+
+def work_queue(
+    *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
+) -> int:
     """Recover persisted Docker runs after the previous local owner releases its lock."""
     import sys
 
     with _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"):
+        next_admission = 0.0
         while True:
             failed = False
-            for run_id in run_store.recoverable_ids():
+            ready = run_store.recoverable_ids()
+            if not ready and admit is not None and time.monotonic() >= next_admission:
+                try:
+                    admitted = admit()
+                    if admitted is not None:
+                        ready = [admitted["id"]]
+                except (OSError, ValueError, RuntimeError) as exc:
+                    failed = True
+                    print(f"Beads intake: {exc}", file=sys.stderr)
+                if not ready:
+                    next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
+            for run_id in ready:
                 try:
                     run = resume_run(run_id, None, None, recover=True)
                     if run["status"] == "failed":

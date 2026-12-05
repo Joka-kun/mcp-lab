@@ -172,6 +172,10 @@ def _parser() -> argparse.ArgumentParser:
     workflow_retry.set_defaults(handler="workflow_retry")
     workflow_worker = workflow_commands.add_parser("worker", help="consume and recover queued Docker runs")
     workflow_worker.add_argument("--once", action="store_true", help="scan the queue once and exit")
+    workflow_worker.add_argument("--pull-beads", metavar="PROJECT_ID", help="pull a ready Beads task when the queue is idle")
+    workflow_worker.add_argument("--worker-image", help="prebuilt image used for pulled tasks")
+    workflow_worker.add_argument("--executor", help="absolute executable inside the worker image")
+    workflow_worker.add_argument("--check", nargs=argparse.REMAINDER, help="verification command for pulled tasks; place last")
     workflow_worker.set_defaults(handler="workflow_worker")
     workflow_review = workflow_commands.add_parser("review", help="review a verified candidate in a fresh checkout")
     workflow_review.add_argument("run_id")
@@ -207,7 +211,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
 
     manifest_path = None
-    if args.command in {"components", "bootstrap", "openspec"} or args.handler == "workflow_task" or getattr(args, "from_beads", False) or getattr(args, "next_beads", False):
+    uses_beads = args.handler == "workflow_task" or any(
+        getattr(args, flag, None) for flag in ("from_beads", "next_beads", "pull_beads")
+    )
+    if args.command in {"components", "bootstrap", "openspec"} or uses_beads:
         checkout_manifest = project_root / "versions" / "components.lock.json"
         if checkout_manifest.is_file():
             manifest_path = checkout_manifest
@@ -234,7 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "workflow":
             from mcp_lab.orchestrator import (
-                cancel_run, get_run, resume_run, retry_run, review_run, start_run, work_queue,
+                cancel_run, enqueue_next_beads, get_run, resume_run, retry_run, review_run, start_run, work_queue,
             )
 
             if args.handler == "workflow_task":
@@ -267,31 +274,45 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if not args.queue or args.beads_task is None:
                         raise ValueError("--from-beads requires --queue and --beads-task")
                     request = ready_request(project_root, workspace_id, args.beads_task, manifest_path=manifest_path)
-                beads_task = args.beads_task
                 if args.next_beads:
-                    from mcp_lab.beads import next_request
-
                     if not args.queue or not args.worker_image or not args.executor:
                         raise ValueError("--next-beads requires --queue, --worker-image and --executor")
                     if args.beads_task is not None or args.request_key is not None:
                         raise ValueError("--next-beads selects the Beads task and request key")
-                    selected = next_request(project_root, workspace_id, manifest_path=manifest_path)
-                    if selected is None:
-                        _print_json({"status": "idle"})
-                        return 0
-                    beads_task, request = selected
+                    selected = enqueue_next_beads(
+                        project_root, workspace_id, args.check, project_id=args.project_id,
+                        worker_image=args.worker_image, executor=args.executor,
+                        spec_change=args.spec_change, manifest_path=manifest_path,
+                    )
+                    _print_json(selected if selected is not None else {"status": "idle"})
+                    return 0
                 run = start_run(
                     workspace_id, request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
                     executor=args.executor, request_key=args.request_key,
-                    beads_task=beads_task, spec_change=args.spec_change,
-                    beads_root=project_root if args.from_beads or args.next_beads else None,
+                    beads_task=args.beads_task, spec_change=args.spec_change,
+                    beads_root=project_root if args.from_beads else None,
                     beads_manifest=manifest_path,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)
             elif args.handler == "workflow_worker":
-                return work_queue(once=args.once)
+                if args.pull_beads is None:
+                    if args.worker_image or args.executor or args.check is not None:
+                        raise ValueError("worker intake options require --pull-beads")
+                    return work_queue(once=args.once)
+                if not args.worker_image or not args.executor or not args.check:
+                    raise ValueError("--pull-beads requires --worker-image, --executor and --check")
+                from functools import partial
+                from mcp_lab.projects import resolve_local_project
+
+                project = resolve_local_project(args.pull_beads)
+                admit = partial(
+                    enqueue_next_beads, project_root, project.workspace_id, args.check,
+                    project_id=project.id, worker_image=args.worker_image, executor=args.executor,
+                    manifest_path=manifest_path,
+                )
+                return work_queue(once=args.once, admit=admit)
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
             elif args.handler == "workflow_cancel":

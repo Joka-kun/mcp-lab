@@ -148,16 +148,16 @@ mcp-lab workflow worker
 Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow retry <run-id>` to requeue a failed Docker run within its original attempt limit. Use `mcp-lab workflow list` to see recent runs and `workflow status <run-id>` to inspect one. Queued runs become visible after their inputs are saved. Add `--request-key` to make repeated submissions in the same workspace return the original run. Reusing the key with different inputs fails. Each state directory admits one queue worker process at a time. Restart the worker command against the same state directory to recover an interrupted run. It retries the saved patch, or reruns the recorded executor if interruption occurred before it emitted a patch. `workflow worker --once` consumes one scan of the Docker queue and returns a nonzero exit code if any processed run fails. An explicit `workflow review` for a Docker run also uses the chosen image. Build a worker image containing the reviewer or point to its executable in the checkout. The coordinator retains control of the Git source, artifacts and database. Each executable stage gets a disposable copy of the checkout inside a resource-limited container without network access.
 
 
-For an existing Beads task, add `--beads-task mcplab-abc --spec-change recover-local-runs` before `--check` in the queued workflow command. The Beads ID supplies the workspace-scoped request key. Repeating the same submission returns the existing run. Run status, the run list and a new confirmed draft PR carry the supplied task and specification references. The CLI currently accepts identifiers supplied by the operator. Task readiness and status remain in Beads.
+### Beads tasks
 
+Register a workspace with an existing local Beads store and install the pinned Beads component into the MCP Lab root. A queued workflow can use a Beads ID as its workspace-scoped request key. Run receipts and confirmed draft PRs carry the task ID and any supplied OpenSpec change.
 
-Read an existing task and its execution status using `mcp-lab --root /path/to/mcp-lab workflow task TASK-ID --project-id PROJECT_ID`. The workspace must already contain a local Beads store, and the MCP Lab installation must have the pinned Beads component. This view reads the task from Beads and looks up the linked run in SQLite by its existing request key.
+| Operation | Command or flags |
+| --- | --- |
+| Inspect a task and its run | `workflow task TASK-ID --project-id PROJECT_ID` |
+| Link an explicit request | `workflow start --request TEXT --beads-task TASK-ID --queue …` |
+| Queue a selected ready task | `workflow start --from-beads --beads-task TASK-ID --queue …` |
+| Choose and queue one ready task | `workflow start --next-beads --queue …` |
+| Let an idle worker pull tasks | `workflow worker --pull-beads PROJECT_ID --worker-image IMAGE --executor /path/in/image --check /path/in/image` |
 
-
-For a queued call, replace `--request` with `--from-beads --beads-task TASK-ID` to take the request title and description from Beads. MCP Lab checks readiness for that exact ID before creating a new run. If the run already exists, SQLite supplies the original request for replay validation.
-
-
-For one automatic selection, use `--next-beads --queue --worker-image IMAGE --executor /path/in/image` with the project and check arguments. The command chooses a ready task without an existing run, ordered by Beads priority and then task ID. It queues at most one run per invocation and reports `{"status":"idle"}` when no candidate remains.
-
-
-New runs submitted through `--from-beads` or `--next-beads` are checked against Beads again immediately before an attempt. A task that has become blocked stays queued without consuming an attempt. The worker waits 30 seconds between readiness checks. Inspect `dispatch_wait` in `workflow status` for the reason and the next check time.
+Automatic selection uses Beads priority and task ID, skipping tasks with existing runs. Workers verify readiness again before starting an attempt. A blocked run stays queued and exposes its next check time in `workflow status`. Readiness checks and idle pulls back off for 30 seconds. Runnable SQLite work retains priority over pulls from Beads.
