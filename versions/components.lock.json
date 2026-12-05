@@ -169,12 +169,16 @@
       "integration": "agent-plugin-and-skills",
       "status": "candidate",
       "verification": {
-        "status": "pending",
+        "status": "partial",
+        "evidence": [
+          "MCP Lab exposes a repo-scoped Codex marketplace entry that pins the official obra/superpowers repository to the exact 7.0.2 Git commit.",
+          "CI fetches that exact commit and verifies the upstream Codex plugin manifest, version, MIT license and required skill manifests.",
+          "The marketplace policy is AVAILABLE/ON_INSTALL; MCP Lab does not auto-install, auto-enable, vendor skill files or modify user-level agent configuration."
+        ],
         "required": [
-          "verify exact Git commit",
-          "install through supported Codex plugin marketplace or another harness",
-          "verify skill discovery",
-          "exercise brainstorming, TDD, systematic debugging and verification"
+          "install the plugin in a clean Codex CLI profile and verify real skill discovery",
+          "install the plugin in a clean Codex App profile and verify real skill discovery",
+          "exercise brainstorming, TDD, systematic debugging, verification and parallel-development workflows in a real agent harness"
         ]
       }
     }

@@ -64,7 +64,7 @@ mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path s
 mcp-lab server run
 ~~~
 
-The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
+The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Its pinned Codex marketplace entry is opt-in and documented in [docs/superpowers.md](docs/superpowers.md). Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
 The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to stderr. Docker Compose packaging, the official OpenAI tunnel integration, full component lifecycle and infrastructure tools remain in progress.
 
@@ -72,7 +72,7 @@ The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to std
 
 - One small MCP Core; no generic gateway or second tool registry.
 - Native upstream interfaces for Beads, OpenSpec and Codebase Memory.
-- Superpowers remains an agent-side plugin/skills package, not a daemon.
+- Superpowers remains an agent-side plugin/skills package, not a daemon; the pinned Codex marketplace is opt-in and never auto-installs.
 - Explicitly selected workspaces; no automatic registration of historical projects.
 - No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
