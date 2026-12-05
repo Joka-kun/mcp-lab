@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `perf/cli-lazy-server-imports` (PR #29; verified CLI performance baseline).
-**Current working branch:** `perf/artifact-inventory-final-current-stack-20261205` (PR #130, child of PR #122 → #113 → #95 → #124 → #92 → #75).
+**Current working branch:** `perf/artifact-inventory-final-current-stack-20261205` (PR #141, child of PR #122 → #113 → #95 → #124 → #92 → #75).
 **Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #107 (process descendant cleanup), #113 (bounded OpenSpec archive scan), #114 (reproducible Python dependencies), #122 (exact Scout coverage), #141 (artifact inventory/evidence and single-stat optimization), #48 → #57 (installer hardening).
 **Unverified heads:** PRs #75, #92, #95, #97, #113, #114, #122, #124, #127 and #141. Hosted CI/Secret Scan attempts on the implementation stack ended before runner assignment (`runner_id=0`, zero steps and no job logs). No exact-head tests or scans are claimed.
 **Draft PR stacks:** #75 → #92 → #124 → #95 → #113 → #122 → #141; #127 is a focused child of #124; #97 and #114 remain parallel on #75.
