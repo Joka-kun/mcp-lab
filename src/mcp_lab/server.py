@@ -12,7 +12,7 @@ from mcp.server import MCPServer
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory
 from mcp_lab.codebase import query_graph
-from mcp_lab.state import Workspace, get_workspace, list_workspaces, register_workspace
+from mcp_lab.state import Workspace, list_workspaces, register_workspace
 
 
 class LabStatus(BaseModel):
@@ -136,18 +136,14 @@ def create_server() -> MCPServer:
         limit: int = 20,
     ) -> dict[str, Any]:
         """Search the fresh Codebase Memory graph only within receipt-verified files."""
-        workspace = get_workspace(workspace_id)
-        if workspace is None:
-            raise ValueError("workspace is not registered")
-        result = query_graph(
+        return query_graph(
             _current_project_root(),
-            workspace.id,
+            workspace_id,
             operation="search_graph",
             query=query,
             limit=limit,
             coverage_paths=tuple(coverage_paths),
         )
-        return {"workspace_id": workspace.id, "workspace_name": workspace.name, **result}
 
     @server.tool()
     def codebase_trace(
@@ -159,12 +155,9 @@ def create_server() -> MCPServer:
         limit: int = 20,
     ) -> dict[str, Any]:
         """Trace graph relationships for navigation; resolve source paths with codebase_search before citing."""
-        workspace = get_workspace(workspace_id)
-        if workspace is None:
-            raise ValueError("workspace is not registered")
-        result = query_graph(
+        return query_graph(
             _current_project_root(),
-            workspace.id,
+            workspace_id,
             operation="trace_path",
             function_name=function_name,
             direction=direction,
@@ -172,7 +165,6 @@ def create_server() -> MCPServer:
             limit=limit,
             coverage_paths=tuple(coverage_paths),
         )
-        return {"workspace_id": workspace.id, "workspace_name": workspace.name, **result}
 
     return server
 

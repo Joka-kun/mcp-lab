@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab.codebase import CodebaseMemoryError, _cbm, _run, index_status, index_workspace, query_graph
-from mcp_lab.state import register_workspace
+from mcp_lab.state import get_workspace, register_workspace
 
 HEAD = "a" * 40
 STATUS_SHA = hashlib.sha256(b"").hexdigest()
@@ -156,6 +156,54 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(len(graph_result["rows"]), 1)
         self.assertEqual(graph_result["rows"][0][2], "src/mcp_lab/components.py")
         self.assertTrue(graph_result["verified_only"])
+
+    def test_graph_query_uses_one_registry_lookup_and_one_execution_environment(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase.get_workspace", wraps=get_workspace) as lookup,
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={"MCP_LAB_TEST": "1"}) as env,
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            result = query_graph(
+                self.product,
+                self.workspace_id,
+                operation="search_graph",
+                query="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=5,
+            )
+
+        lookup.assert_called_once_with(self.workspace_id)
+        env.assert_called_once_with(self.product.resolve(), self.workspace.resolve())
+        self.assertEqual(result["workspace_name"], "workspace")
+        calls = [call for call in cbm.call_args_list if call.args[3] in {"check_index_coverage", "search_graph"}]
+        self.assertEqual(len(calls), 2)
+        self.assertIs(calls[0].args[2], calls[1].args[2])
+
+    def test_graph_query_revalidates_registered_root_without_reopening_registry(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase.get_workspace", wraps=get_workspace) as lookup,
+            patch(
+                "mcp_lab.codebase._registered_workspace_root",
+                side_effect=[self.workspace.resolve(), CodebaseMemoryError("registered workspace path changed")],
+            ) as root_check,
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "path changed"):
+                query_graph(
+                    self.product,
+                    self.workspace_id,
+                    operation="search_graph",
+                    query="component_summaries",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                )
+
+        lookup.assert_called_once_with(self.workspace_id)
+        self.assertEqual(root_check.call_count, 2)
+        self.assertFalse(any(call.args[3] == "search_graph" for call in cbm.call_args_list))
 
     def test_graph_trace_is_navigation_only(self):
         self.index_once()
