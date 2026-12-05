@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mcp import Client, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -29,7 +29,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_index_status", "codebase_search", "codebase_trace"},
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -62,6 +62,51 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                     updated_status = await client.call_tool("lab_status", {})
                     self.assertEqual(unwrap_result(updated_status)["registered_workspace_count"], 1)
+
+    async def test_codebase_graph_tools_are_delegated_through_freshness_gate(self):
+        with patch("mcp_lab.server.managed_scout_call", new_callable=AsyncMock) as scout:
+            scout.side_effect = [
+                {"freshness": "fresh", "tool": "search_graph"},
+                {"freshness": "fresh", "tool": "trace_path"},
+            ]
+            with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}, clear=False):
+                async with Client(create_server()) as client:
+                    search = await client.call_tool(
+                        "codebase_search",
+                        {"workspace_id": "workspace-1", "query": "component_summaries"},
+                    )
+                    trace = await client.call_tool(
+                        "codebase_trace",
+                        {"workspace_id": "workspace-1", "function_name": "component_summaries"},
+                    )
+
+        self.assertFalse(search.is_error)
+        self.assertFalse(trace.is_error)
+        self.assertEqual(
+            scout.await_args_list[0].args,
+            (ROOT, "workspace-1", "search_graph", {"query": "component_summaries", "limit": 5}),
+        )
+        self.assertEqual(
+            scout.await_args_list[1].args,
+            (
+                ROOT, "workspace-1", "trace_path",
+                {
+                    "function_name": "component_summaries", "direction": "inbound",
+                    "depth": 3, "limit": 20,
+                },
+            ),
+        )
+
+    async def test_codebase_index_status_uses_only_registered_workspace_id(self):
+        expected = {"status": "stale", "fresh": False, "reasons": ["git_revision_mismatch"]}
+        with patch("mcp_lab.server.index_status", return_value=expected) as status:
+            with patch.dict(os.environ, {"MCP_LAB_ROOT": str(ROOT)}, clear=False):
+                async with Client(create_server()) as client:
+                    result = await client.call_tool(
+                        "codebase_index_status", {"workspace_id": "workspace-1"},
+                    )
+        self.assertEqual(unwrap_result(result), expected)
+        status.assert_called_once_with(ROOT, "workspace-1")
 
     def test_status_snapshot_uses_fast_receipt_inventory(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -98,7 +143,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_index_status", "codebase_search", "codebase_trace"},
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)

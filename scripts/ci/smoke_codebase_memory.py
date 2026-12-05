@@ -212,6 +212,90 @@ async def verify_scout_mcp(
             )
 
 
+def client_result_text(result: Any) -> str:
+    chunks = [
+        block.text for block in getattr(result, "content", [])
+        if hasattr(block, "text")
+    ]
+    structured = getattr(result, "structured_content", None)
+    if structured is not None:
+        chunks.append(json.dumps(structured, ensure_ascii=False))
+    return "\\n".join(chunks)
+
+
+async def verify_core_scout_mcp(
+    repo: Path,
+    env: dict[str, str],
+    workspace_id: str,
+    expected_head_sha: str,
+) -> None:
+    params = StdioServerParameters(
+        command="mcp-lab",
+        args=["--root", str(repo), "server", "run"],
+        env=env,
+        cwd=str(repo),
+    )
+    async with Client(params) as client:
+        listing = await asyncio.wait_for(client.list_tools(), timeout=90)
+        names = {tool.name for tool in listing.tools}
+        required = {"codebase_index_status", "codebase_search", "codebase_trace"}
+        forbidden = {"index_repository", "delete_project", "manage_adr", "ingest_traces"}
+        if required - names:
+            raise RuntimeError(f"MCP Lab Core is missing gated Codebase tools: {sorted(required - names)}")
+        if forbidden & names:
+            raise RuntimeError(f"MCP Lab Core exposed Codebase maintenance tools: {sorted(forbidden & names)}")
+
+        status = await asyncio.wait_for(
+            client.call_tool("codebase_index_status", {"workspace_id": workspace_id}),
+            timeout=90,
+        )
+        status_text = client_result_text(status)
+        if status.is_error or expected_head_sha not in status_text or '"fresh": true' not in status_text.lower():
+            raise RuntimeError(f"MCP Lab Core did not confirm a fresh exact-revision receipt: {status_text[:3000]}")
+
+        search = await asyncio.wait_for(
+            client.call_tool(
+                "codebase_search",
+                {"workspace_id": workspace_id, "query": "component_summaries", "limit": 5},
+            ),
+            timeout=120,
+        )
+        search_text = client_result_text(search)
+        if search.is_error or "component_summaries" not in search_text or expected_head_sha not in search_text:
+            raise RuntimeError(f"MCP Lab Core freshness-gated graph search failed: {search_text[:3000]}")
+
+        trace = await asyncio.wait_for(
+            client.call_tool(
+                "codebase_trace",
+                {
+                    "workspace_id": workspace_id, "function_name": "component_summaries",
+                    "direction": "inbound", "depth": 3, "limit": 20,
+                },
+            ),
+            timeout=120,
+        )
+        trace_text = client_result_text(trace)
+        if trace.is_error or "component_summaries" not in trace_text or expected_head_sha not in trace_text:
+            raise RuntimeError(f"MCP Lab Core freshness-gated graph trace failed: {trace_text[:3000]}")
+
+        source = repo / "src" / "mcp_lab" / "components.py"
+        original = source.read_bytes()
+        try:
+            source.write_bytes(original + b"\n# stale freshness-gate probe\n")
+            stale = await asyncio.wait_for(
+                client.call_tool(
+                    "codebase_search",
+                    {"workspace_id": workspace_id, "query": "component_summaries", "limit": 5},
+                ),
+                timeout=30,
+            )
+            stale_text = client_result_text(stale)
+            if not stale.is_error or ("stale" not in stale_text.lower() and "dirty" not in stale_text.lower()):
+                raise RuntimeError(f"MCP Lab Core did not fail closed on a dirty workspace: {stale_text[:3000]}")
+        finally:
+            source.write_bytes(original)
+
+
 def main() -> int:
     binary_value = os.environ.get("CBM_BIN")
     workspace_value = os.environ.get("GITHUB_WORKSPACE")
@@ -246,6 +330,7 @@ def main() -> int:
             "TMPDIR": str(runtime),
             "CBM_LOG_LEVEL": "warn",
             "MCP_LAB_STATE_DIR": str(state / "registry"),
+            "MCP_LAB_ROOT": str(repo),
         }
     )
 
@@ -343,6 +428,7 @@ def main() -> int:
             )
 
         asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before, project_id))
+        asyncio.run(verify_core_scout_mcp(repo, env, workspace_id, git_head_before))
 
         git_head_after = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
         git_status_after = run(
@@ -362,7 +448,7 @@ def main() -> int:
 
         print(
             "Codebase Memory 0.12.1: MCP Lab-owned exact-revision receipt, clean Git workspace, "
-            "fast index, graph search, trace, fresh coverage and read-only scout MCP profile: PASS"
+            "fast index, receipt freshness gate, upstream scout profile and MCP Lab Core search/trace proxy: PASS"
         )
         print(f"Indexed project: {project_id}; Git SHA: {git_head_before}")
         return 0

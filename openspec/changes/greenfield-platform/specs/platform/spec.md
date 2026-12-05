@@ -97,6 +97,14 @@ MCP Lab MUST NOT rely on Codebase Memory graph results unless successful indexin
 - **THEN** the graph evidence is marked stale or partial
 - **AND** is not presented as describing the requested revision
 
+#### Scenario: Agent graph queries pass through the Core freshness gate
+
+- **WHEN** an agent requests Codebase Memory search or trace using a registered workspace ID
+- **THEN** MCP Lab Core verifies the canonical workspace root, exact Git revision, clean working tree, installed binary identity and all recorded coverage paths before starting the upstream process
+- **AND** Core launches only the upstream Scout profile and forwards only the fixed read-only search_graph or trace_path operation
+- **AND** a missing, stale or unverifiable receipt is rejected before the upstream process starts
+- **AND** arbitrary project IDs, filesystem paths, maintenance tools and generic tool passthrough are not exposed
+
 ### Requirement: Infrastructure privilege boundaries
 
 Infrastructure capabilities MUST be read-only by default. Privileged or destructive actions MUST use named operations, least-privilege helpers, explicit confirmation and audit records.

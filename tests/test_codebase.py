@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _run, index_status, index_workspace
+from mcp_lab.codebase import CodebaseMemoryError, _run, index_status, index_workspace, managed_scout_call
 from mcp_lab.state import register_workspace
 
 HEAD = "a" * 40
@@ -363,6 +365,118 @@ class CodebaseReceiptTests(unittest.TestCase):
         with patch("mcp_lab.codebase._run", return_value=str(self.workspace)):
             with self.assertRaisesRegex(CodebaseMemoryError, "invalid repository identity"):
                 _git_snapshot(self.workspace)
+
+    def test_index_status_checks_all_recorded_coverage_when_no_filter_is_given(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value="src/mcp_lab/components.py metadata_match",
+            ) as cbm,
+        ):
+            status = index_status(self.product, self.workspace_id)
+
+        self.assertTrue(status["fresh"], status)
+        self.assertEqual(cbm.call_count, 1)
+        self.assertEqual(cbm.call_args.args[3], "check_index_coverage")
+        self.assertEqual(cbm.call_args.args[4]["paths"], ["src/mcp_lab/components.py"])
+
+    def test_managed_scout_rejects_stale_receipt_before_upstream_launch(self):
+        with (
+            patch(
+                "mcp_lab.codebase._index_status_context",
+                return_value=({"fresh": False, "reasons": ["working_tree_dirty"]}, None),
+            ),
+            patch("mcp.Client") as client,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "evidence is stale"):
+                asyncio.run(
+                    managed_scout_call(
+                        self.product, self.workspace_id, "search_graph",
+                        {"query": "component_summaries"},
+                    )
+                )
+        client.assert_not_called()
+
+    def test_managed_scout_uses_registered_root_and_scout_profile(self):
+        context = {
+            "binary": self.binary,
+            "workspace": self.workspace,
+            "environment": {"PATH": os.defpath, "CBM_ALLOWED_ROOT": str(self.workspace)},
+            "project_id": "mcp-lab-testproject",
+            "receipt": {
+                "git_head_sha": HEAD,
+                "coverage": {"src/mcp_lab/components.py": "metadata_match"},
+            },
+        }
+
+        class FakeClient:
+            def __init__(self):
+                self.call = None
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def call_tool(self, name, arguments):
+                self.call = (name, arguments)
+                return SimpleNamespace(
+                    is_error=False,
+                    content=[],
+                    structured_content={"matches": ["component_summaries"]},
+                )
+
+        fake = FakeClient()
+        with (
+            patch(
+                "mcp_lab.codebase._index_status_context",
+                return_value=({"fresh": True, "reasons": []}, context),
+            ),
+            patch("mcp.Client", return_value=fake) as client,
+        ):
+            result = asyncio.run(
+                managed_scout_call(
+                    self.product, self.workspace_id, "search_graph",
+                    {"query": "component_summaries"},
+                )
+            )
+
+        parameters = client.call_args.args[0]
+        self.assertEqual(parameters.args, ["--tool-profile=scout"])
+        self.assertEqual(parameters.cwd, str(self.workspace))
+        self.assertEqual(parameters.env["CBM_ALLOWED_ROOT"], str(self.workspace))
+        self.assertEqual(
+            fake.call,
+            (
+                "search_graph",
+                {
+                    "project": "mcp-lab-testproject",
+                    "query": "component_summaries",
+                    "limit": 5,
+                    "format": "json",
+                },
+            ),
+        )
+        self.assertEqual(result["indexed_git_sha"], HEAD)
+        self.assertEqual(result["freshness"], "fresh")
+
+    def test_managed_scout_rejects_maintenance_tool_without_status_lookup(self):
+        with (
+            patch("mcp_lab.codebase._index_status_context") as status,
+            patch("mcp.Client") as client,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "unsupported"):
+                asyncio.run(
+                    managed_scout_call(
+                        self.product, self.workspace_id, "index_repository", {},
+                    )
+                )
+        status.assert_not_called()
+        client.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

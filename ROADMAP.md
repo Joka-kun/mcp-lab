@@ -40,7 +40,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and Core-level graph-proxy enforcement remain pending; the MCP Lab-owned exact-revision receipt and CLI stale-evidence gate are implemented. Superpowers skill discovery remains pending.
+- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and expanded read-only Scout tool parity remain pending; the exact-revision receipt and Core search/trace freshness gate are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -79,6 +79,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #34 — require managed Codebase Memory operations to use registered workspaces: CI and secret scan pass.
 - PR #35 — pass project identity to the Codebase Memory scout verifier: CI and secret scan pass.
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47453613070 and secret scan 47453613147 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
+- PR #39 — Core freshness-gated Codebase Memory Scout proxy: exposes status/search/trace only and rejects stale graph calls before upstream launch; CI pending.
 
 ## P0 — Reliable CI and security signal
 
@@ -117,7 +118,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Add allowlisted Beads, OpenSpec and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
-- [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output; graph-answer enforcement through the Core proxy remains open.
+- [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
+- [x] Enforce receipt freshness before every exposed Core-level Codebase Memory search/trace call; remaining Scout tool parity stays open.
 - [ ] Keep Superpowers installation agent-side; do not create a daemon.
 
 ## P4 — ChatGPT and local-agent access

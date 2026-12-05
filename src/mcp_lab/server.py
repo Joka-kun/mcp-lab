@@ -4,12 +4,14 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
 
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory
+from mcp_lab.codebase import index_status, managed_scout_call
 from mcp_lab.state import Workspace, list_workspaces, register_workspace
 
 
@@ -96,7 +98,10 @@ def create_server() -> MCPServer:
             "It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
-            "A component marked candidate or pending is not installed or qualified."
+            "A component marked candidate or pending is not installed or qualified. "
+            "Codebase graph access is freshness-gated: only read-only search and trace are exposed. "
+            "Every graph call requires a registered workspace ID and verifies the exact Git revision, "
+            "installed binary identity and all recorded coverage before launching upstream Scout."
         ),
     )
 
@@ -122,6 +127,40 @@ def create_server() -> MCPServer:
     def workspace_register(name: str, path: str) -> WorkspaceInfo:
         """Register one operator-selected existing absolute directory; no project files are read."""
         return _workspace_info(register_workspace(name, path))
+
+    @server.tool()
+    def codebase_index_status(workspace_id: str) -> dict[str, Any]:
+        """Return the registered workspace's exact-revision Codebase Memory receipt status."""
+        return index_status(_current_project_root(), workspace_id)
+
+    @server.tool()
+    async def codebase_search(
+        workspace_id: str,
+        query: str,
+        limit: int = 5,
+    ) -> dict[str, Any]:
+        """Search the Codebase Memory graph after the Core verifies receipt freshness."""
+        return await managed_scout_call(
+            _current_project_root(), workspace_id, "search_graph",
+            {"query": query, "limit": limit},
+        )
+
+    @server.tool()
+    async def codebase_trace(
+        workspace_id: str,
+        function_name: str,
+        direction: str = "inbound",
+        depth: int = 3,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Trace a code path after the Core verifies receipt freshness."""
+        return await managed_scout_call(
+            _current_project_root(), workspace_id, "trace_path",
+            {
+                "function_name": function_name, "direction": direction,
+                "depth": depth, "limit": limit,
+            },
+        )
 
     return server
 

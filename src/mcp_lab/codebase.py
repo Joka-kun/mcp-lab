@@ -1,6 +1,7 @@
 """MCP Lab-owned Codebase Memory indexing and exact-revision receipts."""
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import hashlib
 import json
@@ -26,6 +27,7 @@ _MAX_OUTPUT = 2 * 1024 * 1024
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _GIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _MODES = {"fast", "moderate", "full"}
+_SCOUT_TOOLS = {"search_graph", "trace_path"}
 
 
 class CodebaseMemoryError(RuntimeError):
@@ -543,19 +545,19 @@ def index_workspace(
         return receipt
 
 
-def index_status(
+def _index_status_context(
     product_root: Path,
     workspace_id: str,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Evaluate receipt freshness once and retain the verified context for a Scout call."""
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
 
     reasons: list[str] = []
     try:
@@ -588,34 +590,157 @@ def index_status(
     if receipt.get("working_tree_status_sha256") != snapshot["status_sha256"]:
         reasons.append("working_tree_state_mismatch")
 
-    requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
+    # A graph query with no path filter must validate the complete recorded coverage set.
+    coverage_values = coverage_paths or tuple(receipt.get("coverage", {}).keys())
+    requested = tuple(dict.fromkeys(_coverage_path(workspace, path) for path in coverage_values))
+    environment = None
     if not reasons:
-        env = _env(product, workspace)
+        environment = _env(product, workspace)
         for path in requested:
             if receipt["coverage"].get(path) != "metadata_match":
                 reasons.append(f"coverage_not_recorded:{path}")
                 continue
-            result_text = _cbm(binary, workspace, env, "check_index_coverage", {
+            result_text = _cbm(binary, workspace, environment, "check_index_coverage", {
                 "project": project_id, "paths": [path], "format": "json",
             })
             if path not in result_text or "metadata_match" not in result_text:
                 reasons.append(f"coverage_stale:{path}")
 
-    return {
+    result = {
         "status": "fresh" if not reasons else "stale",
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
     }
+    context = {
+        "product": product,
+        "workspace": workspace,
+        "binary": binary,
+        "environment": environment,
+        "project_id": project_id,
+        "receipt": receipt,
+    }
+    return result, context
+
+
+def index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Fail closed unless receipt, Git revision, installed binary and coverage match."""
+    result, _ = _index_status_context(product_root, workspace_id, coverage_paths=coverage_paths)
+    return result
 
 
 def require_fresh_index(
     product_root: Path,
     workspace_id: str,
     *,
-    coverage_paths: tuple[str, ...],
+    coverage_paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    result = index_status(product_root, workspace_id, coverage_paths=coverage_paths)
+    result, _ = _index_status_context(product_root, workspace_id, coverage_paths=coverage_paths)
     if not result["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
     return result["receipt"]
+
+
+async def managed_scout_call(
+    product_root: Path,
+    workspace_id: str,
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    timeout_seconds: float = 90,
+) -> dict[str, Any]:
+    """Run one allowlisted read-only Scout operation after a complete freshness check."""
+    if tool not in _SCOUT_TOOLS:
+        raise CodebaseMemoryError(f"unsupported Codebase Memory Scout operation: {tool}")
+    if not isinstance(arguments, dict):
+        raise CodebaseMemoryError("Codebase Memory Scout arguments must be an object")
+
+    status, context = _index_status_context(product_root, workspace_id)
+    if not status["fresh"] or context is None:
+        reasons = ", ".join(status.get("reasons", [])) or "missing verified context"
+        raise CodebaseMemoryError("Codebase Memory evidence is stale: " + reasons)
+
+    receipt = context["receipt"]
+    project_id = context["project_id"]
+    if tool == "search_graph":
+        if set(arguments) - {"query", "limit"}:
+            raise CodebaseMemoryError("search_graph accepts only query and limit")
+        query = arguments.get("query")
+        limit = arguments.get("limit", 5)
+        if not isinstance(query, str) or not query.strip() or len(query) > 512:
+            raise CodebaseMemoryError("search query must be non-empty and at most 512 characters")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+            raise CodebaseMemoryError("search limit must be an integer from 1 to 50")
+        upstream_arguments = {
+            "project": project_id, "query": query, "limit": limit, "format": "json",
+        }
+    else:
+        if set(arguments) - {"function_name", "direction", "depth", "limit"}:
+            raise CodebaseMemoryError("trace_path accepts only function_name, direction, depth and limit")
+        function_name = arguments.get("function_name")
+        direction = arguments.get("direction", "inbound")
+        depth = arguments.get("depth", 3)
+        limit = arguments.get("limit", 20)
+        if not isinstance(function_name, str) or not function_name.strip() or len(function_name) > 256:
+            raise CodebaseMemoryError("function_name must be non-empty and at most 256 characters")
+        if direction not in {"inbound", "outbound"}:
+            raise CodebaseMemoryError("trace direction must be inbound or outbound")
+        if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= 5:
+            raise CodebaseMemoryError("trace depth must be an integer from 1 to 5")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise CodebaseMemoryError("trace limit must be an integer from 1 to 100")
+        upstream_arguments = {
+            "project": project_id, "function_name": function_name,
+            "direction": direction, "depth": depth, "limit": limit,
+        }
+
+    from mcp import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    binary = context["binary"]
+    workspace = context["workspace"]
+    environment = context["environment"]
+    if binary is None or environment is None:
+        raise CodebaseMemoryError("Codebase Memory Scout runtime is unavailable")
+    parameters = StdioServerParameters(
+        command=str(binary),
+        args=["--tool-profile=scout"],
+        env=environment,
+        cwd=str(workspace),
+    )
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            async with Client(parameters) as client:
+                upstream_result = await client.call_tool(tool, upstream_arguments)
+    except TimeoutError as exc:
+        raise CodebaseMemoryError("Codebase Memory Scout operation exceeded its deadline") from exc
+    except Exception as exc:
+        raise CodebaseMemoryError(
+            f"Codebase Memory Scout operation failed: {type(exc).__name__}"
+        ) from exc
+    if upstream_result.is_error:
+        raise CodebaseMemoryError("Codebase Memory Scout returned an MCP error")
+
+    content = []
+    for item in getattr(upstream_result, "content", []):
+        if hasattr(item, "model_dump"):
+            content.append(item.model_dump(mode="json"))
+        elif hasattr(item, "text"):
+            content.append({"type": "text", "text": item.text})
+    structured = getattr(upstream_result, "structured_content", None)
+    if hasattr(structured, "model_dump"):
+        structured = structured.model_dump(mode="json")
+    return {
+        "workspace_id": workspace_id,
+        "project_id": project_id,
+        "indexed_git_sha": receipt["git_head_sha"],
+        "verified_coverage_paths": list(receipt["coverage"]),
+        "freshness": "fresh",
+        "tool": tool,
+        "result": {"content": content, "structured_content": structured},
+    }
