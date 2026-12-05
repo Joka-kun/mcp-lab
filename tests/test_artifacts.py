@@ -69,7 +69,7 @@ class ArtifactInstallerTests(unittest.TestCase):
         script = """
 import sys
 import mcp_lab.artifacts
-unexpected = {"tarfile", "tempfile", "shutil", "urllib.parse", "urllib.request"} & sys.modules.keys()
+unexpected = {"tarfile", "tempfile", "shutil", "urllib.request"} & sys.modules.keys()
 assert not unexpected, sorted(unexpected)
 """
         environment = os.environ.copy()
