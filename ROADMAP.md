@@ -4,8 +4,9 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** perf/codebase-batched-coverage  
-**Draft PR:** #44 — batch Codebase Memory exact-path coverage checks (stacked on PR #41)
+**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; hosted verification pending).  
+**Current working branch:** `fix/codebase-coverage-contract` (exact Codebase Memory coverage-response validation).  
+**Unverified head:** hosted CI and Secret Scan pending; no local test run is claimed.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -42,6 +43,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
+- The coverage-contract branch now validates exact upstream path totals, non-paginated responses and one-to-one requested/returned paths; regression cases cover duplicate, malformed, missing, unrequested, mismatched and incomplete metadata. Hosted verification pending.
 
 ## Implemented
 
@@ -81,6 +83,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI pending.
+- Coverage-contract branch — fail closed on malformed or incomplete Codebase Memory coverage responses; regression tests added, hosted CI pending.
 
 ## P0 — Reliable CI and security signal
 
@@ -88,6 +91,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI green after CLI and workspace-registry changes; the current branch passed CI and secret scanning.
+- [ ] Obtain hosted CI and Secret Scan evidence for exact Codebase Memory coverage-response validation.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -116,6 +120,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Resolve registered workspace identity once per graph request and reuse it across freshness validation and execution; remove redundant registry reads and canonical-path resolution.
 - [x] Defer Codebase Memory adapter imports until explicit index or graph operations; ordinary CLI status and MCP server initialization no longer import it.
 - [x] Reuse validated coverage paths and one subprocess environment across graph freshness and execution; avoid duplicate filesystem checks and environment copies.
+- [ ] Require exact upstream coverage totals, complete non-paginated responses and one-to-one requested/returned path rows; reject malformed, duplicate, missing, unrequested and mismatched rows.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
