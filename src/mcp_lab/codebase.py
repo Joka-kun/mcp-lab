@@ -717,5 +717,5 @@ def query_graph(
         "git_head_sha": receipt["git_head_sha"],
         "verified_coverage": list(paths),
         "navigation_only": operation == "trace_path",
-        "result": result,
+        "graph_result": result,
     }

@@ -82,7 +82,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         "git_head_sha": "a" * 40,
                         "verified_coverage": ["src/main.py"],
                         "navigation_only": False,
-                        "result": {"results": []},
+                        "graph_result": {"results": []},
                     }
                     with patch("mcp_lab.server.query_graph", return_value=expected) as query:
                         result = await client.call_tool(
