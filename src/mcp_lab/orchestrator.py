@@ -34,8 +34,17 @@ def _write(path: Path, content: bytes) -> None:
             output.flush()
             os.fsync(output.fileno())
             temporary.replace(path)
+            _sync_directory(path.parent)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def _save(directory: Path, run: dict[str, Any]) -> None:
@@ -103,13 +112,24 @@ def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None =
     return result.stdout.removesuffix("\n")
 
 
-def start_run(workspace_id: str, request: str, check: list[str], *, project_id: str | None = None, worker_image: str | None = None) -> dict[str, Any]:
+def start_run(
+    workspace_id: str, request: str, check: list[str], *,
+    project_id: str | None = None, worker_image: str | None = None,
+    queue: bool = False, patch: Path | None = None, executor: str | None = None,
+    request_key: str | None = None,
+) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
         raise ValueError("request must contain 1–16000 characters")
     if not check or any("\0" in argument for argument in check):
         raise ValueError("a verification executable and optional arguments are required")
     check = [_workflow_executable(check[0], worker_image), *check[1:]]
+    if queue and (not worker_image or (patch is None) == (executor is None)):
+        raise ValueError("--queue requires --worker-image and exactly one patch or executor")
+    if request_key is not None and (not queue or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", request_key)):
+        raise ValueError("--request-key requires --queue and 1–128 letters, digits or ._:-")
+    candidate = _read_patch(patch) if queue and patch is not None else None
+    selected_executor = _workflow_executable(executor, worker_image) if queue and executor is not None else None
     _, root = resolve_workspace(workspace_id)
     home = private_state_dir()
     if home.is_relative_to(root):
@@ -133,7 +153,30 @@ def start_run(workspace_id: str, request: str, check: list[str], *, project_id: 
     if worker_image is not None:
         run["worker_image"] = worker_image
     _write(directory / "request.txt", (request + "\n").encode())
-    _save(directory, run)
+    if queue:
+        run["status"] = "queued"
+        if candidate is not None:
+            _write(directory / "candidate.patch", candidate)
+        if selected_executor is not None:
+            run["executor"] = selected_executor
+        if request_key is not None:
+            run["request_key"] = request_key
+            run["request_fingerprint"] = hashlib.sha256(json.dumps([
+                project_id, request, check, worker_image, selected_executor,
+                hashlib.sha256(candidate).hexdigest() if candidate is not None else None,
+            ]).encode()).hexdigest()
+    _sync_directory(directory.parent)
+    if queue:
+        _sync_directory(directory.parent.parent)
+    if request_key is not None:
+        previous = run_store.enqueue_once(run)
+        if previous is not None:
+            shutil.rmtree(directory)
+            if previous["request_fingerprint"] != run["request_fingerprint"]:
+                raise ValueError("request key is already associated with a different submission")
+            return previous
+    else:
+        _save(directory, run)
     return run
 
 
@@ -193,7 +236,7 @@ def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
         yield directory, _read(directory)
 
 
-def resume_run(run_id: str, patch: Path | None, executor: str | None, *, enqueue: bool = False, recover: bool = False) -> dict[str, Any]:
+def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover: bool = False) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
         if recover and run["status"] not in {"queued", "running"}:
             return run
@@ -233,15 +276,6 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, enqueue
         elif selected_executor is not None:
             (directory / "candidate.patch").unlink(missing_ok=True)
             run["executor"] = selected_executor
-        if enqueue:
-            if not run.get("worker_image"):
-                raise ValueError("queued execution requires --worker-image")
-            run["status"] = "queued"
-            run.pop("review", None)
-            run.pop("result_patch", None)
-            run.pop("result_sha256", None)
-            _save(directory, run)
-            return run
         attempt_dir = directory / f"attempt-{len(attempts) + 1}"
         attempt_dir.mkdir(mode=0o700, exist_ok=True)
         attempt = {"id": uuid.uuid4().hex, "status": "running", "directory": str(attempt_dir)}

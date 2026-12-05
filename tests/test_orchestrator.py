@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 from mcp_lab import run_store
 from mcp_lab.cli import main
-from mcp_lab.orchestrator import _git
+from mcp_lab.orchestrator import _git, start_run
 from mcp_lab.state import register_workspace
 
 
@@ -176,6 +177,26 @@ class LocalWorkflowTests(unittest.TestCase):
             before = db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0]
             run_store.save(run, completing=run["attempts"][-1]["id"])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], before)
+
+    def test_queued_intake_is_atomic_and_deduplicates_concurrent_retries(self):
+        def submit(request):
+            return start_run(
+                self.workspace, request, ["/usr/local/bin/python"], worker_image="fixture",
+                queue=True, patch=self.patch, request_key="external-42",
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = list(pool.map(submit, ["Update value", "Update value"]))
+        self.assertEqual(first["id"], second["id"])
+        state = self.root / "state"
+        directories = list((state / "runs").iterdir())
+        self.assertEqual([directory.name for directory in directories], [first["id"]])
+        self.assertEqual((directories[0] / "candidate.patch").read_text(), _PATCH)
+        with sqlite3.connect(state / "state.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT status FROM workflow_events").fetchall(), [("queued",)])
+        with self.assertRaisesRegex(ValueError, "different submission"):
+            submit("Different request")
+        self.assertEqual(len(list((state / "runs").iterdir())), 1)
 
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue

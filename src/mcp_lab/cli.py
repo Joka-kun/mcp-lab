@@ -138,6 +138,7 @@ def _parser() -> argparse.ArgumentParser:
     initial_candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
     workflow_start.add_argument("--worker-image", help="prebuilt local Docker image for isolated execution")
     workflow_start.add_argument("--queue", action="store_true", help="persist the candidate for workflow worker")
+    workflow_start.add_argument("--request-key", help="reuse an earlier queued submission in this workspace")
     workflow_start.add_argument("--check", nargs=argparse.REMAINDER, required=True, help="absolute executable followed by arguments; place last")
     workflow_start.set_defaults(handler="workflow_start")
     workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
@@ -220,14 +221,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     from mcp_lab.projects import resolve_local_project
 
                     workspace_id = resolve_local_project(args.project_id).workspace_id
-                if args.queue and (not args.worker_image or (args.patch is None and args.executor is None)):
-                    raise ValueError("--queue requires --worker-image and a patch or executor")
                 run = start_run(
                     workspace_id, args.request, args.check, project_id=args.project_id,
-                    worker_image=args.worker_image,
+                    worker_image=args.worker_image, queue=args.queue, patch=args.patch,
+                    executor=args.executor, request_key=args.request_key,
                 )
-                if args.patch is not None or args.executor is not None:
-                    run = resume_run(run["id"], args.patch, args.executor, enqueue=args.queue)
+                if not args.queue and (args.patch is not None or args.executor is not None):
+                    run = resume_run(run["id"], args.patch, args.executor)
             elif args.handler == "workflow_worker":
                 return work_queue(once=args.once)
             elif args.handler == "workflow_resume":

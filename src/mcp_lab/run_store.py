@@ -75,6 +75,27 @@ def save(run: dict[str, Any], *, completing: str | None = None) -> None:
         db.commit()
 
 
+def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
+    """Insert a queued run or return the existing receipt for its workspace key."""
+    with _database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """SELECT payload FROM workflow_runs
+               WHERE json_extract(payload, '$.workspace_id') = ?
+                 AND json_extract(payload, '$.request_key') = ?""",
+            (run["workspace_id"], run["request_key"]),
+        ).fetchone()
+        if row is not None:
+            return json.loads(row["payload"])
+        db.execute(
+            "INSERT INTO workflow_runs VALUES (?, ?, NULL, ?)",
+            (run["id"], run["status"], json.dumps(run)),
+        )
+        _event(db, run)
+        db.commit()
+        return None
+
+
 def recoverable_ids() -> list[str]:
     with _database() as db:
         return [

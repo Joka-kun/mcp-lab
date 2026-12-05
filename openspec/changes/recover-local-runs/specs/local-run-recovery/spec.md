@@ -9,6 +9,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **WHEN** a queued attempt loses its local coordinator process
 - **THEN** a restarted worker can recover the run and record a new attempt without changing the source checkout
 
+#### Scenario: A client retries a queued submission
+
+- **WHEN** a queued submission provides the same request key and inputs in the same workspace
+- **THEN** it returns the existing run and its status
+- **AND** a submission with different inputs under that key is rejected
+
 #### Scenario: Another local queue worker is active
 
 - **WHEN** a second queue worker starts with the same state directory
