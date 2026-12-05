@@ -84,3 +84,23 @@ MCP Lab MUST inspect the common `.state/components/` directory prefix once per c
 - **THEN** MCP Lab inspects the common `.state/components/` prefix once
 - **AND** checks each component/version path separately with no-follow metadata lookups
 - **AND** rechecks the filesystem on the next inventory request
+
+### Requirement: No-follow installed-file descriptors
+
+MCP Lab MUST validate installed component directories, receipts and executables through no-follow file descriptors, and MUST use the same open executable descriptor for full SHA-256 verification.
+
+#### Scenario: Validate an installed component receipt and executable
+
+- **WHEN** MCP Lab inspects an installed component beneath a validated version directory
+- **THEN** it opens the target and `bin/` directories with `O_DIRECTORY|O_NOFOLLOW`
+- **AND** opens `install.json` and the executable relative to those directory descriptors with `O_NOFOLLOW`
+- **AND** validates regular-file type and size through `fstat`
+- **AND** reads the receipt and, when required, hashes the executable through the already-open descriptor
+- **AND** rejects symlinked target, `bin/`, receipt and executable entries
+
+#### Scenario: Inspect binary metadata without hashing
+
+- **WHEN** the explicitly reduced-assurance status or inventory path checks an installed executable
+- **THEN** MCP Lab may use `O_PATH` to inspect metadata without opening the binary for content reads
+- **AND** does not read or hash the executable
+- **AND** preserves the `not_checked` / `integrity_verified=false` assurance labels
