@@ -91,7 +91,13 @@ Downloaded component binaries and installation receipts remain in project-local 
 
 No central database service is required for v1.
 
-## 8. Connectivity
+## 8. Python dependency management
+
+`pyproject.toml` is the source of truth for direct runtime and build requirements; `uv.lock` pins the complete transitive runtime graph and registry artifact hashes. Development and CI use the pinned uv 0.10.0 toolchain with `uv sync --locked` / `uv run --locked`. A stale lock is a hard failure, not an invitation for CI to resolve newer packages.
+
+uv is a build/development tool, not a runtime service or a second MCP Lab installer. Direct `pip install .` remains supported for operators, but it does not enforce the lockfile. Upgrade the MCP SDK or any runtime dependency deliberately by changing the direct requirement, regenerating `uv.lock`, and running the full native/STDIO test suite. External component binaries remain governed by `versions/components.lock.json`; they are not Python dependencies.
+
+## 9. Connectivity
 
 The official OpenAI tunnel-client owns tunnel authentication, polling, queueing and response delivery. MCP Lab must not reimplement those protocols. The first target is stdio. Qualify the exact tunnel-client version and ChatGPT connector behavior before selecting multi-channel composition. Long-running work must be asynchronous or split into bounded job/status/result operations.
 
