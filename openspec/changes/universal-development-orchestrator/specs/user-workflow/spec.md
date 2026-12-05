@@ -583,15 +583,15 @@ MCP Lab MUST provide the MVP operator workflow through its existing CLI and cano
 
 1. A request in an unregistered/ambiguous workspace cannot create a task or dispatch execution.
 2. Duplicate detection checks GitHub Issues and relevant PR/branch work; incomplete source access is visible and blocks automatic new-task creation.
-3. No new Issue or execution is created before plan approval; an existing task can be reused without duplicating or silently rewriting it.
+3. No new Issue is created before exact PlanPreview consent and a distinct item-specific PLAN_ITEM_ACTION grant; no execution starts before plan consent and TaskRef binding; an existing task can be reused without duplication or silent rewriting.
 4. Each new independently owned work item maps to one repository-qualified GitHub Issue Task ID and one accountable owner.
 5. OpenSpec is linked to the Issue; SQLite stores execution state only and never mirrors authoritative task fields; Beads is not used.
 6. An unsatisfied dependency or uncertain conflict prevents dispatch; no more than two coding workers are active per host; one Task ID has at most one active run.
 7. The run is pinned to an approved exact base SHA and isolated worktree; a missing or changed base blocks writes.
 8. Write-enabled execution is blocked until host isolation and trusted approval controls are qualified; no unconfined fallback exists.
 9. Executor capability gaps, approval requests, pause/resume/cancel and provider outages are visible and recover safely.
-10. Local verification and independent review are tied to the exact candidate revision and precede commit/Draft PR creation.
-11. The Draft PR is linked to the Task ID and OpenSpec change; exact-head Actions verification occurs after PR creation.
+10. Local verification passes before an immutable commit; a fresh independent review is bound to that exact commit SHA and passes before push/Draft PR creation.
+11. The Draft PR is linked to the Task ID and OpenSpec change; Issue updates, push and Draft PR creation each require a separate exact-target ACTION grant; exact-head Actions verification occurs after PR creation.
 12. A zero-step/no-runner CI job is unverified/infrastructure-blocked, never a pass; review-ready requires actual exact-head checks to execute and pass.
 13. Task status, OpenSpec state and execution-run state are displayed distinctly; progress claims are evidence-backed.
 14. Recovery does not create duplicate Issues, concurrent runs, branches or Draft PRs and preserves partial work by default.
