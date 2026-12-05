@@ -89,7 +89,7 @@ class CLITests(unittest.TestCase):
                 "raise SystemExit(result)"
             )
             completed = subprocess.run(
-                [sys.executable, "-c", script],
+                [sys.executable, "-S", "-c", script],
                 cwd=ROOT,
                 env=environment,
                 text=True,
@@ -156,6 +156,29 @@ class CLITests(unittest.TestCase):
                 "forbidden = {'mcp_lab.server', 'mcp_lab.artifacts', 'mcp_lab.codebase', "
                 "'mcp_lab.state', 'mcp_lab.status', 'mcp_lab.openspec'}; "
                 "assert not (forbidden & set(sys.modules)), forbidden & set(sys.modules)"
+            )
+            completed = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=ROOT,
+                env=environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_status_import_does_not_load_installer_io_modules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            environment = os.environ.copy()
+            environment.update({
+                "PYTHONPATH": str(ROOT / "src"),
+                "MCP_LAB_STATE_DIR": temporary,
+            })
+            script = (
+                "import sys; import mcp_lab.status; "
+                "forbidden = {'shutil', 'tarfile', 'tempfile', 'urllib.parse', 'urllib.request'}; "
+                "loaded = forbidden & set(sys.modules); "
+                "assert not loaded, loaded"
             )
             completed = subprocess.run(
                 [sys.executable, "-c", script],
