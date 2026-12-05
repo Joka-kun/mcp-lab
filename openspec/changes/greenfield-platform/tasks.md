@@ -34,7 +34,7 @@
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
-- [ ] 3.8 Enforce the freshness gate on every agent-facing graph call through the eventual Core-level Codebase Memory adapter/proxy.
+- [x] 3.8 Enforce the freshness gate on every agent-facing graph call through the canonical Core-level Codebase Memory Scout adapter; search is restricted to exact verified paths and trace is explicitly navigation-only.
 
 ## 4. Self-hosted product ownership
 

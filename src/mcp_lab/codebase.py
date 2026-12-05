@@ -250,14 +250,24 @@ def _env(product: Path, workspace: Path) -> dict[str, str]:
     }
 
 
+_CBM_PROFILES = {
+    "index_repository": "all",
+    "index_status": "scout",
+    "check_index_coverage": "scout",
+    "search_graph": "scout",
+    "trace_path": "scout",
+}
+
+
 def _cbm(
     binary: Path, workspace: Path, env: dict[str, str],
     tool: str, arguments: dict[str, Any], timeout: int = 90,
 ) -> str:
-    if tool not in {"index_repository", "index_status", "check_index_coverage"}:
+    profile = _CBM_PROFILES.get(tool)
+    if profile is None:
         raise CodebaseMemoryError(f"unsupported Codebase Memory operation: {tool}")
     raw = _run(
-        [str(binary), "--tool-profile=all", "cli", "--quiet", "--json", tool,
+        [str(binary), f"--tool-profile={profile}", "cli", "--quiet", "--json", tool,
          json.dumps(arguments, separators=(",", ":"), sort_keys=True)],
         workspace, env, timeout, f"Codebase Memory {tool}",
     )
@@ -543,19 +553,19 @@ def index_workspace(
         return receipt
 
 
-def index_status(
+def _index_status(
     product_root: Path,
     workspace_id: str,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+) -> tuple[dict[str, Any], Path | None]:
+    """Return freshness status and the once-verified binary path for internal callers."""
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
 
     reasons: list[str] = []
     try:
@@ -606,7 +616,18 @@ def index_status(
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
-    }
+    }, binary
+
+
+def index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+    result, _ = _index_status(product_root, workspace_id, coverage_paths=coverage_paths)
+    return result
 
 
 def require_fresh_index(
@@ -619,3 +640,82 @@ def require_fresh_index(
     if not result["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
     return result["receipt"]
+
+
+def query_graph(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    operation: str,
+    coverage_paths: tuple[str, ...],
+    query: str = "",
+    function_name: str = "",
+    direction: str = "both",
+    depth: int = 3,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Run a bounded read-only Scout query against a fresh registered workspace."""
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
+    paths = tuple(dict.fromkeys(_coverage_path(workspace, item) for item in coverage_paths))
+    if not paths or len(paths) > 8:
+        raise CodebaseMemoryError("one to eight verified coverage paths are required")
+
+    if operation == "search_graph":
+        if not isinstance(query, str) or not query.strip() or len(query) > 512:
+            raise CodebaseMemoryError("search query must contain 1-512 characters")
+        if any(ord(character) < 32 or ord(character) == 127 for character in query):
+            raise CodebaseMemoryError("search query must not contain control characters")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise CodebaseMemoryError("search limit must be an integer from 1 to 50")
+    elif operation == "trace_path":
+        if not isinstance(function_name, str) or not function_name.strip() or len(function_name) > 256:
+            raise CodebaseMemoryError("function name must contain 1-256 characters")
+        if any(ord(character) < 32 or ord(character) == 127 for character in function_name):
+            raise CodebaseMemoryError("function name must not contain control characters")
+        if direction not in {"inbound", "outbound", "both"}:
+            raise CodebaseMemoryError("trace direction must be inbound, outbound or both")
+        if type(depth) is not int or not 1 <= depth <= 5:
+            raise CodebaseMemoryError("trace depth must be an integer from 1 to 5")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise CodebaseMemoryError("trace limit must be an integer from 1 to 50")
+    else:
+        raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
+
+    status, binary = _index_status(product, workspace_id, coverage_paths=paths)
+    if not status["fresh"]:
+        raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
+    if binary is None:
+        raise CodebaseMemoryError("verified Codebase Memory binary is unavailable")
+
+    receipt = status["receipt"]
+    arguments: dict[str, Any] = {"project": receipt["project_id"], "format": "json"}
+    if operation == "search_graph":
+        arguments.update({
+            "query": query,
+            "limit": limit,
+            "file_pattern": "^(?:" + "|".join(re.escape(path) for path in paths) + ")$",
+        })
+    else:
+        arguments.update({
+            "function_name": function_name,
+            "direction": direction,
+            "depth": depth,
+            "limit": limit,
+        })
+
+    raw = _cbm(binary, workspace, _env(product, workspace), operation, arguments)
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CodebaseMemoryError(f"Codebase Memory {operation} returned invalid JSON") from exc
+    if not isinstance(result, dict):
+        raise CodebaseMemoryError(f"Codebase Memory {operation} returned an invalid result")
+    return {
+        "workspace_id": workspace_id,
+        "project_id": receipt["project_id"],
+        "git_head_sha": receipt["git_head_sha"],
+        "verified_coverage": list(paths),
+        "navigation_only": operation == "trace_path",
+        "result": result,
+    }

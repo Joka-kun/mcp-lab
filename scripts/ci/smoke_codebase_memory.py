@@ -212,6 +212,92 @@ async def verify_scout_mcp(
             )
 
 
+def mcp_result_text(result) -> str:
+    parts = [
+        item.text for item in getattr(result, "content", [])
+        if getattr(item, "text", None)
+    ]
+    structured = getattr(result, "structured_content", None)
+    if structured is not None:
+        parts.append(json.dumps(structured, ensure_ascii=False))
+    return "\n".join(parts)
+
+
+async def verify_mcp_lab_gateway(
+    repo: Path,
+    env: dict[str, str],
+    workspace_id: str,
+    expected_head_sha: str,
+) -> None:
+    params = StdioServerParameters(
+        command="mcp-lab",
+        args=["--root", str(repo), "server", "run"],
+        env=env,
+        cwd=str(repo),
+    )
+    async with Client(params) as client:
+        listing = await asyncio.wait_for(client.list_tools(), timeout=90)
+        names = {tool.name for tool in listing.tools}
+        required = {"workspace_register", "codebase_search", "codebase_trace"}
+        missing = required - names
+        if missing:
+            raise RuntimeError(f"MCP Lab graph gateway tools missing: {sorted(missing)}")
+        if {"index_repository", "delete_project", "manage_adr", "ingest_traces"} & names:
+            raise RuntimeError("MCP Lab exposed an upstream Codebase Memory maintenance tool")
+
+        search = await asyncio.wait_for(
+            client.call_tool(
+                "codebase_search",
+                {
+                    "workspace_id": workspace_id,
+                    "query": "component_summaries",
+                    "coverage_paths": ["src/mcp_lab/components.py"],
+                    "limit": 5,
+                },
+            ),
+            timeout=90,
+        )
+        if search.is_error:
+            raise RuntimeError("MCP Lab freshness-gated Scout search failed")
+        search_text = mcp_result_text(search)
+        if (
+            "component_summaries" not in search_text
+            or expected_head_sha not in search_text
+            or "src/mcp_lab/components.py" not in search_text
+        ):
+            raise RuntimeError(
+                "MCP Lab Scout search omitted the indexed symbol, exact revision or verified path: "
+                f"{search_text[:3000]}"
+            )
+
+        trace = await asyncio.wait_for(
+            client.call_tool(
+                "codebase_trace",
+                {
+                    "workspace_id": workspace_id,
+                    "function_name": "component_summaries",
+                    "coverage_paths": ["src/mcp_lab/components.py"],
+                    "direction": "inbound",
+                    "depth": 3,
+                    "limit": 10,
+                },
+            ),
+            timeout=90,
+        )
+        if trace.is_error:
+            raise RuntimeError("MCP Lab freshness-gated Scout trace failed")
+        trace_text = mcp_result_text(trace)
+        if (
+            "component_summaries" not in trace_text
+            or expected_head_sha not in trace_text
+            or "navigation_only" not in trace_text
+        ):
+            raise RuntimeError(
+                "MCP Lab Scout trace omitted the indexed symbol, exact revision or navigation-only marker: "
+                f"{trace_text[:3000]}"
+            )
+
+
 def main() -> int:
     binary_value = os.environ.get("CBM_BIN")
     workspace_value = os.environ.get("GITHUB_WORKSPACE")
@@ -246,6 +332,7 @@ def main() -> int:
             "TMPDIR": str(runtime),
             "CBM_LOG_LEVEL": "warn",
             "MCP_LAB_STATE_DIR": str(state / "registry"),
+            "MCP_LAB_ROOT": str(repo),
         }
     )
 
@@ -343,6 +430,7 @@ def main() -> int:
             )
 
         asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before, project_id))
+        asyncio.run(verify_mcp_lab_gateway(repo, env, workspace_id, git_head_before))
 
         git_head_after = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
         git_status_after = run(
@@ -362,7 +450,7 @@ def main() -> int:
 
         print(
             "Codebase Memory 0.12.1: MCP Lab-owned exact-revision receipt, clean Git workspace, "
-            "fast index, graph search, trace, fresh coverage and read-only scout MCP profile: PASS"
+            "fast index, graph search, trace, fresh coverage, Core Scout proxy and read-only scout MCP profile: PASS"
         )
         print(f"Indexed project: {project_id}; Git SHA: {git_head_before}")
         return 0

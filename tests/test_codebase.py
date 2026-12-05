@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _run, index_status, index_workspace
+from mcp_lab.codebase import CodebaseMemoryError, _cbm, _run, index_status, index_workspace, query_graph
 from mcp_lab.state import register_workspace
 
 HEAD = "a" * 40
@@ -70,6 +70,10 @@ class CodebaseReceiptTests(unittest.TestCase):
             return f"{arguments['project']} {workspace} head_sha {HEAD}"
         if tool == "check_index_coverage":
             return f"{arguments['paths'][0]} metadata_match"
+        if tool == "search_graph":
+            return json.dumps({"results": [{"name": "component_summaries", "file": "src/mcp_lab/components.py"}]})
+        if tool == "trace_path":
+            return json.dumps({"function": "component_summaries", "callers": {"groups": []}})
         raise AssertionError(f"unexpected Codebase Memory operation: {tool}")
 
     def index_once(self):
@@ -103,6 +107,80 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertTrue(path.is_file())
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.workspace / ".state").exists())
+
+    def test_graph_search_is_freshness_gated_and_scoped_to_verified_files(self):
+        receipt = self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            result = query_graph(
+                self.product,
+                self.workspace_id,
+                operation="search_graph",
+                query="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=5,
+            )
+        self.assertEqual(result["git_head_sha"], receipt["git_head_sha"])
+        self.assertEqual(result["verified_coverage"], ["src/mcp_lab/components.py"])
+        self.assertFalse(result["navigation_only"])
+        graph_calls = [call for call in cbm.call_args_list if call.args[3] == "search_graph"]
+        self.assertEqual(len(graph_calls), 1)
+        arguments = graph_calls[0].args[4]
+        self.assertEqual(arguments["project"], receipt["project_id"])
+        self.assertEqual(arguments["file_pattern"], r"^(?:src/mcp_lab/components\.py)$")
+
+    def test_graph_trace_is_navigation_only(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            result = query_graph(
+                self.product,
+                self.workspace_id,
+                operation="trace_path",
+                function_name="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+            )
+        self.assertTrue(result["navigation_only"])
+        self.assertIn("trace_path", [call.args[3] for call in cbm.call_args_list])
+
+    def test_graph_query_rejects_stale_workspace_before_graph_call(self):
+        self.index_once()
+        dirty = {**self.snapshot, "clean": False, "status_preview": " M src/mcp_lab/components.py"}
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=dirty),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "evidence is stale"):
+                query_graph(
+                    self.product,
+                    self.workspace_id,
+                    operation="search_graph",
+                    query="component_summaries",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                )
+        self.assertFalse(any(call.args[3] == "search_graph" for call in cbm.call_args_list))
+
+    def test_scout_profile_is_used_for_read_only_graph_queries(self):
+        with patch(
+            "mcp_lab.codebase._run",
+            return_value=json.dumps({"structuredContent": {"result": {"ok": True}}}),
+        ) as runner:
+            _cbm(self.binary, self.workspace, {}, "search_graph", {"project": "test"})
+        self.assertEqual(runner.call_args.args[0][1], "--tool-profile=scout")
+
+    def test_mutating_upstream_operation_is_not_allowlisted(self):
+        with self.assertRaisesRegex(CodebaseMemoryError, "unsupported Codebase Memory operation"):
+            _cbm(self.binary, self.workspace, {}, "delete_project", {"project": "test"})
 
     def test_current_git_binary_and_coverage_are_fresh(self):
         self.index_once()

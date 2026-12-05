@@ -115,3 +115,35 @@ Each upstream component MUST have an exact version pin, artifact verification, h
 - **WHEN** a candidate fails checksum, compatibility or health verification
 - **THEN** the active version remains unchanged
 - **AND** the previous verified version remains available for rollback
+
+
+### Requirement: Core-level freshness-gated Scout graph access
+
+MCP Lab SHALL expose bounded read-only Codebase Memory graph operations only through its canonical Core, resolving registered workspaces and verifying the exact-revision receipt, installed binary identity, clean Git state and requested file coverage before every graph call.
+
+#### Scenario: Search is restricted to verified files
+
+- **WHEN** an agent calls `codebase_search` with a registered workspace and one or more receipt-verified repository-relative paths
+- **THEN** MCP Lab SHALL invoke only the upstream Scout `search_graph` operation, constrain results to those exact paths, and return the verified Git revision and coverage list
+
+#### Scenario: Trace is navigation-only
+
+- **WHEN** an agent calls `codebase_trace` with a registered workspace and verified coverage paths
+- **THEN** MCP Lab SHALL invoke only the upstream Scout `trace_path` operation and mark the result as navigation-only
+- **AND** source citations SHALL be resolved through `codebase_search` against explicitly verified paths
+
+#### Scenario: Stale or dirty workspace
+
+- **WHEN** the workspace HEAD, working tree, installed Codebase Memory artifact/binary identity, receipt root or requested coverage differs from the receipt
+- **THEN** MCP Lab SHALL reject the graph query before invoking the graph operation
+- **AND** MCP Lab SHALL NOT silently reindex or repair the workspace
+
+#### Scenario: Unregistered workspace
+
+- **WHEN** an agent supplies an unknown workspace identifier
+- **THEN** MCP Lab SHALL reject the request without accepting an arbitrary filesystem path
+
+#### Scenario: No maintenance tools exposed
+
+- **WHEN** an agent lists MCP Lab tools
+- **THEN** the Core SHALL expose only the read-only Scout graph operations and SHALL NOT expose upstream indexing, deletion, trace-ingestion or ADR mutation tools

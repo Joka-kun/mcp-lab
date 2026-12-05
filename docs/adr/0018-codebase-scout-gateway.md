@@ -1,0 +1,36 @@
+# ADR 0018: Core-level Codebase Memory Scout gateway
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+
+## Context
+
+MCP Lab owns an exact-revision Codebase Memory receipt and a CLI freshness check. That is not sufficient if agents can call the upstream Codebase Memory MCP server directly: a direct connection can bypass the receipt and coverage gate and expose maintenance operations.
+
+The canonical MCP Core must therefore be the only agent-facing graph access path. It must preserve Codebase Memory as the graph authority while keeping MCP Lab responsible for workspace identity, freshness and access policy.
+
+## Decision
+
+1. Expose only two bounded read-only Core tools: `codebase_search` and `codebase_trace`.
+2. Resolve every request through an explicitly registered workspace ID. Do not accept arbitrary filesystem paths from an agent.
+3. Before each graph operation, verify the MCP Lab receipt against the registered canonical workspace root, project identity, exact Git HEAD, clean working tree/status digest, installed Codebase Memory version, artifact SHA-256, binary SHA-256 and requested `metadata_match` coverage.
+4. Use the upstream `scout` tool profile for `index_status`, `check_index_coverage`, `search_graph` and `trace_path`. Keep `index_repository` in the explicit operator/CLI lifecycle only; never expose it as an MCP tool.
+5. Constrain `codebase_search` with an anchored, regex-escaped file pattern derived only from validated receipt-covered paths. Bound query length, result count and coverage-path count.
+6. Mark `codebase_trace` results as navigation-only. Resolve any source file used as evidence through `codebase_search` with explicit verified coverage.
+7. Fail closed on stale/missing receipts, dirty workspaces, binary mismatch, missing coverage or unknown workspace IDs. Never silently reindex or repair a workspace in response to a graph query.
+8. Keep subprocess execution structured: fixed executable, fixed operation allowlist, JSON arguments, explicit workspace cwd, bounded timeout and output limits.
+
+## Consequences
+
+- The canonical MCP server is the sole agent-facing entry point for Codebase Memory graph queries.
+- Agent-facing graph access cannot bypass the MCP Lab freshness receipt or workspace registry.
+- Search results are limited to verified repository-relative files; trace remains structural navigation rather than source evidence.
+- The Core verifies the installed binary once per request and reuses that verified path for the graph operation, avoiding a second full binary hash.
+- Indexing and other maintenance remain explicit operator workflows; no second graph database or generic shell adapter is introduced.
+- Any additional Scout operation requires a reviewed schema, explicit path/coverage semantics, bounded arguments and end-to-end tests.
+
+## Verification
+
+- Unit tests cover the Scout profile allowlist, registered-workspace resolution, exact path filtering, stale/dirty receipt rejection and navigation-only trace semantics.
+- MCP in-process tests verify both tools reject unknown workspace IDs and delegate only through the guarded query adapter.
+- CI uses the pinned Codebase Memory 0.12.1 binary and real MCP STDIO to exercise Core search and trace after a fresh MCP Lab-owned index receipt.

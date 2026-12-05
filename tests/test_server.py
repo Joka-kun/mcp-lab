@@ -29,7 +29,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_search", "codebase_trace"},
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -62,6 +62,75 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                     updated_status = await client.call_tool("lab_status", {})
                     self.assertEqual(unwrap_result(updated_status)["registered_workspace_count"], 1)
+
+    async def test_codebase_tools_require_registered_workspace_and_delegate_to_scout(self):
+        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
+            with patch.dict(
+                os.environ,
+                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                clear=False,
+            ):
+                async with Client(create_server()) as client:
+                    registered = await client.call_tool(
+                        "workspace_register",
+                        {"name": "example", "path": workspace},
+                    )
+                    workspace_id = unwrap_result(registered)["id"]
+                    expected = {
+                        "workspace_id": workspace_id,
+                        "project_id": "mcp-lab-test",
+                        "git_head_sha": "a" * 40,
+                        "verified_coverage": ["src/main.py"],
+                        "navigation_only": False,
+                        "result": {"results": []},
+                    }
+                    with patch("mcp_lab.server.query_graph", return_value=expected) as query:
+                        result = await client.call_tool(
+                            "codebase_search",
+                            {
+                                "workspace_id": workspace_id,
+                                "query": "main",
+                                "coverage_paths": ["src/main.py"],
+                                "limit": 5,
+                            },
+                        )
+                    data = unwrap_result(result)
+                    self.assertEqual(data["workspace_id"], workspace_id)
+                    self.assertEqual(data["workspace_name"], "example")
+                    self.assertEqual(data["git_head_sha"], "a" * 40)
+                    query.assert_called_once_with(
+                        ROOT,
+                        workspace_id,
+                        operation="search_graph",
+                        query="main",
+                        limit=5,
+                        coverage_paths=("src/main.py",),
+                    )
+
+                    with patch("mcp_lab.server.query_graph", return_value={**expected, "navigation_only": True}) as query:
+                        traced = await client.call_tool(
+                            "codebase_trace",
+                            {
+                                "workspace_id": workspace_id,
+                                "function_name": "main",
+                                "coverage_paths": ["src/main.py"],
+                                "direction": "inbound",
+                                "depth": 2,
+                                "limit": 10,
+                            },
+                        )
+                    self.assertTrue(unwrap_result(traced)["navigation_only"])
+                    self.assertEqual(query.call_args.kwargs["operation"], "trace_path")
+
+                    unknown = await client.call_tool(
+                        "codebase_search",
+                        {
+                            "workspace_id": "unknown-workspace",
+                            "query": "main",
+                            "coverage_paths": ["src/main.py"],
+                        },
+                    )
+                    self.assertTrue(unknown.is_error)
 
     def test_status_snapshot_uses_fast_receipt_inventory(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -98,7 +167,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_search", "codebase_trace"},
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)

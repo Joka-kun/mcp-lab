@@ -4,13 +4,15 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
 
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory
-from mcp_lab.state import Workspace, list_workspaces, register_workspace
+from mcp_lab.codebase import query_graph
+from mcp_lab.state import Workspace, get_workspace, list_workspaces, register_workspace
 
 
 class LabStatus(BaseModel):
@@ -96,7 +98,10 @@ def create_server() -> MCPServer:
             "It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
-            "A component marked candidate or pending is not installed or qualified."
+            "Codebase graph tools are read-only, use the upstream Scout profile, and fail closed "
+            "unless the selected registered workspace has a fresh exact-revision receipt and verified "
+            "coverage. Trace output is navigation-only; resolve source paths with codebase_search "
+            "before citing. A component marked candidate or pending is not installed or qualified."
         ),
     )
 
@@ -122,6 +127,52 @@ def create_server() -> MCPServer:
     def workspace_register(name: str, path: str) -> WorkspaceInfo:
         """Register one operator-selected existing absolute directory; no project files are read."""
         return _workspace_info(register_workspace(name, path))
+
+    @server.tool()
+    def codebase_search(
+        workspace_id: str,
+        query: str,
+        coverage_paths: list[str],
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Search the fresh Codebase Memory graph only within receipt-verified files."""
+        workspace = get_workspace(workspace_id)
+        if workspace is None:
+            raise ValueError("workspace is not registered")
+        result = query_graph(
+            _current_project_root(),
+            workspace.id,
+            operation="search_graph",
+            query=query,
+            limit=limit,
+            coverage_paths=tuple(coverage_paths),
+        )
+        return {"workspace_id": workspace.id, "workspace_name": workspace.name, **result}
+
+    @server.tool()
+    def codebase_trace(
+        workspace_id: str,
+        function_name: str,
+        coverage_paths: list[str],
+        direction: str = "both",
+        depth: int = 3,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Trace graph relationships for navigation; resolve source paths with codebase_search before citing."""
+        workspace = get_workspace(workspace_id)
+        if workspace is None:
+            raise ValueError("workspace is not registered")
+        result = query_graph(
+            _current_project_root(),
+            workspace.id,
+            operation="trace_path",
+            function_name=function_name,
+            direction=direction,
+            depth=depth,
+            limit=limit,
+            coverage_paths=tuple(coverage_paths),
+        )
+        return {"workspace_id": workspace.id, "workspace_name": workspace.name, **result}
 
     return server
 
