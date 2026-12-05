@@ -1,0 +1,310 @@
+[
+  {
+    "number": 173,
+    "title": "test(ci): repair five stale Greenfield baseline tests",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/158-repair-baseline-tests",
+    "headRefOid": "d09fc8cc3712f57311aa7ff070c1ccc92bd93ea518ac029d4a93620071f5563b"
+  },
+  {
+    "number": 172,
+    "title": "feat(orchestrator): add provider-neutral executor adapter [TASK-156]",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/156-provider-neutral-executor-adapter",
+    "headRefOid": "b035bf00ccce1638fa77dd4dfad96a386d40f02303da0dde41066f0d5a781396"
+  },
+  {
+    "number": 171,
+    "title": "[CHAT 03] docs(research): BMad Loop audit and provider-neutral comparison",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/152-bmad-loop-adaptation",
+    "headRefOid": "69a11a20ce03b939b650fbbed0e52ba1b39961fbc499d99d1de5936ce1c908dc"
+  },
+  {
+    "number": 170,
+    "title": "[CHAT 04] docs(architecture): freeze provider-neutral orchestrator design",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/153-orchestrator-architecture",
+    "headRefOid": "06bef937bb57179b3973809c0fb4ff05ddf242e4d378aea34211869c25a4b562"
+  },
+  {
+    "number": 169,
+    "title": "docs(security): define orchestrator threat model and security controls (#159)",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/159-orchestrator-security",
+    "headRefOid": "baf6b1a700fad9a8f1c6743d6886ed3347ab501960ae75e686bdb7614507ce39"
+  },
+  {
+    "number": 168,
+    "title": "[CHAT 02] docs(orchestrator): define MVP user workflow",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/151-orchestrator-user-workflow",
+    "headRefOid": "492bbf584375d1e56b27f99a52bf08cff45bd7f2770f95b76589d670aac2d66f"
+  },
+  {
+    "number": 167,
+    "title": "[CHAT 16] docs(testing): add orchestrator acceptance matrix",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/165-orchestrator-acceptance",
+    "headRefOid": "48e4b99c964093692f8277490b021eab71f67704cd5c78f052b4d23286e8a91a"
+  },
+  {
+    "number": 166,
+    "title": "docs(performance): define orchestrator benchmark methodology",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "task/161-orchestrator-performance",
+    "headRefOid": "09042b9043b8df7d652737cdf45813c2ef87778d4fd4d780a2181ec5e44eeefc"
+  },
+  {
+    "number": 149,
+    "title": "perf(artifacts): validate installed binaries through no-follow descriptors",
+    "baseRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefName": "perf/artifact-receipt-fd-validation-current-stack-20261205",
+    "headRefOid": "33f25b40604a2edc53b9dff471f7f6ee39617e93fb424fc0e64512e9323dd003"
+  },
+  {
+    "number": 142,
+    "title": "perf(artifacts): streamline inventory and verified evidence on current stack",
+    "baseRefName": "fix/codebase-coverage-contract-rebased-current-20261205",
+    "headRefName": "perf/artifact-inventory-rebased-current-20261205",
+    "headRefOid": "9a8790941b79ede5dad3fdb5c4c4092ecb84692e6b6897c86c279f7bed7e07b0"
+  },
+  {
+    "number": 136,
+    "title": "fix(codebase): enforce exact Scout coverage responses on current stack",
+    "baseRefName": "fix/openspec-archive-scan-bounds-on-current-lifecycle-20261205",
+    "headRefName": "fix/codebase-coverage-contract-rebased-current-20261205",
+    "headRefOid": "e61b54662029aa592aa4e8e481b0143c0b88f3d69d16ede13aa944364e43d3a4"
+  },
+  {
+    "number": 128,
+    "title": "fix(openspec): bound archive delta-tree inspection",
+    "baseRefName": "feat/openspec-registered-workspace-on-current-process-stack-20261205",
+    "headRefName": "fix/openspec-archive-scan-bounds-on-current-lifecycle-20261205",
+    "headRefOid": "bca70803875a54d1a4a6039e5337f9dc0d0fbc48993cd15b4107f69859908cf6"
+  },
+  {
+    "number": 127,
+    "title": "feat(openspec): add bounded lifecycle CLI through registered workspaces",
+    "baseRefName": "fix/process-runner-reap-descendants-after-workspace-resolver-20261205",
+    "headRefName": "feat/openspec-registered-workspace-on-current-process-stack-20261205",
+    "headRefOid": "a3703108d7d1eaa4dd938de21266f652f1d2f389905edbc7a7ab3a49fe8c6a9c"
+  },
+  {
+    "number": 124,
+    "title": "fix(process): reap pipe-holding descendants on leader exit",
+    "baseRefName": "refactor/registered-workspace-resolver-20261205",
+    "headRefName": "fix/process-runner-reap-descendants-after-workspace-resolver-20261205",
+    "headRefOid": "9ba36bd1139536c05e35dc0b2b1911f8a7dfe37545cae09df82ed629bf692856"
+  },
+  {
+    "number": 114,
+    "title": "build: lock Python runtime dependencies on current process stack",
+    "baseRefName": "refactor/shared-bounded-process-runner-current",
+    "headRefName": "build/reproducible-python-dependencies-current",
+    "headRefOid": "c1c4af73bd6bb30c021d88a1b5a8b8939dc8f523ec51d5f3c0f9aeba2fbef50e"
+  },
+  {
+    "number": 97,
+    "title": "chore(repo): rebase generated-artifact ignore policy",
+    "baseRefName": "refactor/shared-bounded-process-runner-current",
+    "headRefName": "chore/reconcile-generated-artifact-ignores-on-pr75-current",
+    "headRefOid": "a274e6f47ca6473962e3437c5f67b0e64524ebfae18b0b80c2dd816340416c75"
+  },
+  {
+    "number": 92,
+    "title": "refactor(state): centralize registered workspace resolution",
+    "baseRefName": "refactor/shared-bounded-process-runner-current",
+    "headRefName": "refactor/registered-workspace-resolver-20261205",
+    "headRefOid": "11a9b2665079d8aa4b2b819f97f970e0ea0bf2ef13fb6c5741ed31cf488f9518"
+  },
+  {
+    "number": 75,
+    "title": "refactor(process): share bounded native process supervision",
+    "baseRefName": "perf/cli-lazy-server-imports",
+    "headRefName": "refactor/shared-bounded-process-runner-current",
+    "headRefOid": "8bc76dfd6d56c2d3380fe40ad4b031d395db8b2ffea5e7bf7736b7b0c7842493"
+  },
+  {
+    "number": 72,
+    "title": "perf(server): defer domain adapters until tool invocation",
+    "baseRefName": "perf/cli-lazy-server-imports",
+    "headRefName": "perf/lazy-server-domain-imports-rebased",
+    "headRefOid": "fbe29703b6edf60f2da0ddeefc6357af93ab4cd723d8f3517d4e53430fb26d05"
+  },
+  {
+    "number": 60,
+    "title": "fix(codebase): recheck resolved workspace root before receipt access",
+    "baseRefName": "perf/codebase-single-path-validation",
+    "headRefName": "fix/codebase-root-revalidation",
+    "headRefOid": "a02d00768baae024117a3d5d1a2544ccfdb49fa3ae1d01cf77bfd1fbfa349c2f"
+  },
+  {
+    "number": 58,
+    "title": "perf(codebase): reuse validated coverage and process environment",
+    "baseRefName": "perf/lazy-codebase-adapter-imports",
+    "headRefName": "perf/codebase-single-path-validation",
+    "headRefOid": "ef7bf5338ff7a83b2200d5099abb05b5e695c8d4cf58faebef67287876d44f48"
+  },
+  {
+    "number": 57,
+    "title": "fix(artifacts): bound release archive expansion",
+    "baseRefName": "fix/concurrent-component-install-lock",
+    "headRefName": "fix/archive-expansion-bounds",
+    "headRefOid": "57339d3b30d23d6c2e1e9108134a5f85c9b8b5222359d9a289419346688ce862"
+  },
+  {
+    "number": 56,
+    "title": "fix(codebase): terminate native process groups on exit",
+    "baseRefName": "fix/codebase-search-pagination",
+    "headRefName": "fix/codebase-process-group-cleanup",
+    "headRefOid": "e400174411428f36c87411b91f8480259aa062bb8c3a66b894c80bc19607c174"
+  },
+  {
+    "number": 53,
+    "title": "perf(cli): defer Codebase Memory adapter imports",
+    "baseRefName": "perf/core-single-workspace-resolution",
+    "headRefName": "perf/lazy-codebase-adapter-imports",
+    "headRefOid": "79197f1b9ff269ed5609bc511132db924b85e07ab8a1472ffdb12df1dfcfeb1a"
+  },
+  {
+    "number": 51,
+    "title": "fix(codebase): preserve filtered search pagination state",
+    "baseRefName": "fix/codebase-root-revalidation",
+    "headRefName": "fix/codebase-search-pagination",
+    "headRefOid": "816c3cb9a049e98dce7ed9dbfa3266f72211f902ea73306443f161d085ffb4c9"
+  },
+  {
+    "number": 49,
+    "title": "perf(core): resolve workspace once per graph request",
+    "baseRefName": "perf/codebase-batched-coverage",
+    "headRefName": "perf/core-single-workspace-resolution",
+    "headRefOid": "21909c2c36b2a4033677c752100cd802300a38ff4efe2790dfc1996cf9117658"
+  },
+  {
+    "number": 48,
+    "title": "fix(artifacts): serialize concurrent component installation",
+    "baseRefName": "perf/codebase-batched-coverage",
+    "headRefName": "fix/concurrent-component-install-lock",
+    "headRefOid": "1986d66cc10b1f0d9d35e8280318cbf12a801ef54d6ec4a9811224ac8dc66a98"
+  },
+  {
+    "number": 44,
+    "title": "perf(codebase): batch exact-path freshness coverage checks",
+    "baseRefName": "feat/codebase-scout-gateway",
+    "headRefName": "perf/codebase-batched-coverage",
+    "headRefOid": "80a063f20674e444d04d7b64e9199860bb17c437a80edd324ab4c2dd06a15f9f"
+  },
+  {
+    "number": 41,
+    "title": "feat(codebase): expose freshness-gated Scout graph tools",
+    "baseRefName": "fix/codebase-receipt-hardening",
+    "headRefName": "feat/codebase-scout-gateway",
+    "headRefOid": "59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb"
+  },
+  {
+    "number": 38,
+    "title": "docs: align upstream evaluation and performance claims with CI",
+    "baseRefName": "fix/codebase-workspace-guardrails",
+    "headRefName": "docs/implementation-truth-20261205",
+    "headRefOid": "dc765257094c39b70e7443e39ec58305a09aaee1f237b7f9fd86c124b84db947"
+  },
+  {
+    "number": 36,
+    "title": "fix(security): harden Codebase Memory receipt boundaries",
+    "baseRefName": "perf/codebase-git-snapshot",
+    "headRefName": "fix/codebase-receipt-hardening",
+    "headRefOid": "f3fb12b43cd01e7a0734502898802d226e1b396f7e8d52720e6733c6f83905bd"
+  },
+  {
+    "number": 34,
+    "title": "fix(codebase): bind managed indexing to registered workspaces",
+    "baseRefName": "fix/codebase-smoke-project-id",
+    "headRefName": "fix/codebase-workspace-guardrails",
+    "headRefOid": "76cf105dc7fb2f6fd1b57f26a1d27c7ba9459121521d75f7d45894bef4dfdafd"
+  },
+  {
+    "number": 33,
+    "title": "feat(developer): expose pinned Superpowers through Codex marketplace",
+    "baseRefName": "perf/codebase-git-snapshot",
+    "headRefName": "feat/superpowers-codex-marketplace",
+    "headRefOid": "6c881cb3ca831b85fba049d435cf466cea2a352b2acd5932996661f002ede5dd"
+  },
+  {
+    "number": 32,
+    "title": "fix(ci): pass project identity to Codebase Memory scout smoke",
+    "baseRefName": "feat/standalone-workspace-registry",
+    "headRefName": "fix/codebase-smoke-project-id",
+    "headRefOid": "3f8d165ee900e76169acd1186bb43d50b85b24c7ee067be084b213a699b23f35"
+  },
+  {
+    "number": 31,
+    "title": "perf(codebase): reduce Git snapshot process overhead",
+    "baseRefName": "fix/codebase-workspace-guardrails",
+    "headRefName": "perf/codebase-git-snapshot",
+    "headRefOid": "5bd004e57aa9fb8972a84dad3e4678eee22f11858e9261d165dd8f09ec45d512"
+  },
+  {
+    "number": 29,
+    "title": "perf(cli): defer MCP server imports from operator commands",
+    "baseRefName": "fix/codebase-process-group-cleanup",
+    "headRefName": "perf/cli-lazy-server-imports",
+    "headRefOid": "45c74122fedc06df01f55043e6f456d0a013e07bbd60e41f093a0bbaf828a1af"
+  },
+  {
+    "number": 28,
+    "title": "perf(core): add repeatable CLI and MCP latency baseline",
+    "baseRefName": "ci/post-bootstrap-mcp-smoke",
+    "headRefName": "perf/core-benchmark-baseline",
+    "headRefOid": "2758f08d95d6508164c0608ba4500ce095f66438a7e15f9fd8f0e12a728cd092"
+  },
+  {
+    "number": 27,
+    "title": "perf(artifacts): avoid repeated component manifest validation",
+    "baseRefName": "feat/bootstrap-hardening",
+    "headRefName": "perf/skip-redundant-manifest-validation",
+    "headRefOid": "c554a16bb1a0ce1bb81249c4dfff33a9c3fc059ffa98b8323f08e28e016994f2"
+  },
+  {
+    "number": 26,
+    "title": "test(architecture): enforce standalone boundaries and ADR consistency",
+    "baseRefName": "feat/greenfield-core",
+    "headRefName": "arch/product-boundary-guards",
+    "headRefOid": "a2705f8f8cc038b7b15a43ecd7c532c7ec9438f950a244573918f78259ce7e5a"
+  },
+  {
+    "number": 25,
+    "title": "ci(mcp): exercise canonical MCP STDIO after bootstrap",
+    "baseRefName": "feat/superpowers-codex-marketplace",
+    "headRefName": "ci/post-bootstrap-mcp-smoke",
+    "headRefOid": "16e9962a8a297ef7e1ed2dd6ab2ee6fbb67aa260c936c47f5bcdae25e654ee7e"
+  },
+  {
+    "number": 24,
+    "title": "fix(bootstrap): bound archive expansion and secure release redirects",
+    "baseRefName": "feat/greenfield-core",
+    "headRefName": "feat/bootstrap-hardening",
+    "headRefOid": "4e0766dd32e2abec278c68a1189933b7c43061b638ffd1c207a450590d5016c9"
+  },
+  {
+    "number": 23,
+    "title": "feat(core): add MCP Lab-owned workspace registry",
+    "baseRefName": "feat/greenfield-core",
+    "headRefName": "feat/standalone-workspace-registry",
+    "headRefOid": "62e85dd5712bbfa8c17e738119356998e9dc69662abf052dd3fe688027e9da85"
+  },
+  {
+    "number": 22,
+    "title": "Greenfield MCP Lab: clean Core foundation and upstream manifest",
+    "baseRefName": "main",
+    "headRefName": "feat/greenfield-core",
+    "headRefOid": "a341a9b10fdff07a48e8f418570d0c6af36f4c4d4ff260f52f87f7d6d1382a22"
+  },
+  {
+    "number": 2,
+    "title": "MCP Lab: greenfield AI infrastructure and developer platform",
+    "baseRefName": "main",
+    "headRefName": "feat/lean-runtime-migration",
+    "headRefOid": "3aa72a260dd22b4db04d4c9777ec2f454cc4713f6b439f501bbc341d06ae46cd"
+  }
+]
