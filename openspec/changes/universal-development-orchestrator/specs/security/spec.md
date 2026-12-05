@@ -250,7 +250,10 @@ The orchestrator MUST derive verification status from supervisor and CI evidence
 #### Scenario: Independent-review receipt is not independently attested
 
 - **WHEN** a review receipt uses the implementation session, refers to another commit SHA, includes the implementation transcript, lacks a fresh read-only context attestation or contains assertions supplied only by the executor
-- **THEN** the receipt is rejected as non-independent evidence
+- **THEN** the trusted host/provider requires review_session_id to differ from implementation_session_id
+- **AND** requires subject_commit_sha to equal the immutable committed candidate
+- **AND** requires reviewer_adapter_id/version, reviewer_identity (or policy-defined principal), fresh_session=true, read_only=true, implementation_transcript_included=false, outcome, blocking_finding_count and a bounded evidence reference/digest
+- **AND** rejects missing, mismatched or executor-supplied assertions as non-independent evidence
 - **AND** the run cannot advance to draft-PR-ready or accepted.
 
 ### Requirement: Adapter capabilities cannot weaken host policy
