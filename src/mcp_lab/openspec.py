@@ -175,6 +175,10 @@ def _run(
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     required_change: str | None = None,
 ) -> ProcessResult:
+    # Reject an unregistered or replaced workspace before consulting the local binary receipt.
+    root = _workspace_root(workspace_id)
+    if required_change is not None:
+        _validate_archive_target(root, required_change)
     executable = component_install_status(
         project_root,
         "openspec",
@@ -185,8 +189,8 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
-    # Resolve after binary verification so the selected root is checked as close
-    # as possible to process creation; archive_change also checks its target first.
+    # Revalidate the root and archive merge targets after binary lookup,
+    # immediately before creating the child process.
     root = _workspace_root(workspace_id)
     if required_change is not None:
         _validate_archive_target(root, required_change)
@@ -261,8 +265,6 @@ def archive_change(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
         )
     name = _validate_item_name(change)
-    root = _workspace_root(workspace_id)
-    _validate_archive_target(root, name)
     return _run(
         project_root,
         workspace_id,
