@@ -1,6 +1,6 @@
 # ADR 0025: Provider-neutral Development Orchestrator inside the MCP Lab modular monolith
 
-- **Status:** Proposed — architecture frozen by CHAT 04; pending Draft PR review
+- **Status:** ORCH-001 v1.7 normative architecture contract; final reciprocal CHAT 05/08 sign-off and independent Draft PR review pending
 - **Date:** 2026-12-05
 - **Decision owner:** CHAT 04 — System Architect
 - **Related:** ORCH-001 / #150; #151 product workflow; #152 executor/BMad research; #153 architecture; #154 engine; #155 CLI; #156 executor adapter; #157 store; #159 security; #160 contract tests; #163 Git/base lifecycle; #165 E2E acceptance.
@@ -39,7 +39,7 @@ There is one canonical EngineDecision DTO. DISPATCH selects one TaskRef/RunId an
 
 PlanPreview/plan approval occurs before TaskRef/RunId/AttemptId exist. One approved PlanId may correlate multiple independently owned GitHub Issues. Each RunId executes exactly one TaskRef. PlanId/RequestId are correlation metadata only; no plans/tasks table or local task DAG is introduced.
 
-Plan consent is separate from one-time host-broker action grants. Before TaskRef/RunId exists, each Issue.create requires a PLAN_ITEM_ACTION grant bound to RequestId, PlanId, repository, deterministic plan_item_key, canonical item/action digest and effect identity. After binding, Issue.update, push and Draft PR create require ACTION grants bound to TaskRef/RunId and the exact target/revision/action digest. Plan consent never substitutes for either grant. All plan/action approvals use the state-owner UID and a real interactive local TTY; the host broker verifies SO_PEERCRED, displays the exact target/action digest, requires typed action + digest-prefix confirmation, and rejects pipe, --yes, non-interactive, MCP and executor approval. A lost remote response is reconciled through stable effect identity; it is never blindly replayed.
+ORCH-001 v1.7 defines exactly three non-interchangeable authorization targets. PLAN consent is bound to RequestId + PlanId + canonical plan/scope digest; it confirms the plan only, creates no Issue and grants no side-effect authority. PLAN_ITEM_ACTION is a single-use pre-binding host-broker grant for exactly one Issue.create, bound to RequestId + PlanId + approval_id + canonical repository + deterministic plan_item_key + canonical item/action digest + stable effect/idempotency identity + action/risk/policy/approver UID/nonce/expiry. TaskRef/RunId/AttemptId are absent by design, not wildcards; the resulting TaskRef is recorded in the provider effect receipt. ACTION is a single-use post-binding host-broker grant for one exact host-side effect, bound to TaskRef + RunId + workspace/worktree + repository/branch/revision + action/target/argument digest + lease/fencing token + approver/risk/policy/nonce/expiry. PLAN consent never substitutes for either action grant. The broker verifies the state-owner UID via SO_PEERCRED, requires a real interactive local TTY, displays the exact target/action digest and requires typed action + digest-prefix confirmation. Reject pipe, --yes, non-interactive, MCP and executor approval. A lost remote response is reconciled through stable effect identity; it is never blindly replayed.
 
 ### 5. Use replaceable provider ports
 
