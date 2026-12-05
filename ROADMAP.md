@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-GitHub Issues tracks tasks, dependencies and ownership. [#148](https://github.com/Joka-kun/mcp-lab/issues/148) is the coordination index. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
+GitHub Issues tracks development of this repository. [#148](https://github.com/Joka-kun/mcp-lab/issues/148) is its coordination index. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
 
 ## Shipped on main
 
@@ -15,7 +15,7 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 ## Development workflow
 
-[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) covers the planned request-to-reviewed-PR workflow. Its [architecture](docs/architecture.md#12-development-workflow-planned) reuses GitHub Issues, OpenSpec and Codebase Memory. The engine, resumable execution state, provider adapters and approval gates are pending. Beads remains a compatibility candidate for disposable native tests.
+[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) covers the planned request-to-verified-result workflow. Its [architecture](docs/architecture.md#12-development-workflow-planned) makes local workspaces and local results the default, with GitHub task tracking and delivery available as integrations. The engine, local work-item format, resumable execution state, provider adapters and approval gates are pending.
 
 ## Standalone acceptance
 

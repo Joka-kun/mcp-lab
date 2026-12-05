@@ -26,7 +26,7 @@ MCP Lab includes:
 
 The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace. GitHub Issues tracks MCP Lab development.
 
-The [development workflow](docs/architecture.md#12-development-workflow-planned) is planned under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150). The current CLI and Core expose workspace and developer tools for operators and clients.
+The [development workflow](docs/architecture.md#12-development-workflow-planned) is planned under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150). It starts in a local workspace and can deliver a verified local result. GitHub work items, PRs and CI are optional integrations. The current CLI and Core expose workspace and developer tools.
 
 Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 

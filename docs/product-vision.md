@@ -14,12 +14,12 @@ MCP Lab is a standalone replacement platform, not a plugin or child service of a
 
 | Upstream | Responsibility | Native integration |
 |---|---|---|
-| GitHub Issues | MCP Lab tasks, dependencies, blockers and ownership | GitHub tracker |
+| Local work items (planned) | Tasks and dependencies in managed projects | Local provider by default; optional GitHub Issues provider |
 | OpenSpec | Requirements, proposals, design, validation and archive | Standalone CLI and agent workflows |
 | Codebase Memory | Repository structure, symbols, relationships, impact and index coverage | Native CLI and MCP server |
 | Superpowers | Agent engineering methodology, TDD, debugging and review | Agent plugin/skills |
 
-Beads remains a pinned compatibility candidate for disposable qualification. The planned [development workflow](architecture.md#12-development-workflow-planned) uses GitHub Issues and OpenSpec.
+The planned [development workflow](architecture.md#12-development-workflow-planned) starts from a local workspace and can finish with a verified local patch or commit. Teams can enable GitHub for task tracking, PRs and CI. Beads remains a pinned compatibility candidate for disposable qualification.
 
 ### Infrastructure
 
@@ -35,7 +35,7 @@ The infrastructure profile grows from safe read-only capabilities: host diagnost
 
 ## What upstream tools own
 
-- GitHub Issues owns MCP Lab task identity and dependencies.
+- GitHub Issues tracks development of the MCP Lab repository itself. A project managed by the product chooses its own task provider.
 - OpenSpec owns specification artifacts and change lifecycle.
 - Codebase Memory owns its index and graph.
 - Superpowers owns its skills and agent methodology.
