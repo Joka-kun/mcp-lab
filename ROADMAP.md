@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
 **Current working branch:** feat/openspec-managed-lifecycle-shared-runner-rebased-20261205  
-**Stacked review:** PR #77 — OpenSpec lifecycle port using registered workspace IDs and the shared resolver/process runner, based on the latest PR #69 head. Hosted CI pending.
+**Stacked review:** PR #88 — OpenSpec lifecycle port using registered workspace IDs and the shared resolver/process runner, based on the latest PR #69 head. Hosted CI pending.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -94,7 +94,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI pending.
 - PR #69 — shared bounded native process runner; latest head includes process-group grace-period shutdown, the graceful-descendant regression test and ADR 0021.
 - PR #76 — superseded and closed after its unique process-group fix was incorporated into the latest PR #69 head.
-- PR #77 — port bounded OpenSpec lifecycle onto the shared runner and registered workspace IDs; 14 focused adapter scenarios passed in an isolated harness; full-suite, native archive smoke, hosted CI and Secret Scan remain pending.
+- PR #88 — port bounded OpenSpec lifecycle onto the shared runner and registered workspace IDs; 14 focused adapter scenarios passed in an isolated harness; full-suite, native archive smoke, hosted CI and Secret Scan remain pending.
 
 ## P0 — Reliable CI and security signal
 
@@ -137,7 +137,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
-- [x] Port the bounded OpenSpec lifecycle adapter onto the current optimized CLI base using registered workspace IDs and the shared process runner (PR #77; focused local adapter scenarios pass; hosted verification pending).
+- [x] Port the bounded OpenSpec lifecycle adapter onto the current optimized CLI base using registered workspace IDs and the shared process runner (PR #88; focused local adapter scenarios pass; hosted verification pending).
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
