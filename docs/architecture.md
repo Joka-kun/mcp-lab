@@ -112,4 +112,7 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with an atomic exact-revision receipt and coverage check; in-process, CLI and stdio tests.
 
 Not yet qualified as a complete production product: canonical Beads workspace, OpenSpec archive lifecycle, incremental reindex/rebuild/recovery, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.
-\n## 12. Shared native process supervision\n\nCodebase Memory and OpenSpec adapters use one internal bounded process runner for the common OS-level lifecycle: concurrent stdout/stderr draining, monotonic deadlines, output caps and process-group cleanup. Each adapter retains its own fixed operation allowlist, explicit workspace, environment, limits and domain-specific exit behavior. This is not a shell tool or a separate service. See ADR 0021.\n
+
+## 12. Shared native process supervision
+
+Codebase Memory and OpenSpec adapters use one internal bounded process runner for the common OS-level lifecycle: concurrent stdout/stderr draining, monotonic deadlines, output caps and process-group cleanup. Each adapter retains its own fixed operation allowlist, explicit workspace, environment, limits and domain-specific exit behavior. This is not a shell tool or a separate service. See ADR 0021.

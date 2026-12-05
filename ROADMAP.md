@@ -183,4 +183,15 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## Update policy
 
 After every project-changing request/session, update the exact branch baseline, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
-\n## Current engineering work — OpenSpec lifecycle and shared process runner\n\n- [x] Preserve the current CLI lazy-import baseline while adding the bounded OpenSpec lifecycle adapter.\n- [x] Replace duplicate Codebase Memory/OpenSpec subprocess supervision with one internal bounded process runner.\n- [x] Update the MCP STDIO smoke to verify the actual six-tool Core and four-component Developer inventory.\n- [x] Add direct tests for stream capture, per-stream and aggregate limits, invalid command strings, deadlines and descendant cleanup.\n- [ ] Verify strict OpenSpec validation, complete unit/integration tests and hosted CI on the replacement branch; earlier GitHub Actions jobs failed before runner assignment and did not execute test steps.\n- [ ] Close the superseded OpenSpec branch only after the replacement PR is reviewable.\n
+
+## Current engineering work — OpenSpec lifecycle and shared process runner
+
+- [x] Preserve the current CLI lazy-import baseline while adding the bounded OpenSpec lifecycle adapter.
+- [x] Replace duplicate Codebase Memory/OpenSpec subprocess supervision with one internal bounded process runner.
+- [x] Update the MCP STDIO smoke to verify the actual six-tool Core and four-component Developer inventory.
+- [x] Add direct tests for stream capture, per-stream and aggregate limits, invalid command strings, deadlines and descendant cleanup.
+- [x] Run isolated process-runner tests: 7/7 passed, including descendant cleanup after normal leader exit.
+- [ ] Run the complete repository suite and strict OpenSpec validation on the replacement branch.
+- [ ] Re-run hosted CI when a GitHub Actions runner is assigned. Runs 47497679067 (CI) and 47497679028 (Gitleaks) ended before any steps ran (runner_id=0); these are infrastructure failures, not test results.
+- Active PR: #77 (draft), branch `feat/openspec-lifecycle-rebased`, head `ad3dbcb10185a9ce8762dd7648ca5de15a1192902f4523dc22413e64554418ad`, based on `perf/cli-lazy-server-imports` at `45c74122fedc06df01f55043e6f456d0a013e07bbd60e41f093a0bbaf828a1af`.
+- [ ] Close the superseded OpenSpec PR only after the replacement is reviewable.
