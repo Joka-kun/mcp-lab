@@ -132,14 +132,10 @@ MCP Lab MUST use GitHub Issues as the only authoritative task registry for the M
 #### Scenario: Recover from an uncertain Issue-creation response
 
 - **WHEN** a GitHub Issue creation request times out or its response is lost
-- **THEN** MCP Lab reconciles the result using a stable request/idempotency marker before retrying
-- **AND** does not create a second Issue for the same approved work item
-
-#### Scenario: Issue-create outcome remains unknown
-
-- **WHEN** marker reconciliation cannot prove whether the Issue was created
-- **THEN** MCP Lab marks the remote effect unresolved and blocks/escalates the work item
-- **AND** does not blindly issue another create request
+- **THEN** MCP Lab reconciles the result using the same stable effect identity before retrying
+- **AND** records exactly one matching Issue as the TaskRef without creating another Issue
+- **AND** retries only after absence is proven, using the same effect identity and a still-valid or explicitly re-authorized PLAN_ITEM_ACTION grant
+- **AND** marks ambiguous, multiple or unknown matches as UNKNOWN/ESCALATED and never blindly replays the create
 - **AND** does not create a RunId until the TaskRef is confirmed
 
 #### Scenario: No secondary task tracker
@@ -288,33 +284,56 @@ MCP Lab MUST make operator decisions explicit and bind each approval to the spec
 
 #### Scenario: Approve the plan
 
-- **WHEN** the operator approves a plan preview
-- **THEN** MCP Lab records the approved outcome, scope, owner, workspace, base revision, verification expectations and permitted actions
-- **AND** does not exceed those boundaries during execution
-- **AND** does not treat plan consent as an action grant for any remote side effect
+- **WHEN** the operator approves a PlanPreview
+- **THEN** MCP Lab records consent against the exact PlanId and canonical plan/scope digest
+- **AND** records the approved outcome, work items, owners, dependencies, workspace, base revision and acceptance criteria
+- **AND** does not treat plan consent as authorization for Issue creation or any other remote side effect
 
-#### Scenario: A remote write requires its own action grant
+#### Scenario: Pre-Run Issue creation requires a plan-item action grant
 
-- **WHEN** MCP Lab is about to create/update a GitHub Issue, push a branch or create a Draft PR
-- **THEN** it obtains a separate one-time host-broker action approval bound to the exact operation, target and arguments
-- **AND** plan approval or an executor message alone cannot authorize the write
+- **WHEN** MCP Lab is about to create a GitHub Issue for an approved plan item before TaskRef or RunId exists
+- **THEN** it obtains a separate one-time host-broker `PLAN_ITEM_ACTION` grant bound to RequestId, PlanId, canonical repository, deterministic plan_item_key, canonical item/action digest and stable effect/idempotency identity
+- **AND** the grant authorizes only `Issue.create` for that exact plan item
+- **AND** TaskRef and RunId are absent by design, not treated as wildcards
+- **AND** missing, rejected or expired approval blocks Issue creation; plan consent alone is insufficient
+
+#### Scenario: An existing Issue update requires a TaskRef-bound action grant
+
+- **WHEN** MCP Lab must update an existing GitHub Issue after TaskRef binding but before RunId creation
+- **THEN** it obtains a separate one-time `ACTION` grant bound to the exact existing TaskRef and canonical update arguments
+- **AND** RunId may be absent because no Run exists yet, but TaskRef is mandatory and cannot be a wildcard
+- **AND** a PLAN_ITEM_ACTION grant cannot authorize the update
+
+#### Scenario: Push and Draft PR creation require Run-bound action grants
+
+- **WHEN** MCP Lab is about to push a branch or create a Draft PR for a bound work item
+- **THEN** it obtains a separate one-time `ACTION` grant bound to TaskRef, RunId, workspace/worktree, repository/branch/revision and the exact action/target/argument digest
+- **AND** each remote write consumes only its own grant
+- **AND** plan consent or a PLAN_ITEM_ACTION grant cannot authorize the write
+
+#### Scenario: Operator approvals use a trusted local channel
+
+- **WHEN** the operator approves PLAN consent, PLAN_ITEM_ACTION or ACTION
+- **THEN** the decision is made by the state-owning operator through a real interactive local TTY
+- **AND** action grants are verified by the host broker against the caller identity and exact displayed target/action digest, with typed action and digest-prefix confirmation
+- **AND** the approval is single-use and expires according to its displayed policy
 
 #### Scenario: Scope, target or risk changes during execution
 
 - **WHEN** the proposed work materially changes scope, target, base revision, permissions or risk
-- **THEN** MCP Lab pauses the affected work and requests renewed operator approval
-- **AND** does not treat the original plan approval as blanket authorization
+- **THEN** MCP Lab pauses the affected work and requests renewed plan consent or a new action grant for the changed target
+- **AND** does not treat an earlier approval as blanket authorization
 
 #### Scenario: Executor requests an approval
 
 - **WHEN** the executor requests an action or permission unavailable under current policy
 - **THEN** MCP Lab shows the requested action, target, reason and relevant risk
-- **AND** pauses the affected operation until the trusted operator explicitly approves or rejects it
+- **AND** pauses the affected operation until the trusted operator explicitly approves or rejects it through the required local channel
 - **AND** does not allow the executor to approve its own request
 
 #### Scenario: Approval is attempted through an untrusted channel
 
-- **WHEN** an approval decision is submitted by an executor or an agent-callable MCP request rather than the trusted operator channel
+- **WHEN** an approval decision is submitted through a pipe, `--yes`, a non-interactive session, an agent-callable MCP request or an executor event
 - **THEN** MCP Lab rejects the decision
 - **AND** leaves the approval pending
 
@@ -322,7 +341,7 @@ MCP Lab MUST make operator decisions explicit and bind each approval to the spec
 
 - **WHEN** a run requests merge, force-push, branch deletion, issue closure, release, deployment or privileged host mutation
 - **THEN** MCP Lab requires separate explicit operator authorization for that specific action
-- **AND** never treats plan approval as permission to perform it automatically
+- **AND** never treats plan consent or another action grant as permission to perform it automatically
 
 ### Requirement: Pause, resume and cancel are explicit
 
