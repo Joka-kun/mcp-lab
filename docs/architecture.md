@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016 and ADR 0017.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013 and ADR 0014.
 
 ## 1. Objective
 
@@ -60,7 +60,7 @@ Workspace registration stores only a canonical path and small metadata record. I
 - **Beads:** invoke bd with fixed operation mappings and explicit project cwd. Use embedded Dolt for the default single-writer workflow; consider Dolt server mode only after concurrency measurements. Use beads-mcp only when the client cannot run the CLI.
 - **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. Do not install Node solely for OpenSpec when using the official standalone binary.
 - **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Managed indexing accepts only an ID from MCP Lab's workspace registry, re-resolves its canonical path on every operation, and rejects deleted or symlink-replaced roots. Codebase Memory 0.12.1 verbose index_status reports live Git context, not the persisted SHA that produced the graph. MCP Lab stores a small atomic receipt (canonical workspace root, indexed Git SHA, clean-tree state, installed CBM version and artifact identity, index mode/time and verified coverage paths) under its own ignored .state/. The CLI freshness check rejects graph evidence when the current checkout or installed binary no longer matches. Do not duplicate the graph database. The Core-level proxy that enforces this gate on every agent-facing graph call remains a separate task.
-- **Superpowers:** a pinned, opt-in Codex marketplace integration for agent-side skills. It is not a daemon or MCP service; the exact upstream commit, required skills and explicit installation steps are documented in [docs/superpowers.md](superpowers.md).
+- **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
 
 The project-local artifact installer downloads only pinned GitHub release assets, checks the expected byte size and SHA-256, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable into a versioned state directory. A receipt records the installed artifact and binary identity. Downloading is not activation or qualification; each component remains a candidate until its native workflow passes.
 
