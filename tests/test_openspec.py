@@ -130,6 +130,12 @@ class OpenSpecAdapterTests(unittest.TestCase):
             list_items(self.project_root, self.workspace_id)
         run_native.assert_not_called()
 
+    def test_missing_openspec_directory_is_rejected(self):
+        openspec_root = self.workspace / "openspec"
+        openspec_root.rename(self.workspace / "openspec-original")
+        with self.assertRaisesRegex(OpenSpecError, "workspace openspec/ directory is missing or unsafe"):
+            list_items(self.project_root, self.workspace_id)
+
     def test_registered_workspace_replaced_by_symlink_is_rejected(self):
         moved = self.root / "workspace-original"
         self.workspace.rename(moved)
