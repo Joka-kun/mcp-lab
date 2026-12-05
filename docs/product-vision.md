@@ -35,7 +35,7 @@ The infrastructure profile grows from safe read-only capabilities: host diagnost
 
 ## What upstream tools own
 
-- GitHub Issues tracks development of the MCP Lab repository itself. A project managed by the product chooses its own task provider.
+- The roadmap and OpenSpec track development of the MCP Lab repository itself. A project managed by the product chooses its own task provider.
 - OpenSpec owns specification artifacts and change lifecycle.
 - Codebase Memory owns its index and graph.
 - Superpowers owns its skills and agent methodology.

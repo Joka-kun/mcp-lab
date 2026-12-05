@@ -32,7 +32,7 @@ This diagram includes planned connectivity. The shipped Core runs as one stdio p
 MCP Lab is its own self-hosted control plane and the complete replacement for the previous Home Lab product. It must install, configure, diagnose, update, back up and recover itself without a preinstalled Home Lab or another host-management product.
 
 Its authorities are explicit:
-- Git owns source history. GitHub Issues tracks development of the MCP Lab repository itself. In projects managed by MCP Lab, the task provider is selected per project and defaults to local records.
+- Git owns source history. The roadmap and OpenSpec track development of the MCP Lab repository itself. In projects managed by MCP Lab, the task provider is selected per project and defaults to local records.
 - MCP Lab owns installation state, workspace metadata, configuration, profiles, component lifecycle, policy, health, audit, backup and recovery.
 - OpenSpec owns change specifications and lifecycle.
 - Codebase Memory owns its derived code graph; MCP Lab owns freshness receipts and access gating.

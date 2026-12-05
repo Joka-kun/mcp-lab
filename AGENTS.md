@@ -2,7 +2,7 @@
 
 ## Source-of-truth ownership
 
-- **GitHub Issues** owns MCP Lab engineering tasks, dependencies, blockers and assignments. Issue #148 is the coordination index. Use one issue and one owner per task. Beads qualification is limited to disposable product fixtures. Do not install, bootstrap or initialize it for MCP Lab task tracking.
+- **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads qualification remains limited to disposable product fixtures.
 - **OpenSpec** owns significant requirements, proposals, design decisions and change lifecycle.
 - **Codebase Memory** owns its derived code index. Its results are trusted only after a successful index for the exact Git revision and coverage verification.
 - **Superpowers** supplies the selected agent's engineering skills and methodology.
@@ -12,8 +12,8 @@
 
 ## Before implementation
 
-1. Check the GitHub Issue for the task, assigned owner, dependencies and acceptance criteria. Reuse its existing branch and PR when present.
-2. Record the base commit and verification scope in the issue. Use disposable workspaces to qualify native components.
+1. Check the roadmap and matching OpenSpec change for scope, dependencies and acceptance criteria. Reuse an existing implementation branch or PR when present.
+2. Record the base commit and verification scope in the relevant change or PR. Use disposable workspaces to qualify native components.
 3. For significant changes, create/update an OpenSpec change and run native validation before implementation. If OpenSpec is not yet installed, bootstrap its pinned standalone binary and validate; keep the change open until implementation and verification are complete.
 4. Do not run `openspec init` or `openspec update` as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Make agent-harness setup a separately reviewed action.
 5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `mcp-lab --root <MCP-Lab-root> codebase status <workspace-id> --coverage-path <relevant-path> --require-fresh`; reindex if stale. OpenSpec and every other file/process adapter must also use a registered workspace ID, never an arbitrary path. Use source and tests directly whenever the receipt or requested coverage is missing.
@@ -36,9 +36,9 @@
 
 ## Completion and roadmap
 
-A task is complete only with the required tests, a source commit, OpenSpec verification/archive where applicable, and a GitHub Issue record linking the commit, PR and actual verification evidence.
+A task is complete only with the required tests, a source commit, OpenSpec verification/archive where applicable, and verification evidence linked from the change or PR.
 
-Update root ROADMAP.md after every project work session. It is a milestone/status view, not a duplicate task tracker.
+Update root ROADMAP.md after every project work session. Keep it focused on milestone status and active work.
 
 ## Qualification evidence
 

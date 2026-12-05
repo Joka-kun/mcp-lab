@@ -87,6 +87,17 @@ class LocalWorkflowTests(unittest.TestCase):
         executable.chmod(0o700)
         return str(executable)
 
+    def test_list_returns_recent_run_receipts_without_request_content(self):
+        older = self.start("print('checked')")
+        latest, _ = self.verified()
+        code, rows = self.call("list", "--limit", "1")
+        self.assertEqual(code, 0)
+        self.assertEqual(rows, [{
+            "id": latest, "status": "verified", "project_id": None,
+            "workspace_id": self.workspace, "attempts": 1,
+        }])
+        self.assertEqual([row["id"] for row in self.call("list")[1]], [latest, older])
+
     def test_patch_is_verified_on_recorded_base_without_changing_original_worktree(self):
         run_id = self.start(
             "from pathlib import Path; import subprocess; "

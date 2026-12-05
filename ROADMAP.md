@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-GitHub Issues tracks development of this repository. [#148](https://github.com/Joka-kun/mcp-lab/issues/148) is its coordination index. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
+This roadmap and OpenSpec track MCP Lab development. Issues #148 and #150 record the original coordination and orchestrator plans. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
 
 ## Shipped on main
 
@@ -32,3 +32,16 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs and an offline worker option. Concurrent access on one coordinator uses the per-run process lock and attempt IDs. Multi-host leases and durable GitHub effects remain follow-ups.
 
 The queue admits one worker process per state directory. SQLite exposes queued Docker runs after saving their inputs, request keys deduplicate submission, repeated completion is idempotent, and `workflow worker --once` returns the status of the scan.
+
+
+## Remaining orchestrator work
+
+| Work | Acceptance | Earlier records |
+| --- | --- | --- |
+| Product workflow and architecture | Document the end-to-end entry points, state transitions and choices that need operator input | #151, #153, #154 |
+| Operator CLI and guide | Build on run discovery and status with cancel and retry controls and document the supported lifecycle | #155, #162 |
+| Executor adapters | Define the adapter contract and qualify one real implementation with deterministic fixtures | #156 |
+| Recovery and scheduling | Persist leases, bound retries, verify interrupted execution and measure one-host concurrency | #157, #160, #161 |
+| Worker isolation and storage | Qualify worker limits and privilege boundaries. Persist Compose data under the project directory and verify recovery | #159, #176 |
+| GitHub delivery | Persist approved remote operations, reconcile after connection loss and retain checks bound to the published SHA | #175 |
+| Release acceptance | Repeat the end-to-end scenario on disposable local and Hybrid projects before switching any existing instance | #165 |

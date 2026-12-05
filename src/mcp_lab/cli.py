@@ -144,6 +144,9 @@ def _parser() -> argparse.ArgumentParser:
     workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
     workflow_status.add_argument("run_id")
     workflow_status.set_defaults(handler="workflow_status")
+    workflow_list = workflow_commands.add_parser("list", help="list recent persisted workflow runs")
+    workflow_list.add_argument("--limit", type=int, default=20)
+    workflow_list.set_defaults(handler="workflow_list")
     workflow_resume = workflow_commands.add_parser("resume", help="apply and verify a local candidate")
     workflow_resume.add_argument("run_id")
     candidate = workflow_resume.add_mutually_exclusive_group()
@@ -215,6 +218,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "workflow":
             from mcp_lab.orchestrator import get_run, resume_run, review_run, start_run, work_queue
 
+            if args.handler == "workflow_list":
+                from mcp_lab.run_store import recent_runs
+
+                if not 1 <= args.limit <= 100:
+                    raise ValueError("--limit must be between 1 and 100")
+                _print_json(recent_runs(args.limit))
+                return 0
             if args.handler == "workflow_start":
                 workspace_id = args.workspace_id
                 if args.project_id is not None:

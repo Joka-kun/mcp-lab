@@ -105,3 +105,17 @@ def recoverable_ids() -> list[str]:
                    ORDER BY rowid"""
             )
         ]
+
+
+def recent_runs(limit: int) -> list[dict[str, Any]]:
+    """List persisted run receipts without reading artifacts or request content."""
+    with _database() as db:
+        return [
+            dict(row) for row in db.execute(
+                """SELECT id, status, json_extract(payload, '$.project_id') AS project_id,
+                          json_extract(payload, '$.workspace_id') AS workspace_id,
+                          json_array_length(payload, '$.attempts') AS attempts
+                   FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
+                (limit,),
+            )
+        ]
