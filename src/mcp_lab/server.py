@@ -59,7 +59,7 @@ class CodebaseGraphResult(BaseModel):
     project_id: str
     git_head_sha: str
     verified_paths: list[str]
-    result: dict[str, Any]
+    graph_result: dict[str, Any]
 
 
 def _current_project_root() -> Path:

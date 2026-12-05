@@ -65,7 +65,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         "project_id": "mcp-lab-test",
                         "git_head_sha": "a" * 40,
                         "verified_paths": ["src/main.py"],
-                        "result": {"rows": []},
+                        "graph_result": {"rows": []},
                     }
                     with (
                         patch("mcp_lab.server.run_codebase_search", return_value=graph_fixture),

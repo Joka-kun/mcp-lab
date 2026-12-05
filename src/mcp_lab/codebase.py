@@ -804,7 +804,7 @@ def _graph_envelope(
         "project_id": context.project_id,
         "git_head_sha": context.receipt["git_head_sha"],
         "verified_paths": list(verified_paths),
-        "result": result,
+        "graph_result": result,
     }
 
 
