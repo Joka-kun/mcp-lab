@@ -14,8 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
-from mcp_lab.artifacts import component_install_status, linux_architecture
-from mcp_lab.components import load_manifest
+from mcp_lab.artifacts import component_install_evidence
 from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_workspace
 
 _SCHEMA = 1
@@ -152,30 +151,16 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
 
 def _installed_binary(product: Path) -> tuple[Path, str, str, str]:
     manifest_path = product / "versions" / "components.lock.json"
-    manifest = load_manifest(manifest_path if manifest_path.is_file() else None)
-    component = next(item for item in manifest["components"] if item["id"] == "codebase-memory")
-    artifact = component["artifacts"][linux_architecture()]
-    binary = component_install_status(
-        product, "codebase-memory",
+    evidence = component_install_evidence(
+        product,
+        "codebase-memory",
         manifest_path=manifest_path if manifest_path.is_file() else None,
     )
-    if binary is None:
+    if evidence is None:
         raise CodebaseMemoryError(
             "Codebase Memory is not installed; run mcp-lab components install codebase-memory"
         )
-    install_receipt = binary.parent.parent / "install.json"
-    if install_receipt.is_symlink() or not install_receipt.is_file() or install_receipt.stat().st_size > _MAX_RECEIPT:
-        raise CodebaseMemoryError("Codebase Memory installation receipt is missing or unsafe")
-    try:
-        data = json.loads(install_receipt.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise CodebaseMemoryError("Codebase Memory installation receipt is malformed") from exc
-    binary_sha = data.get("binary_sha256") if isinstance(data, dict) else None
-    if not isinstance(binary_sha, str) or not _SHA256.fullmatch(binary_sha):
-        raise CodebaseMemoryError("Codebase Memory installation receipt lacks a binary digest")
-    # component_install_status already verified the full binary digest.
-    return binary, component["version"], artifact["sha256"], binary_sha
-
+    return evidence.binary, evidence.version, evidence.artifact_sha256, evidence.binary_sha256
 
 def _env(product: Path, workspace: Path) -> dict[str, str]:
     state, _, _ = _state(product, workspace, create=True)
