@@ -334,27 +334,48 @@ def _coverage_status_map(
         raise CodebaseMemoryError("Codebase Memory coverage returned invalid JSON") from exc
     if not isinstance(result, dict) or not isinstance(result.get("paths"), list):
         raise CodebaseMemoryError("Codebase Memory coverage response has no path results")
+    requested = set(paths)
+    if len(requested) != len(paths):
+        raise CodebaseMemoryError("requested Codebase Memory coverage paths must be unique")
     metadata = result.get("metadata")
     if (
         not isinstance(metadata, dict)
         or metadata.get("generation_matches") is not True
         or metadata.get("hash_records_complete") is not True
+        or type(result.get("path_total")) is not int
+        or result.get("path_total") != len(paths)
         or type(result.get("path_returned")) is not int
         or result.get("path_returned") != len(paths)
+        or result.get("path_has_more") is not False
     ):
-        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
+        raise CodebaseMemoryError(
+            "Codebase Memory coverage metadata or exact path totals are incomplete or do not match the request"
+        )
+    rows = result["paths"]
+    if len(rows) != len(paths):
+        raise CodebaseMemoryError("Codebase Memory coverage must return exactly one row per requested path")
     verified: dict[str, dict[str, Any]] = {}
-    for item in result["paths"]:
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
-            verified[item["path"]] = item
-    for path in paths:
-        item = verified.get(path)
+    for item in rows:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise CodebaseMemoryError("Codebase Memory coverage contains a malformed path row")
+        path = item["path"]
+        if path not in requested:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned an unrequested path: {path}")
+        if path in verified:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned a duplicate path: {path}")
+        if item.get("requested_path") != path:
+            raise CodebaseMemoryError(f"Codebase Memory coverage request/path mismatch for {path}")
         if (
-            item is None
-            or item.get("freshness") != "metadata_match"
+            item.get("freshness") != "metadata_match"
             or item.get("status") != "no_recorded_issue"
         ):
             raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")
+        verified[path] = item
+    missing = requested.difference(verified)
+    if missing:
+        raise CodebaseMemoryError(
+            "Codebase Memory coverage omitted requested paths: " + ", ".join(sorted(missing))
+        )
     return verified
 
 

@@ -5,9 +5,9 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; latest hosted attempts ended before any job step/log).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
-**Unverified draft head:** PR #56 latest commit; process-group regression has no successful hosted run.  
-**Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
+**Current working branch:** `fix/codebase-exact-coverage-contract` (PR #64).  
+**Stacked PR chain:** #64 → #55 → #56.  
+**Unverified head:** PR #64 exact Codebase Memory coverage-response validation; hosted CI and Secret Scan pending.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -45,6 +45,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
+- Repository hygiene audit of the current 52-file tree found no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #62 now ignores explicit local-state/build/cache artifacts while keeping generic product directories and shared editor configuration trackable.
+- PR #64 — exact Codebase Memory coverage response validation now requires matching totals, a complete non-paginated page and one-to-one requested/returned paths; regression tests cover duplicate, malformed, missing, unrequested and mismatched rows. Hosted CI and Secret Scan pending.
 
 ## Implemented
 
@@ -89,12 +91,14 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #37 — bounded OpenSpec native lifecycle adapter; code-equivalent CI/Secret Scan passed (84 tests), but the latest PR head needs base/conflict reconciliation and fresh hosted verification.
 - PR #55 — documentation-only architecture and roadmap reconciliation; latest hosted jobs did not execute steps.
 - PR #62 — ignore generated artifacts and local state without changing tracked source files; latest hosted jobs did not execute steps.
+- PR #64 — strict Codebase Memory coverage response contract; seven malformed/incomplete response cases added to unit tests; hosted verification pending.
 - PR #58 — validate coverage paths once and reuse one allowlisted environment; the latest hosted CI and Secret Scan attempts ended before any job step or log was produced, so the new assertion is not yet verified.
 - PR #60 — add a no-follow `lstat` root recheck before receipt access; latest hosted jobs ended before any step/log, so the regression test remains unverified.
 - PR #51 — preserve Scout pagination completeness after verified-path filtering; latest hosted jobs ended before any step/log, so the regression tests remain unverified.
 - PR #56 — terminate the full Codebase Memory process group on timeout and adapter exit; the latest retry still ended before any job step/log, so the descendant-process regression remains unverified.
 - PR #55 — documentation-only architecture/roadmap reconciliation; the latest CI and Secret Scan attempts ended before any job step/log.
 - PR #62 — generated-artifact/local-state `.gitignore` hygiene; the latest head's CI and Secret Scan attempts ended before any job step/log.
+- PR #64 — exact upstream Codebase Memory coverage response validation; awaiting hosted CI and Secret Scan.
 - PR #48 — serialize concurrent component installation with a private per-target lock; latest hosted CI and Secret Scan attempts ended before any job step/log.
 - PR #57 — cap total declared archive expansion; currently has a merge conflict with PR #48 and needs rebasing before validation.
 
@@ -105,6 +109,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
 - [ ] Restore executable hosted CI/Secret Scan runs for current heads #29, #37, #48, #55, #56, #57, #58, #60, #51 and #62 before marking their changes verified. A run that fails before its first step is infrastructure evidence, not a code test result.
+- [ ] Obtain executable CI and Secret Scan runs for PR #64 and verify the exact coverage-response regression tests.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -136,6 +141,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Recheck the resolved workspace root with a no-follow `lstat` before receipt access (PR #60; hosted verification pending).
 - [ ] Preserve the upstream Scout pagination signal after exact verified-path filtering (PR #51; hosted verification pending).
 - [ ] Terminate the full Codebase Memory process group on timeout, output-limit failure and adapter exit (PR #56; hosted verification pending).
+- [ ] Enforce exact upstream coverage totals, non-paginated responses and one-to-one requested/returned path rows (PR #64; hosted verification pending).
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
