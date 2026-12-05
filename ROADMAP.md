@@ -55,6 +55,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - **ADR numbering:** OpenSpec lifecycle and Python dependency-lock branches currently both claim ADR 0019. Resolve this numbering collision before either branch is merged.
 - The old OpenSpec PR #37 is non-mergeable and contains stale CLI/Codebase files; do not merge it as-is.
 
+- **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` now records the shared runner's bounded argv, timeout, output and process-group guarantees; implementation, Codebase Memory routing and focused unit tests are complete, while full-suite/strict-validation and exact-head hosted CI/Secret Scan remain pending.
+
 ## Implemented
 
 - [x] Define the two product domains and mandatory Developer Ecosystem.
