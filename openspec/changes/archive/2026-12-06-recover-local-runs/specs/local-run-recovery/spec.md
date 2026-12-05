@@ -1,0 +1,142 @@
+# Spec Delta
+
+## Purpose
+
+Defines durable local workflow execution so queued runs survive restarts, preserve committed inputs and verification evidence, and recover within bounded offline worker slots.
+
+## ADDED Requirements
+
+### Requirement: Durable local run recovery
+
+MCP Lab SHALL persist execution transitions atomically and accept a result only for the current attempt.
+
+#### Scenario: An interrupted attempt is recovered
+
+- **WHEN** a queued attempt loses its local coordinator process
+- **THEN** a restarted worker can recover the run and record a new attempt without changing the source checkout
+- **AND** abandoned temporary copies are cleaned up while run evidence is retained
+
+#### Scenario: An attempted input replacement is interrupted before commit
+
+- **WHEN** a process stops after staging a replacement patch but before committing its attempt in SQLite
+- **THEN** recovery uses the input of the last committed attempt
+- **AND** a patch is visible as verified only after the current attempt's verification receipt commits
+
+#### Scenario: A client retries a queued submission
+
+- **WHEN** a queued submission provides the same request key and inputs in the same workspace
+- **THEN** it returns the existing run and its status
+- **AND** a submission with different inputs under that key is rejected
+
+#### Scenario: Submission stops before or after queue commit
+
+- **WHEN** a process stops during submission and an operator creates a backup
+- **THEN** MCP Lab removes marked submission staging that has no committed run
+- **AND** it preserves committed inputs and legacy run records
+
+#### Scenario: Review stops before storing its verdict
+
+- **WHEN** a process stops after preparing a review checkout
+- **THEN** backup and review retry discard that temporary checkout
+- **AND** review logs and any committed receipts remain available
+
+#### Scenario: Another local queue worker is active
+
+- **WHEN** a second queue worker starts with the same state directory
+- **THEN** it reports that the first worker already owns the queue before scanning pending runs
+
+#### Scenario: Multiple clients submit the same Beads task
+
+- **WHEN** clients submit the same task ID with matching inputs in one workspace
+- **THEN** they receive the same run
+- **AND** the task ID and any OpenSpec reference remain visible in workflow receipts and newly created draft PRs
+
+#### Scenario: An operator inspects an existing Beads task
+
+- **WHEN** an operator selects a registered workspace and the exact ID of a task in its Beads store
+- **THEN** the CLI reads the task and reports the associated SQLite run if it exists
+
+#### Scenario: An operator submits an existing Beads task
+
+- **WHEN** an operator requests a new queued run using the content of an existing Beads task
+- **THEN** the CLI uses the title and description only if Beads reports that exact task as ready
+- **AND** a repeated submission uses the original run and the existing submission checks
+
+#### Scenario: An operator selects the next ready Beads task
+
+- **WHEN** an operator requests the next Beads task for one workspace
+- **THEN** MCP Lab selects the highest-priority ready task without an existing run and queues one run
+- **AND** equal priorities are ordered by task ID and an exhausted ready list reports idle
+
+#### Scenario: Beads readiness changes before execution
+
+- **WHEN** a queued run was admitted from Beads and its task becomes blocked before an attempt starts
+- **THEN** it remains queued without consuming an attempt
+- **AND** the worker reports a retry time and can start the run once Beads reports it ready again
+
+#### Scenario: A configured worker has no runnable local work
+
+- **WHEN** a worker configured for Beads intake finds no runnable task in SQLite
+- **THEN** it can take the next ready Beads task and process that queued run
+- **AND** an empty or failed intake is retried with a delay while queued local work retains priority
+
+#### Scenario: An operator cancels waiting work
+
+- **WHEN** an operator cancels a waiting run before a worker claims it
+- **THEN** the worker skips it and preserves its history
+
+#### Scenario: An operator retries a failed Docker run
+
+- **WHEN** an operator retries a failed Docker run with saved inputs and attempts remaining
+- **THEN** the worker can take a new attempt on the same recorded Git base
+
+### Requirement: Offline Docker execution
+
+MCP Lab SHALL support executing workflow commands in a dedicated container with scoped inputs and resource limits.
+
+#### Scenario: Docker is selected
+
+- **WHEN** a configured workflow command executes
+- **THEN** it receives only its isolated checkout and staged inputs and runs without network or coordinator state mounts
+
+### Requirement: Bounded local concurrency
+
+The coordinator SHALL support explicitly bounded parallel verification without running more than one attempt for a run simultaneously.
+
+#### Scenario: Two independent runs are queued
+
+- **WHEN** a coordinator with two slots processes two distinct Docker runs
+- **THEN** it MAY verify them concurrently while protecting each run with its existing lock
+- **AND** a replacement coordinator can recover running attempts after process loss
+
+#### Scenario: The ready queue exceeds the local slot count
+
+- **WHEN** a scan finds more ready runs than available local slots
+- **THEN** the coordinator submits only as many jobs as there are slots and fills freed slots from that scan
+- **AND** one slow run does not delay a new run starting in an otherwise free slot
+
+#### Scenario: The ready scan is paged
+
+- **WHEN** a worker scans a large queue
+- **THEN** it reads ready IDs in row order through bounded pages and releases SQLite before running a job
+- **AND** newly inserted runs beyond the scan boundary wait for the next scan
+
+### Requirement: Verified Beads outcome
+
+MCP Lab SHALL allow a verified run and its approved exact-tree review to close the originating Beads task through an explicit operator command.
+
+#### Scenario: The Beads update succeeds but the receipt is interrupted
+
+- **WHEN** the operator retries the same outcome
+- **THEN** MCP Lab SHALL find the exact task already closed with the same run and tree receipt
+- **AND** SHALL record that outcome without closing another task or producing a duplicate
+
+### Requirement: Managed local Beads recovery
+
+MCP Lab SHALL capture a selected registered workspace's Beads backup and the execution state under one maintenance window after the operator stops independent Beads writers.
+
+#### Scenario: An operator creates and restores a managed snapshot
+
+- **WHEN** the operator selects a workspace and its configured private local backup directory
+- **THEN** MCP Lab syncs the selected Beads store under the maintenance lock and includes its checked files in the bundle
+- **AND** an explicitly confirmed Beads restore verifies the bundle and matches the original workspace

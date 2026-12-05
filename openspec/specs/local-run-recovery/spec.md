@@ -1,4 +1,11 @@
-## ADDED Requirements
+# Local Run Recovery Specification
+
+## Purpose
+
+Defines durable local workflow execution so queued runs survive restarts, preserve committed inputs and verification evidence, and recover within bounded offline worker slots.
+
+## Requirements
+
 
 ### Requirement: Durable local run recovery
 

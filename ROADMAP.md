@@ -27,6 +27,15 @@ GitHub Actions on [b7d9de78](https://github.com/Joka-kun/mcp-lab/commit/b7d9de78
 | Parallel work | Two independent fixture checks ran simultaneously under the same coordinator on the mini-PC. Repeated Beads intake returned the original run ID. The coordinator keeps at most two submitted jobs, reads ready runs in pages of 64 and refills a free slot while its peer runs. | Larger workloads and separate coordinator hosts require their own qualification. |
 | Platform | Offline amd64 candidate, Codebase Memory Sigstore checksums for both architecture pins, and read-only `mcp-lab doctor`. Pinned Beads, OpenSpec, Codebase Memory and tunnel-client ARM64 binaries returned their expected versions under QEMU. The pinned tunnel-client 0.0.22 passed loopback and hosted restart tests. In the hosted test, two actual ChatGPT `lab_status` calls returned `core_status=ready`, `state_status=ready` and `version=0.1.0`, before and after systemd replaced the isolated 0.0.22 process on the mini-PC. The fixture used a fresh MCP registry and read-only stdio. The test plugin was uninstalled, the hosted tunnel deleted and the temporary service removed. | Native ARM64 execution requires an ARM64 host. The PC and mini-PC are x86-64. |
 
+## Active engineering work
+
+| OpenSpec change | Progress | Remaining evidence or implementation |
+| --- | ---: | --- |
+| `greenfield-platform` | 28/37 | Native ARM64 and signed-bundle qualification; full Developer Ecosystem workflow; managed component lifecycle and update/restore; read-only infrastructure; profiles; clean-room acceptance. |
+| `share-bounded-process-runner` | 3/5 | The 214-test unit/MCP suite, strict OpenSpec validation and pinned Gitleaks scan passed locally on `main` at `84144272`. Still needs final rebased-head qualification, hosted CI and Secret Scan for that exact head. |
+| `optimize-artifact-inventory-hot-path` | 12/12 | The 214-test unit/MCP suite passed offline on the mini-PC; strict OpenSpec validation passed for all active changes and main specs. |
+| `add-openspec-cli-lifecycle` | 10/11 | The 214-test unit/MCP suite, strict OpenSpec validation and pinned Gitleaks scan passed locally on `main` at `84144272`. Still needs hosted CI and Secret Scan on the final rebased head. |
+
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.

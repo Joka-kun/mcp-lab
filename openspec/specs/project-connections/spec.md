@@ -1,4 +1,11 @@
-## ADDED Requirements
+# Project Connections Specification
+
+## Purpose
+
+Connects arbitrary Git repositories to local workflows and remote GitHub inspection without changing source checkouts or requiring MCP Lab-owned project files.
+
+## Requirements
+
 
 ### Requirement: Explicit Git project connections
 

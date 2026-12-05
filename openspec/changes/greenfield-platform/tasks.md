@@ -27,7 +27,7 @@
 
 ## 3. Product lifecycle and access
 
-- [ ] 3.1 Implement bounded native CLI adapters and workspace scoping.
+- [x] 3.1 Implement bounded native CLI adapters and workspace scoping. Beads, OpenSpec and Codebase Memory use fixed argument vectors and explicitly registered workspace IDs.
 - [ ] 3.2 Implement artifact activation, health checks, update and rollback with signed/checksum verification.
 - [x] 3.3.1 Implement operator-only read-only host diagnostics and qualify a documented backup and rollback.
 - [ ] 3.3.2 Implement managed update and restore operations.

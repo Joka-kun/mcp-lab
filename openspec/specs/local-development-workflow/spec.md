@@ -1,4 +1,11 @@
-## ADDED Requirements
+# Local Development Workflow Specification
+
+## Purpose
+
+Runs local repository work in resumable isolated checkouts and returns a verified patch with evidence without requiring GitHub access.
+
+## Requirements
+
 
 ### Requirement: Resume work in an isolated local checkout
 

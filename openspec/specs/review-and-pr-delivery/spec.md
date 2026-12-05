@@ -1,4 +1,11 @@
-## ADDED Requirements
+# Review and PR Delivery Specification
+
+## Purpose
+
+Separates review and optional GitHub draft delivery from code execution while binding both decisions to the tested tree and requiring explicit publication confirmation.
+
+## Requirements
+
 
 ### Requirement: Review and deliver a tested local candidate
 

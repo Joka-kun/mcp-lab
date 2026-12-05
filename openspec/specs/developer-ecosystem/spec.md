@@ -1,0 +1,165 @@
+# Developer Ecosystem Specification
+
+## Purpose
+
+Provides a reproducible repository-local developer toolchain so fresh checkouts can bootstrap pinned task tools and offline component executables from declared sources.
+
+## Requirements
+
+
+### Requirement: Reproducible engineering tracker bootstrap
+
+A clean MCP Lab Git checkout SHALL provide an explicit initial setup for its engineering Beads tracker using the repository policy and pinned native component.
+
+#### Scenario: An operator initializes a designated checkout
+
+- **WHEN** the pinned Beads executable is verified and the operator runs repository bootstrap
+- **THEN** the local store contains the versioned seed backlog with its stable IDs and dependencies
+- **AND** tracked repository files and commit history are preserved
+
+#### Scenario: An operator repeats setup
+
+- **WHEN** the same workspace already contains an initialized Beads store
+- **THEN** bootstrap preserves its current task state
+
+### Requirement: Offline developer binaries in the distribution
+
+The MCP Lab Docker image SHALL include the pinned native Developer Ecosystem executables and their integrity receipts outside the persistent state mount.
+
+#### Scenario: An operator starts the packaged image offline
+
+- **WHEN** the image starts with a fresh state volume and networking disabled
+- **THEN** MCP Lab can resolve and verify the bundled Beads, OpenSpec and Codebase Memory executables without installation or network requests
+
+#### Scenario: A bundled executable fails verification
+
+- **WHEN** an integrity check finds that a bundled executable differs from its receipt
+- **THEN** MCP Lab reports the failure and refuses to execute it
+
+### Requirement: Lightweight component inventory
+
+MCP Lab MUST keep ordinary status and component-inventory requests free from work and side effects used only for artifact installation.
+
+#### Scenario: Inspect component inventory without installing
+
+- **WHEN** an operator requests component status or inventory
+- **THEN** MCP Lab does not load installation-only network, archive, temporary-staging or cleanup functionality solely to answer that request
+- **AND** does not create temporary files, download artifacts or mutate installation state
+
+### Requirement: Single validated manifest boundary
+
+MCP Lab MUST use the validated component-manifest loader as the sole schema-validation boundary for its returned manifest data.
+
+#### Scenario: Reuse a cached component manifest
+
+- **WHEN** status, inventory or installation code consumes data returned by the component-manifest loader
+- **THEN** the validated parse result is reused without repeating schema validation
+- **AND** callers cannot mutate the loader's private cached manifest through returned data
+
+### Requirement: Shared component installation evidence
+
+MCP Lab MUST expose one internal verified installation-evidence result for callers that need component identity and integrity digests.
+
+#### Scenario: Resolve an installed component for Codebase Memory
+
+- **WHEN** Codebase Memory requests its installed executable identity
+- **THEN** MCP Lab verifies the installation receipt and binary digest once
+- **AND** returns the executable path, component version, pinned artifact digest and verified binary digest together
+- **AND** Codebase Memory does not reopen or reparse that installation receipt
+- **AND** the existing path-only status response remains compatible
+
+#### Scenario: Reject a tampered installation
+
+- **WHEN** secure status or evidence lookup finds a malformed receipt or a binary whose size or SHA-256 differs from its receipt
+- **THEN** MCP Lab rejects the installation evidence
+
+### Requirement: Explicit reduced-assurance inventory
+
+MCP Lab MAY skip full executable SHA-256 calculation only for shared CLI/MCP status and MCP developer-component inventory, and MUST label those results as not integrity-verified.
+
+#### Scenario: Fast CLI and MCP status
+
+- **WHEN** the shared status snapshot builds CLI or MCP status
+- **THEN** MCP Lab checks the installation receipt, layout, binary type, size and executable metadata
+- **AND** skips only the full executable SHA-256 calculation
+- **AND** reports `component_integrity_status="not_checked"` without implying cryptographic binary integrity
+
+#### Scenario: Fast MCP component inventory
+
+- **WHEN** MCP developer-component inventory uses reduced-assurance lookup
+- **THEN** MCP Lab checks the receipt, binary type, size, executable metadata and installation layout
+- **AND** skips only the full executable SHA-256 calculation
+- **AND** reports `integrity_verified=false` for installed binaries
+- **AND** preserves full-verification defaults for operator CLI status and Codebase Memory evidence
+
+### Requirement: Single-pass state-directory inspection
+
+MCP Lab MUST distinguish missing component-state paths from symlinks, non-directories and inspection errors without following unsafe path segments.
+
+#### Scenario: Inspect component installation state
+
+- **WHEN** MCP Lab checks a versioned component installation directory
+- **THEN** each existing path segment is inspected once without following symlinks
+- **AND** symlinked and non-directory segments are rejected
+- **AND** traversal stops at the first missing segment
+
+### Requirement: Reuse common component-state root within one inventory request
+
+MCP Lab MUST reuse the common component-state root lookup within one inventory request while rechecking filesystem identity on later requests.
+
+#### Scenario: Inventory multiple executable components
+
+- **WHEN** one inventory request checks multiple executable components
+- **THEN** MCP Lab inspects the common `.state/components/` prefix once
+- **AND** checks each component/version suffix independently without following symlinks
+- **AND** performs filesystem checks again on the next inventory request
+
+### Requirement: Bounded native OpenSpec lifecycle
+
+MCP Lab MUST expose pinned OpenSpec operations through fixed bounded requests and preserve the upstream tool as the authority for specification semantics.
+
+#### Scenario: Inspect a registered OpenSpec workspace
+
+- **WHEN** an operator lists changes/specs or shows a named item using a registered workspace ID
+- **THEN** MCP Lab revalidates the canonical workspace and invokes the pinned OpenSpec binary with fixed non-interactive JSON arguments
+- **AND** returns the native output and exit status
+
+#### Scenario: Strictly validate a change
+
+- **WHEN** an operator validates a named change in a registered workspace
+- **THEN** MCP Lab invokes native strict validation without bypassing validation or altering workspace files
+
+#### Scenario: Archive without confirmation
+
+- **WHEN** an operator requests archive without the explicit confirmation flag
+- **THEN** MCP Lab rejects the request before workspace resolution or process execution
+- **AND** leaves the active change and live specifications unchanged
+
+#### Scenario: Archive a confirmed completed change
+
+- **WHEN** an operator supplies a registered workspace ID, a valid active change and explicit confirmation
+- **THEN** MCP Lab invokes native OpenSpec archive with validation enabled
+- **AND** OpenSpec performs its native delta merge and archive operation
+
+#### Scenario: Reject unsafe or unbounded operations
+
+- **WHEN** a workspace or change path is unsafe, a name is invalid, an installed-binary receipt is invalid, the process times out or output exceeds its configured cap
+- **THEN** MCP Lab refuses or terminates the operation without invoking a shell or silently retrying with weaker validation
+
+#### Scenario: Reject redirected archive targets
+
+- **WHEN** an active change contains symlinked or hard-linked delta specs, the archive directory is a symlink, or a destination spec path is a symlink or hard link
+- **THEN** MCP Lab rejects the archive before native execution
+- **AND** no path outside the selected registered workspace is modified
+
+#### Scenario: Revalidate archive targets before launch
+
+- **WHEN** an active change directory, delta spec or destination path is replaced during pinned-binary lookup
+- **THEN** MCP Lab revalidates the workspace and archive targets immediately before launch
+- **AND** rejects the operation if filesystem identity changed or a target is unsafe
+
+#### Scenario: Bound archive-tree inspection
+
+- **WHEN** an archive change exceeds 4,096 delta-tree entries or 32 directory levels
+- **THEN** MCP Lab rejects the archive before binary lookup or native execution
+- **AND** does not materialize an unbounded directory listing

@@ -80,6 +80,22 @@ The rebased CLI path now defers each adapter until the selected command handler 
 
 Subprocess regression tests assert the import boundaries. The CI benchmark smoke is retained to measure fresh-process CLI and MCP latency on the hosted runner. The historical measurements above predate this deeper command-scoped split; no additional speedup is claimed until the rebased head produces a new report.
 
+### Same-host comparison on the mini-PC
+
+Two reports were collected in network-disabled containers from the same `mcp-lab-live-mcp` image on the mini-PC. Both used Python 3.12.16, x86-64, 20 measured samples and 3 warm-ups. The filesystem cache was not flushed. The baseline is `4718e02e`, the revision that introduced the bundled component layout; the candidate is `5547aaf8`. Both can inspect the same installed binaries. The revisions include other changes as well, so the results are directional and do not establish which individual change caused a difference.
+
+| Operation | Baseline median / p95 | Candidate median / p95 |
+| --- | ---: | ---: |
+| Cold `mcp_lab.artifacts` import | 142.1 / 145.0 ms | 141.6 / 145.1 ms |
+| Cold `mcp_lab.status` import | 81.7 / 86.5 ms | 80.6 / 84.1 ms |
+| CLI status | 185.5 / 199.9 ms | 184.5 / 195.7 ms |
+| CLI components list, including full integrity checks | 476.2 / 482.1 ms | 479.8 / 497.0 ms |
+| MCP `lab_status` call | 12.7 / 14.0 ms | 13.1 / 14.5 ms |
+| MCP `developer_components` call | 5.9 / 6.8 ms | 6.2 / 7.0 ms |
+| MCP session total | 1,104.4 / 1,138.0 ms | 1,110.5 / 1,135.0 ms |
+
+The paired measurements are close overall; this comparison does not show a material change in steady-state latency. Full CLI inventory retains binary digest verification. Raw reports include every sample and exact revision metadata and are retained outside the repository.
+
 ## Current acceptance gaps
 
 The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent throughput, indexing duration or recovery time. Add those only when the product has a concrete lifecycle path and a reproducible measurement method. No performance target is considered met until it has a recorded baseline and a repeatable comparison.

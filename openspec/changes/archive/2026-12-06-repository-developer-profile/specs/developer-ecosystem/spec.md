@@ -1,3 +1,9 @@
+# Spec Delta
+
+## Purpose
+
+Provides a reproducible repository-local developer toolchain so fresh checkouts can bootstrap pinned task tools and offline component executables from declared sources.
+
 ## ADDED Requirements
 
 ### Requirement: Reproducible engineering tracker bootstrap
