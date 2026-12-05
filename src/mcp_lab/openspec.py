@@ -21,7 +21,6 @@ class OpenSpecError(RuntimeError):
     """A bounded native OpenSpec operation could not be completed safely."""
 
 
-OpenSpecResult = ProcessResult
 def _validate_item_name(value: str) -> str:
     if not isinstance(value, str) or not _ITEM_NAME.fullmatch(value):
         raise OpenSpecError("OpenSpec item names must be lowercase kebab-case without paths or options")
@@ -174,6 +173,7 @@ def _run(
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     required_change: str | None = None,
+    _resolved_workspace: Path | None = None,
 ) -> ProcessResult:
     executable = component_install_status(
         project_root,
@@ -185,11 +185,14 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
-    # Resolve after binary verification so the selected root is checked as close
-    # as possible to process creation; archive_change also checks its target first.
-    root = _workspace_root(workspace_id)
-    if required_change is not None:
-        _validate_archive_target(root, required_change)
+    # Read operations resolve after binary verification. Archive passes its
+    # already-resolved root so it does not repeat the registry lookup, but the
+    # root and archive target are revalidated after binary verification.
+    root = (
+        _revalidate_workspace_root(_resolved_workspace, required_change=required_change)
+        if _resolved_workspace is not None
+        else _workspace_root(workspace_id)
+    )
     return _run_native(
         executable,
         arguments,
@@ -222,7 +225,7 @@ def show_item(
     *,
     item_type: str | None = None,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     if item_type not in {None, "change", "spec"}:
         raise OpenSpecError("OpenSpec type must be change or spec")
@@ -238,7 +241,7 @@ def validate_item(
     item: str,
     *,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     return _run(
         project_root,
@@ -270,4 +273,5 @@ def archive_change(
         manifest_path=manifest_path,
         timeout_seconds=_ARCHIVE_TIMEOUT_SECONDS,
         required_change=name,
+        _resolved_workspace=root,
     )
