@@ -169,5 +169,5 @@ After every project-changing request/session, update the exact branch baseline, 
 - Deferred the artifact installer and workspace registry imports from MCP server module initialization to the specific tool handlers that use them.
 - Kept the shared status module lightweight; it loads artifact/state modules only when the status snapshot is requested.
 - Kept Codebase Memory lazy and added a fresh-subprocess regression test proving MCP initialize and tools/list do not import any domain adapter.
-- The first hosted CI/Secret Scan attempts and their reruns ended before any job step or log was produced; the latest head remains unverified. Performance benchmark numbers are pending and no latency improvement is claimed.
+- Hosted CI run 47496338478 (attempt 2) and Secret Scan run 47496338543 ended before runner assignment (`runner_id=0`, no steps/logs); the latest head remains unverified. Performance benchmark numbers are pending and no latency improvement is claimed.
 - Repository hygiene audit: the 52-file tracked tree contains source, tests, CI, manifests, architecture/provenance and operational documentation; no confirmed generated or dead tracked files were found, so no source files were deleted. Generated/local-state exclusions are handled separately by PR #62.
