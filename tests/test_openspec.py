@@ -94,7 +94,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec._run_native")
     def test_cli_archive_without_confirm_stops_before_native_process(self, run_native):
         errors = StringIO()
-        with redirect_stderr(errors):
+        with patch.dict(os.environ, {}, clear=False), redirect_stderr(errors):
             code = main(
                 [
                     "--root",
