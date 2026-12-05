@@ -7,3 +7,7 @@
 - [x] Bound scheduled futures by the configured slot count and verify refill while a peer is active.
 - [x] Page the ready queue without holding a SQLite reader during execution. Baseline: d0b1ff5c.
 - [x] Record and reconcile reviewed outcomes in the originating Beads store, including interrupted writes.
+- [ ] Implement a shared maintenance barrier covering every MCP Lab writer and a bounded exclusive snapshot operation.
+- [ ] Qualify the selected Beads snapshot under a documented quiescence boundary and reject an unverified cross-store snapshot.
+- [ ] Implement private staged snapshots, integrity verification and restore with retained rollback state.
+- [ ] Exercise concurrency, crash recovery, corruption and restoration in disposable workspaces.

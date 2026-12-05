@@ -37,6 +37,51 @@ class WorkspaceRegistryTests(unittest.TestCase):
         workspace.mkdir()
         return workspace
 
+    def test_checkout_state_defaults_locally_and_preserves_legacy_database(self):
+        from mcp_lab.state import default_state_dir
+
+        legacy = self.root / "xdg" / "mcp-lab"
+        checkout = self.root / "checkout"
+        local = checkout / ".state" / "registry"
+        checkout.mkdir()
+        with patch.dict(os.environ, {
+            "MCP_LAB_ROOT": str(checkout), "XDG_STATE_HOME": str(legacy.parent),
+        }):
+            del os.environ["MCP_LAB_STATE_DIR"]
+            self.assertEqual(default_state_dir(), local)
+            legacy.mkdir(parents=True)
+            (legacy / "state.sqlite3").touch()
+            self.assertEqual(default_state_dir(), legacy)
+            local.mkdir(parents=True)
+            self.assertEqual(default_state_dir(), local)
+
+    def test_maintenance_barrier_blocks_registry_operations_across_processes(self):
+        import subprocess
+        import sys
+
+        from mcp_lab.state import maintenance_lock
+
+        script = """
+from mcp_lab.state import maintenance_lock
+with maintenance_lock(exclusive=True):
+    print("locked", flush=True)
+    input()
+"""
+        child = subprocess.Popen(
+            [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, env=os.environ.copy(),
+        )
+        try:
+            self.assertEqual(child.stdout.readline().strip(), "locked")
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                list_workspaces()
+        finally:
+            child.kill()
+            child.communicate(timeout=5)
+        self.assertEqual(list_workspaces(), [])
+        with maintenance_lock(exclusive=True):
+            pass
+
     def test_register_and_list_store_canonical_workspace_metadata(self):
         workspace = self.make_workspace()
         registered = register_workspace("  example  ", workspace)

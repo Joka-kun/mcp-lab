@@ -5,6 +5,8 @@ The registry stores metadata only. It never scans directories or reads project f
 from __future__ import annotations
 
 import os
+import fcntl
+import functools
 import sqlite3
 import stat
 import unicodedata
@@ -49,7 +51,18 @@ def default_state_dir() -> Path:
             raise ValueError("XDG_STATE_HOME must be an absolute path")
     else:
         root = Path.home() / ".local" / "state"
-    return root / "mcp-lab"
+    legacy = root / "mcp-lab"
+    configured_root = os.environ.get("MCP_LAB_ROOT")
+    checkout = Path(configured_root).expanduser().resolve() if configured_root else Path.cwd()
+    if configured_root or (
+        (checkout / "compose.yaml").is_file()
+        and (checkout / "versions" / "components.lock.json").is_file()
+    ):
+        local = checkout / ".state" / "registry"
+        # Preserve existing state until the operator explicitly relocates it.
+        if local.exists() or not (legacy / _DATABASE_NAME).exists():
+            return local
+    return legacy
 
 
 def _assert_owned_private(path: Path, *, directory: bool) -> None:
@@ -76,6 +89,35 @@ def private_state_dir() -> Path:
     state_dir = state_dir.resolve(strict=True)
     _assert_owned_private(state_dir, directory=True)
     return state_dir
+
+
+
+@contextmanager
+def maintenance_lock(*, exclusive: bool = False) -> Iterator[None]:
+    """Coordinate state operations across local processes."""
+    state = private_state_dir()
+    path = state / "maintenance.lock"
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise PermissionError("maintenance lock must be an owner-only regular file")
+        try:
+            fcntl.flock(descriptor, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("MCP Lab state is busy with maintenance or active operations") from exc
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def guarded_operation(function):
+    """Hold the shared maintenance barrier for an entire multi-step operation."""
+    @functools.wraps(function)
+    def wrapped(*args, **kwargs):
+        with maintenance_lock():
+            return function(*args, **kwargs)
+    return wrapped
 
 
 def _database_path() -> Path:
@@ -179,11 +221,12 @@ def _open_database() -> sqlite3.Connection:
 
 @contextmanager
 def _database() -> Iterator[sqlite3.Connection]:
-    connection = _open_database()
-    try:
-        yield connection
-    finally:
-        connection.close()
+    with maintenance_lock():
+        connection = _open_database()
+        try:
+            yield connection
+        finally:
+            connection.close()
 
 
 def _validate_name(name: str) -> tuple[str, str]:

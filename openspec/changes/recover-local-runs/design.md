@@ -5,3 +5,15 @@ Keep one coordinator and the legacy per-run lock for local review and delivery. 
 Index workspace request keys and pending Docker runs in SQLite so queue and submission lookups use indexes as completed history grows. The migration changes indexes without rewriting run payloads or artifact paths.
 
 Docker workers keep their writable checkout and Git index in tmpfs. Existing Git objects are read through a Git alternate on the read-only staged checkout, avoiding a second copy of the object database.
+
+## Consistent backup boundary
+
+Base revision: 6f533eaa.
+
+A consistent snapshot needs one maintenance barrier across workspace and project registration, workflow submission, attempt execution, review, delivery and Beads outcome publication. The barrier must cover complete operations, including artifact writes before and after SQLite commits. Locking SQLite transactions alone does not freeze files. The MCP workspace registration tool and direct library entry points must acquire the same barrier as CLI entry points. Nested operations need reentrant shared ownership without accidentally releasing another thread's lock. The coordinator must release its shared ownership when idle, so an exclusive backup request can make progress.
+
+A Beads database can also be modified by a separate `bd` process, another checkout or a Dolt remote. A lock implemented only in MCP Lab cannot pause those writers. Backup must use Beads' supported backup mechanism and require the selected Beads store to be quiesced by its operator, or verify a supported consistent snapshot protocol before claiming cross-store consistency. Independent Beads writes during the SQLite snapshot must not be silently presented as atomic.
+
+Backups must be created in a private staging directory outside the source state and selected projects. The published snapshot requires an integrity manifest and atomic finalization. Restore must verify all content before making changes and retain the prior state for rollback. Existing receipts use absolute state and workspace paths, so restore at a different path requires explicit relocation or rejection. Credentials remain outside the snapshot unless explicitly selected.
+
+Qualification must cover normal entry points and direct adapters, concurrent submissions and review, process death at each persistence boundary, a failed Beads backup, corrupted archives and a complete restore on disposable state. It must not depend on network access or an existing Home Lab.

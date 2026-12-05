@@ -17,7 +17,7 @@ from typing import Any, Callable, Iterator
 
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, run_bounded_process
-from mcp_lab.state import private_state_dir, resolve_workspace
+from mcp_lab.state import guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
 
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
@@ -71,6 +71,7 @@ def _directory(run_id: str) -> Path:
 def _read(directory: Path) -> dict[str, Any]:
     return run_store.load(directory)
 
+@guarded_operation
 def get_run(run_id: str) -> dict[str, Any]:
     return _read(_directory(run_id))
 
@@ -113,6 +114,7 @@ def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None =
     return result.stdout.removesuffix("\n")
 
 
+@guarded_operation
 def start_run(
     workspace_id: str, request: str, check: list[str], *,
     project_id: str | None = None, worker_image: str | None = None,
@@ -267,10 +269,11 @@ def _exclusive_operation(path: Path, message: str) -> Iterator[None]:
 
 @contextmanager
 def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
-    directory = _directory(run_id)
-    _read(directory)
-    with _exclusive_operation(directory / "lock", "a workflow operation is already running"):
-        yield directory, _read(directory)
+    with maintenance_lock():
+        directory = _directory(run_id)
+        _read(directory)
+        with _exclusive_operation(directory / "lock", "a workflow operation is already running"):
+            yield directory, _read(directory)
 
 
 def cancel_run(run_id: str) -> dict[str, Any]:

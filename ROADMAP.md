@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. The live task store records their current status.
+MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. The live task store records their current status.
 
 ## Working today
 
