@@ -2,12 +2,12 @@
 
 **Updated:** 2026-12-05  
 **Product direction:** Greenfield self-hosted AI developer + infrastructure platform  
-**Canonical task tracker:** Beads (not yet initialized for this repository)  
+**Canonical task tracker:** GitHub Issues (coordination issue #148)\
 **Latest verified implementation commit:** 1faf81aa2a0467fe76abc7e5f5971ca4c900c6cc601f9081ed6d2184fde7cdd2  
 **Current working branch:** feat/greenfield-core  
 **Draft PR:** #22 — Greenfield MCP Lab: clean Core foundation and upstream manifest
 
-This is the persistent milestone/status roadmap. Individual tasks and dependencies belong in Beads once the repository has a real Beads workspace; this file is not a parallel task tracker.
+This is the persistent milestone/status roadmap. Track individual tasks, dependencies and owners in GitHub Issues. Qualify Beads as an upstream product integration in disposable fixtures.
 
 ## Product ownership boundary
 
@@ -41,7 +41,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Upstream limitation: Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. Exact-revision CI indexing is verified, but production stale-index protection requires an MCP Lab-owned receipt and gate.
 - The component-summary hot path reads the cached manifest without deep-copying the entire manifest on each MCP tool call, while returning fresh dictionaries to callers.
 - The manifest validator rejects boolean schema versions, malformed component IDs and boolean artifact sizes. Partial qualification requires evidence and open checks; qualified status requires evidence and zero remaining checks.
-- Canonical Beads workspace initialization, ARM64 execution and canonical remote sync remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, persistent freshness receipt/stale-index rejection, rebuild/recovery and managed lifecycle remain pending. Superpowers skill discovery remains pending.
+- Beads ARM64 execution and remote sync qualification remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, persistent freshness receipt/stale-index rejection, rebuild/recovery and managed lifecycle remain pending. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -82,7 +82,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - [ ] Generate a hash-locked transitive Python dependency lock for supported platforms.
 - [ ] Implement a minimal self-hosted installer/runtime and Docker Compose packaging; do not import the old Home Lab runtime or its service topology.
-- [ ] Execute the project-local bootstrap, initialize the canonical Beads workspace and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
+- [ ] Execute product bootstrap in a clean environment and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Add an MCP Lab-owned workspace registry/configuration and profile lifecycle.
 - [ ] Qualify the official tunnel-client in a separate project-local profile without changing any existing production tunnel.
@@ -90,9 +90,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## P2 — Bootstrap native Developer Ecosystem
 
-- [ ] Initialize the project-owned Beads workspace and create real task/dependency records.
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
-- [ ] Verify Beads ARM64 execution and canonical project remote push/pull.
+- [ ] Verify Beads ARM64 execution and remote push/pull in a disposable workspace.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.

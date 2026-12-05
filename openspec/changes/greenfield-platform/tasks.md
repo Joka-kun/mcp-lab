@@ -13,9 +13,9 @@
 
 ## 2. Bootstrap native Developer Ecosystem
 
-- [ ] 2.1 Initialize the project-owned Beads workspace and create real task/dependency records.
+- [x] 2.1 Record GitHub Issues as MCP Lab's engineering task registry in coordination issue #148.
 - [x] 2.2 Verify the Beads 1.3.4 amd64 artifact and isolated init/create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI without modifying AGENTS.md.
-- [ ] 2.3 Initialize the canonical Beads workspace, verify Dolt remote push/pull and execute the arm64 artifact.
+- [ ] 2.3 Verify Dolt remote push/pull in a disposable Beads workspace and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
 - [ ] 2.5 Exercise the OpenSpec proposal/validate/archive lifecycle in an isolated project copy.
 - [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; match the exact workflow Git SHA around a clean synchronous fast index; verify root/head context, metadata_match coverage, graph search, inbound trace_path and native STDIO scout-profile tests in CI.

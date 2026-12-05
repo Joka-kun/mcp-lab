@@ -2,7 +2,7 @@
 
 ## Source-of-truth ownership
 
-- **Beads** owns engineering tasks, dependencies, blockers and claims. Do not duplicate its task graph in Markdown or GitHub Issues.
+- **GitHub Issues** owns MCP Lab engineering tasks, dependencies, blockers and assignments. Issue #148 is the coordination index. Use one issue and one owner per task. Beads qualification is limited to disposable product fixtures. Do not install, bootstrap or initialize it for MCP Lab task tracking.
 - **OpenSpec** owns significant requirements, proposals, design decisions and change lifecycle.
 - **Codebase Memory** owns its derived code index. Its results are trusted only after a successful index for the exact Git revision and coverage verification.
 - **Superpowers** supplies the selected agent's engineering skills and methodology.
@@ -12,8 +12,8 @@
 
 ## Before implementation
 
-1. Check whether the project-local Beads executable and workspace are available. If they are, run `bd prime`, inspect `bd ready`, show and claim the selected task.
-2. If Beads is not yet bootstrapped, do not create a circular blocker: use `mcp-lab components install beads` or `mcp-lab bootstrap --profile developer` to install only the exact pinned candidates from `versions/components.lock.json` into `.state/components/`. The installer verifies archive size and SHA-256, but installation alone does not qualify or activate a component. Then initialize the project workspace with `bd init --skip-agents`. Until that bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not invent Beads IDs or claim that Beads is active. Do not use stealth mode for the canonical project workspace.
+1. Check the GitHub Issue for the task, assigned owner, dependencies and acceptance criteria. Reuse its existing branch and PR when present.
+2. Record the base commit and verification scope in the issue. Use disposable workspaces to qualify native components.
 3. For significant changes, create/update an OpenSpec change and run native validation before implementation. If OpenSpec is not yet installed, bootstrap its pinned standalone binary and validate; keep the change open until implementation and verification are complete.
 4. Do not run `openspec init` or `openspec update` as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Make agent-harness setup a separately reviewed action.
 5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `mcp-lab --root <MCP-Lab-root> codebase status --workspace <selected-workspace> --coverage-path <relevant-path> --require-fresh`; reindex if stale. Use source and tests directly whenever the receipt or requested coverage is missing.
@@ -33,10 +33,10 @@
 
 ## Completion and roadmap
 
-A task is complete only with the required tests, a source commit, OpenSpec verification/archive where applicable, and a Beads close record containing the actual commit and verification evidence when the canonical workspace is available. During initial bootstrap, use OpenSpec, Git and passing CI as explicit temporary evidence until Beads and Codebase Memory are operational; never fabricate Beads IDs or index receipts. Restore the full evidence requirement once each component is available.
+A task is complete only with the required tests, a source commit, OpenSpec verification/archive where applicable, and a GitHub Issue record linking the commit, PR and actual verification evidence.
 
 Update root ROADMAP.md after every project work session. It is a milestone/status view, not a duplicate task tracker.
 
 ## Bootstrap caveat
 
-The project-local candidate installer and CLI bootstrap are implemented and unit-tested; they verify pinned archive size/SHA-256, safely extract one allowlisted executable and store versioned receipts without activation. Signed checksum verification, ARM64 execution and actual canonical bootstrap remain pending. Beads 1.3.4 amd64 artifact verification, scratch init/create/dependency/ready/claim/close, and Dolt backup/restore are verified in CI with telemetry disabled. The fixture uses --skip-agents and verifies that AGENTS.md is preserved. The canonical project Beads workspace, ARM64 execution and remote Dolt sync remain pending. OpenSpec 2.3.0 strict validation is verified in CI, but its archive lifecycle remains pending. Codebase Memory 0.12.1 amd64 fast-index, exact workflow Git SHA, metadata_match coverage, graph search, inbound trace_path and restricted scout MCP STDIO smoke tests are verified in CI. MCP Lab now records the indexed Git SHA, clean-tree state, installed CBM identity and per-path coverage in an atomic receipt under its own `.state/`; `codebase status --require-fresh` fails closed after source or binary changes. A Core-level proxy for enforcing the gate on every agent-facing graph call, signed checksum verification, ARM64, rebuild/restore and managed lifecycle remain pending. Superpowers skill discovery is also pending. Do not fabricate their outputs or completion receipts.
+The project-local candidate installer and CLI bootstrap are implemented and unit-tested; they verify pinned archive size/SHA-256, safely extract one allowlisted executable and store versioned receipts without activation. Signed checksum verification, ARM64 execution and actual canonical bootstrap remain pending. Beads 1.3.4 amd64 artifact verification, scratch init/create/dependency/ready/claim/close, and Dolt backup/restore are verified in CI with telemetry disabled. The fixture uses --skip-agents and verifies that AGENTS.md is preserved. Beads ARM64 execution and remote Dolt sync qualification remain pending. OpenSpec 2.3.0 strict validation is verified in CI, but its archive lifecycle remains pending. Codebase Memory 0.12.1 amd64 fast-index, exact workflow Git SHA, metadata_match coverage, graph search, inbound trace_path and restricted scout MCP STDIO smoke tests are verified in CI. MCP Lab now records the indexed Git SHA, clean-tree state, installed CBM identity and per-path coverage in an atomic receipt under its own `.state/`; `codebase status --require-fresh` fails closed after source or binary changes. A Core-level proxy for enforcing the gate on every agent-facing graph call, signed checksum verification, ARM64, rebuild/restore and managed lifecycle remain pending. Superpowers skill discovery is also pending. Do not fabricate their outputs or completion receipts.
