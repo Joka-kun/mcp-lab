@@ -51,6 +51,8 @@ The coordinator approved this SHA as a **structural development base**. It is no
 
 The product draft in #151 names requirements but does not assign stable identifiers. The IDs below are local traceability IDs for this matrix; they are not canonical OpenSpec IDs. REQ-16 and REQ-17 were added to keep the matrix aligned to the two requirements now split explicitly in the current #151 draft while preserving the original local IDs.
 
+REQ-08 covers the approved base SHA and task-worktree identity; REQ-16 separately covers host qualification of the worker identity, OS sandbox and broker. REQ-09 covers authorization targets and action grants; REQ-17 separately covers pause/resume/cancel lifecycle controls.
+
 | ID | #151 requirement |
 |---|---|
 | REQ-01 | Workspace-scoped request intake |
@@ -60,11 +62,11 @@ The product draft in #151 names requirements but does not assign stable identifi
 | REQ-05 | OpenSpec owns the approved specification |
 | REQ-06 | Dependency and conflict-aware scheduling |
 | REQ-07 | Provider-neutral execution experience |
-| REQ-08 | Exact revision and isolated task execution |
+| REQ-08 | Exact revision and task-worktree isolation |
 | REQ-09 | Explicit operator approvals and controls |
-| REQ-10 | Deterministic verification before review readiness |
-| REQ-11 | Fresh independent review |
-| REQ-12 | Draft PR is the MVP delivery outcome |
+| REQ-10 | Deterministic local verification precedes immutable commit |
+| REQ-11 | Fresh independent review gates remote publication |
+| REQ-12 | Draft PR creation and exact-head CI are separate gates |
 | REQ-13 | Honest progress and status reporting |
 | REQ-14 | Recoverable and idempotent execution |
 | REQ-15 | CLI and MCP are sufficient for MVP |
