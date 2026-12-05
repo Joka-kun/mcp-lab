@@ -40,7 +40,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. Production stale-index protection requires an MCP Lab-owned receipt and gate.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and Core-level graph-proxy enforcement remain pending; the MCP Lab-owned exact-revision receipt and CLI stale-evidence gate are implemented. Superpowers skill discovery remains pending.
+- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. The bounded MCP Lab OpenSpec CLI adapter is implemented; disposable archive CI acceptance remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and Core-level graph-proxy enforcement remain pending; the MCP Lab-owned exact-revision receipt and CLI stale-evidence gate are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -65,6 +65,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Add checksum-verified project-local installation of pinned Beads, OpenSpec and Codebase Memory binaries with safe archive handling and binary integrity receipts.
 
 ## Parallel review branches
+
+- PR #37 — bounded OpenSpec lifecycle CLI: fixed native operations and explicit archive confirmation; disposable archive CI acceptance is pending.
 
 - PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
 - PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
@@ -95,7 +97,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
 - [ ] Verify Beads ARM64 execution and canonical local embedded-Dolt workflow.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
-- [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
+- [x] Add a bounded MCP Lab CLI for OpenSpec list/show/strict-validate and explicitly confirmed archive.
+- [ ] Verify native OpenSpec archive lifecycle in a disposable project copy through the CLI adapter.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and enforce the freshness gate on every agent-facing graph call through the Core-level adapter/proxy.
@@ -104,7 +107,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## P3 — Bounded native adapters and lifecycle
 
-- [ ] Add allowlisted Beads, OpenSpec and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
+- [ ] Add allowlisted Beads and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
+- [x] Add bounded OpenSpec list/show/strict-validate/archive operations with explicit confirmation and process limits.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt and expose fail-closed CLI freshness status; graph-answer enforcement through the Core proxy remains open.

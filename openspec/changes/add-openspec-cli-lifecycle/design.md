@@ -1,0 +1,41 @@
+# Design: Bounded OpenSpec lifecycle adapter
+
+## Context
+
+OpenSpec 2.3.0 is installed as a standalone pinned binary under MCP Lab's project-local component state. It owns change discovery, schema validation, delta-spec semantics and archive transactions. MCP Lab should only supervise this binary; it must not reproduce the specification engine.
+
+## Goals
+
+- Expose read-only list/show/strict-validate operations through the installed MCP Lab CLI.
+- Expose archive only with explicit workspace and operator confirmation.
+- Keep process execution bounded and isolated.
+- Prove archive behavior in a disposable copy, not the active repository.
+
+## Non-goals
+
+- Reimplementing OpenSpec schema parsing, validation, delta merging or archive rollback.
+- Arbitrary CLI argument passthrough or shell execution.
+- Automatic `openspec init`, `openspec update`, change generation or agent-skill installation.
+- Automatically installing/updating the OpenSpec binary during a lifecycle operation.
+
+## Technical approach
+
+- Resolve the installed binary through the existing checksum/receipt verifier.
+- Canonicalize the selected workspace and require a real `openspec/` directory.
+- Construct a fixed argument vector for each supported operation.
+- Validate item names as lowercase kebab-case; for archive, also require an existing non-symlink active change directory.
+- Use stdin=DEVNULL, a minimal environment, no shell, a 30-second default timeout, a 120-second archive timeout and a 1 MB combined output cap.
+- Drain stdout/stderr concurrently with selectors; terminate the process group if the deadline or output cap is exceeded.
+- Preserve native exit status and output.
+- Require `--confirm` before invoking native archive with `--yes`; always retain native validation.
+- In CI, list/show/validate the actual active change and archive a copied fixture in a temporary directory.
+
+## Security and failure behavior
+
+Invalid names, missing workspaces, symlinked archive targets and missing confirmation are rejected before process execution. A missing or invalid installed-binary receipt fails closed. Timeouts and output overflow terminate the child process group. Native validation errors are returned without attempting a fallback or bypass.
+
+## Trade-offs
+
+- The adapter intentionally exposes fewer options than upstream. This keeps the product surface reviewable and avoids accidentally disabling validation.
+- Hash verification before each invocation costs a small file read but prevents executing a replaced binary under a stale receipt.
+- Archive is not a dry-run; explicit confirmation and a disposable CI copy provide the safety boundary.

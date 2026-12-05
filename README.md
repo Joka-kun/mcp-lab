@@ -55,6 +55,8 @@ mcp-lab --version
 mcp-lab status
 mcp-lab components list
 mcp-lab bootstrap --profile developer
+mcp-lab --root /path/to/mcp-lab openspec list --workspace /path/to/project
+mcp-lab --root /path/to/mcp-lab openspec validate greenfield-platform --workspace /path/to/project
 mcp-lab --root /path/to/mcp-lab codebase index --workspace /path/to/repo --coverage-path src/main.py
 mcp-lab --root /path/to/mcp-lab codebase status --workspace /path/to/repo --coverage-path src/main.py --require-fresh
 mcp-lab server run
@@ -73,4 +75,4 @@ The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to std
 - No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
 
-See docs/architecture.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.
+See docs/architecture.md, docs/openspec.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.
