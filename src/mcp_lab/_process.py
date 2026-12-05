@@ -39,28 +39,29 @@ def _reap_leader(process: subprocess.Popen[bytes]) -> None:
 
 
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Terminate descendants too, including when the original leader has exited."""
+    """Allow the complete group a bounded SIGTERM grace period, then reap it."""
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
         _reap_leader(process)
         return
 
-    try:
-        process.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        pass
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
 
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        _reap_leader(process)
-        return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            break
+        time.sleep(min(0.01, remaining))
 
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
     _reap_leader(process)
 
 

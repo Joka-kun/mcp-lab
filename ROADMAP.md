@@ -53,8 +53,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The active branch `refactor/shared-bounded-process-runner-current` is based on the latest PR #29 head, not the older pre-rebase CLI commit.
 - Codebase Memory's duplicated subprocess implementation is being replaced by one internal `mcp_lab._process` runner for concurrent pipe draining, deadlines, per-stream/total output limits and process-group cleanup.
 - The Codebase adapter keeps its existing 2 MiB per-stream budget and domain-specific errors; the shared helper adds no dependency, daemon, container or network hop.
-- Tests cover concurrent stdout/stderr capture, native exit codes, per-stream and total limits, invalid inputs and descendant cleanup after the original process exits.
-- PR #75 CI run 47497425322 and Secret Scan run 47497425309 failed with no workflow steps; reruns also failed before the first step. No test suite or secret scan ran on this exact head. Eight focused local process-runner checks passed.
+- Tests cover concurrent stdout/stderr capture, native exit codes, per-stream and total limits, invalid inputs and descendant cleanup after the original process exits. A new regression test also verifies that descendants receive time to complete SIGTERM handlers before forced termination.
+- PR #75 hosted CI and Secret Scan attempts failed before runner assignment (`runner_id=0`, empty runner name, zero steps); no suite or scan ran on this exact head. Eight focused process-runner checks were reported for the earlier head; the graceful-shutdown regression is newly added and still requires execution.
 - The OpenSpec lifecycle from PR #37 will be ported separately onto the current Core after the shared process runner is reviewed.
 
 ## Implemented

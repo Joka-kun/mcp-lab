@@ -80,6 +80,46 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 timeout_seconds=1,
             )
 
+    def test_descendants_receive_graceful_shutdown_after_leader_exits(self):
+        marker = self.root / "descendant-shutdown"
+        ready = self.root / "descendant-ready"
+        child = "\\n".join((
+            "import signal, time",
+            "from pathlib import Path",
+            "def stop(_signum, _frame):",
+            "    Path(__MARKER__).write_text('graceful', encoding='utf-8')",
+            "    raise SystemExit(0)",
+            "signal.signal(signal.SIGTERM, stop)",
+            "Path(__READY__).write_text('ready', encoding='utf-8')",
+            "time.sleep(30)",
+        ))
+        child = child.replace("__MARKER__", repr(str(marker)))
+        child = child.replace("__READY__", repr(str(ready)))
+        parent = "\\n".join((
+            "import os, subprocess, sys, time",
+            "subprocess.Popen([sys.executable, '-I', '-S', '-c', sys.argv[1]],",
+            "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
+            "deadline = time.monotonic() + 2",
+            "while not os.path.exists(sys.argv[2]) and time.monotonic() < deadline:",
+            "    time.sleep(0.01)",
+            "if not os.path.exists(sys.argv[2]):",
+            "    raise SystemExit('descendant did not become ready')",
+        ))
+        result = run_bounded_process(
+            [sys.executable, "-I", "-S", "-c", parent, child, str(ready)],
+            cwd=self.root,
+            environment=self.environment,
+            timeout_seconds=3,
+            max_total_output_bytes=1024,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(ready.is_file(), "descendant did not install its shutdown handler")
+        self.assertEqual(
+            marker.read_text(encoding="utf-8"),
+            "graceful",
+            "descendant was killed before its SIGTERM handler could finish",
+        )
+
     def test_successful_leader_does_not_leave_descendants_running(self):
         marker = self.root / "orphan-survived"
         spawned = self.root / "orphan-spawned"
