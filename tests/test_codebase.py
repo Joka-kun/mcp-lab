@@ -94,6 +94,32 @@ class CodebaseReceiptTests(unittest.TestCase):
             / f"{project_id}.json"
         )
 
+    def test_fresh_scout_context_reuses_verified_runtime_and_receipt(self):
+        from mcp_lab.codebase import fresh_scout_context
+
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()) as installed,
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value="src/mcp_lab/components.py metadata_match",
+            ) as coverage,
+        ):
+            binary, workspace, env, project_id, receipt = fresh_scout_context(
+                self.product,
+                self.workspace_id,
+                coverage_paths=("src/mcp_lab/components.py",),
+            )
+
+        installed.assert_called_once_with(self.product)
+        coverage.assert_called_once()
+        self.assertEqual(binary, self.binary)
+        self.assertEqual(workspace, self.workspace.resolve())
+        self.assertEqual(project_id, receipt["project_id"])
+        self.assertEqual(receipt["git_head_sha"], HEAD)
+        self.assertEqual(env["CBM_ALLOWED_ROOT"], str(self.workspace.resolve()))
+
     def test_index_writes_private_receipt_outside_workspace(self):
         receipt = self.index_once()
         self.assertEqual(receipt["git_head_sha"], HEAD)
