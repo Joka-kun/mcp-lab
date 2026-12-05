@@ -159,6 +159,60 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_symlinked_archive_directory(self, install_status, run_native):
+        outside = self.root / "outside-archive"
+        outside.mkdir()
+        archive = self.workspace / "openspec" / "changes" / "archive"
+        archive.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "archive/ destination is unsafe"):
+            archive_change(
+                self.project_root,
+                self.workspace,
+                "add-feature",
+                confirmed=True,
+            )
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_symlinked_spec_destination_directory(self, install_status, run_native):
+        source = self.change / "specs" / "capability"
+        source.mkdir(parents=True)
+        (source / "spec.md").write_text("# Capability\\n", encoding="utf-8")
+        outside = self.root / "outside-specs"
+        outside.mkdir()
+        destination = self.workspace / "openspec" / "specs"
+        destination.mkdir()
+        (destination / "capability").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "destination spec directory is not a real directory"):
+            archive_change(
+                self.project_root,
+                self.workspace,
+                "add-feature",
+                confirmed=True,
+            )
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_symlinked_source_spec_tree(self, install_status, run_native):
+        outside = self.root / "outside-source-specs"
+        outside.mkdir()
+        (self.change / "specs").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "change specs/ tree is unsafe"):
+            archive_change(
+                self.project_root,
+                self.workspace,
+                "add-feature",
+                confirmed=True,
+            )
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
     def test_workspace_replaced_by_symlink_during_binary_lookup_is_rejected(self, install_status, run_native):
         replacement = self.root / "replacement"
         (replacement / "openspec" / "changes").mkdir(parents=True)

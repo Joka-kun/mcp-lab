@@ -42,17 +42,79 @@ def _require_real_directory(path: Path, label: str) -> None:
         raise OpenSpecError(f"{label} is missing or unsafe")
 
 
+def _require_optional_real_directory(path: Path, label: str) -> None:
+    """Allow a missing destination directory, but never follow a symlink."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise OpenSpecError(f"{label} is unsafe") from exc
+    if not stat.S_ISDIR(mode):
+        raise OpenSpecError(f"{label} is unsafe")
+
+
+def _validate_archive_spec_targets(change_dir: Path, specs_root: Path) -> None:
+    """Reject symlinks and incompatible existing targets before native spec merge."""
+    source_specs = change_dir / "specs"
+    try:
+        source_mode = source_specs.lstat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise OpenSpecError("active OpenSpec change specs/ tree is unsafe") from exc
+    if not stat.S_ISDIR(source_mode):
+        raise OpenSpecError("active OpenSpec change specs/ tree is unsafe")
+
+    _require_optional_real_directory(specs_root, "OpenSpec destination specs/ directory")
+    pending = [(source_specs, specs_root)]
+    while pending:
+        source_dir, target_dir = pending.pop()
+        try:
+            entries = list(os.scandir(source_dir))
+        except OSError as exc:
+            raise OpenSpecError("active OpenSpec change specs/ tree cannot be inspected safely") from exc
+
+        for entry in entries:
+            if entry.is_symlink():
+                raise OpenSpecError("active OpenSpec change specs/ tree contains a symlink")
+            source = Path(entry.path)
+            target = target_dir / entry.name
+            try:
+                target_mode = target.lstat().st_mode
+            except FileNotFoundError:
+                target_mode = None
+            except OSError as exc:
+                raise OpenSpecError("OpenSpec destination spec target is unsafe") from exc
+
+            if entry.is_dir(follow_symlinks=False):
+                if target_mode is not None and not stat.S_ISDIR(target_mode):
+                    raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
+                pending.append((source, target))
+            elif entry.is_file(follow_symlinks=False):
+                if target_mode is not None and (
+                    not stat.S_ISREG(target_mode) or target.stat().st_nlink > 1
+                ):
+                    raise OpenSpecError("OpenSpec destination spec file is not a private regular file")
+            else:
+                raise OpenSpecError("active OpenSpec change specs/ tree contains an unsupported file")
+
+
 def _revalidate_workspace_root(root: Path, *, required_change: str | None = None) -> None:
-    """Reject workspace or archive-target replacement immediately before native execution."""
+    """Reject workspace, archive and spec-target symlink replacement before native execution."""
     _require_real_directory(root, "OpenSpec workspace")
-    _require_real_directory(root / "openspec", "workspace openspec/ directory")
+    openspec_root = root / "openspec"
+    _require_real_directory(openspec_root, "workspace openspec/ directory")
     if required_change is not None:
-        changes_dir = root / "openspec" / "changes"
+        changes_dir = openspec_root / "changes"
         _require_real_directory(changes_dir, "OpenSpec changes directory")
-        _require_real_directory(
-            changes_dir / required_change,
-            f"active OpenSpec change {required_change}",
+        change_dir = changes_dir / required_change
+        _require_real_directory(change_dir, f"active OpenSpec change {required_change}")
+        _require_optional_real_directory(
+            changes_dir / "archive",
+            "OpenSpec changes/archive/ destination",
         )
+        _validate_archive_spec_targets(change_dir, openspec_root / "specs")
 
 
 def _child_environment() -> dict[str, str]:

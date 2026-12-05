@@ -35,6 +35,7 @@ MCP Lab requires all of the following:
 - an explicit `--workspace` path;
 - a valid lowercase kebab-case change name;
 - an existing, non-symlink active change directory;
+- no symlinked source spec tree, archive destination, or existing destination path that could redirect a delta-spec merge;
 - the explicit `--confirm` flag.
 
 Only after these checks does MCP Lab invoke the pinned native command `openspec archive <name> --yes`. Native validation remains enabled; MCP Lab does not pass `--no-validate` or silently skip spec updates. Without `--confirm`, no OpenSpec process is started.
