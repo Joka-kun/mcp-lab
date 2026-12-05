@@ -1,4 +1,4 @@
-# ADR 0023: Keep component inventory on a lightweight verified path
+# ADR 0023: Keep inventory lightweight and installation evidence verified
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
