@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +131,9 @@ def recoverable_ids() -> list[str]:
             row["id"] for row in db.execute(
                 """SELECT id FROM workflow_runs WHERE status IN ('queued', 'running')
                      AND json_type(payload, '$.worker_image') = 'text'
-                   ORDER BY rowid"""
+                     AND COALESCE(json_extract(payload, '$.dispatch_wait.retry_after'), 0) <= ?
+                   ORDER BY rowid""",
+                (int(time.time()),),
             )
         ]
 

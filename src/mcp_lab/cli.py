@@ -285,6 +285,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
                     executor=args.executor, request_key=args.request_key,
                     beads_task=beads_task, spec_change=args.spec_change,
+                    beads_root=project_root if args.from_beads or args.next_beads else None,
+                    beads_manifest=manifest_path,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)

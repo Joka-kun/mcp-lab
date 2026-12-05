@@ -44,6 +44,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** MCP Lab selects the highest-priority ready task without an existing run and queues one run
 - **AND** equal priorities are ordered by task ID and an exhausted ready list reports idle
 
+#### Scenario: Beads readiness changes before execution
+
+- **WHEN** a queued run was admitted from Beads and its task becomes blocked before an attempt starts
+- **THEN** it remains queued without consuming an attempt
+- **AND** the worker reports a retry time and can start the run once Beads reports it ready again
+
 #### Scenario: An operator cancels waiting work
 
 - **WHEN** an operator cancels a waiting run before a worker claims it

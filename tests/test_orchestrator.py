@@ -377,6 +377,50 @@ class LocalWorkflowTests(unittest.TestCase):
             self.assertEqual(self.call(*arguments), (0, {"status": "idle"}))
             self.assertEqual(native.call_count, 7)
 
+    def test_beads_dispatch_wait_does_not_consume_attempts_and_backs_off(self):
+        queued = start_run(
+            self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+            queue=True, patch=self.patch, beads_task="mcplab-abc", beads_root=self.root,
+        )
+        with (
+            patch("mcp_lab.beads.is_ready", side_effect=[False, True]) as readiness,
+            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+                stdout="", stderr="", returncode=0,
+            )) as launch,
+            patch("mcp_lab.orchestrator.time.time", return_value=1000) as clock,
+        ):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+            waiting = self.call("status", queued["id"])[1]
+            self.assertEqual(waiting["dispatch_wait"], {"reason": "beads_not_ready", "retry_after": 1030})
+            self.assertEqual(waiting["attempts"], [])
+            launch.assert_not_called()
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+            self.assertEqual(readiness.call_count, 1)
+            clock.return_value = 1030
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+        verified = self.call("status", queued["id"])[1]
+        self.assertEqual(verified["status"], "verified")
+        self.assertNotIn("dispatch_wait", verified)
+        self.assertEqual(len(verified["attempts"]), 1)
+
+    def test_unavailable_beads_does_not_allow_dispatch(self):
+        queued = start_run(
+            self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+            queue=True, patch=self.patch, beads_task="mcplab-abc", beads_root=self.root,
+        )
+        with (
+            patch("mcp_lab.beads.is_ready", side_effect=ValueError("test read failure")),
+            patch("mcp_lab.docker_worker.launch") as launch,
+            redirect_stderr(StringIO()) as stderr,
+        ):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 1)
+            launch.assert_not_called()
+        self.assertIn("Beads readiness check failed", stderr.getvalue())
+        waiting = self.call("status", queued["id"])[1]
+        self.assertEqual(waiting["status"], "queued")
+        self.assertEqual(waiting["dispatch_wait"]["reason"], "beads_unavailable")
+        self.assertEqual(waiting["attempts"], [])
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 

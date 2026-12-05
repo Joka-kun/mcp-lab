@@ -23,6 +23,7 @@ _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _MAX_PATCH = 2 * 1024 * 1024
 _MAX_ATTEMPTS = 3
+_BEADS_RECHECK_SECONDS = 30
 _SHELLS = {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 
 
@@ -117,6 +118,7 @@ def start_run(
     project_id: str | None = None, worker_image: str | None = None,
     queue: bool = False, patch: Path | None = None, executor: str | None = None,
     request_key: str | None = None, beads_task: str | None = None, spec_change: str | None = None,
+    beads_root: Path | None = None, beads_manifest: Path | None = None,
 ) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
@@ -136,6 +138,8 @@ def start_run(
         request_key = f"beads:{beads_task}"
     elif request_key is not None and request_key.startswith("beads:"):
         raise ValueError("use --beads-task for Beads request keys")
+    if beads_root is not None and beads_task is None:
+        raise ValueError("Beads admission needs a task ID")
     if spec_change is not None and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", spec_change):
         raise ValueError("use an OpenSpec change name with --spec-change")
     if request_key is not None and (not queue or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", request_key)):
@@ -173,6 +177,11 @@ def start_run(
     }
     if beads_task is not None:
         run["beads_task"] = beads_task
+    if beads_root is not None:
+        run["beads_admission"] = {
+            "root": str(beads_root.resolve()),
+            "manifest": str(beads_manifest.resolve()) if beads_manifest is not None else None,
+        }
     if spec_change is not None:
         run["spec_change"] = spec_change
     if project_id is not None:
@@ -272,6 +281,7 @@ def cancel_run(run_id: str) -> dict[str, Any]:
         if run["status"] not in {"queued", "awaiting_candidate"}:
             raise ValueError("only a waiting workflow run can be cancelled")
         run["status"] = "cancelled"
+        run.pop("dispatch_wait", None)
         _save(directory, run)
         return run
 
@@ -301,6 +311,37 @@ def _remove_interrupted_checkout(directory: Path, attempt_number: int) -> None:
     for scratch in attempt.glob("checkout-*"):
         if scratch.is_dir() and not scratch.is_symlink():
             shutil.rmtree(scratch)
+
+
+def _wait_for_beads(directory: Path, run: dict[str, Any], *, defer: bool) -> bool:
+    from mcp_lab.beads import is_ready
+
+    admission = run["beads_admission"]
+    try:
+        if is_ready(
+            Path(admission["root"]), run["workspace_id"], run["beads_task"],
+            manifest_path=Path(admission["manifest"]) if admission["manifest"] else None,
+        ):
+            run.pop("dispatch_wait", None)
+            return False
+    except (OSError, ValueError, RuntimeError) as exc:
+        reason = "beads_unavailable"
+        error = exc
+    else:
+        reason = "beads_not_ready"
+        error = None
+    if not defer:
+        if error is not None:
+            raise RuntimeError(f"Beads readiness check failed: {error}") from error
+        raise ValueError(f"Beads task {run['beads_task']} is missing or not ready")
+    if run["status"] == "running":
+        run["attempts"][-1]["status"] = "interrupted"
+    run["status"] = "queued"
+    run["dispatch_wait"] = {"reason": reason, "retry_after": int(time.time()) + _BEADS_RECHECK_SECONDS}
+    _save(directory, run)
+    if error is not None:
+        raise RuntimeError(f"Beads readiness check failed: {error}") from error
+    return True
 
 
 def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover: bool = False) -> dict[str, Any]:
@@ -339,6 +380,10 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover
         _, root = resolve_workspace(run["workspace_id"])
         if str(root) != run["workspace_path"] or directory.is_relative_to(root):
             raise ValueError("registered workspace path changed after the run started")
+        if run.get("beads_admission"):
+            defer = run["status"] in {"queued", "running"} and patch is None and executor is None
+            if _wait_for_beads(directory, run, defer=defer):
+                return run
         if run["status"] == "running":
             attempts[-1]["status"] = "interrupted"
         if candidate is not None:

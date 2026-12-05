@@ -95,6 +95,13 @@ def next_request(
         return task_id, _request(_exact_task(read, task_id))
 
 
+def is_ready(
+    project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
+) -> bool:
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        return any(item["id"] == task_id for item in _ready(read))
+
+
 def ready_request(
     project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
 ) -> str:
@@ -131,4 +138,6 @@ def inspect_task(
             "spec_change": record.get("spec_change"),
             "pull_request": (record.get("delivery") or {}).get("pull_request"),
         }
+        if record.get("dispatch_wait"):
+            run["dispatch_wait"] = record["dispatch_wait"]
     return {"task": task, "run": run}

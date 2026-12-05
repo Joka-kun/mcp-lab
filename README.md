@@ -158,3 +158,6 @@ For a queued call, replace `--request` with `--from-beads --beads-task TASK-ID` 
 
 
 For one automatic selection, use `--next-beads --queue --worker-image IMAGE --executor /path/in/image` with the project and check arguments. The command chooses a ready task without an existing run, ordered by Beads priority and then task ID. It queues at most one run per invocation and reports `{"status":"idle"}` when no candidate remains.
+
+
+New runs submitted through `--from-beads` or `--next-beads` are checked against Beads again immediately before an attempt. A task that has become blocked stays queued without consuming an attempt. The worker waits 30 seconds between readiness checks. Inspect `dispatch_wait` in `workflow status` for the reason and the next check time.
