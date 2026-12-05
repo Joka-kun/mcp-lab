@@ -22,6 +22,7 @@ Codebase Memory also needs the installed component version and artifact/binary d
 7. Permit `component_inventory(verify_integrity=False)` only for the shared CLI/MCP `lab_status_snapshot` and the MCP developer-component listing. These are non-authoritative summary paths: they must still validate the installation receipt, binary type/size/executable metadata and installation layout, but may skip the full executable hash. The status snapshot reports `component_integrity_status="not_checked"`; each MCP component row reports `integrity_verified=false`. Operator CLI `components list` and Codebase Memory evidence retain full SHA-256 verification. Never cache a successful integrity result across requests.
 8. Traverse existing component-state directory chains with one no-follow `lstat` per path segment, rather than separate symlink, existence and directory checks. Keep missing paths distinct from symlinks, non-directories and inspection errors.
 9. Use one shared 1 MiB I/O chunk constant for download, bounded extraction and SHA-256 streaming.
+10. Open the installed target and `bin/` directory with `O_DIRECTORY|O_NOFOLLOW`, then open `install.json` and the executable relative to those directory descriptors with `O_NOFOLLOW`. Use `fstat` for file type and size, read the receipt from its open descriptor, and calculate full binary SHA-256 from the same descriptor rather than reopening the pathname. The reduced-assurance inventory may use `O_PATH` for metadata-only binary inspection; it must not read or hash the binary.
 
 ## Consequences
 
