@@ -4,8 +4,8 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** refactor/shared-bounded-process-runner  
-**Stacked review:** shared bounded process runner, based on PR #29 (CI pending)
+**Current working branch:** feat/openspec-managed-lifecycle-final-20261205  
+**Stacked review:** PR #93 — registered-workspace OpenSpec lifecycle on the selected PR #69 process-runner foundation; exact-head hosted verification pending.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -46,16 +46,15 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- **Process foundation:** PR #69 adds the private `mcp_lab._process` runner on the current optimized CLI base. Codebase Memory now delegates generic subprocess supervision to it while retaining fixed argv, explicit workspace cwd, its 2 MiB per-stream output cap, environment policy and domain-specific errors.
-- **Bounds and cleanup:** the runner validates argv, environment, finite deadlines and positive output budgets; drains stdout/stderr concurrently; and sends SIGTERM to the complete process group with a one-second grace period before SIGKILL. It always reaps the original child.
-- **Focused tests:** 10 process-runner tests cover output capture, nonzero exit preservation, total/per-stream output limits, required bounds, invalid argv/environment, timeout, descendants after successful leader exit and graceful descendant shutdown.
+- **Process foundation:** PR #69 is the selected shared-runner base. Its latest branch head `ee67204609d474adfbfe0b1c42ed404e5604b6f5562c2acaff1b3bd9e51d5dc0` includes Codebase Memory routing and the one-second process-group SIGTERM grace period before SIGKILL.
+- **Bounds and cleanup:** the runner validates argv, environment, finite deadlines and output budgets; drains stdout/stderr concurrently; and always reaps the original child.
+- **Focused tests:** PR #69 has 10 process-runner tests. PR #93 adds an 11th timeout regression for a descendant that inherits the output pipe. Eleven process-runner scenarios passed in an isolated local harness.
 - **No architectural weight:** the shared runner adds no third-party dependency, daemon, container, network hop or MCP tool. Adapter-specific workspace and operation policy remains outside it.
-- **Exact-head verification:** PR #69 head `f3703020784e5cb91374548a2d5aa03a31a53fdd9a1ead2fd76fbade69870af2` received CI run 47498136846 and Secret Scan run 47498136842, both failing before any job step (`steps=null`). No tests or secret scanning executed on this head; keep PR #69 Draft.
-- **OpenSpec stacking:** PR #73 is the intended child of PR #69, but its base SHA still points to the previous PR #69 head and GitHub reports it non-mergeable. Rebase it before review. PRs #75/#83 are an alternate process/OpenSpec stack; avoid merging both competing foundations.
-- **ADR numbering:** OpenSpec lifecycle and Python dependency-lock branches currently both claim ADR 0019. Resolve this numbering collision before either branch is merged.
-- The old OpenSpec PR #37 is non-mergeable and contains stale CLI/Codebase files; do not merge it as-is.
+- **OpenSpec selection:** PR #93 is the selected child of PR #69. It requires registered workspace IDs, centralizes root revalidation in `state.resolve_workspace`, and reuses the shared runner. PR #73 and PR #83 retain path-based OpenSpec variants; PR #75 is an alternate runner foundation. Do not merge competing stacks together.
+- **ADR numbering:** Python dependency-lock work retains ADR 0019; OpenSpec lifecycle is assigned ADR 0022, avoiding the numbering collision.
+- **Historical branches:** PR #37 is stale/non-mergeable and includes unrelated CLI/Codebase changes; do not merge it as-is. PR #88 is superseded by PR #93.
 
-- **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` now records the shared runner's bounded argv, timeout, output and process-group guarantees; implementation, Codebase Memory routing and focused unit tests are complete, while full-suite/strict-validation and exact-head hosted CI/Secret Scan remain pending.
+- **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` records the shared runner's bounded argv, timeout, output and process-group guarantees. `add-openspec-cli-lifecycle` records the registered-workspace native adapter. Fifteen focused OpenSpec adapter scenarios passed in an isolated local harness; full-suite/strict-validation and the disposable native archive smoke remain pending.
 
 ## Implemented
 
@@ -95,13 +94,17 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI pending.
+- PR #69 — selected shared bounded process runner, including graceful process-group shutdown.
+- PR #93 — registered-workspace OpenSpec lifecycle adapter; 15 focused adapter scenarios and 11 process-runner scenarios passed in isolated local harnesses; full-suite and hosted CI/Secret Scan pending.
+- PR #88 — superseded by PR #93.
 
 ## P0 — Reliable CI and security signal
 
 - [x] Keep full-history and working-tree secret scans blocking.
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
-- [x] Keep CI green after CLI and workspace-registry changes; the current branch passed CI and secret scanning.
+- [x] Keep CI green after CLI and workspace-registry changes on the verified baseline.
+- [ ] Obtain completed exact-head CI and Secret Scan runs for PR #93; its current CI run is queued and its Secret Scan attempt ended before the first step/log, so no hosted verification is claimed.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -136,7 +139,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
-- [ ] Port the bounded OpenSpec lifecycle adapter onto the current optimized CLI base; the existing PR #37 branch is not mergeable.
+- [x] Port the bounded OpenSpec lifecycle adapter onto the current optimized CLI base using registered workspace IDs and the shared process runner (PR #93; focused local adapter/process harnesses pass; hosted verification pending).
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
