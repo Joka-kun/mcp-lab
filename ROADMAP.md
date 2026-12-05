@@ -4,8 +4,8 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** refactor/shared-bounded-process-runner  
-**Stacked review:** shared bounded process runner, based on PR #29 (CI pending)
+**Current working branch:** chore/reconcile-generated-artifact-ignores-rebased  
+**Stacked review:** PR #79 — generated artifact/local-state ignore policy, based on PR #69
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -46,10 +46,11 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- The active review branch is refactor/shared-bounded-process-runner, stacked on the optimized CLI branch from PR #29.
-- Codebase Memory's duplicated subprocess supervision is being replaced by one internal bounded runner. The adapter retains its existing 2 MiB per-stream cap, fixed argv, explicit workspace cwd, environment policy and domain-specific errors.
-- The shared runner adds no runtime dependency, daemon, container or network hop.
-- The current branch has not yet received hosted CI/secret-scan results. Historical measurements and tests from earlier commits are not evidence for this new head.
+- PR #69 extracts Codebase Memory subprocess supervision into one internal bounded runner, stacked on the optimized CLI branch from PR #29.
+- PR #79 (current branch) ports the generated-artifact/local-state ignore policy onto the current PR #69 base; the change is limited to .gitignore and this roadmap record.
+- The ignore policy covers Python and Node caches, virtual environments, build outputs, MCP Lab local state, SQLite/database sidecars, logs, private-key material and editor/OS files while preserving .env.example.
+- A tree audit of the current implementation found no tracked zero-byte, cache, database, log, binary or build-output files; no deletion was justified.
+- PR #69 hosted CI/Secret Scan are still blocked before runner assignment. Historical measurements and tests from earlier commits are not evidence for these new heads.
 - The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files. Its OpenSpec feature will be ported separately onto the optimized current base rather than merged as-is.
 
 ## Implemented
