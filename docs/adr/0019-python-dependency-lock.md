@@ -15,7 +15,7 @@ MCP Lab already has a separate checksum-and-size manifest for external component
 - Commit `uv.lock` with exact transitive package versions and registry artifact hashes.
 - Pin the lockfile toolchain to uv 0.10.0 through `tool.uv.required-version` and the CI setup step.
 - Use `uv sync --locked --no-dev` and `uv run --locked` for source-checkout development and CI. A stale lock is a hard failure.
-- Export the locked runtime dependencies with hashes for the isolated wheel smoke test; install the built MCP Lab wheel without dependency re-resolution.
+- Build the isolated wheel with uv, export the locked runtime dependencies with hashes, then install both the wheel and its runtime graph with `uv pip` without dependency re-resolution.
 - Keep plain `pip install .` supported for direct installs, while documenting that pip does not enforce `uv.lock`.
 - Keep external Beads, OpenSpec, Codebase Memory and Superpowers artifacts under `versions/components.lock.json`; they are not Python dependencies.
 
