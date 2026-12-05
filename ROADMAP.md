@@ -200,7 +200,7 @@ After every project-changing request/session, update the exact branch baseline, 
 - Codebase Memory now delegates to the shared resolver and maps its typed error into CodebaseMemoryError; no duplicate path-resolution policy remains in that adapter.
 - The resolver reads only one registered ID, never scans or auto-registers directories, and rejects missing, non-canonical and symlink-replaced roots.
 - PR #93 consumes the shared resolver for every OpenSpec operation; no raw workspace path is accepted.
-- The OpenSpec adapter also validates archive, source delta and destination spec targets, including symlink/hard-link rejection and post-binary-lookup revalidation.
+- The OpenSpec adapter validates archive, source delta and destination spec targets, including symlink/hard-link rejection and filesystem-identity comparison before and after binary lookup.
 - Exact-head state/Codebase/OpenSpec tests and hosted CI/Secret Scan remain pending; do not mark either PR qualified until they execute.
 
 ## Current engineering cycle — registered-workspace OpenSpec lifecycle
@@ -208,7 +208,7 @@ After every project-changing request/session, update the exact branch baseline, 
 - PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_workspace`; Codebase Memory delegates to it.
 - PR #93 uses the same resolver and the shared `mcp_lab._process` runner. It does not introduce another workspace-root resolver, process supervisor or OpenSpec engine.
 - Every OpenSpec operation requires a registered `workspace_id`; archive also requires `--confirm`. Native OpenSpec retains validation and owns schema/delta/archive semantics.
-- Archive checks the active change, source delta tree, archive directory and destination spec merge targets; symlinked and hard-linked source/destination files are rejected. Targets are checked again after pinned-binary lookup immediately before process launch.
+- Archive checks the active change, source delta tree, archive directory and destination spec merge targets; symlinked and hard-linked source/destination files are rejected. Filesystem identities are compared before and after pinned-binary lookup to detect replacement by another real directory or file.
 - CI registers the repository and a disposable archive copy in a temporary state directory. It verifies the native archive merged requirement headings into the expected main spec files and did not move the repository's active change.
 - The full unit suite, strict OpenSpec validation, scratch archive smoke and Secret Scan remain unverified on this exact branch. Prior hosted runs have failed before runner allocation or been cancelled before steps.
 - ADR 0022 records the OpenSpec lifecycle boundary; ADR 0019 is left for the parallel dependency-lock decision.

@@ -91,48 +91,47 @@ def _run_native(
         raise OpenSpecError(f"OpenSpec process failed: {exc}") from exc
 
 
-def _require_real_directory(path: Path, label: str) -> None:
+def _directory_identity(path: Path, label: str) -> tuple[str, int, int, int]:
     try:
         info = path.lstat()
     except OSError as exc:
         raise OpenSpecError(f"{label} is missing or unsafe") from exc
     if not stat.S_ISDIR(info.st_mode):
         raise OpenSpecError(f"{label} is missing or unsafe")
+    return str(path), info.st_dev, info.st_ino, info.st_nlink
 
 
-def _require_optional_real_directory(path: Path, label: str) -> None:
+def _optional_directory_identity(path: Path, label: str) -> tuple[str, int, int, int]:
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return
+        return str(path), 0, 0, 0
     except OSError as exc:
         raise OpenSpecError(f"{label} is unsafe") from exc
     if not stat.S_ISDIR(info.st_mode):
         raise OpenSpecError(f"{label} is unsafe")
+    return str(path), info.st_dev, info.st_ino, info.st_nlink
 
 
-def _validate_archive_target(root: Path, change: str) -> None:
-    """Reject symlinked archive/spec paths and unsafe existing merge targets."""
+def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, int, int], ...]:
+    """Validate archive merge paths and fingerprint them against lookup-time replacement."""
     openspec_root = root / "openspec"
-    _require_real_directory(openspec_root, "workspace openspec/ directory")
     changes_dir = openspec_root / "changes"
-    _require_real_directory(changes_dir, "OpenSpec changes directory")
     change_dir = changes_dir / change
-    _require_real_directory(change_dir, f"active OpenSpec change {change}")
-    _require_optional_real_directory(changes_dir / "archive", "OpenSpec changes/archive/ destination")
-    specs_root = openspec_root / "specs"
-    _require_optional_real_directory(specs_root, "OpenSpec destination specs/ directory")
+    identities = [
+        _directory_identity(changes_dir, "OpenSpec changes directory"),
+        _directory_identity(change_dir, f"active OpenSpec change {change}"),
+        _optional_directory_identity(changes_dir / "archive", "OpenSpec changes/archive/ destination"),
+        _optional_directory_identity(openspec_root / "specs", "OpenSpec destination specs/ directory"),
+    ]
 
     source_specs = change_dir / "specs"
-    try:
-        source_info = source_specs.lstat()
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        raise OpenSpecError("active OpenSpec change specs/ tree is unsafe") from exc
-    if not stat.S_ISDIR(source_info.st_mode):
-        raise OpenSpecError("active OpenSpec change specs/ tree is unsafe")
+    source_identity = _optional_directory_identity(source_specs, "active OpenSpec change specs/ tree")
+    identities.append(source_identity)
+    if source_identity[1] == 0:
+        return tuple(identities)
 
+    specs_root = openspec_root / "specs"
     pending = [(source_specs, specs_root)]
     while pending:
         source_dir, target_dir = pending.pop()
@@ -143,27 +142,54 @@ def _validate_archive_target(root: Path, change: str) -> None:
         for entry in entries:
             if entry.is_symlink():
                 raise OpenSpecError("active OpenSpec change specs/ tree contains a symlink")
+            source = Path(entry.path)
             target = target_dir / entry.name
+            source_info = entry.stat(follow_symlinks=False)
             try:
                 target_info = target.lstat()
             except FileNotFoundError:
                 target_info = None
             except OSError as exc:
                 raise OpenSpecError("OpenSpec destination spec target is unsafe") from exc
+
             if entry.is_dir(follow_symlinks=False):
-                if target_info is not None and not stat.S_ISDIR(target_info.st_mode):
-                    raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
-                pending.append((Path(entry.path), target))
+                identities.append((str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink))
+                if target_info is not None:
+                    if not stat.S_ISDIR(target_info.st_mode):
+                        raise OpenSpecError("OpenSpec destination spec directory is not a real directory")
+                    identities.append((str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink))
+                else:
+                    identities.append((str(target), 0, 0, 0))
+                pending.append((source, target))
             elif entry.is_file(follow_symlinks=False):
-                source_info = entry.stat(follow_symlinks=False)
                 if source_info.st_nlink > 1:
                     raise OpenSpecError("active OpenSpec source spec file is hard-linked elsewhere")
+                identities.append((str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink))
                 if target_info is not None and (
                     not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink > 1
                 ):
                     raise OpenSpecError("OpenSpec destination spec file is not a private regular file")
+                if target_info is None:
+                    identities.append((str(target), 0, 0, 0))
+                else:
+                    identities.append((str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink))
             else:
                 raise OpenSpecError("active OpenSpec change specs/ tree contains an unsupported file")
+    return tuple(identities)
+
+
+def _workspace_identity(root: Path, *, required_change: str | None = None) -> tuple[tuple[str, int, int, int], ...]:
+    identities = [
+        _directory_identity(root, "OpenSpec workspace"),
+        _directory_identity(root / "openspec", "workspace openspec/ directory"),
+    ]
+    if required_change is not None:
+        identities.extend(_archive_target_identity(root, required_change))
+    return tuple(identities)
+
+
+def _validate_archive_target(root: Path, change: str) -> None:
+    _archive_target_identity(root, change)
 
 
 def _run(
@@ -175,10 +201,10 @@ def _run(
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     required_change: str | None = None,
 ) -> ProcessResult:
-    # Reject an unregistered or replaced workspace before consulting the local binary receipt.
-    root = _workspace_root(workspace_id)
-    if required_change is not None:
-        _validate_archive_target(root, required_change)
+    # Fingerprint the workspace and any archive merge targets on both sides
+    # of binary lookup so replacement by another real directory/file is detected.
+    initial_root = _workspace_root(workspace_id)
+    initial_identity = _workspace_identity(initial_root, required_change=required_change)
     executable = component_install_status(
         project_root,
         "openspec",
@@ -189,11 +215,10 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
-    # Revalidate the root and archive merge targets after binary lookup,
-    # immediately before creating the child process.
     root = _workspace_root(workspace_id)
-    if required_change is not None:
-        _validate_archive_target(root, required_change)
+    current_identity = _workspace_identity(root, required_change=required_change)
+    if root != initial_root or current_identity != initial_identity:
+        raise OpenSpecError("registered workspace or archive targets changed during binary lookup")
     return _run_native(
         executable,
         arguments,

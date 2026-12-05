@@ -49,3 +49,10 @@ MCP Lab MUST expose the pinned native OpenSpec lifecycle through fixed, bounded 
 - **WHEN** the active change or destination path is replaced after the pinned OpenSpec binary is resolved
 - **THEN** MCP Lab revalidates the registered workspace and archive targets immediately before launch
 - **AND** rejects the operation if any target is no longer safe
+
+
+#### Scenario: Archive target is replaced by another real path
+
+- **WHEN** an active change directory or delta-spec destination is replaced with a different real directory or regular file during pinned-binary lookup
+- **THEN** MCP Lab detects the changed filesystem identity
+- **AND** rejects the archive before native execution

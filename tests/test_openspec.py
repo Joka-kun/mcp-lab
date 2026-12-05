@@ -261,6 +261,38 @@ class OpenSpecAdapterTests(unittest.TestCase):
         install_status.assert_called_once()
         run_native.assert_not_called()
 
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_replaced_real_change_directory_after_binary_lookup(self, install_status, run_native):
+        original = self.root / "original-change"
+        def replace_change(*args, **kwargs):
+            self.change.rename(original)
+            self.change.mkdir()
+            return self.binary
+        install_status.side_effect = replace_change
+        with self.assertRaisesRegex(OpenSpecError, "changed during binary lookup"):
+            archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_replaced_regular_spec_target_after_binary_lookup(self, install_status, run_native):
+        source = self.change / "specs" / "capability"
+        source.mkdir(parents=True)
+        (source / "spec.md").write_text("# Capability\\n", encoding="utf-8")
+        destination = self.workspace / "openspec" / "specs" / "capability"
+        destination.mkdir(parents=True)
+        target = destination / "spec.md"
+        target.write_text("# Existing\\n", encoding="utf-8")
+        def replace_target(*args, **kwargs):
+            target.unlink()
+            target.write_text("# Replaced\\n", encoding="utf-8")
+            return self.binary
+        install_status.side_effect = replace_target
+        with self.assertRaisesRegex(OpenSpecError, "changed during binary lookup"):
+            archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
+        run_native.assert_not_called()
+
     @patch("mcp_lab.openspec.run_bounded_process")
     def test_native_runner_returns_the_shared_process_result(self, run_process):
         expected = ProcessResult(0, "listed", "")
