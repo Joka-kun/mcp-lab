@@ -1,0 +1,17 @@
+# ADR 0009: Adopt the four native Developer Ecosystem foundations
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+
+## Decision
+
+The Developer profile requires Beads, OpenSpec, Codebase Memory and Superpowers as first-class upstream components.
+
+- Beads owns tasks, dependencies, blockers, readiness and claims.
+- OpenSpec owns requirements, change proposals, design, validation and archive.
+- Codebase Memory owns repository indexing, graph queries and coverage.
+- Superpowers owns agent-side engineering skills and methodology.
+
+MCP Lab owns only installation, configuration, access boundaries, lifecycle, diagnostics and end-to-end acceptance. Use native interfaces and preserve upstream data ownership. Do not build parallel task, specification, graph or skills systems.
+
+Beads embedded Dolt remains the default single-writer mode. Server mode is an opt-in only after measured concurrent-writer demand. Codebase Memory evidence is trusted only after a successful index for the exact Git revision and coverage verification.

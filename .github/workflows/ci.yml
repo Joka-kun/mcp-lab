@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, feat/greenfield-core]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -10,10 +10,10 @@ concurrency:
   group: mcp-lab-ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  validate:
-    name: Validate manifests and repository contracts
+  test:
+    name: MCP Core and upstream contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,14 +23,99 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.16"
-      - name: Validate version and compatibility manifests
-        run: python scripts/validate_manifests.py
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
-      - name: Compile Python tooling and packages
-        run: python -m compileall -q scripts tests packages
-      - name: Validate workflow YAML syntax
+      - name: Install MCP Lab and pinned MCP SDK
+        run: python -m pip install --disable-pip-version-check --no-input -e .
+      - name: Verify installed MCP Lab CLI
+        env:
+          MCP_LAB_ROOT: ${{ github.workspace }}
         run: |
-          ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |path| YAML.parse_file(path); puts "PASS " + path }'
+          mcp-lab --version
+          mcp-lab status > "$RUNNER_TEMP/mcp-lab-status.json"
+          mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
+          python -m json.tool "$RUNNER_TEMP/mcp-lab-status.json" > /dev/null
+          python -m json.tool "$RUNNER_TEMP/mcp-lab-components.json" > /dev/null
+      - name: Verify self-contained wheel and packaged manifest
+        run: |
+          set -euo pipefail
+          wheel_dir="$RUNNER_TEMP/mcp-lab-wheel"
+          venv="$RUNNER_TEMP/mcp-lab-wheel-venv"
+          mkdir -p "$wheel_dir"
+          python -m pip wheel --disable-pip-version-check --no-deps --no-input --wheel-dir "$wheel_dir" .
+          python -m venv "$venv"
+          wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name 'mcp_lab-*.whl' -print -quit)"
+          test -n "$wheel"
+          "$venv/bin/python" -m pip install --disable-pip-version-check --no-input "$wheel"
+          test -f "$venv/share/mcp-lab/versions/components.lock.json"
+          (
+            cd "$RUNNER_TEMP"
+            env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/python" -c 'from mcp_lab.server import lab_status_snapshot; assert lab_status_snapshot().developer_component_count == 4'
+          )
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/wheel-status.json"
+          env -u MCP_LAB_ROOT -u MCP_LAB_COMPONENTS_MANIFEST "$venv/bin/mcp-lab" --root "$GITHUB_WORKSPACE" components list > "$RUNNER_TEMP/wheel-components.json"
+          python -m json.tool "$RUNNER_TEMP/wheel-status.json" > /dev/null
+          python -m json.tool "$RUNNER_TEMP/wheel-components.json" > /dev/null
+      - name: Validate component pins
+        run: python scripts/validate_components.py
+      - name: Run unit and MCP integration tests
+        run: python -m unittest discover -s tests -v
+      - name: Compile Python source and tests
+        run: python -m compileall -q src tests scripts
+      - name: Validate JSON manifest
+        run: python -m json.tool versions/components.lock.json > /dev/null
+      - name: Bootstrap pinned Developer Ecosystem through MCP Lab
+        run: |
+          set -euo pipefail
+          mcp-lab --root "$GITHUB_WORKSPACE" bootstrap --profile developer
+          components_json="$RUNNER_TEMP/mcp-lab-components-after-bootstrap.json"
+          mcp-lab --root "$GITHUB_WORKSPACE" components list > "$components_json"
+          mapfile -t component_bins < <(python - "$components_json" "$GITHUB_WORKSPACE" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          
+          items = {item["id"]: item for item in json.loads(Path(sys.argv[1]).read_text())}
+          root = Path(sys.argv[2]).resolve()
+          for component_id in ("beads", "openspec", "codebase-memory"):
+              item = items.get(component_id)
+              if not item or not item["installed"] or not item["binary"]:
+                  raise SystemExit(f"{component_id} was not installed by MCP Lab bootstrap")
+              binary = Path(item["binary"]).resolve()
+              if not binary.is_relative_to(root) or not binary.is_file() or not os.access(binary, os.X_OK):
+                  raise SystemExit(f"{component_id} binary is outside the project or not executable")
+              print(binary)
+          PY
+          )
+          test "${#component_bins[@]}" -eq 3
+          BEADS_BIN="${component_bins[0]}"
+          OPENSPEC_BIN="${component_bins[1]}"
+          CBM_BIN="${component_bins[2]}"
+          "$OPENSPEC_BIN" --version
+          "$BEADS_BIN" version
+          "$CBM_BIN" --version
+          mcp-lab --root "$GITHUB_WORKSPACE" status > "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json"
+          python - "$RUNNER_TEMP/mcp-lab-status-after-bootstrap.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          
+          status = json.loads(Path(sys.argv[1]).read_text())
+          assert status["installed_developer_component_count"] == 3, status
+          assert status["agent_side_developer_component_count"] == 1, status
+          PY
+          {
+            echo "OPENSPEC_BIN=$OPENSPEC_BIN"
+            echo "BEADS_BIN=$BEADS_BIN"
+            echo "CBM_BIN=$CBM_BIN"
+          } >> "$GITHUB_ENV"
+      - name: Validate OpenSpec change
+        run: |
+          "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+      - name: Exercise Beads task, dependency, backup and restore lifecycle
+        env:
+          BD_DISABLE_METRICS: "1"
+        run: bash scripts/ci/smoke_beads.sh
+      - name: Exercise Codebase Memory index and scout MCP profile
+        run: python scripts/ci/smoke_codebase_memory.py
       - name: Check whitespace errors
         run: git diff --check

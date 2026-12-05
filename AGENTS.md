@@ -1,0 +1,42 @@
+# MCP Lab engineering contract
+
+## Source-of-truth ownership
+
+- **GitHub Issues** owns MCP Lab engineering tasks, dependencies, blockers and assignments. Issue #148 is the coordination index. Use one issue and one owner per task. Beads qualification is limited to disposable product fixtures. Do not install, bootstrap or initialize it for MCP Lab task tracking.
+- **OpenSpec** owns significant requirements, proposals, design decisions and change lifecycle.
+- **Codebase Memory** owns its derived code index. Its results are trusted only after a successful index for the exact Git revision and coverage verification.
+- **Superpowers** supplies the selected agent's engineering skills and methodology.
+- **Git** is authoritative source history; GitHub owns PR collaboration and CI.
+- **MCP Lab** owns the self-hosted control plane: installation, workspace selection, profiles, access control, integration lifecycle, diagnostics, audit, backup and recovery.
+- **Standalone product boundary:** MCP Lab must not depend on a preinstalled Home Lab or any external host-management control plane for project registration, task tracking, source access, deployment or recovery. Never query or register with an installed Home Lab AI-dev service, project registry, API or connector. Existing installations are not a source of truth.
+
+## Before implementation
+
+1. Check the GitHub Issue for the task, assigned owner, dependencies and acceptance criteria. Reuse its existing branch and PR when present.
+2. Record the base commit and verification scope in the issue. Use disposable workspaces to qualify native components.
+3. For significant changes, create/update an OpenSpec change and run native validation before implementation. If OpenSpec is not yet installed, bootstrap its pinned standalone binary and validate; keep the change open until implementation and verification are complete.
+4. Do not run `openspec init` or `openspec update` as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Make agent-harness setup a separately reviewed action.
+5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `mcp-lab --root <MCP-Lab-root> codebase status --workspace <selected-workspace> --coverage-path <relevant-path> --require-fresh`; reindex if stale. Use source and tests directly whenever the receipt or requested coverage is missing.
+6. Use Superpowers skills when they are installed in the selected agent harness. If they are unavailable, follow the corresponding engineering practice directly and never claim that a skill was invoked.
+
+## Safe implementation
+
+- Prefer existing upstream components over new internal implementations.
+- Keep one canonical executable MCP tool surface; do not create a parallel registry.
+- Use fixed executables and structured argv for subprocesses. Never accept arbitrary shell command strings.
+- Bound cwd, environment, timeout, output and cancellation for every child process.
+- Scope file access to explicitly selected workspaces and reject traversal and symlink escapes.
+- Keep secrets out of Git, logs, test fixtures and generated artifacts.
+- Never add raw Docker socket, unrestricted shell, root or host-network access to the Core.
+- Require named operations and explicit confirmation for privileged or destructive infrastructure actions.
+- Never claim an install, index, test, deployment or update succeeded without actual evidence.
+
+## Completion and roadmap
+
+A task is complete only with the required tests, a source commit, OpenSpec verification/archive where applicable, and a GitHub Issue record linking the commit, PR and actual verification evidence.
+
+Update root ROADMAP.md after every project work session. It is a milestone/status view, not a duplicate task tracker.
+
+## Bootstrap caveat
+
+The project-local candidate installer and CLI bootstrap are implemented and unit-tested; they verify pinned archive size/SHA-256, safely extract one allowlisted executable and store versioned receipts without activation. Signed checksum verification, ARM64 execution and actual canonical bootstrap remain pending. Beads 1.3.4 amd64 artifact verification, scratch init/create/dependency/ready/claim/close, and Dolt backup/restore are verified in CI with telemetry disabled. The fixture uses --skip-agents and verifies that AGENTS.md is preserved. Beads ARM64 execution and remote Dolt sync qualification remain pending. OpenSpec 2.3.0 strict validation is verified in CI, but its archive lifecycle remains pending. Codebase Memory 0.12.1 amd64 fast-index, exact workflow Git SHA, metadata_match coverage, graph search, inbound trace_path and restricted scout MCP STDIO smoke tests are verified in CI. MCP Lab now records the indexed Git SHA, clean-tree state, installed CBM identity and per-path coverage in an atomic receipt under its own `.state/`; `codebase status --require-fresh` fails closed after source or binary changes. A Core-level proxy for enforcing the gate on every agent-facing graph call, signed checksum verification, ARM64, rebuild/restore and managed lifecycle remain pending. Superpowers skill discovery is also pending. Do not fabricate their outputs or completion receipts.

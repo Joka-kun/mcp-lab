@@ -1,10 +1,19 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "mcp-lab"
 version = "0.1.0"
-description = "Unified self-hosted MCP and AI infrastructure platform"
-requires-python = ">=3.12,<3.13"
-dependencies = []
+description = "Self-hosted AI developer and infrastructure platform"
+requires-python = ">=3.12,<3.14"
+dependencies = ["mcp==2.3.0"]
 
-[tool.uv]
-required-version = "==0.13.12"
-package = false
+[project.scripts]
+mcp-lab = "mcp_lab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.data-files]
+"share/mcp-lab/versions" = ["versions/components.lock.json"]

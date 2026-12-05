@@ -1,0 +1,147 @@
+"""MCP Lab's installed local control CLI."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from mcp_lab import __version__
+from mcp_lab.artifacts import component_inventory, install_component
+from mcp_lab.codebase import index_status, index_workspace
+from mcp_lab.server import create_server, lab_status_snapshot
+
+_BOOTSTRAP_COMPONENTS = ("beads", "openspec", "codebase-memory")
+
+
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mcp-lab",
+        description="Inspect, bootstrap and run the local MCP Lab platform.",
+    )
+    parser.add_argument("--version", action="version", version=f"mcp-lab {__version__}")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        help="project root for local state (defaults to MCP_LAB_ROOT or the current directory)",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    status = commands.add_parser("status", help="print the verified Core and Developer profile status")
+    status.set_defaults(handler="status")
+
+    components = commands.add_parser("components", help="inspect or install upstream components")
+    component_commands = components.add_subparsers(dest="component_action", required=True)
+    component_list = component_commands.add_parser("list", help="list pinned components and local installation state")
+    component_list.set_defaults(handler="components_list")
+    install = component_commands.add_parser("install", help="install one checksum-pinned candidate")
+    install.add_argument("component", choices=_BOOTSTRAP_COMPONENTS)
+    install.set_defaults(handler="components_install")
+
+    bootstrap = commands.add_parser(
+        "bootstrap",
+        help="install the pinned native Developer Ecosystem binaries into project-local state",
+    )
+    bootstrap.add_argument("--profile", choices=("developer",), default="developer")
+    bootstrap.set_defaults(handler="bootstrap")
+
+    codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
+    codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
+    codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
+    codebase_index.add_argument("--workspace", type=Path, default=Path.cwd())
+    codebase_index.add_argument("--mode", choices=("fast", "moderate", "full"), default="fast")
+    codebase_index.add_argument("--coverage-path", action="append", required=True)
+    codebase_index.set_defaults(handler="codebase_index")
+    codebase_status = codebase_commands.add_parser("status", help="check the receipt and current index freshness")
+    codebase_status.add_argument("--workspace", type=Path, default=Path.cwd())
+    codebase_status.add_argument("--coverage-path", action="append", default=[])
+    codebase_status.add_argument("--require-fresh", action="store_true")
+    codebase_status.set_defaults(handler="codebase_status")
+
+    server = commands.add_parser("server", help="run the MCP server")
+    server_commands = server.add_subparsers(dest="server_action", required=True)
+    server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
+    server_run.set_defaults(handler="server_run")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    configured_root = args.root or (
+        Path(os.environ["MCP_LAB_ROOT"]) if os.environ.get("MCP_LAB_ROOT") else None
+    )
+    project_root = configured_root.expanduser() if configured_root else Path.cwd()
+    if configured_root:
+        os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
+
+    checkout_manifest = project_root / "versions" / "components.lock.json"
+    manifest_path = checkout_manifest if checkout_manifest.is_file() else None
+    if args.handler in {"components_install", "bootstrap"} and configured_root is None and manifest_path is None:
+        print(
+            "mcp-lab: component installation requires an MCP Lab checkout or an explicit --root",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        if args.handler == "status":
+            print(lab_status_snapshot().model_dump_json(indent=2))
+            return 0
+        if args.handler == "components_list":
+            _print_json(component_inventory(project_root, manifest_path=manifest_path))
+            return 0
+        if args.handler == "components_install":
+            binary = install_component(project_root, args.component, manifest_path=manifest_path)
+            print(f"Installed candidate: {args.component} -> {binary}")
+            print("The candidate is not activated or qualified by installation alone.")
+            return 0
+        if args.handler == "bootstrap":
+            installed = []
+            for component_id in _BOOTSTRAP_COMPONENTS:
+                binary = install_component(project_root, component_id, manifest_path=manifest_path)
+                installed.append({"component": component_id, "binary": str(binary)})
+                print(f"Installed candidate: {component_id} -> {binary}")
+            print("Superpowers remains agent-side and is not installed as a daemon.")
+            _print_json({"profile": args.profile, "installed": installed})
+            print("Installation does not imply native qualification or activation.")
+            return 0
+        if args.handler == "codebase_index":
+            receipt = index_workspace(
+                project_root,
+                args.workspace,
+                mode=args.mode,
+                coverage_paths=tuple(args.coverage_path),
+            )
+            _print_json({"status": "indexed", "receipt": receipt})
+            return 0
+        if args.handler == "codebase_status":
+            if args.require_fresh and not args.coverage_path:
+                print("mcp-lab: --require-fresh needs at least one --coverage-path", file=sys.stderr)
+                return 2
+            result = index_status(
+                project_root,
+                args.workspace,
+                coverage_paths=tuple(args.coverage_path),
+            )
+            _print_json(result)
+            if args.require_fresh and not result["fresh"]:
+                return 2
+            return 0
+        if args.handler == "server_run":
+            create_server().run(transport="stdio")
+            return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"mcp-lab: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,80 +1,54 @@
 # MCP Lab
 
-**A unified, self-hosted platform for MCP services, AI agents, memory, automation and infrastructure operations.**
+MCP Lab is a self-hosted AI developer and infrastructure platform. It provides one managed product surface while keeping domain logic and data ownership in mature upstream projects.
 
-MCP Lab is one coherent product with shared contracts, a common configuration model, reproducible builds and a single release process.
+## Product domains
 
-![CI](https://github.com/Joka-kun/mcp-lab/actions/workflows/ci.yml/badge.svg)
-![Secret scan](https://github.com/Joka-kun/mcp-lab/actions/workflows/secrets.yml/badge.svg)
+- **Developer Ecosystem:** Beads, OpenSpec, Codebase Memory and Superpowers.
+- **Infrastructure:** scoped Linux, SSH, Docker, network, files and compute capabilities, introduced behind explicit security boundaries.
 
-> **Current phase:** foundation and architecture are published; CI and secret scanning pass. The first SDK-independent core is implemented. Application source integration is not yet complete and remains incremental, reviewed and non-destructive.
+MCP Lab integrates and manages these tools. It does not create a second task database, specification engine, code graph or agent methodology.
 
-## Product principles
+**MCP Lab is a standalone product, not an extension of an installed Home Lab.** It owns its own installer, runtime, configuration and state, workspace selection, component lifecycle, access policy, audit and recovery. No preinstalled Home Lab registry, AI-dev service, API, connector or daemon is required at runtime or during bootstrap. Existing host-management installations are not sources of truth; any future migration from them must be explicit and optional.
 
-- **One product, one repository:** platform capabilities live here as internal modules, not as a directory of unrelated projects.
-- **Modular, not fragmented:** begin with a modular monolith; introduce separate processes only when isolation, scaling or fault containment justifies them.
-- **Secure by default:** least privilege, explicit tool permissions, no secrets or mutable runtime data in Git.
-- **Reproducible:** exact dependency pins, provenance, artifact hashes, compatibility checks and documented rollback.
-- **Safe operations:** diagnostics and candidate tests precede changes to live services. Production promotion is explicit and reversible.
-- **Observable:** structured logs, health checks, audit events and actionable diagnostics.
+## Current implementation truth
 
-## Target architecture
+The greenfield branch contains a minimal first-party MCP Core using the official MCP Python SDK 2.3.0. It exposes two read-only tools:
 
-| Area | Responsibility |
-|---|---|
-| Control plane | Configuration, lifecycle, policy and operator management |
-| MCP gateway | Server registration, tool discovery, sessions, transports and access policy |
-| Agent runtime | Agent lifecycle, orchestration, task execution and handoffs |
-| Memory and context | Indexing, retrieval, context adapters and freshness checks |
-| Tool execution | Permissioned invocation, timeouts, isolation and audit events |
-| Integrations | Optional adapters built against stable platform contracts |
-| Shared packages | Configuration, API contracts, auth primitives and observability |
-| Operations | Bootstrap, inventory, diagnostics, backup and recovery |
+- **lab_status** — reports Core readiness and the actual Developer profile qualification state.
+- **developer_components** — reports the four upstream candidates and their qualification state.
 
-See [Architecture](docs/architecture.md), [Current runtime baseline](docs/architecture/current-runtime-baseline.md), [Source admission](docs/source-admission.md) and [Development](docs/development.md).
+The current greenfield implementation passes push and pull-request CI. All 31 unit, CLI, artifact-safety and MCP integration tests pass. CI downloads the pinned OpenSpec 2.3.0 standalone binary, verifies its SHA-256 and strictly validates the greenfield-platform change. It downloads Beads 1.3.4, verifies its SHA-256 and exercises init, task/dependency lifecycle and Dolt-native backup/restore in isolated scratch repositories. The Beads fixture disables telemetry and verifies that --skip-agents preserves an existing AGENTS.md. CI uses MCP Lab's own bootstrap to install Beads, OpenSpec and Codebase Memory, then verifies the installed inventory through the canonical MCP STDIO endpoint. It also verifies Codebase Memory 0.12.1's SHA-256 and version, matches the checkout HEAD to GITHUB_SHA before a synchronous fast index and verifies that the HEAD remains unchanged and the worktree clean afterward. It checks verbose project/root Git context, metadata_match coverage, graph search and inbound trace_path, then starts the native STDIO MCP server with the restricted scout profile. The test confirms that indexing, project deletion, ADR management and trace-ingestion tools are not exposed to agents. Pinned Gitleaks 8.30.1 passes blocking full-history and working-tree scans on push and pull request. Two exact historical fingerprints are allowlisted because they are Git commit identifiers, not credentials.
 
-## Repository layout
+Beads, OpenSpec and Codebase Memory have partial CI qualification, not full product qualification. GitHub Issues tracks MCP Lab development. Beads product qualification for ARM64 and remote sync remains open. OpenSpec's full archive lifecycle remains open. Codebase Memory's exact-revision CI indexing and per-path freshness are verified. However, v0.12.1's index_status.git.head_sha is live checkout context, not a persisted indexed snapshot SHA. MCP Lab now records its own atomic receipt with the indexed Git SHA, clean-tree state, installed CBM identity and per-path coverage. The `codebase status --require-fresh` command rejects stale evidence. A Core-level proxy that enforces the gate on every agent-facing graph call remains open, alongside signed checksum verification, ARM64 execution and rebuild/recovery. Superpowers is still pending. The project-local candidate installer now downloads pinned Beads, OpenSpec and Codebase Memory archives, verifies exact byte size and SHA-256, extracts only one allowlisted regular-file executable, and stores versioned receipts under `.state/components/`. Installation is idempotent and does not activate or qualify candidates. Signed-checksum verification, native ARM64 qualification, component activation/rollback, Docker packaging, workspace operations and infrastructure tools remain pending.
 
-~~~text
-apps/           Operator-facing applications
-services/       Deployable platform services
-packages/       Shared contracts and libraries
-integrations/   Optional capability adapters
-deploy/         Container and environment definitions
-ops/            Bootstrap, diagnostics, backup and recovery
-tests/          Unit, contract, integration and acceptance tests
-versions/       Toolchain, dependency and compatibility locks
-docs/           Architecture, decisions and runbooks
+Do not treat this branch as a production-ready full MCP Lab installation yet.
+
+## Run the MCP Core locally
+
+Requires Python 3.12 or later.
+
+~~~sh
+python -m pip install -e .
+mcp-lab status
+mcp-lab components list
+# Optional: download pinned developer binaries into project-local .state/components/
+mcp-lab bootstrap --profile developer
+# Index a selected clean Git workspace after Codebase Memory is installed.
+mcp-lab --root /path/to/mcp-lab codebase index --workspace /path/to/repo --coverage-path src/main.py
+mcp-lab --root /path/to/mcp-lab codebase status --workspace /path/to/repo --coverage-path src/main.py --require-fresh
+mcp-lab server run
 ~~~
 
-The initial skeleton is intentionally small. Directories gain implementation only when their boundaries and contracts are clear.
+The server uses MCP stdio. It writes protocol messages to stdout; diagnostics use the SDK logging facilities on stderr. Candidate binaries, the Codebase Memory cache and index receipts are stored in the product root's ignored `.state/` directory; they are not installed globally or activated by bootstrap. Codebase Memory indexing requires a clean Git repository root and at least one explicit coverage path. The current Core does not yet proxy graph-query tools; agents using the separate scout profile must check the receipt before relying on graph evidence.
 
-## Version and release policy
+## Architecture
 
-A version being the latest upstream release does **not** make it safe for production. We track these states independently: latest stable, installed, candidate, qualified and production active. All production dependencies must be pinned. Binary artifacts are verified with SHA-256; container images use immutable digests. See [Versioning](docs/versioning.md) and [the component lock](versions/stack.lock.json).
+- One small MCP Core; no generic gateway or second tool registry.
+- Native upstream interfaces for Beads, OpenSpec and Codebase Memory.
+- Superpowers remains an agent-side plugin/skills package, not a daemon.
+- Explicitly selected workspaces; no automatic registration of historical projects.
+- Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
+- Docker Compose is the intended self-hosted deployment mechanism, but packaging is not yet implemented on this branch.
 
-## Security
-
-Never commit credentials, API keys, tunnel keys, private certificates, personal data, databases, caches, logs, model weights, build output or mutable service state.
-
-Use environment variables or an approved secret manager. Every change is subject to secret scanning and dependency/provenance checks. See [Security](SECURITY.md).
-
-## Development status
-
-- [x] Private repository created.
-- [x] Initial product direction and module boundaries defined.
-- [x] Version and compatibility manifests added.
-- [x] CI manifest validation and unit tests passing.
-- [x] Gitleaks secret scan passing.
-- [x] Immutable tool contracts, deterministic registry and default-deny permission core implemented.
-- [ ] Read-only source/runtime inventory complete.
-- [ ] First integrated runtime slice and end-to-end acceptance suite.
-- [ ] First reproducible candidate release.
-
-## Contributing
-
-Changes should be small, reviewable and covered by tests. See [Contributing](CONTRIBUTING.md) and [Development](docs/development.md). Security issues should be reported privately; do not open public issues containing secrets or exploit details.
-
----
-
-MCP Lab is an evolving platform. This README describes the intended architecture, not a claim that every target module is already implemented.
+See docs/architecture.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.

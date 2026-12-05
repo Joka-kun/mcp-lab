@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-05",
+  "product": "MCP Lab",
+  "repository": "Joka-kun/mcp-lab",
+  "policy": "Exact upstream candidates only. No component is installed or qualified until artifact verification and native workflow tests pass.",
+  "components": [
+    {
+      "id": "beads",
+      "name": "Beads",
+      "version": "1.3.4",
+      "tag": "v1.3.4",
+      "release_date": "2026-11-04",
+      "repository": "https://github.com/gastownhall/beads",
+      "release_url": "https://github.com/gastownhall/beads/releases/tag/v1.3.4",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli",
+      "status": "candidate",
+      "checksum_manifest": "https://github.com/gastownhall/beads/releases/download/v1.3.4/checksums.txt",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "beads_1.3.4_linux_amd64.tar.gz",
+          "size_bytes": 53448333,
+          "sha256": "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a",
+          "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"
+        },
+        "linux/arm64": {
+          "name": "beads_1.3.4_linux_arm64.tar.gz",
+          "size_bytes": 49521796,
+          "sha256": "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5",
+          "url": "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_arm64.tar.gz"
+        }
+      },
+      "verification": {
+        "status": "partial",
+        "evidence": [
+          "CI push and pull-request runs verified the official Linux amd64 release digest and exercised bd init --skip-agents, create, dependency blocking/unblocking, ready, claim and close in an isolated scratch repository",
+          "The smoke test verified that Beads did not overwrite the repository AGENTS.md",
+          "The same scratch workflow completed Dolt-native backup init, sync and restore, then read the restored issue successfully"
+        ],
+        "required": [
+          "verify and execute the Linux arm64 artifact",
+          "initialize the canonical MCP Lab Beads workspace",
+          "configure and verify the canonical Dolt remote push/pull workflow"
+        ]
+      },
+      "storage": {
+        "default": "embedded-dolt",
+        "writer_model": "single-writer",
+        "multi_writer_option": "dolt sql-server",
+        "mcp_server_policy": "CLI for shell-capable agents; beads-mcp only for MCP-only clients"
+      }
+    },
+    {
+      "id": "openspec",
+      "name": "OpenSpec",
+      "version": "2.3.0",
+      "tag": "v2.3.0",
+      "release_date": "2026-12-02",
+      "repository": "https://github.com/Fission-AI/OpenSpec",
+      "release_url": "https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli-and-agent-workflows",
+      "status": "candidate",
+      "distribution": "standalone-linux-binary",
+      "checksum_manifest": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/SHA256SUMS",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "openspec-linux-x64.tar.gz",
+          "size_bytes": 42641057,
+          "sha256": "2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59",
+          "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz"
+        },
+        "linux/arm64": {
+          "name": "openspec-linux-arm64.tar.gz",
+          "size_bytes": 42432418,
+          "sha256": "350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551",
+          "url": "https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-arm64.tar.gz"
+        }
+      },
+      "runtime_policy": "Use the official standalone binary; do not install Node.js solely for OpenSpec.",
+      "verification": {
+        "status": "partial",
+        "evidence": [
+          "CI verified the official Linux amd64 standalone artifact digest and version",
+          "openspec validate greenfield-platform --strict --json --no-interactive returned valid=true in push and pull-request CI"
+        ],
+        "required": [
+          "verify and execute the Linux arm64 artifact",
+          "exercise proposal/create/update/archive lifecycle in an isolated project copy"
+        ]
+      }
+    },
+    {
+      "id": "codebase-memory",
+      "name": "Codebase Memory",
+      "version": "0.12.1",
+      "tag": "v0.12.1",
+      "release_date": "2026-10-16",
+      "repository": "https://github.com/DeusData/codebase-memory-mcp",
+      "release_url": "https://github.com/DeusData/codebase-memory-mcp/releases/tag/v0.12.1",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "native-cli-and-restricted-mcp",
+      "status": "candidate",
+      "distribution": "portable-linux-binary",
+      "checksum_manifest": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/checksums.txt",
+      "signature_bundle": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/checksums.txt.bundle",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "codebase-memory-mcp-linux-amd64-portable.tar.gz",
+          "size_bytes": 48920994,
+          "sha256": "8c3d0341064301e78ecc84cf7348d4e2c6562a0f57448243ea560aaa34de36c1",
+          "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz"
+        },
+        "linux/arm64": {
+          "name": "codebase-memory-mcp-linux-arm64-portable.tar.gz",
+          "size_bytes": 48466763,
+          "sha256": "ed0f1f548cd79b121c401c2e9f7841c189a001af26d3768368088c24f6a53533",
+          "url": "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-arm64-portable.tar.gz"
+        }
+      },
+      "runtime_policy": {
+        "cache_dir": ".state/codebase-memory",
+        "allowed_root": "selected workspace only via CBM_ALLOWED_ROOT",
+        "agent_mcp_profile": "scout",
+        "maintenance": "explicit one-shot CLI operations outside the agent-facing tool surface",
+        "watcher": "disabled by default",
+        "auto_watch": "disabled by default",
+        "auto_index": "disabled by default",
+        "ui": "disabled by default",
+        "persistence": "false for disposable CI indexes; derived graph state is rebuildable and not committed by default"
+      },
+      "verification": {
+        "status": "partial",
+        "evidence": [
+          "CI verified the official Linux amd64 v0.12.1 portable archive SHA-256, byte size and executable version.",
+          "CI confirmed git rev-parse HEAD matched GITHUB_SHA before the synchronous index; the HEAD remained unchanged and the worktree clean afterward.",
+          "Verbose index_status confirmed the canonical project root and matching live Git head; this is a checkout cross-check, not a persisted indexed-head receipt.",
+          "CI verified metadata_match for src/mcp_lab/components.py and graph search for component_summaries.",
+          "CI executed inbound trace_path for component_summaries over the native scout MCP STDIO profile.",
+          "The scout profile exposed the intended read-only tools and excluded index_repository, delete_project, manage_adr and ingest_traces.",
+          "The cache/runtime directories were isolated outside Git; watcher_enabled, auto_watch and auto_index were disabled."
+        ],
+        "required": [
+          "verify the signed checksum bundle/signature in addition to the release asset digest",
+          "verify and execute the Linux arm64 artifact",
+          "implement an MCP Lab-owned index receipt binding canonical root, indexed Git SHA, clean-tree state and Codebase Memory version; do not treat live index_status.git.head_sha as the indexed snapshot SHA",
+          "verify that a controlled source change invalidates the receipt and blocks graph-based answers until reindex succeeds",
+          "exercise incremental reindex, full rebuild and recovery/rollback",
+          "measure indexing duration, memory use and query latency",
+          "integrate the restricted scout server through MCP Lab's managed lifecycle"
+        ]
+      }
+    },
+    {
+      "id": "superpowers",
+      "name": "Superpowers",
+      "version": "7.0.2",
+      "tag": "v7.0.2",
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "release_date": "2026-11-03",
+      "repository": "https://github.com/obra/superpowers",
+      "release_url": "https://github.com/obra/superpowers/releases/tag/v7.0.2",
+      "license": "MIT",
+      "profile": "developer",
+      "integration": "agent-plugin-and-skills",
+      "status": "candidate",
+      "verification": {
+        "status": "pending",
+        "required": [
+          "verify exact Git commit",
+          "install through supported Codex plugin marketplace or another harness",
+          "verify skill discovery",
+          "exercise brainstorming, TDD, systematic debugging and verification"
+        ]
+      }
+    }
+  ],
+  "platform_components": [
+    {
+      "id": "mcp-python-sdk",
+      "name": "Official MCP Python SDK",
+      "version": "2.3.0",
+      "tag": "v2.3.0",
+      "repository": "https://github.com/modelcontextprotocol/python-sdk",
+      "package": "mcp==2.3.0",
+      "protocol_revision": "2026-07-28",
+      "status": "candidate",
+      "qualification": {
+        "status": "partial",
+        "evidence": [
+          "GitHub CI #443 installed mcp==2.3.0 and passed seven tests including in-process and real stdio initialize/tools/list/tool-call"
+        ],
+        "required": [
+          "clean-room amd64/arm64 container qualification",
+          "full tunnel and upstream adapter integration"
+        ]
+      }
+    },
+    {
+      "id": "openai-tunnel-client",
+      "name": "OpenAI tunnel-client",
+      "version": "0.0.22",
+      "tag": "v0.0.22",
+      "repository": "https://github.com/openai/tunnel-client",
+      "release_url": "https://github.com/openai/tunnel-client/releases/tag/v0.0.22",
+      "status": "candidate",
+      "checksum_manifest": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/SHA256SUMS.txt",
+      "artifacts": {
+        "linux/amd64": {
+          "name": "tunnel-client-v0.0.22-linux-amd64.zip",
+          "size_bytes": 29583008,
+          "sha256": "6705617905a007c3985e97833d809d451777ad6288d64d5fcbc08295db644f60",
+          "url": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/tunnel-client-v0.0.22-linux-amd64.zip"
+        },
+        "linux/arm64": {
+          "name": "tunnel-client-v0.0.22-linux-arm64.zip",
+          "size_bytes": 26998549,
+          "sha256": "cc2a577822ff9496ceca7e4e1d414f6e217f4a3bbd3e2e0a10773b5656f21661",
+          "url": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/tunnel-client-v0.0.22-linux-arm64.zip"
+        }
+      },
+      "qualification": {
+        "status": "pending",
+        "required": [
+          "verify release asset digest",
+          "inspect archive and startup config",
+          "run isolated doctor and stdio smoke tests",
+          "test ChatGPT connector routing without modifying existing tunnels"
+        ]
+      }
+    }
+  ]
+}
