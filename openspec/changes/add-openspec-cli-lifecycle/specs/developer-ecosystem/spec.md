@@ -8,7 +8,7 @@ MCP Lab MUST expose the pinned native OpenSpec lifecycle through fixed, bounded 
 
 #### Scenario: Inspect OpenSpec workspace
 
-- **WHEN** an operator requests the change/spec list or shows one named item for an registered workspace ID
+- **WHEN** an operator requests the change/spec list or shows one named item for a registered workspace ID
 - **THEN** MCP Lab invokes the pinned OpenSpec binary with fixed non-interactive JSON arguments
 - **AND** returns the native output and exit status
 
@@ -26,7 +26,7 @@ MCP Lab MUST expose the pinned native OpenSpec lifecycle through fixed, bounded 
 
 #### Scenario: Archive a confirmed completed change
 
-- **WHEN** an operator supplies an registered workspace ID, a valid active change and the confirmation flag
+- **WHEN** an operator supplies a registered workspace ID, a valid active change and the confirmation flag
 - **THEN** MCP Lab invokes native OpenSpec archive with validation enabled
 - **AND** OpenSpec performs the native delta merge and archive operation
 
