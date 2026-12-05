@@ -1,12 +1,44 @@
+# Python
 __pycache__/
-*.egg-info/
-build/
-dist/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+.cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments and local configuration
 .venv/
+venv/
 .env
 .env.*
 !.env.example
-.state/
-.secrets/
-.openspec/cache/
+
+# Node and frontend build caches
+node_modules/
+.npm/
+.pnpm-store/
+.next/
+.turbo/
+
+# Build outputs
+/build/
+/dist/
+
+# MCP Lab local state, caches and runtime data
+/.state/
+/.secrets/
+/.openspec/cache/
+/docker-compose.override.yml
+# Runtime databases/logs and private keys belong in the ignored .state/ and .secrets/ directories.
+# Keep extension-based fixtures trackable outside those local-data directories.
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+/.idea/
