@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _cbm, _run, index_status, index_workspace, query_graph
-from mcp_lab.state import register_workspace
+from mcp_lab.codebase import CodebaseMemoryError, _cbm, _root, _run, index_status, index_workspace, query_graph
+from mcp_lab.state import get_workspace, register_workspace
 
 HEAD = "a" * 40
 STATUS_SHA = hashlib.sha256(b"").hexdigest()
@@ -128,6 +128,29 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.workspace / ".state").exists())
 
+    def test_graph_query_resolves_workspace_and_product_root_once(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+            patch("mcp_lab.codebase.get_workspace", wraps=get_workspace) as workspace_lookup,
+            patch("mcp_lab.codebase._root", wraps=_root) as product_root,
+        ):
+            result = query_graph(
+                self.product,
+                self.workspace_id,
+                operation="search_graph",
+                query="component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=5,
+            )
+
+        workspace_lookup.assert_called_once_with(self.workspace_id)
+        product_root.assert_called_once_with(self.product)
+        self.assertEqual(result["workspace_name"], "workspace")
+
     def test_graph_search_is_freshness_gated_and_scoped_to_verified_files(self):
         receipt = self.index_once()
         with (
@@ -145,6 +168,7 @@ class CodebaseReceiptTests(unittest.TestCase):
                 limit=5,
             )
         self.assertEqual(result["git_head_sha"], receipt["git_head_sha"])
+        self.assertEqual(result["workspace_name"], "workspace")
         self.assertEqual(result["verified_coverage"], ["src/mcp_lab/components.py"])
         self.assertFalse(result["navigation_only"])
         graph_calls = [call for call in cbm.call_args_list if call.args[3] == "search_graph"]

@@ -597,15 +597,14 @@ def index_workspace(
         return receipt
 
 
-def _index_status(
-    product_root: Path,
+def _index_status_for(
+    product: Path,
     workspace_id: str,
+    workspace: Path,
     *,
     coverage_paths: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], Path | None]:
-    """Return freshness status and the once-verified binary path for internal callers."""
-    product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+    """Evaluate freshness against an already resolved canonical workspace and product root."""
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
@@ -664,6 +663,18 @@ def _index_status(
     }, binary
 
 
+def _index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], Path | None]:
+    """Resolve external identifiers once, then evaluate the managed index receipt."""
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
+    return _index_status_for(product, workspace_id, workspace, coverage_paths=coverage_paths)
+
+
 def index_status(
     product_root: Path,
     workspace_id: str,
@@ -701,7 +712,7 @@ def query_graph(
 ) -> dict[str, Any]:
     """Run a bounded read-only Scout query against a fresh registered workspace."""
     product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+    workspace_record, workspace = _registered_workspace(workspace_id)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, item) for item in coverage_paths))
     if not paths or len(paths) > 8:
         raise CodebaseMemoryError("one to eight verified coverage paths are required")
@@ -727,7 +738,7 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary = _index_status(product, workspace_id, coverage_paths=paths)
+    status, binary = _index_status_for(product, workspace_id, workspace, coverage_paths=paths)
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
@@ -792,6 +803,7 @@ def query_graph(
         result["verified_results_complete"] = not bool(result["unfiltered_has_more"])
     return {
         "workspace_id": workspace_id,
+        "workspace_name": workspace_record.name,
         "project_id": receipt["project_id"],
         "git_head_sha": receipt["git_head_sha"],
         "verified_coverage": list(paths),
