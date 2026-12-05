@@ -229,7 +229,7 @@ A profile name, adapter self-report or prose assertion is not evidence. A failed
 - One trusted serialized writer atomically persists the run projection and journal event. The journal is append-only through the API, monotonic per RunId, bounded/redacted and hash-linked. There is no event update/delete operation.
 - Worker has no read/write access to the database, approval rows or journal. A same-UID owner compromise remains outside the hash-chain guarantee.
 - Leases use atomic acquisition/heartbeat/release and monotonically increasing fencing tokens. Stale tokens cannot update run state, commit, push or open a PR.
-- Verification receipts bind the exact candidate SHA, command/check identity, exit code, source, timestamp and artifact references. Fresh independent review is tied to the same SHA.
+- Local verification runs against the inspected candidate tree. The host SCM commits that exact inspected tree and verifies the resulting commit SHA/tree. Only then does a fresh read-only independent reviewer inspect the acceptance criteria and diff at that immutable commit SHA. The review receipt must bind to that commit SHA before push or Draft PR creation. Any rework or new commit creates a new AttemptId and requires fresh verification and review; prior receipts are invalidated.
 - CI is valid only when the exact PR head has an assigned runner and executed steps. A zero-step job or runner_id=0 is unverified/blocked, never a pass or a source-test failure.
 - Executor success text, process exit alone, OpenSpec validation alone or Issue status alone cannot mark a run accepted.
 

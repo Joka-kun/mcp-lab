@@ -221,6 +221,13 @@ The orchestrator MUST derive verification status from supervisor and CI evidence
 - **WHEN** the candidate head SHA changes after verification or review
 - **THEN** prior verification and review receipts are invalidated and the new SHA is rechecked.
 
+#### Scenario: Independent review follows immutable commit
+
+- **WHEN** required local checks pass and the host SCM commits the exact inspected candidate tree
+- **THEN** a fresh read-only reviewer evaluates the acceptance criteria and diff at that immutable commit SHA before push or Draft PR creation
+- **AND** the review receipt is bound to the same commit SHA
+- **AND** any rework or new commit invalidates the previous verification/review receipts and requires a new AttemptId, verification and review.
+
 #### Scenario: Executor claims completion without evidence
 
 - **WHEN** an executor claims success but required verification, independent review or exact-head CI evidence is absent
