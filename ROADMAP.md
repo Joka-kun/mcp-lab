@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `feat/openspec-registered-workspace-20261205` (PR #93, stacked on PR #92).  
+**Current working branch:** `feat/openspec-registered-workspace-final-20261205` (PR #95, stacked on PR #92).  
 **Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
 **Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
