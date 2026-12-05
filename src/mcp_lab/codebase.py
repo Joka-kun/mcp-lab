@@ -6,17 +6,14 @@ import hashlib
 import json
 import os
 import re
-import selectors
-import signal
-import subprocess
 import stat
 import tempfile
-import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
+from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status, linux_architecture
 from mcp_lab.components import load_manifest
 from mcp_lab.state import Workspace, get_workspace
@@ -106,88 +103,24 @@ def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path,
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
     return state, receipts / f"{project_id}.json", receipts / f"{project_id}.lock"
 
-def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Stop the complete adapter process tree, even if its leader already exited."""
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        process.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    if process.poll() is None:
-        process.wait()
-
-
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int, label: str) -> str:
-    """Run fixed argv with a deadline, bounded output and process-tree cleanup."""
+    """Run fixed argv with shared deadlines, output bounds and process-tree cleanup."""
     try:
-        process = subprocess.Popen(
-            argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            close_fds=True, start_new_session=True, bufsize=0,
+        result = run_bounded_process(
+            argv,
+            cwd=cwd,
+            environment=env,
+            timeout_seconds=timeout,
+            max_stream_output_bytes=_MAX_OUTPUT,
         )
-    except OSError as exc:
-        raise CodebaseMemoryError(f"{label} could not start: {type(exc).__name__}") from exc
+    except ProcessRunnerError as exc:
+        raise CodebaseMemoryError(f"{label} {exc}") from exc
 
-    selector = selectors.DefaultSelector()
-    streams = {"stdout": process.stdout, "stderr": process.stderr}
-    output = {"stdout": bytearray(), "stderr": bytearray()}
-    deadline = time.monotonic() + timeout
-    try:
-        for name, stream in streams.items():
-            os.set_blocking(stream.fileno(), False)
-            selector.register(stream, selectors.EVENT_READ, name)
-
-        while selector.get_map():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError
-            for key, _ in selector.select(remaining):
-                name = key.data
-                remaining_bytes = _MAX_OUTPUT - len(output[name])
-                chunk = os.read(key.fd, min(65536, remaining_bytes + 1))
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    key.fileobj.close()
-                    continue
-                output[name].extend(chunk)
-                if len(output[name]) > _MAX_OUTPUT:
-                    raise CodebaseMemoryError(f"{label} exceeded the {name} output limit")
-
-        process.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except TimeoutError as exc:
-        _terminate_process_group(process)
-        raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
-    except subprocess.TimeoutExpired as exc:
-        _terminate_process_group(process)
-        raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
-    except Exception:
-        _terminate_process_group(process)
-        raise
-    finally:
-        for stream in streams.values():
-            if stream is not None and not stream.closed:
-                stream.close()
-        selector.close()
-        # A child may outlive a successful CLI leader and close its pipes before
-        # the deadline. The adapter owns the whole process group, not just leader.
-        _terminate_process_group(process)
-
-    stdout = output["stdout"].decode("utf-8", errors="replace").strip()
-    stderr = output["stderr"].decode("utf-8", errors="replace").strip()
-    if process.returncode:
+    stdout = result.stdout.strip()
+    stderr = result.stderr.strip()
+    if result.returncode:
         detail = stderr[-3000:] or stdout[-3000:]
-        raise CodebaseMemoryError(f"{label} failed (exit {process.returncode}): {detail}")
+        raise CodebaseMemoryError(f"{label} failed (exit {result.returncode}): {detail}")
     return stdout
 
 
