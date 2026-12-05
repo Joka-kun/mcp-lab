@@ -14,9 +14,6 @@ jobs:
     name: MCP Core and upstream contracts
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      MCP_LAB_ROOT: ${{ github.workspace }}
-      MCP_LAB_STATE_DIR: ${{ runner.temp }}/mcp-lab-state
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +28,10 @@ jobs:
       - name: Verify installed MCP Lab CLI
         env:
           MCP_LAB_ROOT: ${{ github.workspace }}
+          MCP_LAB_STATE_DIR: ${{ runner.temp }}/mcp-lab-state
         run: |
+          echo "MCP_LAB_ROOT=$MCP_LAB_ROOT" >> "$GITHUB_ENV"
+          echo "MCP_LAB_STATE_DIR=$MCP_LAB_STATE_DIR" >> "$GITHUB_ENV"
           mcp-lab --version
           mcp-lab status > "$RUNNER_TEMP/mcp-lab-status.json"
           mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
