@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import stat
 import re
+import stat
 from typing import Sequence
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
@@ -158,7 +158,7 @@ def list_items(
     specs: bool = False,
     sort: str = "recent",
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if sort not in {"recent", "name"}:
         raise OpenSpecError("OpenSpec sort must be recent or name")
     arguments = ["list", "--json", "--sort", sort]
@@ -174,7 +174,7 @@ def show_item(
     *,
     item_type: str | None = None,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     if item_type not in {None, "change", "spec"}:
         raise OpenSpecError("OpenSpec type must be change or spec")
@@ -190,7 +190,7 @@ def validate_item(
     item: str,
     *,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     return _run(
         project_root,
@@ -207,7 +207,7 @@ def archive_change(
     *,
     confirmed: bool,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if not confirmed:
         raise OpenSpecError(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
