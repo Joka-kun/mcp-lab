@@ -278,10 +278,47 @@ assert not unexpected, sorted(unexpected)
             ):
                 binary = install_component(root, "beads", system="Linux", machine="x86_64")
             external_binary = Path(outside) / "bd"
-            external_binary.write_bytes(b"#!/bin/sh\\nexit 0\\n")
+            external_binary.write_bytes(b"#!/bin/sh\nexit 0\n")
             external_binary.chmod(0o755)
             binary.unlink()
             binary.symlink_to(external_binary)
+            with patch("mcp_lab.artifacts.load_manifest", return_value=manifest):
+                with self.assertRaisesRegex(ArtifactError, "symlink inside component installation"):
+                    component_inventory(root, system="Linux", machine="x86_64")
+
+    def test_symlinked_install_target_directory_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+            target = binary.parents[1]
+            external_target = Path(outside) / "target"
+            target.rename(external_target)
+            target.symlink_to(external_target, target_is_directory=True)
+            with patch("mcp_lab.artifacts.load_manifest", return_value=manifest):
+                with self.assertRaisesRegex(ArtifactError, "symlink inside component installation"):
+                    component_inventory(root, system="Linux", machine="x86_64")
+
+    def test_symlinked_install_bin_directory_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+            binary_dir = binary.parent
+            external_dir = Path(outside) / "bin"
+            external_dir.mkdir()
+            binary_dir.rename(binary_dir.with_name("bin-original"))
+            binary_dir.symlink_to(external_dir, target_is_directory=True)
             with patch("mcp_lab.artifacts.load_manifest", return_value=manifest):
                 with self.assertRaisesRegex(ArtifactError, "symlink inside component installation"):
                     component_inventory(root, system="Linux", machine="x86_64")
