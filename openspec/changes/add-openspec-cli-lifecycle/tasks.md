@@ -7,3 +7,7 @@
 - [x] Add unit tests for command construction, workspace/name validation, confirmation, timeout and output limits.
 - [x] Add a CI smoke script that uses temporary registered workspaces and archives only a disposable copy.
 - [ ] Run strict OpenSpec validation, hosted CI and Secret Scan successfully on the final rebased head.
+
+- [x] Keep OpenSpec adapter tests focused on command mapping, workspace safety, confirmation and domain-error mapping; process lifecycle tests live in the shared runner suite.
+
+- [x] Return the shared `ProcessResult` directly and delegate generic process validation to the shared runner.

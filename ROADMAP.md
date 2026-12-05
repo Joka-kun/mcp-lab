@@ -20,7 +20,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap and STDIO server startup.
 - The project-local artifact installer verifies exact pinned release byte sizes and SHA-256 digests, rejects untrusted redirects and unsafe archive members, and copies only allowlisted executables into project-local state.
 - The canonical component manifest is packaged into the Python wheel; the installed CLI can run without a source checkout.
-- The current MCP tools are lab_status, developer_components, workspace_list and workspace_register; the CLI provides explicit workspace add/list operations.
+- The current MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace; the CLI provides explicit workspace add/list operations.
 - OpenSpec 2.3.0 is pinned to the official standalone Linux x64 release asset. CI verifies the official SHA-256 and strictly validates the active change.
 - Beads 1.3.4 is pinned to the official Linux amd64 release asset. CI verifies its SHA-256 and tests task/dependency lifecycle and Dolt backup/restore in disposable scratch workspaces.
 - Beads, OpenSpec and Codebase Memory 0.12.1 have partial CI qualification, not full product qualification. Superpowers 7.0.2 remains pending.
@@ -46,15 +46,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- **Process foundation:** PR #69 is the selected shared-runner base. Its latest branch head `ee67204609d474adfbfe0b1c42ed404e5604b6f5562c2acaff1b3bd9e51d5dc0` includes Codebase Memory routing and the one-second process-group SIGTERM grace period before SIGKILL.
-- **Bounds and cleanup:** the runner validates argv, environment, finite deadlines and output budgets; drains stdout/stderr concurrently; and always reaps the original child.
-- **Focused tests:** PR #69 has 10 process-runner tests. PR #93 adds an 11th timeout regression for a descendant that inherits the output pipe. Eleven process-runner scenarios passed in an isolated local harness.
-- **No architectural weight:** the shared runner adds no third-party dependency, daemon, container, network hop or MCP tool. Adapter-specific workspace and operation policy remains outside it.
-- **OpenSpec selection:** PR #93 is the selected child of PR #69. It requires registered workspace IDs, centralizes root revalidation in `state.resolve_workspace`, and reuses the shared runner. PR #73 and PR #83 retain path-based OpenSpec variants; PR #75 is an alternate runner foundation. Do not merge competing stacks together.
-- **ADR numbering:** Python dependency-lock work retains ADR 0019; OpenSpec lifecycle is assigned ADR 0023; ADR 0022 remains reserved by the alternate PR #83 stack.
-- **Historical branches:** PR #37 is stale/non-mergeable and includes unrelated CLI/Codebase changes; do not merge it as-is. PR #88 is superseded by PR #93.
-
-- **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` records the shared runner's bounded argv, timeout, output and process-group guarantees. `add-openspec-cli-lifecycle` records the registered-workspace native adapter. Fifteen focused OpenSpec adapter scenarios passed in an isolated local harness; full-suite/strict-validation and the disposable native archive smoke remain pending.
+- PR #69 is the canonical shared bounded process runner. It centralizes argv/environment/timeout/output validation, concurrent pipe draining and process-group cleanup without a daemon or new runtime dependency.
+- PR #93 is the selected OpenSpec child of PR #69. It requires registered workspace IDs, reuses `state.resolve_workspace`, returns shared `ProcessResult` directly and compares directory identities before and after binary resolution.
+- OpenSpec exposes only fixed list/show/strict-validate and explicitly confirmed archive operations. The CI smoke registers a disposable workspace and archives only its copy; the six-tool MCP smoke also rejects unknown workspace IDs.
+- PR #71 is the exact Scout coverage-response contract and should be stacked on PR #93 so Codebase Memory and OpenSpec share one resolver.
+- PR #66 → #67 → #84 optimize artifact imports, manifest validation and component evidence; PR #72 defers server domain adapters until tool invocation; PR #79 handles generated-file ignores; PR #80 tracks reproducible Python dependency locking.
+- Path-based OpenSpec variants and alternate runner branches are superseded; do not merge PR #73/#75/#77/#81/#82/#83/#87/#88/#91 alongside PR #93.
+- Current hosted CI/Secret Scan remain blocked by runner provisioning failures (`runner_id=0`, zero steps and no logs). Do not infer a test pass from an unassigned job.
 
 ## Implemented
 

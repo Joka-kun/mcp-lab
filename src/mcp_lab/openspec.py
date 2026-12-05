@@ -45,17 +45,28 @@ def _workspace_root(workspace_id: str) -> Path:
     return root
 
 
-def _revalidate_workspace_root(root: Path, *, required_change: str | None = None) -> None:
-    """Reject root and archive-target replacement immediately before native execution."""
-    _require_real_directory(root, "OpenSpec workspace")
-    _require_real_directory(root / "openspec", "workspace openspec/ directory")
+def _directory_identity(path: Path, label: str) -> tuple[int, int]:
+    try:
+        metadata = path.lstat()
+    except OSError as exc:
+        raise OpenSpecError(f"{label} is missing or unsafe") from exc
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise OpenSpecError(f"{label} is missing or unsafe")
+    return metadata.st_dev, metadata.st_ino
+
+
+def _workspace_identity(root: Path, *, required_change: str | None = None) -> tuple[tuple[int, int], ...]:
+    paths = [
+        (root, "OpenSpec workspace"),
+        (root / "openspec", "workspace openspec/ directory"),
+    ]
     if required_change is not None:
         changes_dir = root / "openspec" / "changes"
-        _require_real_directory(changes_dir, "OpenSpec changes directory")
-        _require_real_directory(
-            changes_dir / required_change,
-            f"active OpenSpec change {required_change}",
-        )
+        paths.extend([
+            (changes_dir, "OpenSpec changes directory"),
+            (changes_dir / required_change, f"active OpenSpec change {required_change}"),
+        ])
+    return tuple(_directory_identity(path, label) for path, label in paths)
 
 
 def _child_environment() -> dict[str, str]:
@@ -91,11 +102,6 @@ def _run_native(
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     max_output_bytes: int = _MAX_OUTPUT_BYTES,
 ) -> ProcessResult:
-    if not arguments or any(not isinstance(item, str) or "\x00" in item for item in arguments):
-        raise OpenSpecError("invalid native OpenSpec argument vector")
-    if timeout_seconds <= 0 or max_output_bytes <= 0:
-        raise OpenSpecError("OpenSpec timeout and output limits must be positive")
-
     try:
         result = run_bounded_process(
             [str(executable), *arguments],
@@ -127,6 +133,8 @@ def _run(
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     required_change: str | None = None,
 ) -> ProcessResult:
+    root = _workspace_root(workspace_id)
+    initial_identity = _workspace_identity(root, required_change=required_change)
     executable = component_install_status(
         project_root,
         "openspec",
@@ -137,16 +145,18 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
-    # Resolve after binary verification so the selected root is checked as close
-    # as possible to process creation; archive_change also checks its target first.
-    root = _workspace_root(workspace_id)
-    if required_change is not None:
-        _revalidate_workspace_root(root, required_change=required_change)
+    environment = _child_environment()
+    current_root = _workspace_root(workspace_id)
+    current_identity = _workspace_identity(current_root, required_change=required_change)
+    if current_root != root or current_identity != initial_identity:
+        raise OpenSpecError(
+            "registered workspace or active OpenSpec change was replaced during executable resolution"
+        )
     return _run_native(
         executable,
         arguments,
-        cwd=root,
-        environment=_child_environment(),
+        cwd=current_root,
+        environment=environment,
         timeout_seconds=timeout_seconds,
     )
 
@@ -213,11 +223,6 @@ def archive_change(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
         )
     name = _validate_item_name(change)
-    root = _workspace_root(workspace_id)
-    changes_dir = root / "openspec" / "changes"
-    _require_real_directory(changes_dir, "OpenSpec changes directory")
-    change_dir = changes_dir / name
-    _require_real_directory(change_dir, f"active OpenSpec change {name}")
     return _run(
         project_root,
         workspace_id,

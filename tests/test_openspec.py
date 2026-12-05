@@ -4,13 +4,12 @@ import os
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
-import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
 from mcp_lab.cli import main
+from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab._process import ProcessResult
 from mcp_lab.openspec import (
     OpenSpecError,
@@ -195,61 +194,6 @@ class OpenSpecAdapterTests(unittest.TestCase):
         install_status.assert_not_called()
         run_native.assert_not_called()
 
-    def test_native_runner_captures_both_streams_within_bounds(self):
-        result = _run_native(
-            Path(sys.executable),
-            ["-c", "import sys; print('out'); print('err', file=sys.stderr)"],
-            cwd=self.root,
-            environment={"PATH": os.environ.get("PATH", "")},
-            timeout_seconds=3,
-            max_output_bytes=1024,
-        )
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "out\n")
-        self.assertEqual(result.stderr, "err\n")
-
-    def test_native_runner_rejects_output_over_limit(self):
-        with self.assertRaisesRegex(OpenSpecError, "output limit"):
-            _run_native(
-                Path(sys.executable),
-                ["-c", "print('x' * 1000)"],
-                cwd=self.root,
-                environment={"PATH": os.environ.get("PATH", "")},
-                timeout_seconds=3,
-                max_output_bytes=100,
-            )
-
-    def test_native_runner_terminates_timed_out_process(self):
-        with self.assertRaisesRegex(OpenSpecError, "deadline"):
-            _run_native(
-                Path(sys.executable),
-                ["-c", "import time; time.sleep(2)"],
-                cwd=self.root,
-                environment={"PATH": os.environ.get("PATH", "")},
-                timeout_seconds=0.1,
-                max_output_bytes=1024,
-            )
-
-    def test_native_runner_kills_descendant_after_leader_exits(self):
-        marker = self.root / "orphan-survived"
-        spawned = self.root / "orphan-spawned"
-        child_code = f"import time; time.sleep(2.0); open({str(marker)!r}, 'w').write('alive')"
-        parent_code = (
-            f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
-            f"open({str(spawned)!r}, 'w').write('spawned')"
-        )
-        with self.assertRaisesRegex(OpenSpecError, "deadline"):
-            _run_native(
-                Path(sys.executable),
-                ["-c", parent_code],
-                cwd=self.root,
-                environment={"PATH": os.environ.get("PATH", "")},
-                timeout_seconds=1.0,
-                max_output_bytes=1024,
-            )
-        self.assertTrue(spawned.exists(), "parent did not launch the descendant before timeout")
-        time.sleep(2.2)
-        self.assertFalse(marker.exists(), "descendant process survived its bounded parent command")
 
 
 if __name__ == "__main__":
