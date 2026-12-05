@@ -14,6 +14,8 @@ These paths add avoidable import work, validation work and filesystem I/O to com
 - Preserve the existing `component_install_status() -> Path | None` API.
 - Make Codebase Memory reuse the validated evidence instead of reopening the receipt.
 - Use reduced-assurance inventory for the read-only CLI/MCP status summary and MCP developer-component listing; disclose `component_integrity_status=not_checked` in the summary and `integrity_verified=false` on component rows. Retain full hashing for operator `components list` and Codebase Memory evidence.
+- Inspect existing component-state directory chains with one no-follow `lstat` per reached path segment, preserving distinct missing, symlink, non-directory and inspection-error behavior.
+- Consolidate download, bounded extraction and SHA-256 streaming on one shared 1 MiB I/O chunk constant.
 
 ## Capabilities
 
