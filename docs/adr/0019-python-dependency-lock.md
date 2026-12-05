@@ -1,0 +1,27 @@
+# ADR 0019 — Reproducible Python dependency lock
+
+**Status:** Accepted  
+**Date:** 2026-12-05
+
+## Context
+
+MCP Lab pins its direct MCP SDK dependency and build backend in `pyproject.toml`, but a plain pip installation resolves transitive runtime packages at install time. CI therefore could test different dependency graphs on different days, even when the source commit is unchanged. The wheel smoke test also resolved runtime dependencies independently from the main test environment.
+
+MCP Lab already has a separate checksum-and-size manifest for external component binaries. Python package resolution must be reproducible without turning uv into another runtime service or component manager.
+
+## Decision
+
+- Keep direct runtime and build requirements in `pyproject.toml`.
+- Commit `uv.lock` with exact transitive package versions and registry artifact hashes.
+- Pin the lockfile toolchain to uv 0.10.0 through `tool.uv.required-version` and the CI setup step.
+- Use `uv sync --locked --no-dev` and `uv run --locked` for source-checkout development and CI. A stale lock is a hard failure.
+- Export the locked runtime dependencies with hashes for the isolated wheel smoke test; install the built MCP Lab wheel without dependency re-resolution.
+- Keep plain `pip install .` supported for direct installs, while documenting that pip does not enforce `uv.lock`.
+- Keep external Beads, OpenSpec, Codebase Memory and Superpowers artifacts under `versions/components.lock.json`; they are not Python dependencies.
+
+## Consequences
+
+- CI and reproducible development use one resolved Python runtime graph.
+- Updating the MCP SDK or a transitive package requires a deliberate lock update and a full test run.
+- uv is a developer/CI tool only; it is not installed as a runtime daemon or exposed as an MCP service.
+- Direct pip installations remain convenient but are not claimed to be lock-reproducible.
