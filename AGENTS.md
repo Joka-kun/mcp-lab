@@ -26,7 +26,7 @@
 - Use fixed executables and structured argv for subprocesses. Never accept arbitrary shell command strings.
 - Use `mcp_lab._process.run_bounded_process` for native process supervision; do not duplicate pipe draining, deadlines or process-group cleanup in adapters.
 - Keep fixed argv, workspace validation, environment allowlists, timeout budgets, output limits and domain-specific error mapping in each adapter.
-- Keep OpenSpec's native CLI authoritative; expose only list/show/strict-validate/archive, require an explicit workspace for every operation and `--confirm` for archive. Never add arbitrary argv passthrough or `--no-validate`.
+- Keep OpenSpec's native CLI authoritative; expose only list/show/strict-validate/archive, require a registered workspace ID for every operation and `--confirm` for archive. Never accept raw workspace paths, arbitrary argv passthrough or `--no-validate`.
 - Scope file access to explicitly selected workspaces and reject traversal and symlink escapes.
 - Keep secrets out of Git, logs, test fixtures and generated artifacts.
 - Never add raw Docker socket, unrestricted shell, root or host-network access to the Core.
