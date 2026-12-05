@@ -6,7 +6,7 @@
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
 **Current documentation branch:** `docs/architecture-record-consistency-rebased` (PR #81).  
-**Parallel work:** PR #29 (CLI lazy imports), #77 (OpenSpec lifecycle and shared process runner), #48 → #57 (installer hardening), #81 (architecture/roadmap reconciliation), #62 (generated-artifact ignore rules), #66 (lazy installer-only imports), #67 (cached manifest-validation optimization).  
+**Parallel work:** PR #29 (CLI lazy imports), #77 (OpenSpec lifecycle and shared process runner), #48 → #57 (installer hardening), #81 (architecture/roadmap reconciliation), #89 (generated-artifact ignore rules), #66 (lazy installer-only imports), #67 (cached manifest-validation optimization).  
 **Unverified heads:** PRs #56, #57, #62, #66, #67, #77 and #78; latest CI/Secret Scan attempts ended before the first workflow step. PR #77 has 7/7 isolated process-runner tests passing locally, but full repository tests and strict OpenSpec validation remain pending.  
 **Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
 
@@ -196,4 +196,5 @@ After every project-changing request/session, update the exact branch baseline, 
 - [x] Update the MCP STDIO smoke to assert the six-tool Core and four-component Developer inventory.
 - [x] Run isolated process-runner tests: 7/7 passed, including descendant cleanup after timeout and normal parent exit.
 - [ ] Run full repository tests and strict OpenSpec validation.
+- [x] Audit the tracked tree for generated caches, build outputs, local state, databases and logs: none found, so no tracked files were deleted. PR #89 adds ignore coverage to prevent future accidental additions.
 - [ ] Re-run CI and Secret Scan when hosted runners are assigned. Runs 47497679067 and 47497679028 ended with runner_id=0 and no executed steps; they provide no code-test or secret-scan verdict.
