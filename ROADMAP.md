@@ -6,9 +6,9 @@
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
 **Current documentation branch:** `docs/architecture-record-consistency` (PR #55).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules), #66 (lazy installer-only imports), #67 (cached manifest-validation optimization).  
-**Unverified heads:** PRs #55, #56, #57, #62, #66 and #67; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
+**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules), #65 (exact coverage-response validation), #66 (lazy installer-only imports), #67 (cached manifest-validation optimization).  
+**Unverified heads:** PRs #55, #56, #57, #62, #65, #66 and #67; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
+**Draft PRs:** #56 — terminate Codebase Memory process groups; #65 — validate exact Codebase Memory Scout coverage responses.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -49,6 +49,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 - Repository hygiene audit of the current 52-file tree found no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #62 now ignores explicit local-state/build/cache artifacts while keeping generic product directories and shared editor configuration trackable.
+
+- PR #65 — validate the pinned Codebase Memory 0.12.1 exact-path response: counters, continuation state and one-to-one requested/normalized path mapping. Negative tests reject duplicate, malformed, missing, mismatched and unrequested rows. Both CI and Secret Scan attempts, including one targeted retry each, ended with runner_id=0 and no steps/logs; neither suite executed, so no test pass is claimed.
 
 ## Implemented
 
@@ -102,13 +104,15 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #57 — cap total declared archive expansion; its head is based on PR #48's current head and GitHub reports it mergeable. An equivalent earlier revision passed CI (96 tests) and Secret Scan, but the latest head and its targeted reruns ended before any workflow step, so current-head verification remains pending.
 - PR #67 — remove repeated cached-manifest schema validation from inventory/install paths; first-load validation and binary integrity checks remain intact. The branch is stacked on PR #56; current-head CI/Secret Scan attempts and targeted reruns returned zero workflow steps, so no test result is claimed.
 
+- PR #65 — exact Codebase Memory Scout coverage response validation: checks request totals, no continuation and one-to-one requested/normalized paths; eight malformed-response cases plus duplicate input are covered by new tests. Hosted CI and Secret Scan plus targeted retries were not assigned runners, so current-head verification remains pending.
+
 ## P0 — Reliable CI and security signal
 
 - [x] Keep full-history and working-tree secret scans blocking.
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #37, #48, #55, #56, #57, #58, #60, #51, #62, #66 and #67 before marking their changes verified. Targeted reruns for #55, #56, #57, #62 and #67 also ended before the first workflow step; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #37, #48, #55, #56, #57, #58, #60, #51, #62, #65, #66 and #67 before marking their changes verified. Targeted reruns for #55, #56, #57, #62, #65 and #67 also ended before the first workflow step; this is infrastructure evidence, not a code test or a secret-scan result.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 

@@ -42,6 +42,7 @@
 - [ ] 3.13 Recheck the resolved workspace root with a no-follow `lstat` before receipt access (PR #60; hosted verification pending).
 - [ ] 3.14 Preserve upstream Scout pagination state after receipt-verified path filtering (PR #51; hosted verification pending).
 - [ ] 3.15 Terminate the full Codebase Memory process group on timeout, output-limit failure and adapter exit (PR #56; hosted verification pending).
+- [ ] 3.16 Validate the exact one-to-one Codebase Memory coverage response: totals, continuation state, requested/normalized path pairs, uniqueness and complete path set (PR #65; hosted CI pending).
 
 ## 4. Self-hosted product ownership
 

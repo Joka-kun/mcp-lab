@@ -75,8 +75,14 @@ class CodebaseReceiptTests(unittest.TestCase):
                 "metadata": {"generation_matches": True, "hash_records_complete": True},
                 "path_total": len(paths),
                 "path_returned": len(paths),
+                "path_has_more": False,
                 "paths": [
-                    {"path": path, "status": "no_recorded_issue", "freshness": "metadata_match"}
+                    {
+                        "requested_path": path,
+                        "path": path,
+                        "status": "no_recorded_issue",
+                        "freshness": "metadata_match",
+                    }
                     for path in paths
                 ],
             })
@@ -290,7 +296,9 @@ class CodebaseReceiptTests(unittest.TestCase):
                     "metadata": {"generation_matches": True, "hash_records_complete": True},
                     "path_total": 1,
                     "path_returned": 1,
+                    "path_has_more": False,
                     "paths": [{
+                        "requested_path": "src/mcp_lab/components.py",
                         "path": "src/mcp_lab/components.py",
                         "status": "no_recorded_issue",
                         "freshness": "metadata_match",
@@ -305,6 +313,79 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertTrue(result["fresh"])
         self.assertEqual(result["status"], "fresh")
         cbm.assert_called_once()
+
+    def test_coverage_response_rejects_non_exact_path_rows(self):
+        from mcp_lab.codebase import _coverage_status_map
+
+        paths = ("src/mcp_lab/components.py", "src/mcp_lab/server.py")
+
+        def row(path):
+            return {
+                "requested_path": path,
+                "path": path,
+                "status": "no_recorded_issue",
+                "freshness": "metadata_match",
+            }
+
+        valid = {
+            "metadata": {"generation_matches": True, "hash_records_complete": True},
+            "path_total": len(paths),
+            "path_returned": len(paths),
+            "path_has_more": False,
+            "paths": [row(path) for path in paths],
+        }
+        with patch("mcp_lab.codebase._cbm", return_value=json.dumps(valid)):
+            verified = _coverage_status_map(
+                self.binary, self.workspace, {}, "project", paths,
+            )
+        self.assertEqual(set(verified), set(paths))
+
+        invalid_responses = {
+            "duplicate row": {
+                **valid,
+                "paths": [row(paths[0]), row(paths[0])],
+            },
+            "unrequested row": {
+                **valid,
+                "paths": [row(paths[0]), row("src/mcp_lab/unrequested.py")],
+            },
+            "missing row": {
+                **valid,
+                "paths": [row(paths[0])],
+            },
+            "malformed row": {
+                **valid,
+                "paths": [row(paths[0]), {"requested_path": paths[1]}],
+            },
+            "mismatched normalized path": {
+                **valid,
+                "paths": [{**row(paths[0]), "path": paths[1]}, row(paths[1])],
+            },
+            "wrong total": {
+                **valid,
+                "path_total": len(paths) + 1,
+            },
+            "partial result": {
+                **valid,
+                "path_returned": len(paths) - 1,
+            },
+            "unexpected continuation": {
+                **valid,
+                "path_has_more": True,
+            },
+        }
+        for label, response in invalid_responses.items():
+            with self.subTest(response=label):
+                with patch("mcp_lab.codebase._cbm", return_value=json.dumps(response)):
+                    with self.assertRaises(CodebaseMemoryError):
+                        _coverage_status_map(
+                            self.binary, self.workspace, {}, "project", paths,
+                        )
+
+        with self.assertRaisesRegex(CodebaseMemoryError, "duplicate paths"):
+            _coverage_status_map(
+                self.binary, self.workspace, {}, "project", (paths[0], paths[0]),
+            )
 
     def test_index_workspace_batches_coverage_paths_into_one_native_call(self):
         second = self.workspace / "src" / "mcp_lab" / "server.py"

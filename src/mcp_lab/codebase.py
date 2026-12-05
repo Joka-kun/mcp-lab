@@ -317,11 +317,13 @@ def _coverage_status_map(
     project_id: str,
     paths: tuple[str, ...],
 ) -> dict[str, dict[str, Any]]:
-    """Verify up to 128 exact paths with one native coverage process."""
+    """Verify an exact one-to-one mapping for up to 128 requested paths."""
     if not paths:
         return {}
     if len(paths) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    if len(set(paths)) != len(paths):
+        raise CodebaseMemoryError("coverage request contains duplicate paths")
     raw = _cbm(binary, workspace, env, "check_index_coverage", {
         "project": project_id,
         "paths": list(paths),
@@ -339,22 +341,46 @@ def _coverage_status_map(
         not isinstance(metadata, dict)
         or metadata.get("generation_matches") is not True
         or metadata.get("hash_records_complete") is not True
+        or type(result.get("path_total")) is not int
+        or result.get("path_total") != len(paths)
         or type(result.get("path_returned")) is not int
         or result.get("path_returned") != len(paths)
+        or result.get("path_has_more") is not False
     ):
-        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
+        raise CodebaseMemoryError(
+            "Codebase Memory coverage metadata or exact requested path totals do not match"
+        )
+
+    rows = result["paths"]
+    if len(rows) != len(paths):
+        raise CodebaseMemoryError(
+            "Codebase Memory coverage did not return exactly one row per requested path"
+        )
+
+    requested = set(paths)
     verified: dict[str, dict[str, Any]] = {}
-    for item in result["paths"]:
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
-            verified[item["path"]] = item
-    for path in paths:
-        item = verified.get(path)
+    for item in rows:
+        if not isinstance(item, dict):
+            raise CodebaseMemoryError("Codebase Memory coverage contains a malformed path row")
+        requested_path = item.get("requested_path")
+        path = item.get("path")
+        if not isinstance(requested_path, str) or requested_path not in requested:
+            raise CodebaseMemoryError("Codebase Memory coverage contains an unrequested or malformed path row")
+        if requested_path in verified:
+            raise CodebaseMemoryError(f"Codebase Memory coverage returned a duplicate path row for {requested_path}")
+        if not isinstance(path, str) or path != requested_path:
+            raise CodebaseMemoryError(
+                f"Codebase Memory coverage path does not match the requested path {requested_path}"
+            )
         if (
-            item is None
-            or item.get("freshness") != "metadata_match"
+            item.get("freshness") != "metadata_match"
             or item.get("status") != "no_recorded_issue"
         ):
-            raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")
+            raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {requested_path}")
+        verified[path] = item
+
+    if set(verified) != requested:
+        raise CodebaseMemoryError("Codebase Memory coverage response does not match the exact requested path set")
     return verified
 
 
