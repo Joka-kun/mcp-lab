@@ -29,8 +29,11 @@ class OpenSpecAdapterTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.workspace = self.root / "workspace"
-        (self.workspace / "openspec" / "changes").mkdir(parents=True)
-        self.change = self.workspace / "openspec" / "changes" / "add-feature"
+        self.changes = self.workspace / "openspec" / "changes"
+        self.specs = self.workspace / "openspec" / "specs"
+        self.changes.mkdir(parents=True)
+        self.specs.mkdir(parents=True)
+        self.change = self.changes / "add-feature"
         self.change.mkdir()
         self.binary = self.root / "openspec"
         self.binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
