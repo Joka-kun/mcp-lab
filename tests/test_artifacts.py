@@ -327,6 +327,13 @@ assert not unexpected, sorted(unexpected)
                 _existing_directory_chain(root, (".state", "components", "beads"))
             )
 
+    def test_existing_directory_chain_rejects_non_directory_segment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".state").write_text("not a directory", encoding="utf-8")
+            with self.assertRaisesRegex(ArtifactError, "state path is not a real directory"):
+                _existing_directory_chain(root, (".state", "components"))
+
     def test_inventory_rejects_symlinked_component_parent(self):
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
             root = Path(temporary)
