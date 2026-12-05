@@ -22,6 +22,8 @@ class LabStatus(BaseModel):
     installed_developer_component_count: int
     agent_side_developer_component_count: int
     qualified_developer_component_count: int
+    component_integrity_status: str
+    component_integrity_status: str
     registered_workspace_count: int
 
 
@@ -76,7 +78,7 @@ def create_server() -> MCPServer:
 
     @server.tool()
     def lab_status() -> LabStatus:
-        """Return verified Core, local-state, workspace and Developer profile status."""
+        """Return lightweight status; installed component integrity is not checked in this snapshot."""
         return lab_status_snapshot()
 
     @server.tool()

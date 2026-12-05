@@ -1,0 +1,26 @@
+# Design: Component inventory hot path
+
+## Current cost centers
+
+1. `mcp_lab.artifacts` imports `tarfile`, `tempfile`, `shutil` and `urllib.request` at module import even when a caller only asks for status or inventory.
+2. `load_manifest` calls the cached, validating loader and returns a detached copy; artifact callers then call `validate_manifest` again on that already validated copy.
+3. Codebase Memory calls `component_install_status`, which verifies the install receipt and binary digest, then opens and parses the same receipt again to recover version and digests.
+4. Existing inventory directory traversal separately asks whether each state path is a symlink, exists and is a directory, causing redundant metadata lookups for the same path.
+
+## Design
+
+- Keep the cached manifest object private and immutable by convention. Public `load_manifest` continues returning a detached copy; its internal cache miss remains the one place that parses and validates a manifest.
+- Move installer-only standard-library imports into the download, extraction and installation functions. Ordinary status/inventory imports remain lightweight.
+- Make the internal binary verifier return the verified binary and parsed receipt together. A frozen, slotted `ComponentInstallEvidence` exposes only the verified path, version and digests.
+- Keep `component_install_status` as a compatibility wrapper returning only the path.
+- Have Codebase Memory consume `ComponentInstallEvidence` directly; do not duplicate receipt parsing or weaken full binary digest verification.
+- Use one no-follow `lstat` result per existing state-directory segment to distinguish missing paths, symlinks and non-directories without repeated path metadata calls.
+- Share one bounded 1 MiB I/O chunk constant across download, extraction and digest streaming.
+
+## Security invariants
+
+- Pinned URL host/redirect checks, archive entry bounds and executable allowlists remain unchanged.
+- Receipt schema, binary size, executable bit and SHA-256 checks remain unchanged.
+- The MCP developer-component inventory may skip full hashing only when explicitly requested; receipt schema, binary type, size, executable metadata and installation layout remain checked, and the result must report `integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full hashing.
+- No mutable cached manifest object is exposed to callers.
+- State-directory traversal remains no-follow and rejects symlinks and non-directory path segments.

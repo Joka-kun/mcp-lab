@@ -43,5 +43,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "installed_developer_component_count": installed,
         "agent_side_developer_component_count": agent_side,
         "qualified_developer_component_count": qualified,
+        "component_integrity_status": "not_checked",
+        "component_integrity_status": "not_checked",
         "registered_workspace_count": workspace_count,
     }

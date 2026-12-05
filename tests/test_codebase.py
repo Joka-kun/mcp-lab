@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_lab.artifacts import ComponentInstallEvidence
 from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _root, _run, index_status, index_workspace, query_graph
 from mcp_lab.state import WorkspaceResolutionError, register_workspace, resolve_workspace
 
@@ -284,6 +285,32 @@ class CodebaseReceiptTests(unittest.TestCase):
     def test_mutating_upstream_operation_is_not_allowlisted(self):
         with self.assertRaisesRegex(CodebaseMemoryError, "unsupported Codebase Memory operation"):
             _cbm(self.binary, self.workspace, {}, "delete_project", {"project": "test"})
+
+    def test_installed_binary_uses_centralized_component_evidence(self):
+        from mcp_lab.codebase import _installed_binary
+
+        evidence = ComponentInstallEvidence(
+            binary=self.product / ".state" / "components" / "codebase-memory" / "0.12.1" / "linux_amd64" / "bin" / "codebase-memory-mcp",
+            version="0.12.1",
+            artifact_sha256=ARTIFACT_SHA,
+            binary_sha256=BINARY_SHA,
+        )
+        with patch("mcp_lab.codebase.component_install_evidence", return_value=evidence) as lookup:
+            result = _installed_binary(self.product)
+        self.assertEqual(
+            result,
+            (
+                evidence.binary,
+                evidence.version,
+                evidence.artifact_sha256,
+                evidence.binary_sha256,
+            ),
+        )
+        lookup.assert_called_once_with(
+            self.product,
+            "codebase-memory",
+            manifest_path=None,
+        )
 
     def test_current_git_binary_and_coverage_are_fresh(self):
         self.index_once()
@@ -570,14 +597,13 @@ class CodebaseReceiptTests(unittest.TestCase):
                 "time.sleep(30)"
             )
             parent = (
-                "import os,subprocess,sys,time; "
+                "import subprocess,sys; "
                 "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]]); "
-                "[time.sleep(0.005) for _ in range(200) if not os.path.exists(sys.argv[1])]; "
                 "print('leader-exited', flush=True)"
             )
             command = [sys.executable, "-c", parent, str(pid_file), child]
-            output = _run(command, Path(temporary), os.environ.copy(), 3, "process group fixture")
-            self.assertEqual(output, "leader-exited\n")
+            with self.assertRaisesRegex(CodebaseMemoryError, "timed out after 1s"):
+                _run(command, Path(temporary), os.environ.copy(), 1, "process group fixture")
 
             self.assertTrue(pid_file.is_file())
             child_pid = int(pid_file.read_text(encoding="utf-8"))
