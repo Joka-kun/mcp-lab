@@ -67,6 +67,33 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 max_total_output_bytes=1024,
             )
 
+    def test_empty_executable_is_rejected_before_launch(self):
+        with self.assertRaisesRegex(ProcessRunnerError, "argument vector"):
+            run_bounded_process(
+                [""],
+                cwd=self.root,
+                environment=self.environment,
+                timeout_seconds=1,
+                max_total_output_bytes=1024,
+            )
+
+    def test_invalid_environment_is_rejected_before_launch(self):
+        invalid_environments = (
+            {"": "value"},
+            {"INVALID=KEY": "value"},
+            {"INVALID": "value\\x00"},
+        )
+        for environment in invalid_environments:
+            with self.subTest(environment=environment):
+                with self.assertRaisesRegex(ProcessRunnerError, "environment"):
+                    run_bounded_process(
+                        [sys.executable, "-I", "-S", "-c", "pass"],
+                        cwd=self.root,
+                        environment=environment,
+                        timeout_seconds=1,
+                        max_total_output_bytes=1024,
+                    )
+
     def test_output_budget_is_required(self):
         with self.assertRaisesRegex(ProcessRunnerError, "at least one output limit"):
             self.run_python("print('bounded')")

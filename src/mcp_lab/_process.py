@@ -82,7 +82,7 @@ def run_bounded_process(
     if isinstance(argv, (str, bytes)) or not isinstance(argv, Sequence):
         raise ProcessRunnerError("invalid process argument vector", kind="invalid")
     arguments = tuple(argv)
-    if not arguments or any(
+    if not arguments or not arguments[0] or any(
         not isinstance(argument, str) or "\x00" in argument for argument in arguments
     ):
         raise ProcessRunnerError("invalid process argument vector", kind="invalid")
@@ -94,7 +94,12 @@ def run_bounded_process(
     ):
         raise ProcessRunnerError("timeout must be positive and finite", kind="invalid")
     if not isinstance(environment, Mapping) or any(
-        not isinstance(key, str) or not isinstance(value, str)
+        not isinstance(key, str)
+        or not key
+        or "=" in key
+        or "\x00" in key
+        or not isinstance(value, str)
+        or "\x00" in value
         for key, value in environment.items()
     ):
         raise ProcessRunnerError("environment must map strings to strings", kind="invalid")
@@ -150,7 +155,7 @@ def run_bounded_process(
                     kind="timeout",
                 )
 
-            for key, _ in selector.select(min(remaining, 0.25)):
+            for key, _ in selector.select(remaining):
                 name = key.data
                 remaining_limits = []
                 if max_total_output_bytes is not None:
