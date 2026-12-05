@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.  
 **Current working branch:** perf/lazy-server-domain-imports  
-**Unverified draft head:** PR #63 commit ca5764cc; hosted jobs ended before runner assignment (runner_id=0).  
+**Unverified draft head:** PR #63 latest branch head; the last hosted attempt at ca5764cc ended before runner assignment (runner_id=0).  
 **Draft PR:** #63 — defer MCP domain adapter imports until tool invocation (stacked on PR #29)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
