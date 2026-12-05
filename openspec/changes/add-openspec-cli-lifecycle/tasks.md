@@ -4,7 +4,7 @@
 - [x] Require a registered workspace ID for every operation and explicit confirmation before archive.
 - [x] Reuse `mcp_lab.state.resolve_workspace` and reject missing, non-canonical or symlink-replaced roots.
 - [x] Reuse the shared bounded process runner and shared `ProcessResult`; keep generic subprocess lifecycle tests in the process-runner suite.
-- [x] Add unit tests for command construction, workspace/name validation, confirmation, timeout and output limits.
+- [x] Add unit tests for command construction, workspace/name validation, confirmation, environment isolation, timeout and output limits.
 - [x] Reject symlinked archive/source/destination paths and hard-linked source/destination spec files before native archive.
 - [x] Revalidate the registered active change and merge targets after binary lookup immediately before archive process creation.
 - [x] Fingerprint `openspec/changes/` and optional `openspec/specs/` for read operations too; reject symlinked roots and detect replacement across binary lookup.

@@ -36,7 +36,7 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 
 ## Security and failure behavior
 
-Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec directories, invalid names, symlinked archive targets and missing confirmation are rejected before process execution. A missing or invalid installed-binary receipt fails closed. Timeouts and output overflow terminate the entire process group. Native validation errors are returned without attempting a fallback or bypass.
+Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec directories, invalid names, symlinked archive targets, hard-linked source/destination spec files and missing confirmation are rejected before process execution. Before every operation, MCP Lab fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots and compares them after binary lookup. Archive additionally fingerprints the active change, delta sources and merge targets. A missing or invalid installed-binary receipt fails closed. Timeouts and output overflow terminate the entire process group. Native validation errors are returned without attempting a fallback or bypass.
 
 ## Trade-offs
 
@@ -44,7 +44,3 @@ Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec dire
 - Hash verification before each invocation costs a small file read but prevents executing a replaced binary under a stale receipt.
 - Archive is not a dry-run; explicit confirmation and a disposable CI copy provide the safety boundary.
 
-
-## Archive target validation
-
-Before every native operation, MCP Lab validates and fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots. Before archive it additionally validates the active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files, hard-linked source delta files and hard-linked destination files are rejected. Workspace and relevant directory/file identities are compared again after pinned-binary lookup to detect replacement before process creation.
