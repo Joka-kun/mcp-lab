@@ -6,13 +6,10 @@ CLI commands do not pay server transport/schema initialization cost.
 from __future__ import annotations
 
 import os
-import sqlite3
 from pathlib import Path
 from typing import Any
 
 from mcp_lab import __version__
-from mcp_lab.artifacts import component_inventory
-from mcp_lab.state import list_workspaces
 
 
 def current_project_root() -> Path:
@@ -21,6 +18,11 @@ def current_project_root() -> Path:
 
 def lab_status_snapshot() -> dict[str, Any]:
     """Build the fast, non-hashing Core, local-state and Developer status snapshot."""
+    import sqlite3
+
+    from mcp_lab.artifacts import component_inventory
+    from mcp_lab.state import list_workspaces
+
     components = component_inventory(current_project_root(), verify_integrity=False)
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
