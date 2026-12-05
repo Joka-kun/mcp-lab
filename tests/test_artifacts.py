@@ -178,12 +178,20 @@ assert not unexpected, sorted(unexpected)
                 patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
             ):
                 install_component(root, "beads", system="Linux", machine="x86_64")
+            calls = []
+            original_open = os.open
+
+            def tracked_open(path, flags, *args, **kwargs):
+                calls.append((path, flags))
+                return original_open(path, flags, *args, **kwargs)
+
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
                 patch(
                     "mcp_lab.artifacts._sha256_fd",
                     side_effect=AssertionError("fast inventory must not hash installed binaries"),
                 ),
+                patch("mcp_lab.artifacts.os.open", side_effect=tracked_open),
             ):
                 inventory = component_inventory(
                     root,
@@ -191,6 +199,7 @@ assert not unexpected, sorted(unexpected)
                     machine="x86_64",
                     verify_integrity=False,
                 )
+            self.assertTrue(calls[-1][1] & os.O_PATH)
             beads = next(item for item in inventory if item["id"] == "beads")
             self.assertTrue(beads["installed"])
             self.assertFalse(beads["integrity_verified"])
