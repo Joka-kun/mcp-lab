@@ -4,9 +4,10 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Current working branch:** fix/codebase-process-group-cleanup  
-**Unverified draft head:** PR #56 latest commit; hosted jobs ended before runner assignment.
-**Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit (hosted CI has no job steps/logs yet)
+**Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; latest hosted attempts ended before any job step/log).  
+**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
+**Unverified draft head:** PR #56 latest commit; process-group regression has no successful hosted run.  
+**Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -34,7 +35,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed in 1.019s.
 - Separate bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
 - Performance baseline PR #28 passed CI run 47448600295 and secret scan 47448600286; 55 tests passed, and the benchmark recorded CLI status 729.7 ms median and MCP lab_status 8.0 ms median on the hosted runner.
-- Lazy-import optimization PR #29
+- PR #29 — CLI lazy-import optimization: an earlier equivalent revision passed CI run 47451002058 and Secret Scan run 47451002072 (72 tests). The current head adds stricter command-level import regression tests and a repeatable benchmark smoke; no successful CI run is recorded for the current head.
+- PR #37 — bounded OpenSpec lifecycle adapter: code-equivalent revision passed CI #691 and Secret Scan #1156 (84 tests, including a disposable-workspace archive lifecycle). GitHub currently reports the latest PR head as not mergeable; reconcile its base/conflict state and obtain fresh hosted verification before merge.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
@@ -73,7 +75,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #26 — AST architecture-boundary guard: CI and secret scan pass.
 - PR #27 — cached manifest hot-path optimization: CI and secret scan pass.
 - PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
-- PR #29 — lazy MCP server imports: implementation CI and secret scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
+- PR #29 — defer MCP server imports from operator commands. Earlier implementation CI/Secret Scan passed (72 tests); same-runner benchmark medians improved CLI status from 834.9 ms to 78.9 ms and components list from 1,178.6 ms to 427.7 ms. The current head adds stricter import-boundary tests and benchmark smoke; fresh CI is pending.
 - PR #31 — reduce Git snapshot process overhead: CI run 47452815575 and secret scan 47452815160 pass after preserving registered-workspace and bounded-process guardrails; combines Git root and HEAD into one process.
 - PR #32 — pass project identity to the Codebase Memory scout smoke: CI and secret scan pass.
 - PR #33 — install pinned Superpowers through Codex Marketplace: CI and secret scan pass; real supported-harness skill discovery remains pending.
@@ -84,10 +86,15 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI and Secret Scan pass (93 tests).
 - PR #49 — resolve the workspace ID and product root once per graph request; remove nested registry reads and duplicate canonicalization; CI and Secret Scan pass (93 tests).
 - PR #53 — defer Codebase Memory adapter imports until explicit index/graph operations; CI and Secret Scan pass (92 tests).
+- PR #37 — bounded OpenSpec native lifecycle adapter; code-equivalent CI/Secret Scan passed (84 tests), but the latest PR head needs base/conflict reconciliation and fresh hosted verification.
+- PR #55 — documentation-only architecture and roadmap reconciliation; latest hosted jobs did not execute steps.
+- PR #62 — ignore generated artifacts and local state without changing tracked source files; latest hosted jobs did not execute steps.
 - PR #58 — validate coverage paths once and reuse one allowlisted environment; the latest hosted CI and Secret Scan attempts ended before any job step or log was produced, so the new assertion is not yet verified.
 - PR #60 — add a no-follow `lstat` root recheck before receipt access; latest hosted jobs ended before any step/log, so the regression test remains unverified.
 - PR #51 — preserve Scout pagination completeness after verified-path filtering; latest hosted jobs ended before any step/log, so the regression tests remain unverified.
-- PR #56 — terminate the full Codebase Memory process group on timeout and adapter exit; latest hosted jobs ended before any step/log, so the descendant-process regression remains unverified.
+- PR #56 — terminate the full Codebase Memory process group on timeout and adapter exit; the latest retry still ended before any job step/log, so the descendant-process regression remains unverified.
+- PR #55 — documentation-only architecture/roadmap reconciliation; the latest CI and Secret Scan attempts ended before any job step/log.
+- PR #62 — generated-artifact/local-state `.gitignore` hygiene; the latest head's CI and Secret Scan attempts ended before any job step/log.
 - PR #48 — serialize concurrent component installation with a private per-target lock; latest hosted CI and Secret Scan attempts ended before any job step/log.
 - PR #57 — cap total declared archive expansion; currently has a merge conflict with PR #48 and needs rebasing before validation.
 
@@ -97,7 +104,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for rebased branches #58, #60, #51, #56, #48 and #57 before marking their changes verified.
+- [ ] Restore executable hosted CI/Secret Scan runs for current heads #29, #37, #48, #55, #56, #57, #58, #60, #51 and #62 before marking their changes verified. A run that fails before its first step is infrastructure evidence, not a code test result.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
