@@ -13,7 +13,6 @@ from typing import Any
 
 from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory, install_component
-from mcp_lab.codebase import index_status, index_workspace
 from mcp_lab.server import create_server, lab_status_snapshot
 from mcp_lab.state import list_workspaces, register_workspace
 
@@ -132,6 +131,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json(asdict(register_workspace(args.name, args.path)))
             return 0
         if args.handler == "codebase_index":
+            from mcp_lab.codebase import index_workspace
+
             receipt = index_workspace(
                 project_root,
                 args.workspace_id,
@@ -144,6 +145,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.require_fresh and not args.coverage_path:
                 print("mcp-lab: --require-fresh needs at least one --coverage-path", file=sys.stderr)
                 return 2
+            from mcp_lab.codebase import index_status
+
             result = index_status(
                 project_root,
                 args.workspace_id,

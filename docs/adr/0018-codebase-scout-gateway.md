@@ -26,6 +26,7 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 - Agent-facing graph access cannot bypass the MCP Lab freshness receipt or workspace registry.
 - Search results are limited to verified repository-relative files; trace remains structural navigation rather than source evidence.
 - The Core resolves the registered workspace and product root once per graph request, then reuses the canonical workspace object/path for receipt freshness validation and the graph operation; the response carries the resolved workspace name, avoiding duplicate SQLite reads and path canonicalization.
+- The Codebase Memory adapter is imported only for explicit indexing or graph requests; ordinary CLI status and MCP server initialization do not load it.
 - The Core verifies the installed binary once per request and reuses that verified path for the graph operation, avoiding a second full binary hash.
 - Multi-file coverage checks are batched into one native process instead of spawning one subprocess per path; the request is capped at 128 exact paths.
 - Indexing and other maintenance remain explicit operator workflows; no second graph database or generic shell adapter is introduced.

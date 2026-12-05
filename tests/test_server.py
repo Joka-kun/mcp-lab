@@ -85,7 +85,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         "navigation_only": False,
                         "graph_result": {"results": []},
                     }
-                    with patch("mcp_lab.server.query_graph", return_value=expected) as query:
+                    with patch("mcp_lab.codebase.query_graph", return_value=expected) as query:
                         result = await client.call_tool(
                             "codebase_search",
                             {
@@ -108,7 +108,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         coverage_paths=("src/main.py",),
                     )
 
-                    with patch("mcp_lab.server.query_graph", return_value={**expected, "navigation_only": True}) as query:
+                    with patch("mcp_lab.codebase.query_graph", return_value={**expected, "navigation_only": True}) as query:
                         traced = await client.call_tool(
                             "codebase_trace",
                             {
