@@ -3,9 +3,10 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** perf/codebase-batched-coverage  
-**Draft PR:** #44 — batch Codebase Memory exact-path coverage checks (stacked on PR #41)
+**Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.  
+**Current working branch:** perf/lazy-server-domain-imports  
+**Unverified draft head:** PR #63 commit ca5764cc; hosted jobs ended before runner assignment (runner_id=0).  
+**Draft PR:** #63 — defer MCP domain adapter imports until tool invocation (stacked on PR #29)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
