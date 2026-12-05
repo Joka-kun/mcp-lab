@@ -28,10 +28,7 @@ jobs:
       - name: Verify installed MCP Lab CLI
         env:
           MCP_LAB_ROOT: ${{ github.workspace }}
-          MCP_LAB_STATE_DIR: ${{ runner.temp }}/mcp-lab-state
         run: |
-          echo "MCP_LAB_ROOT=$MCP_LAB_ROOT" >> "$GITHUB_ENV"
-          echo "MCP_LAB_STATE_DIR=$MCP_LAB_STATE_DIR" >> "$GITHUB_ENV"
           mcp-lab --version
           mcp-lab status > "$RUNNER_TEMP/mcp-lab-status.json"
           mcp-lab components list > "$RUNNER_TEMP/mcp-lab-components.json"
@@ -120,7 +117,7 @@ jobs:
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
           "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-openspec-cli-lifecycle --strict --json --no-interactive
-      - name: Exercise bounded OpenSpec lifecycle through registered scratch workspaces
+      - name: Exercise bounded OpenSpec lifecycle through registered workspaces
         run: python scripts/ci/smoke_openspec.py
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:

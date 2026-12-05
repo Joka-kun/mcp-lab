@@ -40,14 +40,14 @@ Register workspaces explicitly:
 
 ~~~sh
 mcp-lab workspace add my-project /absolute/path/to/project
-mcp-lab workspace list  # copy the registered workspace ID
+mcp-lab workspace list
 mcp-lab status
+mcp-lab workspace add my-project /path/to/repo
+mcp-lab workspace list  # copy the registered workspace ID
 mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
 mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
 mcp-lab --root /path/to/mcp-lab openspec list --workspace-id <workspace-id>
-mcp-lab --root /path/to/mcp-lab openspec show greenfield-platform --workspace-id <workspace-id>
 mcp-lab --root /path/to/mcp-lab openspec validate greenfield-platform --workspace-id <workspace-id>
-mcp-lab --root /path/to/mcp-lab openspec archive completed-change --workspace-id <workspace-id> --confirm
 ~~~
 
 MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
