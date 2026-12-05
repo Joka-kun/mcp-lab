@@ -80,7 +80,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #33 — pinned Superpowers Codex marketplace discovery; CI and Secret Scan pass, 74 tests. Real Codex App/CLI installation and skill discovery remain unverified.
 - PR #34 — require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output; CI and Secret Scan pass, 72 tests.
 
-Dependency stack: PR #23 → PR #32; PR #33 and PR #34 are parallel follow-ups to #32; PR #31 builds on #34. PR #24 → PR #27; PR #32 → PR #25 → PR #28 → PR #29. PR #26 remains an independent boundary-guard branch.
+Dependency stack: PR #23 → PR #32 → PR #34; PR #33 and PR #31 are parallel follow-ups to #34; PR #33 → PR #25 → PR #28 → PR #29. PR #24 → PR #27. PR #26 remains an independent boundary-guard branch.
 
 All listed changes remain reviewable in separate PRs; no PR has been merged by this work session.
 
