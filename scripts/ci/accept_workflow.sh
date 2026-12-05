@@ -135,11 +135,15 @@ test "$(field status < "$root/interrupted.json")" = running
 # The coordinator and all CLI writers are stopped here.
 (
     cd "$repo"
-    "$BEADS_BIN" close "$local_task" --reason "simulate a later state"
-    "$BEADS_BIN" backup restore "$root/beads-backup" --force
+    "$BEADS_BIN" backup sync
 )
-cli backup create "$root/backup" >/dev/null
+cli backup create "$root/backup" --beads-backup "$root/beads-backup" >/dev/null
 cli backup verify "$root/backup" >/dev/null
+(
+    cd "$repo"
+    "$BEADS_BIN" close "$local_task" --reason "simulate a later state"
+    "$BEADS_BIN" backup restore "$root/backup/beads" --force
+)
 mv "$MCP_LAB_STATE_DIR" "$root/previous"
 artifact="$root/backup/state/runs/$first/request.txt"
 cp -p "$artifact" "$root/original-request"

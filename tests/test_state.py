@@ -66,8 +66,16 @@ class WorkspaceRegistryTests(unittest.TestCase):
         artifact = runs / "proof.txt"
         artifact.touch(mode=0o600)
         artifact.write_text("verified patch")
-        bundle = create_backup(self.root / "backup")
-        verify_backup(bundle)
+        beads = self.root / "beads-export"
+        beads.mkdir(mode=0o700)
+        (beads / "fixture").write_text("Beads export")
+        bundle = create_backup(self.root / "backup", beads_backup=beads)
+        self.assertIn("fixture", verify_backup(bundle)["beads_files"])
+        bundled_beads = bundle / "beads" / "fixture"
+        bundled_beads.write_text("corrupted")
+        with self.assertRaisesRegex(ValueError, "Beads backup file checksums"):
+            verify_backup(bundle)
+        bundled_beads.write_text("Beads export")
         with self.assertRaisesRegex(ValueError, "move the current state"):
             restore_backup(bundle)
         state.rename(self.root / "rollback")

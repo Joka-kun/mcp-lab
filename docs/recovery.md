@@ -23,3 +23,11 @@ The [Docker host acceptance script](../scripts/ci/accept_workflow.sh) exercises 
 Run `mcp-lab backup create /absolute/new-backup` to capture SQLite and workflow artifacts under the maintenance lock. The command reports a busy state when an operation already holds the lock. Run `mcp-lab backup verify /absolute/new-backup` to check the file manifest and SQLite integrity. Use the Beads backup procedure above for its independent database.
 
 For a restore, stop MCP Lab and move the current state directory aside for rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run `mcp-lab backup restore /absolute/new-backup`. The command verifies and stages the snapshot before placing it at the original path. Retain the previous directory until the restored registry and runs have been checked.
+
+
+To include Beads in the verified bundle, stop writers to the selected Beads store,
+run `bd backup sync` into a private directory, and pass that directory as
+`--beads-backup DIRECTORY` to `mcp-lab backup create`. Keep both stores quiesced
+between those commands. After verifying the bundle, use `bd backup restore
+BUNDLE/beads --force` in the matching Beads workspace. MCP Lab's restore command
+validates the included Beads files before restoring its own state.

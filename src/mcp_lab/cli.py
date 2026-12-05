@@ -51,6 +51,8 @@ def _parser() -> argparse.ArgumentParser:
     for action in ("create", "verify", "restore"):
         command = backup_commands.add_parser(action)
         command.add_argument("path", type=Path)
+        if action == "create":
+            command.add_argument("--beads-backup", type=Path, help="include a quiesced backup produced by bd")
         command.set_defaults(handler="backup")
 
     components = commands.add_parser("components", help="inspect or install upstream components")
@@ -251,9 +253,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             if args.backup_action == "verify":
                 _print_json(verify_backup(args.path))
+            elif args.backup_action == "create":
+                _print_json({"path": str(create_backup(args.path, beads_backup=args.beads_backup))})
             else:
-                operation = create_backup if args.backup_action == "create" else restore_backup
-                _print_json({"path": str(operation(args.path))})
+                _print_json({"path": str(restore_backup(args.path))})
             return 0
         if args.command == "project":
             from mcp_lab.projects import attach_project, get_project, inspect_github_project, list_projects

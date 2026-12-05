@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
+import stat
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -29,7 +31,18 @@ def _check_database(path: Path) -> None:
             raise ValueError("backup SQLite integrity check failed")
 
 
-def create_backup(destination: Path) -> Path:
+def _copy_beads_backup(source: Path, destination: Path) -> None:
+    _assert_owned_private(source, directory=True)
+    for path in source.rglob("*"):
+        info = path.lstat()
+        if info.st_uid != os.getuid() or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("Beads backup must contain only owned regular files and directories")
+    shutil.copytree(source, destination)
+    for path in destination.rglob("*"):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+
+
+def create_backup(destination: Path, *, beads_backup: Path | None = None) -> Path:
     source = private_state_dir()
     destination = destination.parent.resolve(strict=True) / destination.name
     if destination.is_relative_to(source) or destination.exists() or destination.is_symlink():
@@ -53,6 +66,13 @@ def create_backup(destination: Path) -> Path:
             original.backup(snapshot)
         _check_database(target_db)
         manifest = {"schema": 1, "state_dir": str(source), "files": _inventory(content)}
+        if beads_backup is not None:
+            if destination.is_relative_to(beads_backup.resolve(strict=True)):
+                raise ValueError("choose a destination outside the Beads backup directory")
+            _copy_beads_backup(beads_backup, bundle / "beads")
+            manifest["beads_files"] = _inventory(bundle / "beads")
+            if not manifest["beads_files"]:
+                raise ValueError("the Beads backup directory is empty")
         receipt = bundle / "manifest.json"
         receipt.touch(mode=0o600)
         receipt.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -74,6 +94,10 @@ def _read_manifest(bundle: Path) -> dict:
         or "state.sqlite3" not in manifest["files"]
     ):
         raise ValueError("backup manifest or file checksums do not match")
+    beads = bundle / "beads"
+    if "beads_files" in manifest or beads.exists() or beads.is_symlink():
+        if not isinstance(manifest.get("beads_files"), dict) or _inventory(beads) != manifest["beads_files"]:
+            raise ValueError("Beads backup file checksums do not match")
     return manifest
 
 
