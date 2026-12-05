@@ -62,7 +62,7 @@ Without `--confirm`, MCP Lab rejects the request before resolving the workspace,
 - Process-group cleanup on success, timeout, output overflow or exceptional exit.
 - Native stdout, stderr and exit status are preserved for the operator.
 
-The adapter verifies the installed binary receipt before each operation. It does not install or update OpenSpec automatically.
+The adapter verifies the installed binary receipt before each operation. See ADR 0022 for the architecture decision. It does not install or update OpenSpec automatically.
 
 ## Qualification
 
