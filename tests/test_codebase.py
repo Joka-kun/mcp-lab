@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _run, index_status, index_workspace
+from mcp_lab.codebase import CodebaseMemoryError, _cbm, _run, index_status, index_workspace, search_graph, trace_path
 from mcp_lab.state import register_workspace
 
 HEAD = "a" * 40
@@ -119,6 +119,155 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(project_id, receipt["project_id"])
         self.assertEqual(receipt["git_head_sha"], HEAD)
         self.assertEqual(env["CBM_ALLOWED_ROOT"], str(self.workspace.resolve()))
+
+    def test_search_graph_uses_scout_profile_and_attaches_revision(self):
+        receipt = {
+            "project_id": "mcp-lab-0123456789abcdef",
+            "git_head_sha": HEAD,
+            "indexed_at": "2026-12-05T00:00:00Z",
+        }
+        env = {"CBM_ALLOWED_ROOT": str(self.workspace.resolve())}
+        with (
+            patch(
+                "mcp_lab.codebase.fresh_scout_context",
+                return_value=(self.binary, self.workspace.resolve(), env, receipt["project_id"], receipt),
+            ) as fresh,
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value='{"matches":[{"symbol":"component_summaries"}]}',
+            ) as cbm,
+        ):
+            result = search_graph(
+                self.product,
+                self.workspace_id,
+                " component_summaries ",
+                coverage_paths=("src/mcp_lab/components.py",),
+                limit=3,
+            )
+        fresh.assert_called_once_with(
+            self.product,
+            self.workspace_id,
+            coverage_paths=("src/mcp_lab/components.py",),
+        )
+        self.assertEqual(result["git_head_sha"], HEAD)
+        self.assertEqual(result["indexed_at"], receipt["indexed_at"])
+        self.assertEqual(result["verified_coverage_paths"], ["src/mcp_lab/components.py"])
+        self.assertEqual(result["results"]["matches"][0]["symbol"], "component_summaries")
+        self.assertEqual(cbm.call_args.args[3], "search_graph")
+        self.assertEqual(cbm.call_args.kwargs["profile"], "scout")
+
+    def test_trace_path_uses_bounded_scout_arguments(self):
+        receipt = {
+            "project_id": "mcp-lab-0123456789abcdef",
+            "git_head_sha": HEAD,
+            "indexed_at": "2026-12-05T00:00:00Z",
+        }
+        env = {"CBM_ALLOWED_ROOT": str(self.workspace.resolve())}
+        with (
+            patch(
+                "mcp_lab.codebase.fresh_scout_context",
+                return_value=(self.binary, self.workspace.resolve(), env, receipt["project_id"], receipt),
+            ),
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value='{"paths":[{"function":"component_summaries"}]}',
+            ) as cbm,
+        ):
+            result = trace_path(
+                self.product,
+                self.workspace_id,
+                "component_summaries",
+                coverage_paths=("src/mcp_lab/components.py",),
+                direction="both",
+                depth=4,
+                limit=12,
+            )
+        self.assertEqual(result["results"]["paths"][0]["function"], "component_summaries")
+        self.assertEqual(
+            cbm.call_args.args[4],
+            {
+                "project": receipt["project_id"],
+                "function_name": "component_summaries",
+                "direction": "both",
+                "depth": 4,
+                "limit": 12,
+            },
+        )
+        self.assertEqual(cbm.call_args.kwargs["profile"], "scout")
+
+    def test_stale_receipt_fails_before_scout_process(self):
+        with (
+            patch(
+                "mcp_lab.codebase.fresh_scout_context",
+                side_effect=CodebaseMemoryError("Codebase Memory evidence is stale: working_tree_dirty"),
+            ),
+            patch("mcp_lab.codebase._cbm") as cbm,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "working_tree_dirty"):
+                search_graph(
+                    self.product,
+                    self.workspace_id,
+                    "component_summaries",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                )
+        cbm.assert_not_called()
+
+    def test_scout_profile_is_fixed_and_rejects_maintenance_operations(self):
+        with patch("mcp_lab.codebase._run", return_value='{"structuredContent":{"result":{"ok":true}}}') as run:
+            result = _cbm(
+                self.binary,
+                self.workspace,
+                {"PATH": "/usr/bin"},
+                "search_graph",
+                {"project": "mcp-lab-0123456789abcdef", "query": "x", "limit": 1},
+                profile="scout",
+            )
+        self.assertEqual(json.loads(result), {"ok": True})
+        self.assertIn("--tool-profile=scout", run.call_args.args[0])
+        with self.assertRaisesRegex(CodebaseMemoryError, "unsupported"):
+            _cbm(
+                self.binary,
+                self.workspace,
+                {"PATH": "/usr/bin"},
+                "index_repository",
+                {},
+                profile="scout",
+            )
+
+    def test_graph_arguments_are_bounded_before_freshness_or_process_checks(self):
+        with patch("mcp_lab.codebase.fresh_scout_context") as fresh:
+            with self.assertRaisesRegex(CodebaseMemoryError, "1–500"):
+                search_graph(
+                    self.product,
+                    self.workspace_id,
+                    "x" * 501,
+                    coverage_paths=("src/mcp_lab/components.py",),
+                )
+            with self.assertRaisesRegex(CodebaseMemoryError, "limit"):
+                search_graph(
+                    self.product,
+                    self.workspace_id,
+                    "symbol",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                    limit=0,
+                )
+            with self.assertRaisesRegex(CodebaseMemoryError, "direction"):
+                trace_path(
+                    self.product,
+                    self.workspace_id,
+                    "symbol",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                    direction="sideways",
+                )
+            with self.assertRaisesRegex(CodebaseMemoryError, "depth"):
+                trace_path(
+                    self.product,
+                    self.workspace_id,
+                    "symbol",
+                    coverage_paths=("src/mcp_lab/components.py",),
+                    depth=6,
+                )
+        fresh.assert_not_called()
 
     def test_index_writes_private_receipt_outside_workspace(self):
         receipt = self.index_once()
