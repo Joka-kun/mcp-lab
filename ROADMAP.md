@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
 **Current working branch:** feat/openspec-lifecycle-on-shared-runner-20261205  
-**Stacked review:** bounded OpenSpec lifecycle using the shared process runner, based on PR #69 (CI pending)
+**Stacked review:** PR #73 — bounded OpenSpec lifecycle using the shared process runner, based on PR #69
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -50,7 +50,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The active review branch feat/openspec-lifecycle-on-shared-runner-20261205 is stacked on PR #69 and ports only the OpenSpec lifecycle onto the optimized CLI base.
 - OpenSpec retains fixed argv, explicit workspace cwd, an environment allowlist, a 30-second default deadline, a 120-second archive deadline and a 1 MB combined output cap. Archive requires explicit confirmation.
 - The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files; it is not the basis for this implementation.
-- Hosted CI and secret-scan results for the current stacked branch are pending. Historical results are not evidence for this head.
+- GitHub Actions for base PR #29, PR #69 and PR #73 currently fail before any job step starts (runner_id=0, runner_name empty, steps=[]). This is runner provisioning failure, not a test result. The shared process runner's five isolated tests pass in a scratch harness; the full OpenSpec suite and archive smoke remain unverified. Retry hosted CI when runners are available and do not mark either PR qualified until then.
 
 ## Implemented
 
