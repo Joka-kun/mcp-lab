@@ -299,9 +299,9 @@ MCP Lab MUST make operator decisions explicit and bind each approval to the spec
 
 #### Scenario: An existing Issue update requires a TaskRef-bound action grant
 
-- **WHEN** MCP Lab must update an existing GitHub Issue after TaskRef binding but before RunId creation
+- **WHEN** MCP Lab must update an existing GitHub Issue after TaskRef binding
 - **THEN** it obtains a separate one-time `ACTION` grant bound to the exact existing TaskRef and canonical update arguments
-- **AND** RunId may be absent because no Run exists yet, but TaskRef is mandatory and cannot be a wildcard
+- **AND** the grant also binds the RunId when a Run exists; before Run creation, RunId may be absent but TaskRef remains mandatory and cannot be a wildcard
 - **AND** a PLAN_ITEM_ACTION grant cannot authorize the update
 
 #### Scenario: Push and Draft PR creation require Run-bound action grants
@@ -316,7 +316,7 @@ MCP Lab MUST make operator decisions explicit and bind each approval to the spec
 - **WHEN** the operator approves PLAN consent, PLAN_ITEM_ACTION or ACTION
 - **THEN** the decision is made by the state-owning operator through a real interactive local TTY
 - **AND** action grants are verified by the host broker against the caller identity and exact displayed target/action digest, with typed action and digest-prefix confirmation
-- **AND** the approval is single-use and expires according to its displayed policy
+- **AND** each action grant is single-use and expires according to its displayed policy; plan consent remains bound to its PlanId and digest
 
 #### Scenario: Scope, target or risk changes during execution
 
