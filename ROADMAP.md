@@ -8,7 +8,7 @@
 **Current working branch:** `perf/artifact-inventory-rebased-current-20261205` (PR #142, child of PR #136 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).
 **Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142; installer hardening remains PR #48 → #57.
 **Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #136 and #142; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.
-**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #142 — combined exact Scout coverage and artifact inventory/evidence. PR #97 is preventive repository hygiene; PR #114 tracks dependency locking.
+**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #136 — exact Scout coverage; #142 — artifact inventory/evidence child of #136. PR #97 is preventive repository hygiene; PR #114 tracks dependency locking.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -40,7 +40,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #95 — bounded OpenSpec lifecycle adapter using registered workspace IDs and the shared process runner. It includes archive/source/destination symlink and hard-link checks plus a scratch smoke that verifies merged delta requirements; exact-head hosted qualification remains pending.
 - PR #95 now defines explicit `changes/` and `specs/` fixture roots for its OpenSpec regression tests. PR #113 adds bounded archive preflight: it streams the delta-spec tree, rejects more than 4,096 entries or 32 directory levels, and sorts the bounded filesystem-identity snapshot. The stacked adapter suite contains 31 test methods, but they have not executed on this exact head.
 - PR #136 owns the exact Scout coverage contract and structured MCP/CLI coverage smoke. PR #142 is its artifact-performance child: installer-only imports are deferred, manifest validation/evidence are shared, reduced-assurance status is explicit, and state-directory traversal uses one no-follow lstat per reached segment. CLI component inventory and Codebase Memory retain full SHA-256 verification. No performance percentage is claimed without same-host measurements.
-- ADR numbering: ADR #0019 is reserved for the separate reproducible Python dependency-lock decision (PR #80); the shared process runner is ADR #0021; the OpenSpec lifecycle is ADR #0022; artifact inventory/evidence is ADR #0023.
+- ADR numbering: ADR #0019 records the reproducible Python dependency-lock decision (PR #114); the shared process runner is ADR #0021; the OpenSpec lifecycle is ADR #0022; artifact inventory/evidence is ADR #0023.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
