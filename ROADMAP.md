@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `feat/openspec-cli-on-shared-runner-20261205` (stacked on PR #75).  
+**Current working branch:** `feat/openspec-cli-on-shared-runner-rebased-20261205` (PR #90, stacked on PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), PR #75 (shared bounded process runner), the current OpenSpec lifecycle port, plus independent installer, Codebase Memory and documentation branches.  
 **Unverified heads:** PR #75 and the OpenSpec lifecycle port require exact-head hosted CI and secret-scan execution; prior jobs failed before runner assignment and did not execute steps.  
-**Review stack:** PR #75 — shared bounded native process supervision; the OpenSpec lifecycle port is stacked on its latest head.
+**Review stack:** PR #75 — shared bounded native process supervision; PR #90 — OpenSpec lifecycle port stacked on the latest PR #75 head.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
