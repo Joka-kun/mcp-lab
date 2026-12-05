@@ -18,7 +18,7 @@ The greenfield branch includes:
 - One canonical MCP server using the official MCP Python SDK 2.3.0.
 - An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup.
 - A managed Codebase Memory index/receipt workflow bound to an explicit clean Git workspace, exact revision, installed binary identity and requested coverage paths.
-- A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
+- A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, serializes concurrent installs with a private per-target lock, and copies only an allowlisted executable from the archive.
 - A wheel that includes the canonical component manifest and can run without a source checkout.
 - An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
 - Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
@@ -64,7 +64,7 @@ mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path s
 mcp-lab server run
 ~~~
 
-The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
+The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Concurrent installs of the same target are serialized so waiting bootstrap calls reuse one verified installation. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
 The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to stderr. Docker Compose packaging, the official OpenAI tunnel integration, full component lifecycle and infrastructure tools remain in progress.
 
