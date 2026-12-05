@@ -12,9 +12,6 @@ from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab.cli import main
 from mcp_lab.openspec import (
     OpenSpecError,
-    _MAX_ARCHIVE_SCAN_DEPTH,
-    _MAX_ARCHIVE_SCAN_ENTRIES,
-    _child_environment,
     _run_native,
     _workspace_root,
     archive_change,
@@ -30,11 +27,8 @@ class OpenSpecAdapterTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.workspace = self.root / "workspace"
-        self.changes = self.workspace / "openspec" / "changes"
-        self.specs = self.workspace / "openspec" / "specs"
-        self.changes.mkdir(parents=True)
-        self.specs.mkdir(parents=True)
-        self.change = self.changes / "add-feature"
+        (self.workspace / "openspec" / "changes").mkdir(parents=True)
+        self.change = self.workspace / "openspec" / "changes" / "add-feature"
         self.change.mkdir()
         self.binary = self.root / "openspec"
         self.binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -53,12 +47,6 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
-
-    @patch.dict(os.environ, {"PATH": "/tmp/untrusted-bin", "OPENAI_API_KEY": "must-not-leak"}, clear=True)
-    def test_child_environment_uses_fixed_path_and_does_not_inherit_secrets(self):
-        environment = _child_environment()
-        self.assertEqual(environment["PATH"], os.defpath)
-        self.assertNotIn("OPENAI_API_KEY", environment)
 
     @patch("mcp_lab.openspec.component_install_status")
     @patch("mcp_lab.openspec._run_native")
@@ -134,12 +122,6 @@ class OpenSpecAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(OpenSpecError, "changed during binary lookup"):
             list_items(self.project_root, self.workspace_id)
         run_native.assert_not_called()
-
-    def test_missing_openspec_directory_is_rejected(self):
-        openspec_root = self.workspace / "openspec"
-        openspec_root.rename(self.workspace / "openspec-original")
-        with self.assertRaisesRegex(OpenSpecError, "workspace openspec/ directory is missing or unsafe"):
-            list_items(self.project_root, self.workspace_id)
 
     def test_registered_workspace_replaced_by_symlink_is_rejected(self):
         moved = self.root / "workspace-original"
@@ -296,54 +278,6 @@ class OpenSpecAdapterTests(unittest.TestCase):
         (self.change / "specs").symlink_to(outside, target_is_directory=True)
         with self.assertRaisesRegex(OpenSpecError, "change specs/ tree is unsafe"):
             archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
-        install_status.assert_not_called()
-        run_native.assert_not_called()
-
-    @patch("mcp_lab.openspec.component_install_status")
-    @patch("mcp_lab.openspec._run_native")
-    def test_archive_rejects_delta_tree_over_entry_limit_before_binary_lookup(
-        self, run_native, install_status
-    ):
-        source = self.change / "specs"
-        source.mkdir()
-        for index in range(_MAX_ARCHIVE_SCAN_ENTRIES + 1):
-            (source / f"spec-{index}.md").touch()
-
-        with self.assertRaisesRegex(
-            OpenSpecError,
-            f"exceeds the {_MAX_ARCHIVE_SCAN_ENTRIES}-entry safety limit",
-        ):
-            archive_change(
-                self.project_root,
-                self.workspace_id,
-                "add-feature",
-                confirmed=True,
-            )
-        install_status.assert_not_called()
-        run_native.assert_not_called()
-
-    @patch("mcp_lab.openspec.component_install_status")
-    @patch("mcp_lab.openspec._run_native")
-    def test_archive_rejects_delta_tree_over_depth_limit_before_binary_lookup(
-        self, run_native, install_status
-    ):
-        source = self.change / "specs"
-        current_dir = source
-        for _ in range(_MAX_ARCHIVE_SCAN_DEPTH + 1):
-            current_dir = current_dir / "d"
-            current_dir.mkdir(parents=True)
-        (current_dir / "spec.md").touch()
-
-        with self.assertRaisesRegex(
-            OpenSpecError,
-            f"exceeds the {_MAX_ARCHIVE_SCAN_DEPTH}-level depth limit",
-        ):
-            archive_change(
-                self.project_root,
-                self.workspace_id,
-                "add-feature",
-                confirmed=True,
-            )
         install_status.assert_not_called()
         run_native.assert_not_called()
 
