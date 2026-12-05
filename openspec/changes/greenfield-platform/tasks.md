@@ -21,7 +21,7 @@
 - [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; match the exact workflow Git SHA around a clean synchronous fast index; verify root/head context, metadata_match coverage, graph search, inbound trace_path and native STDIO scout-profile tests in CI.
 - [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; add incremental reindex and rebuild/recovery tests.
 - [x] 2.10 Implement an MCP Lab-owned atomic Codebase Memory receipt bound to an explicit workspace root, exact Git SHA, clean-tree state, installed binary identity and requested metadata_match coverage; add CLI status/fail-closed behavior and a real upstream CI smoke test.
-- [ ] 2.10.1 Harden receipt, lock and state-directory reads with no-follow descriptors, current-user ownership and exact 0700/0600 modes; validate the complete schema, timestamp, digest and coverage paths; disable repository fsmonitor during Git snapshot capture.
+- [x] 2.11 Harden receipt, lock and state-directory reads with no-follow descriptors, current-user ownership and exact 0700/0600 modes; validate the complete schema, timestamp, digest and coverage paths; disable repository fsmonitor during Git snapshot capture (PR #36).
 - [ ] 2.8 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
 - [ ] 2.9 Exercise one end-to-end engineering change using all four components.
 
@@ -36,6 +36,12 @@
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
 - [x] 3.8 Enforce the freshness gate on every agent-facing graph call through the canonical Core-level Codebase Memory Scout adapter; search is restricted to exact verified paths and trace is explicitly navigation-only.
 - [x] 3.9 Batch exact Codebase Memory coverage checks for indexing and graph freshness into one bounded native call (maximum 128 paths), avoiding per-path subprocess overhead (PR #44).
+- [x] 3.10 Resolve the workspace ID and product root once per graph request; avoid duplicate SQLite registry reads (PR #49).
+- [x] 3.11 Lazy-load Codebase Memory adapters only for explicit indexing/graph operations (PR #53).
+- [ ] 3.12 Canonicalize requested coverage paths once and reuse one prepared process environment across freshness and graph execution (PR #58; hosted verification pending).
+- [ ] 3.13 Recheck the resolved workspace root with a no-follow `lstat` before receipt access (PR #60; hosted verification pending).
+- [ ] 3.14 Preserve upstream Scout pagination state after receipt-verified path filtering (PR #51; hosted verification pending).
+- [ ] 3.15 Terminate the full Codebase Memory process group on timeout, output-limit failure and adapter exit (PR #56; hosted verification pending).
 
 ## 4. Self-hosted product ownership
 
