@@ -40,7 +40,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. Production stale-index protection requires an MCP Lab-owned receipt and gate.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. The bounded MCP Lab OpenSpec CLI adapter is implemented; disposable archive CI acceptance remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and Core-level graph-proxy enforcement remain pending; the MCP Lab-owned exact-revision receipt and CLI stale-evidence gate are implemented. Superpowers skill discovery remains pending.
+- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. The bounded MCP Lab OpenSpec CLI adapter and disposable archive lifecycle passed CI #678 (83 unit tests); the smoke test archives only a temporary copy. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and Core-level graph-proxy enforcement remain pending; the MCP Lab-owned exact-revision receipt and CLI stale-evidence gate are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -66,7 +66,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Parallel review branches
 
-- PR #37 — bounded OpenSpec lifecycle CLI: fixed native operations and explicit archive confirmation; disposable archive CI acceptance is pending.
+- PR #37 — bounded OpenSpec lifecycle CLI: fixed native operations and explicit archive confirmation; CI #678 and Secret Scan #1120 passed.
 
 - PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
 - PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
@@ -98,7 +98,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Verify Beads ARM64 execution and canonical local embedded-Dolt workflow.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [x] Add a bounded MCP Lab CLI for OpenSpec list/show/strict-validate and explicitly confirmed archive.
-- [ ] Verify native OpenSpec archive lifecycle in a disposable project copy through the CLI adapter.
+- [x] Verify native OpenSpec archive lifecycle in a disposable project copy through the CLI adapter (CI #678).
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and enforce the freshness gate on every agent-facing graph call through the Core-level adapter/proxy.

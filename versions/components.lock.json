@@ -84,12 +84,15 @@
       "verification": {
         "status": "partial",
         "evidence": [
-          "CI verified the official Linux amd64 standalone artifact digest and version",
-          "openspec validate greenfield-platform --strict --json --no-interactive returned valid=true in push and pull-request CI"
+          "CI verified the official Linux amd64 standalone artifact digest and version.",
+          "The pinned OpenSpec 2.3.0 binary strictly validates the active MCP Lab change.",
+          "MCP Lab's bounded CLI exercises native list, show, strict validate and explicitly confirmed archive using fixed argv, an environment allowlist and process limits.",
+          "CI #678 passed 83 unit tests and the OpenSpec 2.3.0 list/show/strict-validate/archive scratch lifecycle; the active repository change was not modified."
         ],
         "required": [
           "verify and execute the Linux arm64 artifact",
-          "exercise proposal/create/update/archive lifecycle in an isolated project copy"
+          "complete proposal/create/update workflows through the native OpenSpec CLI or supported agent workflow",
+          "exercise one end-to-end Developer profile change using Beads, OpenSpec, Codebase Memory and Superpowers"
         ]
       }
     },
