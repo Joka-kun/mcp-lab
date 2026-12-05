@@ -120,6 +120,7 @@ jobs:
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
           "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-openspec-cli-lifecycle --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate optimize-artifact-inventory-hot-path --strict --json --no-interactive
       - name: Exercise bounded OpenSpec lifecycle through registered scratch workspaces
         run: python scripts/ci/smoke_openspec.py
       - name: Exercise Beads task, dependency, backup and restore lifecycle
