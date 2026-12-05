@@ -21,6 +21,7 @@
 
 ## Safe implementation
 
+- Treat `mcp_lab.components.load_manifest` as the validated manifest boundary; do not call `validate_manifest` again on its detached result.
 - Prefer existing upstream components over new internal implementations.
 - Keep one canonical executable MCP tool surface; do not create a parallel registry.
 - Use fixed executables and structured argv for subprocesses. Never accept arbitrary shell command strings.
