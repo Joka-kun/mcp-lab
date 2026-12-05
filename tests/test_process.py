@@ -67,6 +67,30 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 max_total_output_bytes=1024,
             )
 
+    def test_timeout_kills_descendant_that_keeps_output_pipe_open(self):
+        marker = self.root / "orphan-survived"
+        spawned = self.root / "orphan-spawned"
+        child = (
+            "import time; time.sleep(1.0); "
+            f"open({str(marker)!r}, 'w').write('alive')"
+        )
+        parent = (
+            "import subprocess,sys; "
+            "subprocess.Popen([sys.executable, '-I', '-S', '-c', sys.argv[1]]); "
+            "open(sys.argv[2], 'w').write('spawned')"
+        )
+        with self.assertRaisesRegex(ProcessRunnerError, "timed out"):
+            run_bounded_process(
+                [sys.executable, "-I", "-S", "-c", parent, child, str(spawned)],
+                cwd=self.root,
+                environment=self.environment,
+                timeout_seconds=0.5,
+                max_total_output_bytes=1024,
+            )
+        self.assertTrue(spawned.is_file(), "parent did not launch the descendant before timeout")
+        time.sleep(1.2)
+        self.assertFalse(marker.exists(), "descendant survived timeout cleanup")
+
     def test_output_budget_is_required(self):
         with self.assertRaisesRegex(ProcessRunnerError, "at least one output limit"):
             self.run_python("print('bounded')")
