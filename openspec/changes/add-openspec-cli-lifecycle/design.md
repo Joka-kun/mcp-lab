@@ -32,6 +32,7 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 - Delegate concurrent stdout/stderr draining, deadlines, output bounds and process-group cleanup to `mcp_lab._process.run_bounded_process`.
 - Preserve native exit status and output.
 - Require `--confirm` before invoking native archive with `--yes`; always retain native validation.
+- Stream the archive delta-spec path scan, reject more than 4,096 entries or 32 directory levels, and sort the bounded identity set before comparing snapshots.
 - In CI, list/show/validate the actual active change through a temporary registered workspace and archive a copied fixture through a second disposable registered workspace.
 
 ## Security and failure behavior
@@ -47,4 +48,4 @@ Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec dire
 
 ## Archive target validation
 
-Before every native operation, MCP Lab validates and fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots. Before archive it additionally validates the active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files, hard-linked source delta files and hard-linked destination files are rejected. Workspace and relevant directory/file identities are compared again after pinned-binary lookup to detect replacement before process creation.
+Before every native operation, MCP Lab validates and fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots. Before archive it additionally validates the active change, optional archive directory and delta-spec merge targets. Symlinked source trees, archive directories, destination directories/files, hard-linked source delta files and hard-linked destination files are rejected. Workspace and relevant directory/file identities are compared again after pinned-binary lookup to detect replacement before process creation. Oversized delta trees fail closed before binary lookup; the scanner does not materialize an unbounded directory listing.
