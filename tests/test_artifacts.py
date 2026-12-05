@@ -19,6 +19,7 @@ from mcp_lab.artifacts import (
     component_install_status,
     component_inventory,
     install_component,
+    _existing_directory_chain,
     linux_architecture,
 )
 from mcp_lab.components import load_manifest
@@ -68,7 +69,7 @@ class ArtifactInstallerTests(unittest.TestCase):
         script = """
 import sys
 import mcp_lab.artifacts
-unexpected = {"tarfile", "tempfile", "shutil", "urllib.request"} & sys.modules.keys()
+unexpected = {"tarfile", "tempfile", "shutil", "urllib.parse", "urllib.request"} & sys.modules.keys()
 assert not unexpected, sorted(unexpected)
 """
         environment = os.environ.copy()
@@ -289,6 +290,49 @@ assert not unexpected, sorted(unexpected)
             ):
                 with self.assertRaisesRegex(ArtifactError, "symlinked state"):
                     install_component(root, "beads", system="Linux", machine="x86_64")
+
+    def test_existing_directory_chain_uses_one_lstat_per_level(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            expected = root / ".state" / "components" / "beads" / "1.3.4"
+            expected.mkdir(parents=True)
+            calls = []
+            original_lstat = Path.lstat
+
+            def counted_lstat(path):
+                calls.append(path)
+                return original_lstat(path)
+
+            with patch.object(Path, "lstat", new=counted_lstat):
+                result = _existing_directory_chain(
+                    root, (".state", "components", "beads", "1.3.4")
+                )
+
+            self.assertEqual(result, expected)
+            self.assertEqual(
+                calls,
+                [
+                    root / ".state",
+                    root / ".state" / "components",
+                    root / ".state" / "components" / "beads",
+                    expected,
+                ],
+            )
+
+    def test_existing_directory_chain_returns_none_at_first_missing_level(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".state").mkdir()
+            self.assertIsNone(
+                _existing_directory_chain(root, (".state", "components", "beads"))
+            )
+
+    def test_existing_directory_chain_rejects_non_directory_segment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / ".state").write_text("not a directory", encoding="utf-8")
+            with self.assertRaisesRegex(ArtifactError, "state path is not a real directory"):
+                _existing_directory_chain(root, (".state", "components"))
 
     def test_inventory_rejects_symlinked_component_parent(self):
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
