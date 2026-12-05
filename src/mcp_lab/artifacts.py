@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from mcp_lab.components import load_manifest, validate_manifest
+from mcp_lab.components import load_manifest
 
 _ARCHITECTURES = {
     "x86_64": "linux/amd64",
@@ -339,7 +339,6 @@ def component_install_status(
     machine: str | None = None,
 ) -> Path | None:
     manifest = load_manifest(manifest_path)
-    validate_manifest(manifest)
     component = _component(manifest, component_id)
     _safe_segment(component_id)
     _safe_segment(component["version"])
@@ -365,7 +364,6 @@ def install_component(
 ) -> Path:
     """Install one verified candidate without activating or qualifying it."""
     manifest = load_manifest(manifest_path)
-    validate_manifest(manifest)
     component = _component(manifest, component_id)
     _safe_segment(component_id)
     _safe_segment(component["version"])
@@ -438,7 +436,6 @@ def component_inventory(
     verify_integrity: bool = True,
 ) -> list[dict[str, Any]]:
     manifest = load_manifest(manifest_path)
-    validate_manifest(manifest)
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
     inventory: list[dict[str, Any]] = []

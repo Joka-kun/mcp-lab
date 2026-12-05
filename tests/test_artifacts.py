@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_lab import components as component_module
+
 from mcp_lab.artifacts import ArtifactError, component_inventory, install_component, linux_architecture
 from mcp_lab.components import load_manifest
 
@@ -204,6 +206,20 @@ class ArtifactInstallerTests(unittest.TestCase):
             beads = next(item for item in inventory if item["id"] == "beads")
             self.assertTrue(beads["installed"])
             self.assertFalse(beads["integrity_verified"])
+
+    def test_inventory_does_not_repeat_cached_manifest_validation(self):
+        manifest_path = ROOT / "versions" / "components.lock.json"
+        component_module._load_manifest.cache_clear()
+        self.addCleanup(component_module._load_manifest.cache_clear)
+        original = component_module.validate_manifest
+        with patch.object(component_module, "validate_manifest", wraps=original) as validator:
+            component_inventory(
+                ROOT,
+                manifest_path=manifest_path,
+                system="Linux",
+                machine="x86_64",
+            )
+        self.assertEqual(validator.call_count, 1)
 
     def test_installed_binary_tampering_is_rejected(self):
         archive = make_archive()
