@@ -43,12 +43,13 @@ jobs:
           venv="$RUNNER_TEMP/mcp-lab-wheel-venv"
           mkdir -p "$wheel_dir"
           uv export --locked --no-dev --no-emit-project --format requirements.txt --output-file "$RUNNER_TEMP/mcp-lab-runtime-requirements.txt"
-          python -m pip wheel --disable-pip-version-check --no-deps --no-input --wheel-dir "$wheel_dir" .
-          python -m venv "$venv"
+          uv build --wheel --out-dir "$wheel_dir" .
+          uv venv "$venv" --python 3.12.16
           wheel="$(find "$wheel_dir" -maxdepth 1 -type f -name 'mcp_lab-*.whl' -print -quit)"
           test -n "$wheel"
-          "$venv/bin/python" -m pip install --disable-pip-version-check --no-input --no-deps "$wheel"
-          "$venv/bin/python" -m pip install --disable-pip-version-check --no-input --require-hashes -r "$RUNNER_TEMP/mcp-lab-runtime-requirements.txt"
+          uv pip install --python "$venv/bin/python" --no-deps "$wheel"
+          uv pip install --python "$venv/bin/python" --require-hashes -r "$RUNNER_TEMP/mcp-lab-runtime-requirements.txt"
+          uv pip check --python "$venv/bin/python"
           test -f "$venv/share/mcp-lab/versions/components.lock.json"
           (
             cd "$RUNNER_TEMP"
