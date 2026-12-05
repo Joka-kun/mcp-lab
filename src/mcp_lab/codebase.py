@@ -788,6 +788,7 @@ def query_graph(
         if not isinstance(upstream_has_more, bool):
             raise CodebaseMemoryError("Codebase Memory search returned invalid pagination metadata")
         file_index = columns.index(file_column)
+        allowed = set(paths)
         verified_rows = []
         for row in rows:
             if not isinstance(row, list) or len(row) <= file_index or not isinstance(row[file_index], str):
