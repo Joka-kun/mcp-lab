@@ -5,8 +5,8 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current documentation branch:** `docs/architecture-record-consistency-rebased` (PR #78).  
-**Parallel work:** PR #29 (CLI lazy imports), #77 (OpenSpec lifecycle and shared process runner), #48 → #57 (installer hardening), #78 (architecture/roadmap reconciliation), #62 (generated-artifact ignore rules), #66 (lazy installer-only imports), #67 (cached manifest-validation optimization).  
+**Current documentation branch:** `docs/architecture-record-consistency-rebased` (PR #81).  
+**Parallel work:** PR #29 (CLI lazy imports), #77 (OpenSpec lifecycle and shared process runner), #48 → #57 (installer hardening), #81 (architecture/roadmap reconciliation), #62 (generated-artifact ignore rules), #66 (lazy installer-only imports), #67 (cached manifest-validation optimization).  
 **Unverified heads:** PRs #56, #57, #62, #66, #67, #77 and #78; latest CI/Secret Scan attempts ended before the first workflow step. PR #77 has 7/7 isolated process-runner tests passing locally, but full repository tests and strict OpenSpec validation remain pending.  
 **Draft PR:** #56 — terminate Codebase Memory process groups on timeout and adapter exit.
 
