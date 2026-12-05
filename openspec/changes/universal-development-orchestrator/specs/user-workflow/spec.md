@@ -449,7 +449,7 @@ MCP Lab MUST recover interrupted runs without duplicating authoritative tasks or
 - **THEN** MCP Lab identifies the last durable run event and associated Task ID, workspace, worktree and candidate revision
 - **AND** reports state that cannot be safely reconciled rather than guessing
 
-#### Scenario: Resume an interrupted run
+#### Scenario: Resume after unexpected interruption
 
 - **WHEN** the operator resumes an eligible interrupted run
 - **THEN** MCP Lab resumes or explicitly re-plans from reconciled state
