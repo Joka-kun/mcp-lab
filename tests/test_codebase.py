@@ -69,7 +69,16 @@ class CodebaseReceiptTests(unittest.TestCase):
         if tool == "index_status":
             return f"{arguments['project']} {workspace} head_sha {HEAD}"
         if tool == "check_index_coverage":
-            return f"{arguments['paths'][0]} metadata_match"
+            paths = arguments["paths"]
+            return json.dumps({
+                "metadata": {"generation_matches": True, "hash_records_complete": True},
+                "path_total": len(paths),
+                "path_returned": len(paths),
+                "paths": [
+                    {"path": path, "status": "no_recorded_issue", "freshness": "metadata_match"}
+                    for path in paths
+                ],
+            })
         if tool == "search_graph":
             return json.dumps({
                 "cols": ["qn", "label", "file", "lines", "rank"],
@@ -202,7 +211,19 @@ class CodebaseReceiptTests(unittest.TestCase):
         with (
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
-            patch("mcp_lab.codebase._cbm", return_value="src/mcp_lab/components.py metadata_match") as cbm,
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value=json.dumps({
+                    "metadata": {"generation_matches": True, "hash_records_complete": True},
+                    "path_total": 1,
+                    "path_returned": 1,
+                    "paths": [{
+                        "path": "src/mcp_lab/components.py",
+                        "status": "no_recorded_issue",
+                        "freshness": "metadata_match",
+                    }],
+                }),
+            ) as cbm,
         ):
             result = index_status(
                 self.product, self.workspace_id,
@@ -211,6 +232,62 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertTrue(result["fresh"])
         self.assertEqual(result["status"], "fresh")
         cbm.assert_called_once()
+
+    def test_index_workspace_batches_coverage_paths_into_one_native_call(self):
+        second = self.workspace / "src" / "mcp_lab" / "server.py"
+        second.write_text("def create_server(): pass\n", encoding="utf-8")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, self.snapshot]),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            receipt = index_workspace(
+                self.product,
+                self.workspace_id,
+                mode="fast",
+                coverage_paths=("src/mcp_lab/components.py", "src/mcp_lab/server.py"),
+            )
+        coverage_calls = [call for call in cbm.call_args_list if call.args[3] == "check_index_coverage"]
+        self.assertEqual(len(coverage_calls), 1)
+        self.assertEqual(
+            coverage_calls[0].args[4]["paths"],
+            ["src/mcp_lab/components.py", "src/mcp_lab/server.py"],
+        )
+        self.assertEqual(len(receipt["coverage"]), 2)
+
+    def test_index_status_batches_coverage_paths_into_one_native_call(self):
+        second = self.workspace / "src" / "mcp_lab" / "server.py"
+        second.write_text("def create_server(): pass\n", encoding="utf-8")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, self.snapshot]),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            index_workspace(
+                self.product,
+                self.workspace_id,
+                mode="fast",
+                coverage_paths=("src/mcp_lab/components.py", "src/mcp_lab/server.py"),
+            )
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            result = index_status(
+                self.product,
+                self.workspace_id,
+                coverage_paths=("src/mcp_lab/components.py", "src/mcp_lab/server.py"),
+            )
+        coverage_calls = [call for call in cbm.call_args_list if call.args[3] == "check_index_coverage"]
+        self.assertTrue(result["fresh"])
+        self.assertEqual(len(coverage_calls), 1)
+        self.assertEqual(
+            coverage_calls[0].args[4]["paths"],
+            ["src/mcp_lab/components.py", "src/mcp_lab/server.py"],
+        )
 
     def test_changed_head_rejects_graph_evidence_without_query(self):
         self.index_once()

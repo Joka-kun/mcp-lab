@@ -295,6 +295,54 @@ def _cbm(
     return text
 
 
+def _coverage_status_map(
+    binary: Path,
+    workspace: Path,
+    env: dict[str, str],
+    project_id: str,
+    paths: tuple[str, ...],
+) -> dict[str, dict[str, Any]]:
+    """Verify up to 128 exact paths with one native coverage process."""
+    if not paths:
+        return {}
+    if len(paths) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    raw = _cbm(binary, workspace, env, "check_index_coverage", {
+        "project": project_id,
+        "paths": list(paths),
+        "path_limit": len(paths),
+        "format": "json",
+    })
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CodebaseMemoryError("Codebase Memory coverage returned invalid JSON") from exc
+    if not isinstance(result, dict) or not isinstance(result.get("paths"), list):
+        raise CodebaseMemoryError("Codebase Memory coverage response has no path results")
+    metadata = result.get("metadata")
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("generation_matches") is not True
+        or metadata.get("hash_records_complete") is not True
+        or type(result.get("path_returned")) is not int
+        or result.get("path_returned") != len(paths)
+    ):
+        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
+    verified: dict[str, dict[str, Any]] = {}
+    for item in result["paths"]:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            verified[item["path"]] = item
+    for path in paths:
+        item = verified.get(path)
+        if (
+            item is None
+            or item.get("freshness") != "metadata_match"
+            or item.get("status") != "no_recorded_issue"
+        ):
+            raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")
+    return verified
+
+
 def _coverage_path(workspace: Path, value: str) -> str:
     if not isinstance(value, str) or not value.strip() or "\x00" in value or "\\" in value:
         raise CodebaseMemoryError("coverage paths must be repository-relative")
@@ -490,6 +538,8 @@ def index_workspace(
     paths = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
     if not paths:
         raise CodebaseMemoryError("at least one coverage path is required")
+    if len(paths) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be indexed in one request")
     _, receipt_path, lock_path = _state(product, workspace, create=True)
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
 
@@ -522,14 +572,8 @@ def index_workspace(
         if project_id not in status or str(workspace) not in status or before["head_sha"] not in status or "head_sha" not in status:
             raise CodebaseMemoryError("Codebase Memory status did not confirm the exact workspace and Git revision")
 
-        coverage: dict[str, str] = {}
-        for path in paths:
-            result_text = _cbm(binary, workspace, env, "check_index_coverage", {
-                "project": project_id, "paths": [path], "format": "json",
-            })
-            if path not in result_text or "metadata_match" not in result_text:
-                raise CodebaseMemoryError(f"Codebase Memory did not confirm fresh coverage for {path}")
-            coverage[path] = "metadata_match"
+        _coverage_status_map(binary, workspace, env, project_id, paths)
+        coverage = {path: "metadata_match" for path in paths}
 
         after = _git_snapshot(workspace)
         if after["head_sha"] != before["head_sha"] or not after["clean"] or after["status_sha256"] != before["status_sha256"]:
@@ -599,17 +643,18 @@ def _index_status(
         reasons.append("working_tree_state_mismatch")
 
     requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
+    if len(requested) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
     if not reasons:
         env = _env(product, workspace)
         for path in requested:
             if receipt["coverage"].get(path) != "metadata_match":
                 reasons.append(f"coverage_not_recorded:{path}")
-                continue
-            result_text = _cbm(binary, workspace, env, "check_index_coverage", {
-                "project": project_id, "paths": [path], "format": "json",
-            })
-            if path not in result_text or "metadata_match" not in result_text:
-                reasons.append(f"coverage_stale:{path}")
+        if requested and not reasons:
+            try:
+                _coverage_status_map(binary, workspace, env, project_id, requested)
+            except CodebaseMemoryError:
+                reasons.extend(f"coverage_stale:{path}" for path in requested)
 
     return {
         "status": "fresh" if not reasons else "stale",

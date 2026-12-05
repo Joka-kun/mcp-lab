@@ -251,7 +251,7 @@ async def verify_mcp_lab_gateway(
                 {
                     "workspace_id": workspace_id,
                     "query": "component_summaries",
-                    "coverage_paths": ["src/mcp_lab/components.py"],
+                    "coverage_paths": ["src/mcp_lab/components.py", "src/mcp_lab/server.py"],
                     "limit": 5,
                 },
             ),
@@ -276,7 +276,7 @@ async def verify_mcp_lab_gateway(
                 {
                     "workspace_id": workspace_id,
                     "function_name": "component_summaries",
-                    "coverage_paths": ["src/mcp_lab/components.py"],
+                    "coverage_paths": ["src/mcp_lab/components.py", "src/mcp_lab/server.py"],
                     "direction": "inbound",
                     "depth": 3,
                     "limit": 10,
@@ -366,7 +366,9 @@ def main() -> int:
         run(
             [
                 "mcp-lab", "--root", str(repo), "codebase", "index", workspace_id,
-                "--mode", "fast", "--coverage-path", "src/mcp_lab/components.py",
+                "--mode", "fast",
+                "--coverage-path", "src/mcp_lab/components.py",
+                "--coverage-path", "src/mcp_lab/server.py",
             ],
             cwd=repo,
             env=env,
