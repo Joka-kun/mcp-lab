@@ -1,5 +1,9 @@
 # User Workflow Specification
 
+## Purpose
+
+Defines the operator-visible contract for safely taking a development request from a registered workspace through approved planning, coordinated execution, verification, independent review and a Draft pull request ready for human acceptance.
+
 ## ADDED Requirements
 
 ### Requirement: Workspace-scoped request intake

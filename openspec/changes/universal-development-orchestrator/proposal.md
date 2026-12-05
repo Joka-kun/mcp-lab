@@ -29,6 +29,16 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - Define the delivery sequence: local verification and independent review precede commit and Draft PR creation; exact-head GitHub Actions verification follows PR creation. A Draft PR with CI pending is not yet review-ready.
 - Provide the MVP operator workflow through the existing CLI and canonical MCP surface; a web GUI is not required.
 
+## Capabilities
+
+### New Capabilities
+
+- development-orchestration-workflow: User-visible lifecycle from registered-workspace intake and approved planning through coordinated execution, verification, independent review and a human-reviewed Draft PR.
+
+### Modified Capabilities
+
+- None. Existing workspace, OpenSpec, Codebase Memory, MCP and GitHub contracts remain unchanged by this product-requirements task.
+
 ## MVP priorities
 
 ### P0 — required for the first usable workflow
