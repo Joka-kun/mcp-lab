@@ -23,6 +23,7 @@ Codebase Memory also needs the installed component version and artifact/binary d
 8. Traverse existing component-state directory chains with one no-follow `lstat` per path segment, rather than separate symlink, existence and directory checks. Keep missing paths distinct from symlinks, non-directories and inspection errors.
 9. Use one shared 1 MiB I/O chunk constant for download, bounded extraction and SHA-256 streaming.
 10. Resolve the common `.state/components/` root once per inventory request, then inspect only each component/version suffix. Do not cache filesystem identities across requests.
+11. Open the installed target and `bin/` directory with `O_DIRECTORY|O_NOFOLLOW`, then open `install.json` and the executable relative to those directory descriptors with `O_NOFOLLOW`. Use `fstat` for file type and size, read the receipt from its open descriptor, and calculate full binary SHA-256 from the same descriptor rather than reopening the pathname. The reduced-assurance inventory may use `O_PATH` for metadata-only binary inspection; it must not read or hash the binary.
 
 ## Consequences
 
@@ -35,6 +36,7 @@ Codebase Memory also needs the installed component version and artifact/binary d
 - Existing inventory directory traversal performs one no-follow metadata lookup per path segment, reducing redundant filesystem calls without weakening symlink checks.
 - The common `.state/components/` prefix is checked once per inventory call rather than once per executable component; per-component identity is still rechecked on every request.
 - Download, extraction and digest streaming share one bounded I/O chunk size.
+- Final target/bin/receipt/binary components are opened without following symlinks; full SHA-256 is calculated from the already-open executable descriptor, while reduced-assurance inventory uses metadata-only `O_PATH` inspection.
 - Same-host benchmarks are required before quantifying performance improvement.
 
 ## Performance verification
