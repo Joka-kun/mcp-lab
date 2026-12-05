@@ -84,6 +84,7 @@ class CLITests(unittest.TestCase):
                 "import sys; from mcp_lab.cli import main; "
                 "result = main(['status']); "
                 "assert 'mcp_lab.codebase' not in sys.modules; "
+                "assert 'mcp_lab.openspec' not in sys.modules; "
                 "assert 'mcp_lab.server' not in sys.modules; "
                 "raise SystemExit(result)"
             )
@@ -153,7 +154,7 @@ class CLITests(unittest.TestCase):
             script = (
                 "import sys; import mcp_lab.cli; "
                 "forbidden = {'mcp_lab.server', 'mcp_lab.artifacts', 'mcp_lab.codebase', "
-                "'mcp_lab.state', 'mcp_lab.status'}; "
+                "'mcp_lab.openspec', 'mcp_lab.state', 'mcp_lab.status'}; "
                 "assert not (forbidden & set(sys.modules)), forbidden & set(sys.modules)"
             )
             completed = subprocess.run(
