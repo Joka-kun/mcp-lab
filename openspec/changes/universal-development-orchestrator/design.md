@@ -1,11 +1,11 @@
 # Universal Development Orchestrator — Architecture Design
 
-**Change:** ORCH-001  
-**Architecture owner:** CHAT 04 — System Architect  
-**Status:** Architecture frozen v1.6 for implementation; this document is the canonical design deliverable for #153  
-**Date:** 2026-12-05  
-**Related GitHub Issues:** #148, #150, #151, #152, #153, #154, #155, #156, #157, #159, #160, #161, #162, #163, #165  
-**ADR:** 0025 — Provider-neutral Development Orchestrator inside the MCP Lab modular monolith  
+**Change:** ORCH-001
+**Architecture owner:** CHAT 04 — System Architect
+**Status:** Architecture frozen v1.6 for implementation; this document is the canonical design deliverable for #153
+**Date:** 2026-12-05
+**Related GitHub Issues:** #148, #150, #151, #152, #153, #154, #155, #156, #157, #159, #160, #161, #162, #163, #165
+**ADR:** 0025 — Provider-neutral Development Orchestrator inside the MCP Lab modular monolith
 **Approved structural base:** perf/artifact-inventory-rebased-current-20261205 at 9a8790941b79ede5dad3fdb5c4c4092ecb84692e6b6897c86c279f7bed7e07b0
 
 This document freezes architecture and cross-module contracts. It does not claim that executor isolation, approval broker, provider adapters, sandbox qualification, end-to-end execution or CI have been implemented. Those remain separately owned work.
