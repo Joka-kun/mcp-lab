@@ -1,12 +1,48 @@
+# Python caches and test artifacts
 __pycache__/
-*.egg-info/
-build/
-dist/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments and local configuration
 .venv/
+venv/
 .env
 .env.*
 !.env.example
+
+# Build outputs
+build/
+dist/
+
+# MCP Lab local state and generated data
 .state/
 .secrets/
 .openspec/cache/
+docker-compose.override.yml
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
+# Private key material
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+.idea/
