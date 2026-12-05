@@ -16,7 +16,7 @@ MCP Lab integrates and manages these tools. It does not create a second task dat
 The greenfield branch includes:
 
 - One canonical MCP server using the official MCP Python SDK 2.3.0.
-- An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup.
+- An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup. It also provides bounded OpenSpec list/show/strict-validation and explicitly confirmed archive commands for a selected workspace.
 - A managed Codebase Memory index/receipt workflow bound to an explicit clean Git workspace, exact revision, installed binary identity and requested coverage paths.
 - A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
 - A wheel that includes the canonical component manifest and can run without a source checkout.
@@ -27,7 +27,7 @@ The MCP tools are lab_status, developer_components, workspace_list, workspace_re
 
 The CLI provides explicit Codebase Memory index/status commands. The Core exposes only read-only Scout graph search/trace tools: each call resolves an explicitly registered workspace and verifies the exact Git revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to those verified files. Trace is navigation-only; resolve source citations through codebase_search. The Core never indexes automatically and never exposes upstream maintenance or mutation tools.
 
-The greenfield Core and workspace-registry baseline passed GitHub CI and Secret Scan; all 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. An earlier same-runner CLI benchmark recorded 90.6% lower status latency and 63.7% lower component-list latency after removing eager MCP server imports; the deeper command-scoped import changes are awaiting a fresh measurement. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
+The greenfield Core plus workspace-registry revision `317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70` passes GitHub CI and secret scanning. All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. CLI startup/import overhead has been reduced in a separate optimization PR; its CI measurements show 88.2% lower status latency and 56.7% lower component-list latency. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
 ## Local state and workspaces
 
