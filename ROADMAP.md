@@ -113,6 +113,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery.
 - [x] Enforce the freshness gate on every agent-facing graph call through the Core-level Scout adapter; search is restricted to exact verified paths and trace is navigation-only.
 - [x] Batch exact coverage checks for indexing and graph freshness into one bounded native call (PR #44; up to 128 paths).
+- [x] Resolve registered workspace identity once per graph request and reuse it across freshness validation and execution; remove redundant registry reads and canonical-path resolution.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
