@@ -1,14 +1,13 @@
 """Bounded native OpenSpec lifecycle operations for an explicitly selected workspace."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 import os
 from pathlib import Path
 import re
 import stat
-from typing import Sequence
 
-from mcp_lab._process import ProcessRunnerError, run_bounded_process
+from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status
 
 _ITEM_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -19,13 +18,6 @@ _ARCHIVE_TIMEOUT_SECONDS = 120
 
 class OpenSpecError(RuntimeError):
     """A bounded native OpenSpec operation could not be completed safely."""
-
-
-@dataclass(frozen=True)
-class OpenSpecResult:
-    returncode: int
-    stdout: str
-    stderr: str
 
 
 def _validate_item_name(value: str) -> str:
@@ -92,17 +84,15 @@ def _run_native(
     arguments: Sequence[str],
     *,
     cwd: Path,
-    environment: dict[str, str],
+    environment: Mapping[str, str],
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     max_output_bytes: int = _MAX_OUTPUT_BYTES,
-) -> OpenSpecResult:
-    if not arguments or any(not isinstance(item, str) or "\x00" in item for item in arguments):
+) -> ProcessResult:
+    if isinstance(arguments, (str, bytes)) or not arguments:
         raise OpenSpecError("invalid native OpenSpec argument vector")
-    if timeout_seconds <= 0 or max_output_bytes <= 0:
-        raise OpenSpecError("OpenSpec timeout and output limits must be positive")
 
     try:
-        result = run_bounded_process(
+        return run_bounded_process(
             [str(executable), *arguments],
             cwd=cwd,
             environment=environment,
@@ -116,12 +106,6 @@ def _run_native(
             raise OpenSpecError(f"could not start the pinned OpenSpec executable: {exc}") from exc
         raise OpenSpecError(f"OpenSpec command {exc}") from exc
 
-    return OpenSpecResult(
-        returncode=result.returncode,
-        stdout=result.stdout,
-        stderr=result.stderr,
-    )
-
 
 def _run(
     project_root: Path,
@@ -131,7 +115,7 @@ def _run(
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     required_change: str | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     root = _workspace_root(workspace)
     _revalidate_workspace_root(root, required_change=required_change)
     executable = component_install_status(
@@ -162,7 +146,7 @@ def list_items(
     specs: bool = False,
     sort: str = "recent",
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if sort not in {"recent", "name"}:
         raise OpenSpecError("OpenSpec sort must be recent or name")
     arguments = ["list", "--json", "--sort", sort]
@@ -178,7 +162,7 @@ def show_item(
     *,
     item_type: str | None = None,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     if item_type not in {None, "change", "spec"}:
         raise OpenSpecError("OpenSpec type must be change or spec")
@@ -194,7 +178,7 @@ def validate_item(
     item: str,
     *,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     return _run(
         project_root,
@@ -211,7 +195,7 @@ def archive_change(
     *,
     confirmed: bool,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if not confirmed:
         raise OpenSpecError(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
