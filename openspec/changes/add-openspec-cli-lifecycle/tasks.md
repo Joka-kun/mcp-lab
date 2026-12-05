@@ -6,4 +6,4 @@
 - [x] Add unit tests for command construction, path/name validation, confirmation, timeout and output limits.
 - [x] Add CI integration for list/show/validate and archive of a disposable completed change.
 - [x] Verify native archive merges specs and moves the change without touching the active repository.
-- [x] Record passing CI #678 evidence and update the component qualification/roadmap.
+- [x] Record passing CI #691 evidence and update the component qualification/roadmap.

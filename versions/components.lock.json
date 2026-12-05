@@ -87,7 +87,7 @@
           "CI verified the official Linux amd64 standalone artifact digest and version.",
           "The pinned OpenSpec 2.3.0 binary strictly validates the active MCP Lab change.",
           "MCP Lab's bounded CLI exercises native list, show, strict validate and explicitly confirmed archive using fixed argv, an environment allowlist and process limits.",
-          "CI #678 passed 83 unit tests and the OpenSpec 2.3.0 list/show/strict-validate/archive scratch lifecycle; the active repository change was not modified."
+          "CI #691 passed 84 unit tests (including 14 OpenSpec adapter/process tests) and the OpenSpec 2.3.0 list/show/strict-validate/archive scratch lifecycle; the active repository change was not modified."
         ],
         "required": [
           "verify and execute the Linux arm64 artifact",
