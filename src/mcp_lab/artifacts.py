@@ -11,13 +11,8 @@ import json
 import os
 import platform
 import re
-import shutil
-import tarfile
-import tempfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 
 from mcp_lab.components import load_manifest, validate_manifest
 
@@ -134,6 +129,8 @@ def _artifact_for(component: dict[str, Any], architecture: str) -> dict[str, Any
 
 
 def _validate_release_url(url: str) -> None:
+    from urllib.parse import urlsplit
+
     parsed = urlsplit(url)
     if (
         parsed.scheme != "https"
@@ -151,6 +148,9 @@ def _download_verified(
     expected_sha256: str,
     destination: Path,
 ) -> None:
+    from urllib.parse import urlsplit
+    from urllib.request import Request, urlopen
+
     _validate_release_url(url)
     if expected_size > _MAX_ARCHIVE_BYTES:
         raise ArtifactError("pinned archive exceeds the installer size limit")
@@ -210,6 +210,9 @@ def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: i
 
 
 def _extract_executable(archive_path: Path, destination: Path, allowed_names: tuple[str, ...]) -> None:
+    import tarfile
+    from pathlib import PurePosixPath
+
     matches: list[tarfile.TarInfo] = []
     try:
         with tarfile.open(archive_path, mode="r:gz") as archive:
@@ -338,6 +341,9 @@ def install_component(
     machine: str | None = None,
 ) -> Path:
     """Install one verified candidate without activating or qualifying it."""
+    import shutil
+    import tempfile
+
     manifest = load_manifest(manifest_path)
     validate_manifest(manifest)
     component = _component(manifest, component_id)
