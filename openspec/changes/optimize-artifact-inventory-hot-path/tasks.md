@@ -1,0 +1,8 @@
+- [x] Move installer-only HTTP, archive, temporary-directory and cleanup imports into the operations that require them.
+- [x] Remove repeated manifest validation after the cached `load_manifest` boundary.
+- [x] Add immutable `ComponentInstallEvidence` and preserve the path-only status API.
+- [x] Make Codebase Memory reuse verified component evidence instead of reopening the installation receipt.
+- [x] Add regression tests for lazy imports, single manifest validation and shared evidence.
+- [x] Preserve archive, redirect, receipt and full binary-digest security checks.
+- [ ] Run full unit/MCP integration suite and strict OpenSpec validation on the exact head.
+- [ ] Record same-host before/after status, component-inventory and cold-import benchmarks; make no percentage claim before those measurements.
