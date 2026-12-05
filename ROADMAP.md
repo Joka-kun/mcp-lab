@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `refactor/shared-bounded-process-runner-current` (stacked on PR #29).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
-**Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
+**Current working branch:** `feat/openspec-cli-on-shared-runner-20261205` (stacked on PR #75).  
+**Parallel work:** PR #29 (CLI lazy imports), PR #75 (shared bounded process runner), the current OpenSpec lifecycle port, plus independent installer, Codebase Memory and documentation branches.  
+**Unverified heads:** PR #75 and the OpenSpec lifecycle port require exact-head hosted CI and secret-scan execution; prior jobs failed before runner assignment and did not execute steps.  
+**Review stack:** PR #75 — shared bounded native process supervision; the OpenSpec lifecycle port is stacked on its latest head.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -113,7 +113,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #37, #48, #55, #56, #57, #58, #60, #51 and #62 before marking their changes verified. Targeted reruns for #55, #56, #57 and #62 also ended before the first workflow step; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore executable hosted CI/Secret Scan runs for current PR heads before marking changes verified. The latest failures on this stack show runner_id=0, an empty runner name and zero steps; no code tests or secret scan ran on those heads.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
@@ -132,7 +132,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
 - [ ] Verify Beads ARM64 execution and canonical local embedded-Dolt workflow.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
-- [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
+- [ ] Execute the OpenSpec list/show/strict-validate/archive scratch lifecycle on the current PR head; the smoke test is implemented but not yet qualified.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
 - [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and secret scan pass).
@@ -151,7 +151,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation; Codebase Memory Scout graph access is implemented in PR #41.
-- [ ] Reuse the shared bounded process runner for all native adapters; Codebase Memory is migrated in the current branch and OpenSpec remains to be ported.
+- [ ] Reuse the shared bounded process runner for remaining native adapters; Codebase Memory and OpenSpec now use the same internal runner on the PR #75/OpenSpec stack, pending exact-head verification.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
@@ -193,3 +193,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## Update policy
 
 After every project-changing request/session, update the exact branch baseline, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
+
+## Current engineering cycle — shared process runner and OpenSpec
+
+- PR #75 centralizes Codebase Memory subprocess supervision in `mcp_lab._process`; it adds no runtime dependency, daemon, container or network hop.
+- The process-group cleanup gives descendants up to one second to handle SIGTERM before SIGKILL and always reaps the original process. A dedicated regression test verifies a descendant's graceful handler.
+- The OpenSpec CLI adapter is ported on a separate branch stacked on PR #75. It imports the shared `mcp_lab._process` module; there is no second process-runner implementation.
+- Supported OpenSpec operations are fixed list/show/strict-validate/archive commands. Every operation requires an explicit workspace; archive additionally requires `--confirm`. Native OpenSpec owns schema, validation, delta merge and archive semantics.
+- The scratch archive smoke copies the active change into a temporary workspace; it does not archive or mutate the repository's active change.
+- The full unit suite, strict OpenSpec validation and scratch archive smoke remain pending on this exact branch. Hosted Actions attempts previously failed before runner assignment (`runner_id=0`, empty runner name, zero steps), so no tests or secret scan ran.
+- No files were deleted: the available tracked-file audit found no proven-unused generated artifacts or dead files. Cleanup remains evidence-based.
