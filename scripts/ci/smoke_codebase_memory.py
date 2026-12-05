@@ -235,7 +235,11 @@ async def verify_mcp_lab_proxy(
 
     def result_data(result: Any) -> dict[str, Any]:
         data = getattr(result, "structured_content", None) or {}
-        if isinstance(data, dict) and isinstance(data.get("result"), dict):
+        if (
+            isinstance(data, dict)
+            and "freshness" not in data
+            and isinstance(data.get("result"), dict)
+        ):
             data = data["result"]
         return data if isinstance(data, dict) else {}
 
