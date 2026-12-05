@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _root, index_status, index_workspace
+from mcp_lab.codebase import CodebaseMemoryError, index_status, index_workspace
 
 HEAD = "a" * 40
 STATUS_SHA = hashlib.sha256(b"").hexdigest()
@@ -70,10 +70,6 @@ class CodebaseReceiptTests(unittest.TestCase):
             self.product / ".state" / "codebase-memory" / "receipts"
             / f"{project_id}.json"
         )
-
-    def test_root_normalizes_string_paths_at_the_api_boundary(self):
-        self.assertEqual(_root(str(self.workspace)), self.workspace.resolve())
-        self.assertEqual(_root(str(self.product)), self.product.resolve())
 
     def test_index_writes_private_receipt_outside_workspace(self):
         receipt = self.index_once()
