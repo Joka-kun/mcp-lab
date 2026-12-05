@@ -49,20 +49,25 @@ MCP Lab never automatically imports old project registrations or scans the files
 
 ## Install and run
 
-Requires Python 3.12 or later.
+Requires Python 3.12 or 3.13 (`>=3.12,<3.14`).
+
+For a reproducible source checkout and development environment:
 
 ~~~sh
-python -m pip install .
-mcp-lab --version
-mcp-lab status
-mcp-lab components list
-mcp-lab bootstrap --profile developer
-mcp-lab workspace add my-project /path/to/repo
-mcp-lab workspace list  # copy the registered workspace ID
-mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
-mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
-mcp-lab server run
+python -m pip install "uv==0.10.0"
+uv sync --locked --no-dev
+uv run --locked mcp-lab --version
+uv run --locked mcp-lab status
+uv run --locked mcp-lab components list
+uv run --locked mcp-lab bootstrap --profile developer
+uv run --locked mcp-lab workspace add my-project /path/to/repo
+uv run --locked mcp-lab workspace list  # copy the registered workspace ID
+uv run --locked mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
+uv run --locked mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
+uv run --locked mcp-lab server run
 ~~~
+
+`uv.lock` pins the complete Python runtime dependency graph and registry artifact hashes used by development and CI. The CI pipeline rejects a stale lock and installs from it. A plain `python -m pip install .` remains supported for direct installs, but pip does not enforce `uv.lock`.
 
 The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
