@@ -32,15 +32,15 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 - Delegate concurrent stdout/stderr draining, deadlines, output bounds and process-group cleanup to `mcp_lab._process.run_bounded_process`.
 - Preserve native exit status and output.
 - Require `--confirm` before invoking native archive with `--yes`; always retain native validation.
+- Stream archive delta-tree inspection, reject more than 4,096 entries or 32 directory levels, and sort the bounded filesystem-identity snapshot for deterministic comparison.
 - In CI, list/show/validate the actual active change through a temporary registered workspace and archive a copied fixture through a second disposable registered workspace.
 
 ## Security and failure behavior
 
-Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec directories, invalid names, symlinked archive targets, hard-linked source/destination spec files and missing confirmation are rejected before process execution. Before every operation, MCP Lab fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots and compares them after binary lookup. Archive additionally fingerprints the active change, delta sources and merge targets. A missing or invalid installed-binary receipt fails closed. Timeouts and output overflow terminate the entire process group. Native validation errors are returned without attempting a fallback or bypass.
+Unknown workspace IDs, replaced/symlinked workspace roots, missing OpenSpec directories, invalid names, symlinked archive targets, hard-linked source/destination spec files and missing confirmation are rejected before process execution. Before every operation, MCP Lab fingerprints the registered workspace plus the `openspec/changes/` and optional `openspec/specs/` roots and compares them after binary lookup. Archive additionally fingerprints the active change, delta sources and merge targets; its delta-tree walk is streaming and bounded to 4,096 entries and 32 directory levels, with oversized trees rejected before binary lookup. A missing or invalid installed-binary receipt fails closed. Timeouts and output overflow terminate the entire process group. Native validation errors are returned without attempting a fallback or bypass.
 
 ## Trade-offs
 
 - The adapter intentionally exposes fewer options than upstream. This keeps the product surface reviewable and avoids accidentally disabling validation.
 - Hash verification before each invocation costs a small file read but prevents executing a replaced binary under a stale receipt.
 - Archive is not a dry-run; explicit confirmation and a disposable CI copy provide the safety boundary.
-
