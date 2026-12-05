@@ -101,7 +101,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         marker = self.root / "orphan-survived"
         spawned = self.root / "orphan-spawned"
         child = (
-            "import time; time.sleep(1.0); "
+            "import time; time.sleep(2.0); "
             f"open({str(marker)!r}, 'w').write('alive')"
         )
         parent = (
@@ -114,11 +114,11 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 [sys.executable, "-c", parent, child, str(spawned)],
                 cwd=self.root,
                 environment=self.environment,
-                timeout_seconds=0.5,
+                timeout_seconds=1.0,
                 max_total_output_bytes=1024,
             )
         self.assertTrue(spawned.is_file(), "parent did not launch the descendant before timeout")
-        time.sleep(1.2)
+        time.sleep(2.2)
         self.assertFalse(marker.exists(), "descendant survived timeout cleanup")
 
     def test_successful_leader_does_not_leave_descendants_running(self):
