@@ -112,9 +112,7 @@ def _run(
     *,
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
-    workspace_root: Path | None = None,
 ) -> OpenSpecResult:
-    root = workspace_root or _workspace_root(workspace_id)
     executable = component_install_status(
         project_root,
         "openspec",
@@ -125,6 +123,9 @@ def _run(
             "pinned OpenSpec is not installed in this MCP Lab state; "
             "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
         )
+    # Resolve after binary verification so the selected root is checked as close
+    # as possible to process creation; archive_change also checks its target first.
+    root = _workspace_root(workspace_id)
     return _run_native(
         executable,
         arguments,
@@ -209,5 +210,4 @@ def archive_change(
         ["archive", name, "--yes"],
         manifest_path=manifest_path,
         timeout_seconds=_ARCHIVE_TIMEOUT_SECONDS,
-        workspace_root=root,
     )
