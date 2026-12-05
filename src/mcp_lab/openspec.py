@@ -97,7 +97,7 @@ def _run(
     *,
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
-) -> OpenSpecResult:
+) -> ProcessResult:
     root = _workspace_root(workspace)
     executable = component_install_status(
         project_root,
@@ -125,7 +125,7 @@ def list_items(
     specs: bool = False,
     sort: str = "recent",
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if sort not in {"recent", "name"}:
         raise OpenSpecError("OpenSpec sort must be recent or name")
     arguments = ["list", "--json", "--sort", sort]
@@ -141,7 +141,7 @@ def show_item(
     *,
     item_type: str | None = None,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     if item_type not in {None, "change", "spec"}:
         raise OpenSpecError("OpenSpec type must be change or spec")
@@ -157,7 +157,7 @@ def validate_item(
     item: str,
     *,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     name = _validate_item_name(item)
     return _run(
         project_root,
@@ -174,7 +174,7 @@ def archive_change(
     *,
     confirmed: bool,
     manifest_path: Path | None = None,
-) -> OpenSpecResult:
+) -> ProcessResult:
     if not confirmed:
         raise OpenSpecError(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
