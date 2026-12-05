@@ -43,9 +43,9 @@ def tree_digest(root: Path) -> str:
         relative = path.relative_to(root).as_posix()
         digest.update(relative.encode("utf-8"))
         if path.is_dir():
-            digest.update(b"\\0D")
+            digest.update(b"\0D")
         elif path.is_file():
-            digest.update(b"\\0F")
+            digest.update(b"\0F")
             with path.open("rb") as source:
                 digest.update(hashlib.file_digest(source, "sha256").digest())
         else:
