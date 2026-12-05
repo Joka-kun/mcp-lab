@@ -344,7 +344,9 @@ class CodebaseReceiptTests(unittest.TestCase):
             "malformed row": response([row(paths[0]), None]),
             "missing row": response([row(paths[0])]),
             "truncated page": response([row(paths[0]), row(paths[1])], path_has_more=True),
+            "missing pagination flag": response([row(paths[0]), row(paths[1])], path_has_more=None),
             "incorrect total": response([row(paths[0]), row(paths[1])], path_total=3),
+            "incorrect returned count": response([row(paths[0]), row(paths[1])], path_returned=1),
             "request/path mismatch": response([
                 {**row(paths[0]), "requested_path": "src/other.py"},
                 row(paths[1]),
