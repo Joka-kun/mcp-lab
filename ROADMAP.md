@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `fix/openspec-archive-scan-bounds-final-20261205` (PR #111, stacked on PR #95 → PR #92 → PR #75).  
+**Current working branch:** `fix/codebase-coverage-contract-on-openspec-scan-20261205` (PR #112, stacked on PR #111 → PR #95 → PR #92 → PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #111 (bounded archive scan), #101 (exact Scout coverage contract), #102 (artifact hot-path optimization), #48 → #57 (installer hardening).  
 **Unverified heads:** PRs #75, #92, #95, #97, #111, #101 and #102. PR #101 is reopened and retargeted to PR #111; PR #102 remains stacked on #101. Hosted CI/Secret Scan attempts on the implementation stack ended before runner assignment (`runner_id=0`, zero steps and no job logs). No exact-head tests or scans are claimed.  
 **Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #111 — bounded archive scan; #101 — exact Scout coverage contract; #102 — artifact hot-path optimization; #97 — generated-artifact ignore policy (parallel on #75).
