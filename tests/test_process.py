@@ -83,10 +83,11 @@ class BoundedProcessTests(unittest.TestCase):
         self.assertFalse(marker.exists(), "descendant survived after the native leader exited")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_non_posix_platform_fails_before_spawning(self):
         with patch("mcp_lab.process.os.name", "nt"):
             with self.assertRaisesRegex(BoundedProcessError, "POSIX process-group support"):
                 self.run_python("print('must not start')")
+
+
+if __name__ == "__main__":
+    unittest.main()

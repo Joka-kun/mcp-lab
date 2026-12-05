@@ -75,7 +75,8 @@ def run_bounded_process(
 
     if os.name != "posix":
         raise BoundedProcessError(
-            f"{label} requires POSIX process-group support; Windows process-tree supervision is not implemented"
+            f"{label} requires POSIX process-group support; "
+            "Windows process-tree supervision is not implemented"
         )
 
     try:
