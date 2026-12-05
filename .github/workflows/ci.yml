@@ -111,6 +111,8 @@ jobs:
       - name: Validate OpenSpec change
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+      - name: Validate Codebase Memory Core graph proxy change
+        run: openspec validate add-codebase-core-graph-proxy --strict --json --no-interactive
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:
           BD_DISABLE_METRICS: "1"

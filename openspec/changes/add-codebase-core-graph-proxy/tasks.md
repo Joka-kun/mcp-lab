@@ -1,0 +1,8 @@
+- [x] Add a fixed Codebase Memory tool allowlist and select the upstream scout profile for all read-only graph calls.
+- [x] Batch exact-path coverage checks and require generation/hash completeness plus per-path metadata_match status.
+- [x] Refactor freshness validation to reuse one verified binary/workspace context per request.
+- [x] Add Core tools for graph search, trace, code snippet and exact-file outline.
+- [x] Fail closed for unregistered workspaces, stale receipts, unrecorded paths and unparseable result evidence.
+- [x] Add unit tests for profile selection, batched coverage, path verification and Core tool wiring.
+- [x] Extend real Codebase Memory CI smoke to exercise the Core graph proxy against the installed upstream binary.
+- [ ] Run full CI, secret scan and strict OpenSpec validation; review measured query latency and path coverage behavior.

@@ -29,7 +29,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_search", "codebase_trace", "codebase_snippet", "codebase_file_outline"},
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -59,6 +59,41 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                     workspaces = await client.call_tool("workspace_list", {})
                     self.assertEqual(len(unwrap_result(workspaces)), 1)
+
+                    graph_fixture = {
+                        "workspace_id": workspace_data["id"],
+                        "project_id": "mcp-lab-test",
+                        "git_head_sha": "a" * 40,
+                        "verified_paths": ["src/main.py"],
+                        "result": {"rows": []},
+                    }
+                    with (
+                        patch("mcp_lab.server.run_codebase_search", return_value=graph_fixture),
+                        patch("mcp_lab.server.run_codebase_trace", return_value=graph_fixture),
+                        patch("mcp_lab.server.run_codebase_snippet", return_value=graph_fixture),
+                        patch("mcp_lab.server.run_codebase_file_outline", return_value=graph_fixture),
+                    ):
+                        search = await client.call_tool(
+                            "codebase_search",
+                            {"workspace_id": workspace_data["id"], "query": "main", "limit": 5},
+                        )
+                        trace = await client.call_tool(
+                            "codebase_trace",
+                            {"workspace_id": workspace_data["id"], "function_name": "main", "direction": "inbound"},
+                        )
+                        snippet = await client.call_tool(
+                            "codebase_snippet",
+                            {"workspace_id": workspace_data["id"], "qualified_name": "main"},
+                        )
+                        outline = await client.call_tool(
+                            "codebase_file_outline",
+                            {"workspace_id": workspace_data["id"], "file_path": "src/main.py"},
+                        )
+                    for graph_result in (search, trace, snippet, outline):
+                        self.assertFalse(graph_result.is_error)
+                        self.assertEqual(
+                            unwrap_result(graph_result)["verified_paths"], ["src/main.py"]
+                        )
 
                     updated_status = await client.call_tool("lab_status", {})
                     self.assertEqual(unwrap_result(updated_status)["registered_workspace_count"], 1)
@@ -98,7 +133,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_search", "codebase_trace", "codebase_snippet", "codebase_file_outline"},
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)

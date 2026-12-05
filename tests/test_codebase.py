@@ -9,7 +9,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _run, index_status, index_workspace
+from mcp_lab.codebase import (
+    CodebaseMemoryError,
+    _cbm,
+    _run,
+    codebase_file_outline,
+    codebase_search,
+    index_status,
+    index_workspace,
+)
 from mcp_lab.state import register_workspace
 
 HEAD = "a" * 40
@@ -69,7 +77,16 @@ class CodebaseReceiptTests(unittest.TestCase):
         if tool == "index_status":
             return f"{arguments['project']} {workspace} head_sha {HEAD}"
         if tool == "check_index_coverage":
-            return f"{arguments['paths'][0]} metadata_match"
+            paths = arguments["paths"]
+            return json.dumps({
+                "metadata": {"generation_matches": True, "hash_records_complete": True},
+                "path_total": len(paths),
+                "path_returned": len(paths),
+                "paths": [
+                    {"path": path, "status": "no_recorded_issue", "freshness": "metadata_match"}
+                    for path in paths
+                ],
+            })
         raise AssertionError(f"unexpected Codebase Memory operation: {tool}")
 
     def index_once(self):
@@ -109,7 +126,19 @@ class CodebaseReceiptTests(unittest.TestCase):
         with (
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
-            patch("mcp_lab.codebase._cbm", return_value="src/mcp_lab/components.py metadata_match") as cbm,
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value=json.dumps({
+                    "metadata": {"generation_matches": True, "hash_records_complete": True},
+                    "path_total": 1,
+                    "path_returned": 1,
+                    "paths": [{
+                        "path": "src/mcp_lab/components.py",
+                        "status": "no_recorded_issue",
+                        "freshness": "metadata_match",
+                    }],
+                }),
+            ) as cbm,
         ):
             result = index_status(
                 self.product, self.workspace_id,
@@ -118,6 +147,151 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertTrue(result["fresh"])
         self.assertEqual(result["status"], "fresh")
         cbm.assert_called_once()
+
+    def test_index_batches_multiple_coverage_paths_into_one_native_call(self):
+        second = self.workspace / "src" / "mcp_lab" / "server.py"
+        second.write_text("def create_server(): pass\n", encoding="utf-8")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, self.snapshot]),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            receipt = index_workspace(
+                self.product,
+                self.workspace_id,
+                mode="fast",
+                coverage_paths=("src/mcp_lab/components.py", "src/mcp_lab/server.py"),
+            )
+        coverage_calls = [call for call in cbm.call_args_list if call.args[3] == "check_index_coverage"]
+        self.assertEqual(len(coverage_calls), 1)
+        self.assertEqual(
+            coverage_calls[0].args[4]["paths"],
+            ["src/mcp_lab/components.py", "src/mcp_lab/server.py"],
+        )
+        self.assertEqual(len(receipt["coverage"]), 2)
+
+    def test_graph_search_returns_only_paths_verified_against_receipt_and_upstream(self):
+        self.index_once()
+
+        def graph_call(binary, workspace, env, tool, arguments, timeout=90):
+            if tool == "search_graph":
+                return json.dumps({
+                    "cols": ["qn", "label", "file", "lines", "rank"],
+                    "rows": [["component_summaries", "Function", "src/mcp_lab/components.py", "1-3", 1.0]],
+                    "count": 1,
+                    "returned": 1,
+                })
+            return self.fake_call(binary, workspace, env, tool, arguments, timeout)
+
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", side_effect=graph_call) as cbm,
+        ):
+            result = codebase_search(self.product, self.workspace_id, "component_summaries", limit=5)
+
+        self.assertEqual(result["verified_paths"], ["src/mcp_lab/components.py"])
+        self.assertEqual(result["git_head_sha"], HEAD)
+        self.assertEqual(
+            [call.args[3] for call in cbm.call_args_list],
+            ["search_graph", "check_index_coverage"],
+        )
+
+    def test_graph_search_refuses_missing_receipt_before_native_query(self):
+        with patch("mcp_lab.codebase._cbm") as cbm:
+            with self.assertRaisesRegex(CodebaseMemoryError, "no_index_receipt"):
+                codebase_search(self.product, self.workspace_id, "symbol")
+        cbm.assert_not_called()
+
+    def test_graph_search_rejects_nonempty_result_without_source_identity(self):
+        self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch(
+                "mcp_lab.codebase._cbm",
+                return_value=json.dumps({"summary": "unscoped graph evidence"}),
+            ),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "source paths cannot be verified"):
+                codebase_search(self.product, self.workspace_id, "symbol")
+
+    def test_graph_search_fails_closed_for_unrecorded_result_path(self):
+        (self.workspace / "tests").mkdir()
+        (self.workspace / "tests" / "other.py").write_text("def other(): pass\n", encoding="utf-8")
+        self.index_once()
+
+        def graph_call(binary, workspace, env, tool, arguments, timeout=90):
+            if tool == "search_graph":
+                return json.dumps({
+                    "cols": ["qn", "label", "file", "lines", "rank"],
+                    "rows": [["other", "Function", "tests/other.py", "1-1", 1.0]],
+                    "count": 1,
+                    "returned": 1,
+                })
+            raise AssertionError(f"coverage must not be queried for unrecorded path: {tool}")
+
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", side_effect=graph_call) as cbm,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "unrecorded graph evidence"):
+                codebase_search(self.product, self.workspace_id, "other")
+        cbm.assert_called_once()
+        self.assertEqual(cbm.call_args.args[3], "search_graph")
+
+    def test_file_outline_checks_exact_coverage_before_native_query(self):
+        self.index_once()
+
+        def graph_call(binary, workspace, env, tool, arguments, timeout=90):
+            if tool == "get_file_outline":
+                return json.dumps({"file_path": arguments["file_path"], "items": []})
+            return self.fake_call(binary, workspace, env, tool, arguments, timeout)
+
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", side_effect=graph_call) as cbm,
+        ):
+            result = codebase_file_outline(
+                self.product, self.workspace_id, "src/mcp_lab/components.py", limit=20
+            )
+        self.assertEqual(result["verified_paths"], ["src/mcp_lab/components.py"])
+        self.assertEqual(
+            [call.args[3] for call in cbm.call_args_list],
+            ["check_index_coverage", "get_file_outline"],
+        )
+
+    def test_file_outline_rejects_mismatched_upstream_source_path(self):
+        self.index_once()
+
+        def graph_call(binary, workspace, env, tool, arguments, timeout=90):
+            if tool == "get_file_outline":
+                return json.dumps({"file_path": "src/mcp_lab/server.py", "items": []})
+            return self.fake_call(binary, workspace, env, tool, arguments, timeout)
+
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm", side_effect=graph_call),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "different source path"):
+                codebase_file_outline(
+                    self.product, self.workspace_id, "src/mcp_lab/components.py"
+                )
+
+    def test_read_only_graph_calls_use_scout_profile(self):
+        envelope = json.dumps({"structuredContent": {"result": {"rows": []}}})
+        with patch("mcp_lab.codebase._run", return_value=envelope) as runner:
+            _cbm(self.binary, self.workspace, {}, "search_graph", {"query": "symbol"})
+            argv = runner.call_args.args[0]
+        self.assertEqual(argv[1], "--tool-profile=scout")
+        with patch("mcp_lab.codebase._run", return_value=envelope) as runner:
+            _cbm(self.binary, self.workspace, {}, "index_repository", {"name": "project"})
+            argv = runner.call_args.args[0]
+        self.assertEqual(argv[1], "--tool-profile=all")
 
     def test_changed_head_rejects_graph_evidence_without_query(self):
         self.index_once()

@@ -12,6 +12,7 @@ import stat
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
@@ -26,10 +27,26 @@ _MAX_OUTPUT = 2 * 1024 * 1024
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _GIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _MODES = {"fast", "moderate", "full"}
+_MAINTENANCE_TOOLS = {"index_repository"}
+_SCOUT_TOOLS = {
+    "index_status", "check_index_coverage", "search_graph", "trace_path",
+    "get_code_snippet", "get_file_outline",
+}
 
 
 class CodebaseMemoryError(RuntimeError):
     """A managed Codebase Memory operation failed or lacked trustworthy evidence."""
+
+
+@dataclass(frozen=True)
+class _FreshIndexContext:
+    product_root: Path
+    workspace_root: Path
+    workspace_id: str
+    project_id: str
+    receipt: dict[str, Any]
+    binary: Path
+    environment: dict[str, str]
 
 
 def _root(path: Path) -> Path:
@@ -254,10 +271,11 @@ def _cbm(
     binary: Path, workspace: Path, env: dict[str, str],
     tool: str, arguments: dict[str, Any], timeout: int = 90,
 ) -> str:
-    if tool not in {"index_repository", "index_status", "check_index_coverage"}:
+    if tool not in _MAINTENANCE_TOOLS | _SCOUT_TOOLS:
         raise CodebaseMemoryError(f"unsupported Codebase Memory operation: {tool}")
+    profile = "all" if tool in _MAINTENANCE_TOOLS else "scout"
     raw = _run(
-        [str(binary), "--tool-profile=all", "cli", "--quiet", "--json", tool,
+        [str(binary), f"--tool-profile={profile}", "cli", "--quiet", "--json", tool,
          json.dumps(arguments, separators=(",", ":"), sort_keys=True)],
         workspace, env, timeout, f"Codebase Memory {tool}",
     )
@@ -283,6 +301,56 @@ def _cbm(
     except json.JSONDecodeError:
         pass
     return text
+
+
+def _coverage_status_map(
+    binary: Path,
+    workspace: Path,
+    env: dict[str, str],
+    project_id: str,
+    paths: tuple[str, ...],
+) -> dict[str, dict[str, Any]]:
+    if not paths:
+        return {}
+    if len(paths) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    raw = _cbm(binary, workspace, env, "check_index_coverage", {
+        "project": project_id,
+        "paths": list(paths),
+        "path_limit": len(paths),
+        "format": "json",
+    })
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CodebaseMemoryError("Codebase Memory coverage returned invalid JSON") from exc
+    if not isinstance(result, dict) or not isinstance(result.get("paths"), list):
+        raise CodebaseMemoryError("Codebase Memory coverage response has no path results")
+    metadata = result.get("metadata")
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("generation_matches") is not True
+        or metadata.get("hash_records_complete") is not True
+        or type(result.get("path_returned")) is not int
+        or result.get("path_returned") != len(paths)
+    ):
+        raise CodebaseMemoryError("Codebase Memory coverage metadata is incomplete or does not match the index")
+    verified: dict[str, dict[str, Any]] = {}
+    for item in result["paths"]:
+        if isinstance(item, dict) and isinstance(item.get("path"), str):
+            verified[item["path"]] = item
+    for path in paths:
+        item = verified.get(path)
+        if (
+            item is None
+            or item.get("freshness") != "metadata_match"
+            or item.get("status") != "no_recorded_issue"
+        ):
+            raise CodebaseMemoryError(f"Codebase Memory coverage is not fresh and complete for {path}")
+    return verified
+
+
+def _coverage_path(
 
 
 def _coverage_path(workspace: Path, value: str) -> str:
@@ -480,6 +548,8 @@ def index_workspace(
     paths = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
     if not paths:
         raise CodebaseMemoryError("at least one coverage path is required")
+    if len(paths) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be indexed in one request")
     _, receipt_path, lock_path = _state(product, workspace, create=True)
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
 
@@ -512,14 +582,8 @@ def index_workspace(
         if project_id not in status or str(workspace) not in status or before["head_sha"] not in status or "head_sha" not in status:
             raise CodebaseMemoryError("Codebase Memory status did not confirm the exact workspace and Git revision")
 
-        coverage: dict[str, str] = {}
-        for path in paths:
-            result_text = _cbm(binary, workspace, env, "check_index_coverage", {
-                "project": project_id, "paths": [path], "format": "json",
-            })
-            if path not in result_text or "metadata_match" not in result_text:
-                raise CodebaseMemoryError(f"Codebase Memory did not confirm fresh coverage for {path}")
-            coverage[path] = "metadata_match"
+        _coverage_status_map(binary, workspace, env, project_id, paths)
+        coverage = {path: "metadata_match" for path in paths}
 
         after = _git_snapshot(workspace)
         if after["head_sha"] != before["head_sha"] or not after["clean"] or after["status_sha256"] != before["status_sha256"]:
@@ -543,19 +607,18 @@ def index_workspace(
         return receipt
 
 
-def index_status(
+def _freshness_context(
     product_root: Path,
     workspace_id: str,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+) -> tuple[dict[str, Any], _FreshIndexContext | None]:
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
 
     reasons: list[str] = []
     try:
@@ -588,25 +651,53 @@ def index_status(
     if receipt.get("working_tree_status_sha256") != snapshot["status_sha256"]:
         reasons.append("working_tree_state_mismatch")
 
-    requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
-    if not reasons:
-        env = _env(product, workspace)
+    requested = tuple(dict.fromkeys(_coverage_path(workspace, path) for path in coverage_paths))
+    if len(requested) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+
+    environment: dict[str, str] | None = None
+    if not reasons and binary is not None:
         for path in requested:
             if receipt["coverage"].get(path) != "metadata_match":
                 reasons.append(f"coverage_not_recorded:{path}")
-                continue
-            result_text = _cbm(binary, workspace, env, "check_index_coverage", {
-                "project": project_id, "paths": [path], "format": "json",
-            })
-            if path not in result_text or "metadata_match" not in result_text:
-                reasons.append(f"coverage_stale:{path}")
+        if not reasons and requested:
+            environment = _env(product, workspace)
+            try:
+                _coverage_status_map(binary, workspace, environment, project_id, requested)
+            except CodebaseMemoryError:
+                reasons.extend(f"coverage_stale:{path}" for path in requested)
+    if not reasons and binary is not None:
+        if environment is None:
+            environment = _env(product, workspace)
+        context = _FreshIndexContext(
+            product_root=product,
+            workspace_root=workspace,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            receipt=receipt,
+            binary=binary,
+            environment=environment,
+        )
+    else:
+        context = None
 
     return {
         "status": "fresh" if not reasons else "stale",
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
-    }
+    }, context
+
+
+def index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+    result, _ = _freshness_context(product_root, workspace_id, coverage_paths=coverage_paths)
+    return result
 
 
 def require_fresh_index(
@@ -615,7 +706,224 @@ def require_fresh_index(
     *,
     coverage_paths: tuple[str, ...],
 ) -> dict[str, Any]:
-    result = index_status(product_root, workspace_id, coverage_paths=coverage_paths)
-    if not result["fresh"]:
+    result, context = _freshness_context(product_root, workspace_id, coverage_paths=coverage_paths)
+    if context is None:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
-    return result["receipt"]
+    return context.receipt
+
+
+def _require_graph_context(product_root: Path, workspace_id: str) -> _FreshIndexContext:
+    result, context = _freshness_context(product_root, workspace_id)
+    if context is None:
+        raise CodebaseMemoryError("Codebase Memory graph evidence is stale: " + ", ".join(result["reasons"]))
+    return context
+
+
+def _parse_graph_result(raw: str, tool: str) -> dict[str, Any]:
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CodebaseMemoryError(f"Codebase Memory {tool} returned invalid JSON") from exc
+    if not isinstance(result, dict):
+        raise CodebaseMemoryError(f"Codebase Memory {tool} returned an unexpected result")
+    return result
+
+
+def _extract_graph_paths(result: dict[str, Any], workspace: Path) -> tuple[str, ...]:
+    paths: set[str] = set()
+    path_keys = {"file", "file_path", "source_file", "relative_path"}
+
+    def add_path(value: Any) -> None:
+        if isinstance(value, str) and value:
+            paths.add(_coverage_path(workspace, value))
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            columns = value.get("cols")
+            rows = value.get("rows")
+            if isinstance(columns, list) and isinstance(rows, list) and "file" in columns:
+                file_index = columns.index("file")
+                for row in rows:
+                    if isinstance(row, list) and file_index < len(row):
+                        add_path(row[file_index])
+                    elif isinstance(row, dict):
+                        add_path(row.get("file"))
+            for key, child in value.items():
+                if key in path_keys:
+                    add_path(child)
+                else:
+                    visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(result)
+    return tuple(sorted(paths))
+
+
+def _graph_result_is_empty(result: dict[str, Any]) -> bool:
+    for key in ("returned", "count", "total"):
+        value = result.get(key)
+        if type(value) is int and value == 0:
+            return True
+    arrays = [
+        result[key] for key in ("rows", "results", "callers", "callees", "nodes", "edges")
+        if isinstance(result.get(key), list)
+    ]
+    return bool(arrays) and all(not value for value in arrays)
+
+
+def _verify_graph_result_paths(
+    context: _FreshIndexContext,
+    result: dict[str, Any],
+    tool: str,
+) -> tuple[str, ...]:
+    paths = _extract_graph_paths(result, context.workspace_root)
+    if not paths:
+        if _graph_result_is_empty(result):
+            return ()
+        raise CodebaseMemoryError(
+            f"refusing to return {tool} evidence because its source paths cannot be verified"
+        )
+    for path in paths:
+        if context.receipt["coverage"].get(path) != "metadata_match":
+            raise CodebaseMemoryError(f"refusing to return stale or unrecorded graph evidence: {path}")
+    _coverage_status_map(
+        context.binary, context.workspace_root, context.environment, context.project_id, paths
+    )
+    return paths
+
+
+def _graph_envelope(
+    context: _FreshIndexContext,
+    result: dict[str, Any],
+    verified_paths: tuple[str, ...],
+) -> dict[str, Any]:
+    return {
+        "workspace_id": context.workspace_id,
+        "project_id": context.project_id,
+        "git_head_sha": context.receipt["git_head_sha"],
+        "verified_paths": list(verified_paths),
+        "result": result,
+    }
+
+
+def codebase_search(
+    product_root: Path,
+    workspace_id: str,
+    query: str,
+    *,
+    limit: int = 20,
+) -> dict[str, Any]:
+    if not isinstance(query, str) or not query.strip() or len(query) > 512 or "\x00" in query:
+        raise CodebaseMemoryError("search query must be non-empty and at most 512 characters")
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise CodebaseMemoryError("search limit must be an integer from 1 to 50")
+    context = _require_graph_context(product_root, workspace_id)
+    raw = _cbm(context.binary, context.workspace_root, context.environment, "search_graph", {
+        "project": context.project_id,
+        "query": query.strip(),
+        "limit": limit,
+        "max_output_tokens": 4000,
+        "format": "json",
+    })
+    result = _parse_graph_result(raw, "search_graph")
+    paths = _verify_graph_result_paths(context, result, "search_graph")
+    return _graph_envelope(context, result, paths)
+
+
+def codebase_trace(
+    product_root: Path,
+    workspace_id: str,
+    function_name: str,
+    *,
+    direction: str = "both",
+    depth: int = 3,
+    limit: int = 50,
+) -> dict[str, Any]:
+    if (
+        not isinstance(function_name, str) or not function_name.strip()
+        or len(function_name) > 512 or "\x00" in function_name
+    ):
+        raise CodebaseMemoryError("trace function name must be non-empty and at most 512 characters")
+    if not isinstance(direction, str) or direction not in {"inbound", "outbound", "both"}:
+        raise CodebaseMemoryError("trace direction must be inbound, outbound or both")
+    if type(depth) is not int or not 1 <= depth <= 8:
+        raise CodebaseMemoryError("trace depth must be an integer from 1 to 8")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise CodebaseMemoryError("trace limit must be an integer from 1 to 100")
+    context = _require_graph_context(product_root, workspace_id)
+    raw = _cbm(context.binary, context.workspace_root, context.environment, "trace_path", {
+        "project": context.project_id,
+        "function_name": function_name.strip(),
+        "direction": direction,
+        "depth": depth,
+        "limit": limit,
+        "max_output_tokens": 4000,
+        "format": "json",
+    })
+    result = _parse_graph_result(raw, "trace_path")
+    paths = _verify_graph_result_paths(context, result, "trace_path")
+    return _graph_envelope(context, result, paths)
+
+
+def codebase_snippet(
+    product_root: Path,
+    workspace_id: str,
+    qualified_name: str,
+    *,
+    start_line: int | None = None,
+    max_lines: int = 200,
+) -> dict[str, Any]:
+    if (
+        not isinstance(qualified_name, str) or not qualified_name.strip()
+        or len(qualified_name) > 512 or "\x00" in qualified_name
+    ):
+        raise CodebaseMemoryError("qualified name must be non-empty and at most 512 characters")
+    if start_line is not None and (type(start_line) is not int or start_line < 1):
+        raise CodebaseMemoryError("snippet start_line must be a positive integer")
+    if type(max_lines) is not int or not 1 <= max_lines <= 500:
+        raise CodebaseMemoryError("snippet max_lines must be an integer from 1 to 500")
+    context = _require_graph_context(product_root, workspace_id)
+    arguments: dict[str, Any] = {
+        "project": context.project_id,
+        "qualified_name": qualified_name.strip(),
+        "max_lines": max_lines,
+        "format": "json",
+    }
+    if start_line is not None:
+        arguments["start_line"] = start_line
+    raw = _cbm(context.binary, context.workspace_root, context.environment, "get_code_snippet", arguments)
+    result = _parse_graph_result(raw, "get_code_snippet")
+    paths = _verify_graph_result_paths(context, result, "get_code_snippet")
+    return _graph_envelope(context, result, paths)
+
+
+def codebase_file_outline(
+    product_root: Path,
+    workspace_id: str,
+    file_path: str,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise CodebaseMemoryError("outline limit must be an integer from 1 to 200")
+    if type(offset) is not int or offset < 0:
+        raise CodebaseMemoryError("outline offset must be a non-negative integer")
+    result, context = _freshness_context(product_root, workspace_id, coverage_paths=(file_path,))
+    if context is None:
+        raise CodebaseMemoryError("Codebase Memory file evidence is stale: " + ", ".join(result["reasons"]))
+    path = _coverage_path(context.workspace_root, file_path)
+    raw = _cbm(context.binary, context.workspace_root, context.environment, "get_file_outline", {
+        "project": context.project_id,
+        "file_path": path,
+        "limit": limit,
+        "offset": offset,
+        "format": "json",
+    })
+    outline = _parse_graph_result(raw, "get_file_outline")
+    returned_paths = _extract_graph_paths(outline, context.workspace_root)
+    if returned_paths and returned_paths != (path,):
+        raise CodebaseMemoryError("Codebase Memory file outline returned a different source path")
+    return _graph_envelope(context, outline, (path,))
