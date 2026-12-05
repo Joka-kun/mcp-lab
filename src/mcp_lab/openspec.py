@@ -55,18 +55,50 @@ def _directory_identity(path: Path, label: str) -> tuple[int, int]:
     return metadata.st_dev, metadata.st_ino
 
 
-def _workspace_identity(root: Path, *, required_change: str | None = None) -> tuple[tuple[int, int], ...]:
-    paths = [
-        (root, "OpenSpec workspace"),
-        (root / "openspec", "workspace openspec/ directory"),
+def _optional_directory_identity(path: Path, label: str) -> tuple[int, int] | None:
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise OpenSpecError(f"{label} is unsafe") from exc
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise OpenSpecError(f"{label} is unsafe")
+    return metadata.st_dev, metadata.st_ino
+
+
+def _workspace_identity(
+    root: Path,
+    *,
+    required_change: str | None = None,
+) -> tuple[tuple[int, int] | None, ...]:
+    openspec_dir = root / "openspec"
+    changes_dir = openspec_dir / "changes"
+    changes_identity = _optional_directory_identity(
+        changes_dir,
+        "OpenSpec changes directory",
+    )
+    identities: list[tuple[int, int] | None] = [
+        _directory_identity(root, "OpenSpec workspace"),
+        _directory_identity(openspec_dir, "workspace openspec/ directory"),
+        _optional_directory_identity(openspec_dir / "specs", "OpenSpec specs directory"),
+        changes_identity,
+        (
+            _optional_directory_identity(changes_dir / "archive", "OpenSpec archive directory")
+            if changes_identity is not None
+            else None
+        ),
     ]
     if required_change is not None:
-        changes_dir = root / "openspec" / "changes"
-        paths.extend([
-            (changes_dir, "OpenSpec changes directory"),
-            (changes_dir / required_change, f"active OpenSpec change {required_change}"),
-        ])
-    return tuple(_directory_identity(path, label) for path, label in paths)
+        if changes_identity is None:
+            raise OpenSpecError("OpenSpec changes directory is missing or unsafe")
+        identities.append(
+            _directory_identity(
+                changes_dir / required_change,
+                f"active OpenSpec change {required_change}",
+            )
+        )
+    return tuple(identities)
 
 
 def _child_environment() -> dict[str, str]:
@@ -102,6 +134,21 @@ def _run_native(
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     max_output_bytes: int = _MAX_OUTPUT_BYTES,
 ) -> ProcessResult:
+    if (
+        isinstance(arguments, (str, bytes))
+        or not isinstance(arguments, Sequence)
+        or not arguments
+        or any(not isinstance(item, str) or "\x00" in item for item in arguments)
+    ):
+        raise OpenSpecError("invalid native OpenSpec argument vector")
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or timeout_seconds <= 0
+        or type(max_output_bytes) is not int
+        or max_output_bytes <= 0
+    ):
+        raise OpenSpecError("OpenSpec timeout and output limits must be positive")
     try:
         result = run_bounded_process(
             [str(executable), *arguments],
