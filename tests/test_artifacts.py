@@ -1,15 +1,26 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import io
+import json
+import os
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.artifacts import ArtifactError, component_inventory, install_component, linux_architecture
+from mcp_lab import components as component_module
+from mcp_lab.artifacts import (
+    ArtifactError,
+    component_install_evidence,
+    component_install_status,
+    component_inventory,
+    install_component,
+    linux_architecture,
+)
 from mcp_lab.components import load_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +64,24 @@ def beads_manifest(archive: bytes) -> dict:
 
 
 class ArtifactInstallerTests(unittest.TestCase):
+    def test_status_import_defers_installer_only_modules(self):
+        code = (
+            "import sys; import mcp_lab.artifacts; "
+            "blocked = {'tarfile', 'tempfile', 'shutil', 'urllib.parse', 'urllib.request'}; "
+            "loaded = sorted(blocked.intersection(sys.modules)); "
+            "assert not loaded, loaded"
+        )
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = str(ROOT / "src")
+        subprocess.run(
+            [sys.executable, "-S", "-c", code],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
     def test_platform_mapping_is_explicit(self):
         self.assertEqual(linux_architecture("Linux", "x86_64"), "linux/amd64")
         self.assertEqual(linux_architecture("Linux", "aarch64"), "linux/arm64")
@@ -68,7 +97,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             root = Path(temporary)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)) as opener,
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)) as opener,
             ):
                 binary = install_component(root, "beads", system="Linux", machine="x86_64")
                 self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho bd 1.3.4\n")
@@ -92,6 +121,46 @@ class ArtifactInstallerTests(unittest.TestCase):
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
 
+    def test_component_install_evidence_reuses_the_validated_receipt(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        manifest_path = ROOT / "versions" / "components.lock.json"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest) as loader,
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(
+                    root, "beads", manifest_path=manifest_path,
+                    system="Linux", machine="x86_64",
+                )
+                loader.reset_mock()
+                evidence = component_install_evidence(
+                    root, "beads", manifest_path=manifest_path,
+                    system="Linux", machine="x86_64",
+                )
+            loader.assert_called_once_with(manifest_path)
+            self.assertIsNotNone(evidence)
+            self.assertEqual(evidence.binary, binary)
+            loader.reset_mock()
+            status = component_install_status(
+                root, "beads", manifest_path=manifest_path,
+                system="Linux", machine="x86_64",
+            )
+            self.assertEqual(status, binary)
+            loader.assert_called_once_with(manifest_path)
+            self.assertEqual(evidence.version, "1.3.4")
+            beads = next(item for item in manifest["components"] if item["id"] == "beads")
+            self.assertEqual(
+                evidence.artifact_sha256,
+                beads["artifacts"]["linux/amd64"]["sha256"],
+            )
+            self.assertEqual(
+                evidence.binary_sha256,
+                hashlib.sha256(binary.read_bytes()).hexdigest(),
+            )
+
     def test_fast_inventory_skips_binary_hash_and_marks_integrity_unverified(self):
         archive = make_archive()
         manifest = beads_manifest(archive)
@@ -99,7 +168,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             root = Path(temporary)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
             ):
                 install_component(root, "beads", system="Linux", machine="x86_64")
             with (
@@ -119,6 +188,20 @@ class ArtifactInstallerTests(unittest.TestCase):
             self.assertTrue(beads["installed"])
             self.assertFalse(beads["integrity_verified"])
 
+    def test_inventory_does_not_repeat_cached_manifest_validation(self):
+        manifest_path = ROOT / "versions" / "components.lock.json"
+        component_module._load_manifest.cache_clear()
+        self.addCleanup(component_module._load_manifest.cache_clear)
+        original = component_module.validate_manifest
+        with patch.object(component_module, "validate_manifest", wraps=original) as validator:
+            component_inventory(
+                ROOT,
+                manifest_path=manifest_path,
+                system="Linux",
+                machine="x86_64",
+            )
+        self.assertEqual(validator.call_count, 1)
+
     def test_installed_binary_tampering_is_rejected(self):
         archive = make_archive()
         manifest = beads_manifest(archive)
@@ -126,7 +209,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             root = Path(temporary)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
             ):
                 binary = install_component(root, "beads", system="Linux", machine="x86_64")
                 binary.write_bytes(b"X" * binary.stat().st_size)
@@ -158,7 +241,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             root = Path(temporary)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
             ):
                 with self.assertRaisesRegex(ArtifactError, "SHA-256"):
                     install_component(root, "beads", system="Linux", machine="x86_64")
@@ -172,7 +255,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
                 patch(
-                    "mcp_lab.artifacts.urlopen",
+                    "urllib.request.urlopen",
                     return_value=FakeResponse(archive, "https://evil.example/payload"),
                 ),
             ):
@@ -185,7 +268,7 @@ class ArtifactInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
             ):
                 with self.assertRaisesRegex(ArtifactError, "unsafe member path"):
                     install_component(Path(temporary), "beads", system="Linux", machine="x86_64")
@@ -198,7 +281,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             manifest = beads_manifest(archive)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(archive)),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
             ):
                 with self.assertRaisesRegex(ArtifactError, "symlinked state"):
                     install_component(root, "beads", system="Linux", machine="x86_64")
