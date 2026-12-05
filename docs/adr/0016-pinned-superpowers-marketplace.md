@@ -1,4 +1,4 @@
-# ADR 0015: Expose pinned Superpowers through a repo-scoped Codex marketplace
+# ADR 0016: Expose pinned Superpowers through a repo-scoped Codex marketplace
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
