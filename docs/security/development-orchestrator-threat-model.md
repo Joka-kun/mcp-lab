@@ -123,7 +123,7 @@ Plan approval is not blanket approval for all future actions. An approval for on
 
 ### 5.1 Local trust principal
 
-The MVP authenticates the local state-owner OS principal, not a human identity independent of that account. The approval CLI must run under the configured state-owner UID and require a controlling interactive TTY. It must reject piped input, non-interactive mode, any automatic yes flag and approvals submitted through MCP or executor events.
+The MVP authenticates the local state-owner OS principal, not a human identity independent of that account. The approval CLI must run under the configured state-owner UID and require a controlling interactive TTY. It must reject piped input, non-interactive mode, any automatic yes flag and approvals submitted through MCP or executor events. The broker/CLI contract must support both Run-scoped action approval and a distinct pre-Run Issue-create action approval keyed by RequestId, PlanId, approval_id, canonical repository, deterministic plan_item_key, canonical item/action digest and stable effect identity. This pre-Run path is not approve-plan and does not require a TaskRef/RunId that does not yet exist. If the CLI/broker cannot expose this pre-Run action-approval path, Issue creation is blocked; plan consent is never an implicit action grant.
 
 The broker socket is placed in a state-owner runtime directory owned by the state-owner UID and mode 0700. The socket is mode 0600. The broker verifies peer UID using Linux SO_PEERCRED. The socket is never mounted or forwarded into the worker sandbox.
 

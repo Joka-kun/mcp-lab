@@ -135,6 +135,14 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **AND** the host provider records the resulting GitHub Issue number and TaskRef in the operation receipt
 - **AND** an ambiguous/lost create response is reconciled using the same effect identity and is never blindly replayed.
 
+#### Scenario: Pre-Run Issue action approval requires operator TTY
+
+- **WHEN** the host requests an issue.create action grant after plan consent but before TaskRef/RunId binding
+- **THEN** the approval CLI/broker uses RequestId, PlanId, approval_id, canonical repository, plan_item_key, canonical item/action digest and stable effect identity as the approval target
+- **AND** the state-owner UID must approve through a real interactive TTY with typed action/digest confirmation
+- **AND** plan consent, MCP requests and executor events cannot substitute for this action approval
+- **AND** if the pre-Run approval path is unavailable, the Issue-create side effect remains blocked.
+
 #### Scenario: Issue is updated before a RunId exists
 
 - **WHEN** an existing GitHub Issue must be updated after TaskRef binding but before RunId creation
