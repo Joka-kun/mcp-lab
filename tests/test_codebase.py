@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -490,6 +491,37 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.workspace.symlink_to(replacement, target_is_directory=True)
         with self.assertRaisesRegex(CodebaseMemoryError, "path changed"):
             index_status(self.product, self.workspace_id)
+
+    def test_run_terminates_descendants_when_leader_exits_with_pipes_open(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "child.pid"
+            child = (
+                "import os,sys,time; "
+                "open(sys.argv[1], 'w').write(str(os.getpid())); "
+                "time.sleep(30)"
+            )
+            parent = (
+                "import subprocess,sys; "
+                "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]]); "
+                "print('leader-exited', flush=True)"
+            )
+            command = [sys.executable, "-c", parent, str(pid_file), child]
+            with self.assertRaisesRegex(CodebaseMemoryError, "timed out after 1s"):
+                _run(command, Path(temporary), os.environ.copy(), 1, "process group fixture")
+
+            self.assertTrue(pid_file.is_file())
+            child_pid = int(pid_file.read_text(encoding="utf-8"))
+            # A killed orphan can briefly remain as a zombie until init reaps it.
+            for _ in range(40):
+                try:
+                    state = Path(f"/proc/{child_pid}/stat").read_text(encoding="utf-8").split()[2]
+                except FileNotFoundError:
+                    break
+                if state == "Z":
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail(f"Codebase Memory child process {child_pid} survived timeout cleanup")
 
     def test_run_enforces_bounded_stdout(self):
         command = [sys.executable, "-c", "import sys; sys.stdout.write('x' * 3000000)"]

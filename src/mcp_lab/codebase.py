@@ -7,6 +7,7 @@ import json
 import os
 import re
 import selectors
+import signal
 import subprocess
 import stat
 import tempfile
@@ -105,12 +106,35 @@ def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path,
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
     return state, receipts / f"{project_id}.json", receipts / f"{project_id}.lock"
 
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Stop the complete adapter process tree, even if its leader already exited."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    if process.poll() is None:
+        process.wait()
+
+
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int, label: str) -> str:
-    """Run fixed argv with a deadline and memory-bounded stdout/stderr."""
+    """Run fixed argv with a deadline, bounded output and process-tree cleanup."""
     try:
         process = subprocess.Popen(
             argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            close_fds=True, start_new_session=True, bufsize=0,
         )
     except OSError as exc:
         raise CodebaseMemoryError(f"{label} could not start: {type(exc).__name__}") from exc
@@ -142,31 +166,22 @@ def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int, label: s
 
         process.wait(timeout=max(0.0, deadline - time.monotonic()))
     except TimeoutError as exc:
-        try:
-            process.kill()
-        except ProcessLookupError:
-            pass
-        process.wait()
+        _terminate_process_group(process)
         raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
     except subprocess.TimeoutExpired as exc:
-        try:
-            process.kill()
-        except ProcessLookupError:
-            pass
-        process.wait()
+        _terminate_process_group(process)
         raise CodebaseMemoryError(f"{label} timed out after {timeout}s") from exc
     except Exception:
-        try:
-            process.kill()
-        except ProcessLookupError:
-            pass
-        process.wait()
+        _terminate_process_group(process)
         raise
     finally:
         for stream in streams.values():
             if stream is not None and not stream.closed:
                 stream.close()
         selector.close()
+        # A child may outlive a successful CLI leader and close its pipes before
+        # the deadline. The adapter owns the whole process group, not just leader.
+        _terminate_process_group(process)
 
     stdout = output["stdout"].decode("utf-8", errors="replace").strip()
     stderr = output["stderr"].decode("utf-8", errors="replace").strip()

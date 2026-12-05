@@ -18,7 +18,7 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 5. Run `codebase_search` with bounded arguments, then post-filter its structured rows by the exact file-path column against the validated receipt-covered path set. Fail closed if the upstream result has no supported row/file schema or boolean pagination metadata. Preserve the upstream continuation signal after filtering: when unfiltered pages remain, report the verified subset as incomplete and never claim an exact filtered total. Bound query length, result count and coverage-path count.
 6. Mark `codebase_trace` results as navigation-only. Resolve any source file used as evidence through `codebase_search` with explicit verified coverage.
 7. Fail closed on stale/missing receipts, dirty workspaces, binary mismatch, missing coverage or unknown workspace IDs. Never silently reindex or repair a workspace in response to a graph query.
-8. Keep subprocess execution structured: fixed executable, fixed operation allowlist, JSON arguments, explicit workspace cwd, bounded timeout and output limits.
+8. Keep subprocess execution structured: fixed executable, fixed operation allowlist, JSON arguments, explicit workspace cwd, bounded timeout and output limits. Start each native operation in its own process group and terminate the full group on timeout, output-limit failure or adapter exit, including descendants that outlive the CLI leader or retain inherited pipes.
 
 ## Consequences
 
@@ -34,6 +34,7 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 - Multi-file coverage checks are batched into one native process instead of spawning one subprocess per path; the request is capped at 128 exact paths.
 - Indexing and other maintenance remain explicit operator workflows; no second graph database or generic shell adapter is introduced.
 - Any additional Scout operation requires a reviewed schema, explicit path/coverage semantics, bounded arguments and end-to-end tests.
+- A timed-out native CLI cannot leave a descendant holding MCP pipes open or continuing work after the adapter has returned.
 
 ## Verification
 
