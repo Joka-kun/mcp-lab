@@ -43,14 +43,15 @@ MCP Lab MUST expose one internal verified installation-evidence result for calle
 
 ### Requirement: Explicit reduced-assurance inventory
 
-MCP Lab MAY skip the full executable SHA-256 calculation only for routine CLI/MCP status summaries and the MCP developer-component inventory path, and MUST explicitly disclose that reduced assurance.
+MCP Lab MAY skip the full executable SHA-256 calculation only for the shared CLI/MCP status summary and the MCP developer-component inventory, and MUST explicitly label those reduced-assurance results.
 
-#### Scenario: Routine status summary
+#### Scenario: Fast CLI/MCP status summary
 
-- **WHEN** an operator requests `mcp-lab status` or an agent calls MCP `lab_status`
-- **THEN** MCP Lab uses the non-hashing component inventory path
-- **AND** the summary reports `component_integrity_status=not_checked`
-- **AND** the status response does not imply that installed binary SHA-256 values were checked
+- **WHEN** the shared status snapshot builds the CLI or MCP `lab_status` response
+- **THEN** MCP Lab validates installation receipts, layout, binary type, size and executable metadata
+- **AND** skips only the full executable SHA-256 calculation
+- **AND** returns `component_integrity_status="not_checked"`
+- **AND** does not imply cryptographic binary integrity from installed-component counts
 
 #### Scenario: Fast MCP component inventory
 
@@ -59,3 +60,14 @@ MCP Lab MAY skip the full executable SHA-256 calculation only for routine CLI/MC
 - **AND** skips only the full executable SHA-256 calculation
 - **AND** returns `integrity_verified=false` for installed binaries
 - **AND** does not change the operator CLI's full-verification default or Codebase Memory's verified-evidence path
+
+### Requirement: Single-pass state directory inspection
+
+MCP Lab MUST inspect each existing component-state directory segment with one no-follow metadata lookup and MUST distinguish a missing path from a symlink, a non-directory path or an inspection error.
+
+#### Scenario: Inspect component inventory state
+
+- **WHEN** MCP Lab checks the versioned installation directory for component status or inventory
+- **THEN** it uses one no-follow metadata lookup for each path segment it reaches
+- **AND** rejects symlinked and non-directory segments without following them
+- **AND** stops at the first missing segment without probing deeper paths
