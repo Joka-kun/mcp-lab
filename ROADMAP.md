@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
-**Current working branch:** `perf/artifact-inventory-rebased-current-20261205` (PR #142, stacked on PR #136 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).  
-**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142; installer hardening remains PR #48 → #57.  
-**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #136 and #142; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.  
-**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #136 — exact Scout coverage; #142 — artifact inventory/evidence. PR #97 is repository hygiene; PR #114 tracks dependency locking.
+**Current working branch:** `chore/remove-empty-script-package-markers-current-20261205` (PR #143, stacked on PR #142 → PR #136 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).  
+**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #136, #142 and #143; installer hardening remains PR #48 → #57.  
+**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #136, #142 and #143; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.  
+**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #136 — exact Scout coverage; #142 — artifact inventory/evidence; #143 — removal of two empty scripts package markers. PR #97 is preventive repository hygiene; PR #114 tracks dependency locking.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -50,7 +50,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
-- Repository hygiene audit of the current PR #128 head found 82 tracked files (442,135 bytes), including two zero-byte Python package markers (`scripts/__init__.py` and `scripts/benchmarks/__init__.py`). No tracked caches, databases, logs, downloaded binaries or build outputs were found. The empty markers are being removed in a separate cleanup review because scripts are not distributed from `src` and the benchmark test uses Python namespace-package imports.
+- Repository hygiene audit of the current PR #142 head found 82 tracked files (442,135 bytes), with no tracked caches, databases, logs, downloaded binaries or build outputs. PR #143 removes the two zero-byte `scripts` package markers: scripts are not distributed from `src`, and the benchmark test continues to import them through Python namespace-package semantics.
 
 ## Current engineering cycle
 
@@ -61,6 +61,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - **Filesystem efficiency:** PR #142 uses one no-follow `lstat` per reached component-state directory segment and one shared 1 MiB I/O chunk constant; exact call-count and path-classification regression tests are included.
 - **Parallel work:** PR #114 tracks hash-locked dependencies; PR #97 handles generated/local-state ignores; PR #72 defers server adapters until tool invocation; PR #48 → #57 retain installer hardening.
 - **Superseded coverage/artifact branches:** PRs #129 and #130 were based on an older lifecycle/coverage stack; use #136 and #142 for the current rebased implementation.
+- **Repository cleanup:** PR #143 removes only the two empty `scripts` package markers; Python namespace-package imports remain supported and the existing benchmark test covers the import path.
 - **Verification:** hosted CI/Secret Scan on the implementation stack have failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries. No exact-head test or scan pass is claimed. No latency/RSS percentage is claimed without same-host measurements.
 
 ## Implemented
@@ -118,7 +119,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128, #136 and #142 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128, #136, #142 and #143 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries; this is infrastructure evidence, not a code test or a secret-scan result.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
