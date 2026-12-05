@@ -107,3 +107,12 @@ The two-slot coordinator caps submitted futures at the slot count and starts ano
 On a synthetic SQLite database with 20,000 ready Docker runs, the median time to the first ready ID across 11 warm calls fell from 11.30 ms to 0.20 ms. Peak traced Python allocation for a separate call fell from 1.64 MB to 10.8 kB. The query merges the two indexed status ranges and reads up to 64 IDs per page. Each page closes its reader before jobs run. The scan fixes its upper row ID and retry timestamp; runs inserted beyond the boundary wait for the next scan.
 
 Reading the scan boundary and its first page on the same connection reduced the median time to the first ready ID from 0.305 ms to 0.199 ms in 100 paired warm measurements on a 20,000-run fixture. The connection still closes before yielding IDs.
+
+### Reusing bundled components during image builds
+
+On the mini-PC, the native stage verified and copied the existing Beads,
+OpenSpec and Codebase Memory binaries in 1.1 seconds. It skipped downloading
+their three pinned release archives (145,010,318 bytes total). With the
+Python and OS layers cached, the build completed in 4.0 seconds. A separate
+fixture rejected a modified Beads binary. The resulting image passed the
+offline upgrade and rollback rehearsal.

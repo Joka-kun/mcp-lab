@@ -1,5 +1,8 @@
 ARG PYTHON_BASE_IMAGE=python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
+ARG MCP_LAB_COMPONENTS_IMAGE=scratch
+FROM ${MCP_LAB_COMPONENTS_IMAGE} AS component-seed
+
 FROM ${PYTHON_BASE_IMAGE} AS build
 ENV UV_PROJECT_ENVIRONMENT=/opt/mcp-lab/.venv \
     UV_PYTHON_DOWNLOADS=never
@@ -18,9 +21,31 @@ ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /bundle
 COPY src/mcp_lab/__init__.py src/mcp_lab/artifacts.py src/mcp_lab/components.py ./mcp_lab/
 COPY versions/components.lock.json ./versions/components.lock.json
-RUN python -c 'from pathlib import Path; from mcp_lab.artifacts import install_component; root = Path.cwd(); [install_component(root, name, manifest_path=root / "versions/components.lock.json") for name in ("beads", "openspec", "codebase-memory")]' \
-    && find .state/components -type f -name '*.install.lock' -delete \
-    && chmod -R a+rX,a-w .state/components
+RUN --mount=type=bind,from=component-seed,target=/seed <<'SH'
+set -eu
+if [ -d /seed/opt/mcp-lab/components ]; then
+    export MCP_LAB_BUNDLED_COMPONENTS_DIR=/seed/opt/mcp-lab/components
+fi
+python - <<'PYTHON'
+from pathlib import Path
+from shutil import copy2
+
+from mcp_lab.artifacts import install_component
+
+root = Path.cwd()
+local = root / ".state/components"
+seed = Path("/seed/opt/mcp-lab/components")
+for component in ("beads", "openspec", "codebase-memory"):
+    binary = install_component(root, component, manifest_path=root / "versions/components.lock.json")
+    installed = binary.parent.parent
+    source = seed if installed.is_relative_to(seed) else local
+    target = Path("/bundle/components") / installed.relative_to(source)
+    (target / "bin").mkdir(parents=True)
+    copy2(binary, target / "bin" / binary.name)
+    copy2(installed / "install.json", target / "install.json")
+PYTHON
+chmod -R a+rX,a-w /bundle/components
+SH
 
 FROM ${PYTHON_BASE_IMAGE} AS runtime
 RUN apt-get update \
@@ -29,7 +54,7 @@ RUN apt-get update \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
-COPY --from=native-components /bundle/.state/components /opt/mcp-lab/components
+COPY --from=native-components /bundle/components /opt/mcp-lab/components
 ENV PATH="/opt/mcp-lab/.venv/bin:${PATH}" \
     HOME=/tmp \
     PYTHONUNBUFFERED=1 \

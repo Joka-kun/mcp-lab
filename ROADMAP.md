@@ -6,7 +6,7 @@ MCP Lab is a standalone, local-first development system. OpenSpec owns requireme
 
 | Area | Available | Boundary |
 | --- | --- | --- |
-| Distribution | One Docker image carries MCP Lab, Beads, OpenSpec and Codebase Memory. The image was verified with fresh state and networking disabled. | Building the image downloads pinned artifacts. A prepared image runs offline. |
+| Distribution | One Docker image carries MCP Lab, Beads, OpenSpec and Codebase Memory. The image was verified with fresh state and networking disabled. | A rebuild can reuse matching components from a trusted local image. Missing pins require downloads. A prepared image runs offline. |
 | Local projects | Explicit Local, GitHub and Hybrid attachments. Local verification uses a recorded Git base and retains the original checkout. | GitHub inspection and delivery use the operator host's authenticated GitHub CLI. |
 | Queue and worker | SQLite records attempts, reviews and delivery evidence. One coordinator per state directory runs up to two isolated Docker executions, recovers interrupted work and supports cancelling waiting runs and retrying failed Docker runs. | The coordinator runs on one host. The default is one execution slot. |
 | Beads intake | The CLI reads task details, queues a selected ready task or picks the highest-priority ready task. An idle worker can pull tasks and rechecks readiness before execution. Reviewed outcomes can be recorded with `workflow complete-task`, including recovery after an interrupted receipt. A task reopened after a recorded outcome stays open. | Recording the outcome is an explicit operator command. |

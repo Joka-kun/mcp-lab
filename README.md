@@ -174,6 +174,18 @@ See [backup and recovery](docs/recovery.md) for a tested restore and rollback pr
 
 Build the image once with `docker compose build`. The build verifies the pinned release archives and bundles the Beads, OpenSpec and Codebase Memory binaries with MCP Lab. An existing image starts with `docker compose up -d --no-build` and needs no native tool installation on the target host. Transfer a built image with `docker save` and `docker load` when the target is offline.
 
+To rebuild using components already bundled in a trusted local MCP Lab image:
+
+```sh
+docker build --build-arg MCP_LAB_COMPONENTS_IMAGE=mcp-lab-worker:local \
+  -t mcp-lab-worker:candidate .
+```
+
+The build reuses binaries with matching manifest pins and integrity receipts.
+Missing or version-mismatched binaries are fetched from the pinned release.
+A binary that fails its receipt's checksum or size check stops the build.
+
+
 `docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. The Beads database belongs to the project checkout and uses the repository bootstrap when first initialized. Superpowers is loaded by the operator's agent harness.
 
 ### Repository-managed developer profile
