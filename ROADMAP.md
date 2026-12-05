@@ -5,9 +5,9 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
-**Current working branch:** `perf/artifact-inventory-on-current-lifecycle-20261205` (PR #135, stacked on PR #128 → PR #127 → PR #124 → PR #92 → PR #75).  
-**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128 and #135; installer hardening remains PR #48 → #57.  
-**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128 and #135; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.  
+**Current working branch:** `perf/artifact-inventory-on-current-lifecycle-20261205` (PR #135, stacked on PR #128 → PR #127 → PR #124 → PR #92 → PR #75).
+**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128 and #135; installer hardening remains PR #48 → #57.
+**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128 and #135; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.
 **Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #135 — exact Scout coverage and artifact inventory/evidence optimization. PR #114 remains the parallel dependency-lock branch on #75.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
