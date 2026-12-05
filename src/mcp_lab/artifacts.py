@@ -331,6 +331,31 @@ def _installed_binary(
     return binary, data
 
 
+def _bundled_components() -> Path | None:
+    configured = os.environ.get("MCP_LAB_BUNDLED_COMPONENTS_DIR")
+    if not configured:
+        return None
+    directory = Path(configured)
+    if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
+        raise ArtifactError("bundled components path must identify a real, absolute directory")
+    return directory
+
+
+def _find_installed(
+    components_root: Path | None, component_id: str, version: str, architecture: str,
+    artifact: dict[str, Any], *, verify_integrity: bool = True,
+) -> tuple[Path, dict[str, Any]] | None:
+    if components_root is None:
+        return None
+    target = _existing_directory_chain(components_root, (component_id, version))
+    if target is None:
+        return None
+    return _installed_binary(
+        target / architecture.replace("/", "_"), component_id, version, architecture, artifact,
+        verify_integrity=verify_integrity,
+    )
+
+
 def component_install_evidence(
     project_root: Path,
     component_id: str,
@@ -347,13 +372,10 @@ def component_install_evidence(
     architecture = linux_architecture(system, machine)
     artifact = _artifact_for(component, architecture)
     root = _project_root(project_root)
-    version_root = _existing_directory_chain(
-        root, (".state", "components", component_id, component["version"])
-    )
-    if version_root is None:
-        return None
-    target = version_root / architecture.replace("/", "_")
-    installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
+    installed = _find_installed(_bundled_components(), component_id, component["version"], architecture, artifact)
+    if installed is None:
+        local = _existing_directory_chain(root, (".state", "components"))
+        installed = _find_installed(local, component_id, component["version"], architecture, artifact)
     if installed is None:
         return None
     binary, receipt = installed
@@ -441,6 +463,10 @@ def install_component(
     artifact = _artifact_for(component, architecture)
     root = _project_root(project_root)
 
+    bundled = _find_installed(_bundled_components(), component_id, component["version"], architecture, artifact)
+    if bundled is not None:
+        return bundled[0]
+
     version_root = _safe_directory_chain(
         root,
         (".state", "components", component_id, component["version"]),
@@ -509,6 +535,7 @@ def component_inventory(
     manifest = load_manifest(manifest_path)
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
+    bundled = _bundled_components()
     state_components_root = _existing_directory_chain(root, (".state", "components"))
     inventory: list[dict[str, Any]] = []
     for component in manifest["components"]:
@@ -518,24 +545,14 @@ def component_inventory(
         binary = None
         if component_id in _EXECUTABLES:
             artifact = _artifact_for(component, architecture)
-            version_root = (
-                _existing_directory_chain(
-                    state_components_root, (component_id, component["version"])
-                )
-                if state_components_root is not None
-                else None
-            )
-            if version_root is not None:
-                target = version_root / architecture.replace("/", "_")
-                installed = _installed_binary(
-                    target,
-                    component_id,
-                    component["version"],
-                    architecture,
-                    artifact,
+            for location in (bundled, state_components_root):
+                installed = _find_installed(
+                    location, component_id, component["version"], architecture, artifact,
                     verify_integrity=verify_integrity,
                 )
-                binary = installed[0] if installed is not None else None
+                if installed is not None:
+                    binary = str(installed[0])
+                    break
         inventory.append({
             "id": component_id,
             "name": component["name"],

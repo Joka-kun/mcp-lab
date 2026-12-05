@@ -148,6 +148,12 @@ mcp-lab workflow worker
 Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow retry <run-id>` to requeue a failed Docker run within its original attempt limit. Use `mcp-lab workflow list` to see recent runs and `workflow status <run-id>` to inspect one. Queued runs become visible after their inputs are saved. Add `--request-key` to make repeated submissions in the same workspace return the original run. Reusing the key with different inputs fails. Each state directory admits one queue worker process at a time. Restart the worker command against the same state directory to recover an interrupted run. It retries the saved patch, or reruns the recorded executor if interruption occurred before it emitted a patch. `workflow worker --once` consumes one scan of the Docker queue and returns a nonzero exit code if any processed run fails. An explicit `workflow review` for a Docker run also uses the chosen image. Build a worker image containing the reviewer or point to its executable in the checkout. The coordinator retains control of the Git source, artifacts and database. Each executable stage gets a disposable copy of the checkout inside a resource-limited container without network access.
 
 
+### Self-contained image
+
+Build the image once with `docker compose build`. The build verifies the pinned release archives and bundles the Beads, OpenSpec and Codebase Memory binaries with MCP Lab. An existing image starts with `docker compose up -d --no-build` and needs no native tool installation on the target host. Transfer a built image with `docker save` and `docker load` when the target is offline.
+
+`docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. The Beads database belongs to the project checkout and uses the repository bootstrap when first initialized. Superpowers is loaded by the operator's agent harness.
+
 ### Repository-managed developer profile
 
 [`versions/components.lock.json`](versions/components.lock.json) pins Beads, OpenSpec, Codebase Memory and Superpowers. The native binaries are downloaded and verified by the installer. Superpowers is configured in the selected agent harness using the source revision from the lock file. BMad Loop evaluation is tracked in Beads until a qualification run supports an adoption decision.

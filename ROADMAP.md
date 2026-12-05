@@ -13,6 +13,8 @@ This roadmap records project milestones. OpenSpec owns specifications. Beads own
 
 The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation and persistent registry, Gitleaks, and real OpenSpec and Codebase Memory workflows, including a long checkout path. The exact revision and independent status checks are recorded in [GitHub](https://github.com/Joka-kun/mcp-lab/commit/673454e269d06ca5862ffcaf019fb7782d2214229b1f791fcee5409829732bfd). Automatic GitHub-hosted CI remains blocked by the account payment or spending-limit check.
 
+The Docker image carries pinned Beads, OpenSpec and Codebase Memory executables in a cached build layer. Project data and component files have separate lifecycles.
+
 ## Development workflow
 
 The [local-first workflow](docs/architecture.md#12-development-workflow) runs on the coordinator. The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.

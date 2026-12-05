@@ -129,6 +129,31 @@ assert not unexpected, sorted(unexpected)
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
 
+    def test_bundled_components_work_with_a_fresh_state_and_no_download(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            bundle = directory / "bundle"
+            state = directory / "runtime"
+            bundle.mkdir()
+            state.mkdir()
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)) as opener,
+            ):
+                pinned = install_component(bundle, "beads", system="Linux", machine="x86_64")
+                with patch.dict(os.environ, {"MCP_LAB_BUNDLED_COMPONENTS_DIR": str(bundle / ".state/components")}):
+                    self.assertEqual(component_install_status(state, "beads", system="Linux", machine="x86_64"), pinned)
+                    self.assertEqual(install_component(state, "beads", system="Linux", machine="x86_64"), pinned)
+                    inventory = component_inventory(state, system="Linux", machine="x86_64")
+                    self.assertTrue(next(row for row in inventory if row["id"] == "beads")["integrity_verified"])
+                    self.assertFalse((state / ".state").exists())
+                    self.assertEqual(opener.call_count, 1)
+                    pinned.write_bytes(b"x" * pinned.stat().st_size)
+                    with self.assertRaisesRegex(ArtifactError, "SHA-256 mismatch"):
+                        component_install_status(state, "beads", system="Linux", machine="x86_64")
+
     def test_component_install_evidence_reuses_the_validated_receipt(self):
         archive = make_archive()
         manifest = beads_manifest(archive)
