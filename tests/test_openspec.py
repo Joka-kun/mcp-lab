@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import os
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from mcp_lab.cli import main
+from mcp_lab.openspec import (
+    OpenSpecError,
+    OpenSpecResult,
+    _run_native,
+    _workspace_root,
+    archive_change,
+    list_items,
+    show_item,
+    validate_item,
+)
+from mcp_lab.state import register_workspace
+
+
+class OpenSpecAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.workspace = self.root / "workspace"
+        (self.workspace / "openspec" / "changes").mkdir(parents=True)
+        self.change = self.workspace / "openspec" / "changes" / "add-feature"
+        self.change.mkdir()
+        self.binary = self.root / "openspec"
+        self.binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.binary.chmod(0o755)
+        self.project_root = self.root / "mcp-lab"
+        self.project_root.mkdir()
+        self.state_environment = patch.dict(
+            os.environ,
+            {"MCP_LAB_STATE_DIR": str(self.root / "state")},
+            clear=False,
+        )
+        self.state_environment.start()
+        self.addCleanup(self.state_environment.stop)
+        self.registered = register_workspace("OpenSpec fixture", self.workspace)
+        self.workspace_id = self.registered.id
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_list_uses_json_and_fixed_sort_arguments(self, run_native, install_status):
+        install_status.return_value = self.binary
+        run_native.return_value = OpenSpecResult(0, "{}", "")
+        result = list_items(self.project_root, self.workspace_id, sort="name")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(
+            run_native.call_args.args,
+            (self.binary, ["list", "--json", "--sort", "name"]),
+        )
+        self.assertEqual(run_native.call_args.kwargs["cwd"], self.workspace.resolve())
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_show_uses_fixed_json_noninteractive_arguments(self, run_native, install_status):
+        install_status.return_value = self.binary
+        run_native.return_value = OpenSpecResult(0, "{}", "")
+        show_item(self.project_root, self.workspace_id, "add-feature", item_type="change")
+        self.assertEqual(
+            run_native.call_args.args[1],
+            ["show", "add-feature", "--json", "--no-interactive", "--type", "change"],
+        )
+
+    @patch("mcp_lab.openspec._run_native")
+    def test_cli_read_operations_require_registered_workspace_id(self, run_native):
+        for command in (("list",), ("show", "add-feature"), ("validate", "add-feature")):
+            with self.subTest(command=command), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    main(["--root", str(self.project_root), "openspec", *command])
+                self.assertEqual(raised.exception.code, 2)
+        run_native.assert_not_called()
+
+    def test_registered_workspace_replaced_by_symlink_is_rejected(self):
+        moved = self.root / "workspace-original"
+        self.workspace.rename(moved)
+        self.workspace.symlink_to(moved, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "path changed"):
+            _workspace_root(self.workspace_id)
+
+    def test_item_name_rejects_paths_and_option_injection(self):
+        for value in ("../secret", "-y", "Feature_Name", "a/b", ""):
+            with self.subTest(value=value), self.assertRaises(OpenSpecError):
+                show_item(self.project_root, self.workspace_id, value)
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_validate_is_strict_and_noninteractive(self, run_native, install_status):
+        install_status.return_value = self.binary
+        run_native.return_value = OpenSpecResult(0, "{}", "")
+        validate_item(self.project_root, self.workspace_id, "add-feature")
+        self.assertEqual(
+            run_native.call_args.args[1],
+            ["validate", "add-feature", "--strict", "--json", "--no-interactive"],
+        )
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec.resolve_workspace")
+    def test_archive_requires_confirmation_before_workspace_or_process_access(
+        self, resolve_workspace, install_status, run_native
+    ):
+        with self.assertRaisesRegex(OpenSpecError, "pass --confirm"):
+            archive_change(
+                self.project_root,
+                self.workspace_id,
+                "add-feature",
+                confirmed=False,
+            )
+        resolve_workspace.assert_not_called()
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec._run_native")
+    def test_cli_archive_without_confirm_stops_before_native_process(self, run_native):
+        errors = StringIO()
+        with redirect_stderr(errors):
+            code = main(
+                [
+                    "--root",
+                    str(self.project_root),
+                    "openspec",
+                    "archive",
+                    "add-feature",
+                    "--workspace-id",
+                    self.workspace_id,
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("--confirm", errors.getvalue())
+        run_native.assert_not_called()
+
+    @patch("mcp_lab.openspec.component_install_status")
+    @patch("mcp_lab.openspec._run_native")
+    def test_archive_uses_native_yes_only_after_explicit_confirmation(self, run_native, install_status):
+        install_status.return_value = self.binary
+        run_native.return_value = OpenSpecResult(0, "archived", "")
+        result = archive_change(
+            self.project_root,
+            self.workspace_id,
+            "add-feature",
+            confirmed=True,
+        )
+        self.assertEqual(result.stdout, "archived")
+        self.assertEqual(run_native.call_args.args[1], ["archive", "add-feature", "--yes"])
+        self.assertEqual(run_native.call_args.kwargs["timeout_seconds"], 120)
+
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_symlinked_change(self, install_status, run_native):
+        self.change.rmdir()
+        outside = self.root / "outside"
+        outside.mkdir()
+        self.change.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OpenSpecError, "does not exist|unsafe"):
+            archive_change(
+                self.project_root,
+                self.workspace_id,
+                "add-feature",
+                confirmed=True,
+            )
+        install_status.assert_not_called()
+        run_native.assert_not_called()
+
+    def test_native_runner_captures_both_streams_within_bounds(self):
+        result = _run_native(
+            Path(sys.executable),
+            ["-c", "import sys; print('out'); print('err', file=sys.stderr)"],
+            cwd=self.root,
+            environment={"PATH": os.environ.get("PATH", "")},
+            timeout_seconds=3,
+            max_output_bytes=1024,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "out\n")
+        self.assertEqual(result.stderr, "err\n")
+
+    def test_native_runner_rejects_output_over_limit(self):
+        with self.assertRaisesRegex(OpenSpecError, "output limit"):
+            _run_native(
+                Path(sys.executable),
+                ["-c", "print('x' * 1000)"],
+                cwd=self.root,
+                environment={"PATH": os.environ.get("PATH", "")},
+                timeout_seconds=3,
+                max_output_bytes=100,
+            )
+
+    def test_native_runner_terminates_timed_out_process(self):
+        with self.assertRaisesRegex(OpenSpecError, "deadline"):
+            _run_native(
+                Path(sys.executable),
+                ["-c", "import time; time.sleep(2)"],
+                cwd=self.root,
+                environment={"PATH": os.environ.get("PATH", "")},
+                timeout_seconds=0.1,
+                max_output_bytes=1024,
+            )
+
+    def test_native_runner_kills_descendant_after_leader_exits(self):
+        marker = self.root / "orphan-survived"
+        spawned = self.root / "orphan-spawned"
+        child_code = f"import time; time.sleep(1.0); open({str(marker)!r}, 'w').write('alive')"
+        parent_code = (
+            f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+            f"open({str(spawned)!r}, 'w').write('spawned')"
+        )
+        with self.assertRaisesRegex(OpenSpecError, "deadline"):
+            _run_native(
+                Path(sys.executable),
+                ["-c", parent_code],
+                cwd=self.root,
+                environment={"PATH": os.environ.get("PATH", "")},
+                timeout_seconds=0.5,
+                max_output_bytes=1024,
+            )
+        self.assertTrue(spawned.exists(), "parent did not launch the descendant before timeout")
+        time.sleep(1.2)
+        self.assertFalse(marker.exists(), "descendant process survived its bounded parent command")
+
+
+if __name__ == "__main__":
+    unittest.main()
