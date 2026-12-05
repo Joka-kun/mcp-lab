@@ -84,3 +84,9 @@ The coordinator SHALL support explicitly bounded parallel verification without r
 - **WHEN** a coordinator with two slots processes two distinct Docker runs
 - **THEN** it MAY verify them concurrently while protecting each run with its existing lock
 - **AND** a replacement coordinator can recover running attempts after process loss
+
+#### Scenario: The ready queue exceeds the local slot count
+
+- **WHEN** a scan finds more ready runs than available local slots
+- **THEN** the coordinator submits only as many jobs as there are slots and fills freed slots from that scan
+- **AND** one slow run does not delay a new run starting in an otherwise free slot

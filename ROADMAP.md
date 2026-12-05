@@ -13,19 +13,19 @@ MCP Lab is a standalone, local-first development system. OpenSpec owns requireme
 | Review and delivery | Separate review checks the verified tree. Confirmed publication can create a draft PR and inspect CI for its recorded commit. | Approved intents persist in SQLite. The operator can reconcile a pending PR with read-only GitHub calls. |
 | Mini-PC | The release with bundled tools runs under Olympus at revision [4718e02e](https://github.com/Joka-kun/mcp-lab/commit/4718e02ea8f967aaade49dc5ecc29e793ff1753a7440db972d8b09404c8c5da1). The state directory is mounted from the deployment directory. | Production operation and new commits in main have separate verification evidence. |
 
-GitHub-hosted [CI](https://github.com/Joka-kun/mcp-lab/actions/runs/47557579273) and [Secret Scan](https://github.com/Joka-kun/mcp-lab/actions/runs/47557579353) on `91f5ef3f` had no assigned runner and executed zero steps. The local suite and pinned Gitleaks ran separately. See [performance measurements](docs/performance.md).
+GitHub-hosted [CI](https://github.com/Joka-kun/mcp-lab/actions/runs/47559173005) and [Secret Scan](https://github.com/Joka-kun/mcp-lab/actions/runs/47559172985) on `ff6de9bf` had no assigned runner and executed zero steps. The local suite and pinned Gitleaks ran separately. See [performance measurements](docs/performance.md).
 
 ## Qualification
 
 | Area | Verified | Remaining |
 | --- | --- | --- |
-| Local and Hybrid (`mcplab-accept`) | The [acceptance fixture](scripts/ci/accept_workflow.sh) connects real Beads and OpenSpec to offline verification and exact-tree review. Authenticated read-only access was checked through MCP Lab on the real GitHub repository. | Run a real AI executor and an independent AI reviewer with an available free model. |
+| Local and Hybrid (`mcplab-accept`) | The [acceptance fixture](scripts/ci/accept_workflow.sh) connects real Beads and OpenSpec to offline verification and exact-tree review. Authenticated GitHub reads passed. A small patch passed checks and separate exact-tree review in both Local and Hybrid using [Qwen2.5-Coder 3B Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/tree/f74adce6aa16316c625447af059dbebe4983757c) with llama.cpp build b13019 on the local CPU. The model was loaded only for the test. | Qualify arbitrary engineering tasks and a containerized inference setup. |
 | Backup and recovery (`mcplab-recovery`) | [Rehearsal and rollback](docs/recovery.md) use Beads backup, SQLite and workflow artifacts in disposable directories. | Test an approved production upgrade using the corresponding backup. |
 | GitHub reconciliation (`mcplab-delivery`) | Local bare Git and a GitHub API fixture simulate a dropped response, a pending intent, SHA drift and recovery of the original draft. | A real draft publication requires a dedicated test destination and explicit approval. |
 | Superpowers (`mcplab-skills`) | Codex 0.158.0 discovered four pinned 7.0.2 skills in a fresh trusted fixture. | Exercise skill use in an actual agent run. |
 | BMad Loop (`mcplab-bmad`) | The [OpenSpec decision](openspec/changes/repository-developer-profile/design.md#bmad-loop-integration-decision) keeps one scheduler and one task ledger. | Compare the same task as an optional methodology pilot with a free runner for both sides. |
-| Parallel work | Two independent fixture checks ran simultaneously under the same coordinator on the mini-PC. Repeated Beads intake returned the original run ID. | Larger workloads and separate coordinator hosts require their own qualification. |
-| Platform | Offline amd64 candidate, Codebase Memory Sigstore checksums for both architecture pins, and read-only `mcp-lab doctor`. | Native ARM64 execution and managed tunnel restart against an isolated ChatGPT connector. |
+| Parallel work | Two independent fixture checks ran simultaneously under the same coordinator on the mini-PC. Repeated Beads intake returned the original run ID. The coordinator keeps at most two submitted jobs and refills a free slot while its peer runs. | Larger workloads and separate coordinator hosts require their own qualification. |
+| Platform | Offline amd64 candidate, Codebase Memory Sigstore checksums for both architecture pins, and read-only `mcp-lab doctor`. Pinned Beads, OpenSpec, Codebase Memory and tunnel-client ARM64 binaries returned their expected versions under QEMU. A transient systemd service restarted the official loopback proxy and MCP tool discovery and `lab_status` passed again. | Native ARM64 execution and hosted ChatGPT routing after a restart against a separate test connector. |
 
 ## Release gate
 

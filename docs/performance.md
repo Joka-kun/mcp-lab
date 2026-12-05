@@ -99,3 +99,6 @@ On a temporary SQLite registry with 20,000 synthetic workspaces, the median of 2
 ### Concurrent Docker slots
 
 The mini-PC fixture overlapped two offline Docker checks through `workflow worker --jobs 2`. Each container reported about 22 MiB peak memory on this small fixture. Each slot is limited to 1 CPU and 512 MiB by Docker. These observations cover the verification fixture. The resource needs of a model or a larger project must be measured independently.
+
+
+The two-slot coordinator caps submitted futures at the slot count and starts another queued run when either slot opens. In a synthetic 20,000-run scan, measured Python allocation during initial scheduling fell from 38.9 MB to 11.1 kB. The measurement used `tracemalloc` after constructing the ready ID list and held the first two tasks blocked while measuring. SQLite reads, the ID list and execution memory are outside this comparison.

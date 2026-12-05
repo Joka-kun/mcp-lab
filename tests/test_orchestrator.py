@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -482,6 +483,48 @@ class LocalWorkflowTests(unittest.TestCase):
         with patch("mcp_lab.run_store.recoverable_ids", side_effect=reject_second_worker):
             self.assertEqual(work_queue(once=True), 0)
         self.assertEqual(work_queue(once=True), 0)
+
+    def test_parallel_queue_keeps_only_two_futures_and_refills_the_free_slot(self):
+        from mcp_lab.orchestrator import work_queue
+
+        from concurrent.futures import wait
+
+        first_finished = Event()
+        third_started = Event()
+        fast_can_finish = Event()
+        submitted = []
+
+        class CheckedExecutor(ThreadPoolExecutor):
+            def submit(executor, fn, /, run_id):
+                unfinished = sum(not future.done() for future in submitted)
+                self.assertLess(unfinished, 2)
+                future = super().submit(fn, run_id)
+                submitted.append(future)
+                return future
+
+        def resume(run_id, *_args, **_kwargs):
+            if run_id == "slow":
+                self.assertTrue(third_started.wait(3))
+                first_finished.set()
+            elif run_id == "fast":
+                self.assertTrue(fast_can_finish.wait(3))
+            elif run_id == "third":
+                self.assertFalse(first_finished.is_set())
+                third_started.set()
+            return {"status": "verified"}
+
+        def observe_wait(*args, **kwargs):
+            fast_can_finish.set()
+            return wait(*args, **kwargs)
+
+        with (
+            patch("concurrent.futures.ThreadPoolExecutor", CheckedExecutor),
+            patch("concurrent.futures.wait", side_effect=observe_wait),
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["slow", "fast", "third"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            self.assertEqual(work_queue(once=True, jobs=2), 0)
+        self.assertEqual(len(submitted), 3)
 
     def test_worker_once_returns_failure_for_a_failed_queued_check(self):
         _, queued = self.call(
