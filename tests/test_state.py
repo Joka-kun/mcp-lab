@@ -14,7 +14,7 @@ from mcp_lab.state import (
     get_workspace,
     list_workspaces,
     register_workspace,
-    resolve_registered_workspace,
+    resolve_workspace,
 )
 
 
@@ -56,27 +56,25 @@ class WorkspaceRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-empty"):
             get_workspace(" ")
 
-    def test_resolve_registered_workspace_returns_record_and_canonical_path(self):
+    def test_resolve_workspace_returns_registered_canonical_root(self):
         workspace = self.make_workspace()
         registered = register_workspace("example", workspace)
-        resolved_record, resolved_path = resolve_registered_workspace(registered.id)
-        self.assertEqual(resolved_record, registered)
-        self.assertEqual(resolved_path, workspace.resolve())
+        record, resolved = resolve_workspace(registered.id)
+        self.assertEqual(record, registered)
+        self.assertEqual(resolved, workspace.resolve())
 
-    def test_resolve_registered_workspace_rejects_unknown_id(self):
-        with self.assertRaisesRegex(WorkspaceResolutionError, "workspace is not registered"):
-            resolve_registered_workspace("missing-workspace")
+    def test_resolve_workspace_rejects_unregistered_id(self):
+        with self.assertRaisesRegex(WorkspaceResolutionError, "not registered"):
+            resolve_workspace("missing-workspace")
 
-    def test_resolve_registered_workspace_rejects_symlink_replacement(self):
+    def test_resolve_workspace_rejects_root_replaced_by_symlink(self):
         workspace = self.make_workspace()
         registered = register_workspace("example", workspace)
-        original = workspace.with_name("workspace-original")
-        workspace.rename(original)
-        replacement = workspace.parent / "replacement"
-        replacement.mkdir()
-        workspace.symlink_to(replacement, target_is_directory=True)
+        moved = self.root / "project-original"
+        workspace.rename(moved)
+        workspace.symlink_to(moved, target_is_directory=True)
         with self.assertRaisesRegex(WorkspaceResolutionError, "path changed"):
-            resolve_registered_workspace(registered.id)
+            resolve_workspace(registered.id)
 
     def test_register_is_idempotent_for_same_name_and_path(self):
         workspace = self.make_workspace()

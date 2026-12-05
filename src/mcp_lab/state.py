@@ -29,6 +29,10 @@ class Workspace:
     created_at: str
 
 
+class WorkspaceResolutionError(ValueError):
+    """A registered workspace is missing or no longer matches its canonical path."""
+
+
 def default_state_dir() -> Path:
     """Return the standalone MCP Lab state directory without consulting other services."""
     configured = os.environ.get(_STATE_ENV)
@@ -187,12 +191,10 @@ def get_workspace(workspace_id: str) -> Workspace | None:
     return _from_row(row) if row is not None else None
 
 
-class WorkspaceResolutionError(ValueError):
-    """A registered workspace ID could not be resolved to its original safe root."""
-
-
-def resolve_registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
-    """Resolve one registered ID and reject a missing or symlink-replaced root."""
+def resolve_workspace(workspace_id: str) -> tuple[Workspace, Path]:
+    """Resolve a registered workspace ID and reject a replaced or symlinked root."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise WorkspaceResolutionError("a registered workspace ID is required")
     try:
         workspace = get_workspace(workspace_id)
     except ValueError as exc:
@@ -201,17 +203,19 @@ def resolve_registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
         raise WorkspaceResolutionError(f"workspace is not registered: {workspace_id}")
 
     registered_path = Path(workspace.path)
-    if registered_path.is_symlink():
-        raise WorkspaceResolutionError(
-            "registered workspace path changed or is no longer canonical; register it again explicitly"
-        )
     try:
+        metadata = registered_path.lstat()
         resolved = registered_path.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise WorkspaceResolutionError(
-            "registered workspace no longer exists or cannot be resolved safely"
+            "registered workspace no longer exists or cannot be resolved"
         ) from exc
-    if not resolved.is_dir() or str(resolved) != workspace.path:
+    if (
+        stat.S_ISLNK(metadata.st_mode)
+        or not stat.S_ISDIR(metadata.st_mode)
+        or not resolved.is_dir()
+        or str(resolved) != workspace.path
+    ):
         raise WorkspaceResolutionError(
             "registered workspace path changed or is no longer canonical; register it again explicitly"
         )

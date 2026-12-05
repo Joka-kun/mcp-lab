@@ -16,7 +16,7 @@ from typing import Any, Iterator
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status, linux_architecture
 from mcp_lab.components import load_manifest
-from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_registered_workspace
+from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_workspace
 
 _SCHEMA = 1
 _MAX_RECEIPT = 64 * 1024
@@ -41,9 +41,9 @@ def _root(path: Path) -> Path:
 
 
 def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
-    """Translate shared workspace-resolution failures into Codebase Memory errors."""
+    """Adapt the shared workspace resolver to Codebase Memory's domain error."""
     try:
-        return resolve_registered_workspace(workspace_id)
+        return resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise CodebaseMemoryError(str(exc)) from exc
 
