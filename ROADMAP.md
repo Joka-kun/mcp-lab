@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `perf/artifact-inventory-pr122-rebased-20261205` (PR #124, stacked on PR #122 → PR #113 → PR #95 → PR #92 → PR #75).  
-**Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #122 (exact Scout coverage), #113 (bounded OpenSpec scan), #124 (artifact hot path), #107 (process descendant cleanup), #114 (dependency lock), #48 → #57 (installer hardening).  
-**Unverified heads:** PRs #75, #92, #95, #97, #107, #113, #114, #124 and #122. Hosted CI/Secret Scan attempts on the implementation stack ended before runner assignment (`runner_id=0`, zero steps and no job logs). No exact-head tests or scans are claimed.  
-**Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #113 — bounded OpenSpec archive scan; #122 — exact Scout coverage (child of #113); #124 — artifact hot path (child of #122); #97, #107 and #114 remain parallel on #75.
+**Current working branch:** `perf/artifact-inventory-pr122-rebased-20261205` (PR #125, stacked on PR #122 → PR #113 → PR #95 → PR #92 → PR #75).  
+**Parallel work:** PR #29 (CLI lazy imports), #72 (lazy server domain imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #107 and #124 (process descendant cleanup), #113 (bounded OpenSpec scan), #122 (exact Scout coverage), #125 (artifact inventory/evidence hot path), #114 (dependency lock), #48 → #57 (installer hardening).  
+**Unverified heads:** PRs #75, #92, #95, #97, #107, #113, #114, #122, #124 and #125. Hosted CI/Secret Scan attempts on the implementation stack ended before runner assignment (`runner_id=0`, zero steps and no job logs). No exact-head tests or scans are claimed.  
+**Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #113 — bounded OpenSpec archive scan; #122 — exact Scout coverage (child of #113); #125 — artifact inventory/evidence hot path (child of #122); #97, #107, #114 and #124 remain parallel.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -213,7 +213,16 @@ After every project-changing request/session, update the exact branch baseline, 
 
 ## Current engineering cycle — exact Scout coverage response contract
 
-- PR #120 requires the bounded Scout coverage response to match the requested path set exactly: matching generation, complete hash records, exact path totals, no continuation and one unique row per requested path.
+- PR #122 requires the bounded Scout coverage response to match the requested path set exactly: matching generation, complete hash records, exact path totals, no continuation and one unique row per requested path.
 - Duplicate input paths, missing rows, duplicate rows, mismatched requested/normalized paths, unrequested paths and malformed metadata fail closed before graph evidence is accepted.
 - The Codebase Memory adapter owns this domain contract; the shared process runner and registered-workspace resolver remain the lower-level boundaries.
 - Exact-head tests and hosted CI/Secret Scan remain unverified until GitHub assigns a runner; runner_id=0 with zero steps is not a test result.
+
+## Current engineering cycle — Artifact inventory and evidence hot path
+
+- PR #125 is stacked on PR #122 → PR #113 → PR #95 → PR #92 → PR #75; it does not duplicate the parent coverage or archive-safety implementations.
+- Routine MCP status and Developer component listing use explicit reduced-assurance inventory: receipt/layout/type/size/executable metadata remain checked, full binary hashing is skipped and `integrity_verified=false` is returned.
+- Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification.
+- Installer-only imports are deferred; the validated manifest cache is the single schema-validation boundary; Codebase Memory reuses typed component evidence rather than reopening the same receipt.
+- Exact-head CI run 47505011198 and Secret Scan run 47505011078 both failed before runner assignment (`runner_id=0`, zero steps and no logs). The failed jobs were retried; no tests or secret scanning executed. Same-host benchmarks are still required before quantifying performance.
+- Hygiene audit: 81 tracked files (~424.5 KB), with no tracked caches, databases, logs, downloaded binaries or build outputs; no deletion was justified.
