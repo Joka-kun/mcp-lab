@@ -13,11 +13,18 @@
 ## Before implementation
 
 1. Check whether the project-local Beads executable and workspace are available. If they are, run `bd prime`, inspect `bd ready`, show and claim the selected task.
-2. If Beads is not yet bootstrapped, do not create a circular blocker: use `mcp-lab components install beads` or `mcp-lab bootstrap --profile developer` to install only the exact pinned candidates from `versions/components.lock.json` into `.state/components/`. The installer verifies archive size and SHA-256, but installation alone does not qualify or activate a component. Then initialize the project workspace with `bd init --skip-agents`. Until that bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not invent Beads IDs or claim that Beads is active. Do not use stealth mode for the canonical project workspace.
+2. If Beads is not yet bootstrapped, do not create a circular blocker: use `uv run --locked mcp-lab components install beads` or `uv run --locked mcp-lab bootstrap --profile developer` to install only the exact pinned candidates from `versions/components.lock.json` into `.state/components/`. The installer verifies archive size and SHA-256, but installation alone does not qualify or activate a component. Then initialize the project workspace with `bd init --skip-agents`. Until that bootstrap succeeds, use the active OpenSpec change, Git branch and CI as temporary bootstrap evidence; do not invent Beads IDs or claim that Beads is active. Do not use stealth mode for the canonical project workspace.
 3. For significant changes, create/update an OpenSpec change and run native validation before implementation. If OpenSpec is not yet installed, bootstrap its pinned standalone binary and validate; keep the change open until implementation and verification are complete.
 4. Do not run `openspec init` or `openspec update` as a background setup step: those commands can generate or remove agent skills/commands and touch files outside the repository. Make agent-harness setup a separately reviewed action.
-5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `mcp-lab --root <MCP-Lab-root> codebase status --workspace <selected-workspace> --coverage-path <relevant-path> --require-fresh`; reindex if stale. Use source and tests directly whenever the receipt or requested coverage is missing.
+5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `uv run --locked mcp-lab --root <MCP-Lab-root> codebase status --workspace <selected-workspace> --coverage-path <relevant-path> --require-fresh`; reindex if stale. Use source and tests directly whenever the receipt or requested coverage is missing.
 6. Use Superpowers skills when they are installed in the selected agent harness. If they are unavailable, follow the corresponding engineering practice directly and never claim that a skill was invoked.
+
+## Python environment and dependency updates
+
+- For source-checkout development, install the pinned tool once with `python -m pip install "uv==0.10.0"`, then run `uv sync --locked --no-dev`.
+- Run project Python modules and the `mcp-lab` CLI through `uv run --locked`; do not use an unconstrained `pip install -e .` or resolve runtime dependencies independently.
+- When changing Python dependencies, update `pyproject.toml` and regenerate `uv.lock` with uv 0.10.0. Review the package/version/hash diff and run `uv lock --check`, the full tests and wheel verification.
+- Direct `pip install .` remains supported for operator installs, but it does not enforce the development lockfile.
 
 ## Safe implementation
 
