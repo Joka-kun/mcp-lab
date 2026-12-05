@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** 108442a19f7dce17e934713a0116a7df1cdc7d8de4e3332b28d1dc7b491622da  
+**Latest verified implementation commit:** a7a2e15d1b540f4d32ea70185d630a46581dabfac31ebffcc7da525cb45fba33  
 **Current working branch:** fix/concurrent-component-install-lock  
 **Draft PR:** #48 — serialize concurrent component installation (stacked on PR #44)
 
@@ -39,7 +39,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
-- The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping. Concurrent-install serialization and lock-file hardening are being added in PR #48.
+- The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping. PR #48 adds concurrent-install serialization and lock-file hardening; all 96 tests pass, and CI run 47492178830 plus Secret Scan run 47492178905 pass.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
@@ -81,7 +81,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI run 47458830046 and Secret Scan run 47458830025 pass.
-- PR #48 — serialize concurrent component installation with a private no-follow per-target lock; add concurrency, symlink and permission regression tests; CI pending.
+- PR #48 — serialize concurrent component installation with a private no-follow per-target lock; all 96 tests pass, strict OpenSpec validation passes, CI run 47492178830 and Secret Scan run 47492178905 pass.
 
 ## P0 — Reliable CI and security signal
 
