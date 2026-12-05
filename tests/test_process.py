@@ -71,8 +71,8 @@ class BoundedProcessRunnerTests(unittest.TestCase):
             "Path(__READY__).write_text('ready', encoding='utf-8')",
             "time.sleep(30)",
         ))
-        child = child.replace("__MARKER__", PLACEHOLDER)
-        child = child.replace("__READY__", PLACEHOLDER)
+        child = child.replace("__MARKER__", repr(str(marker)))
+        child = child.replace("__READY__", repr(str(ready)))
         parent = "\n".join((
             "import os, subprocess, sys, time",
             "subprocess.Popen([sys.executable, '-c', sys.argv[1]],",
