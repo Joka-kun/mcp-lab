@@ -1,17 +1,14 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
-import os
-import sqlite3
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
 
-from mcp_lab import __version__
 from mcp_lab.artifacts import component_inventory
 from mcp_lab.state import Workspace, list_workspaces, register_workspace
+from mcp_lab.status import current_project_root, lab_status_snapshot as _lab_status_snapshot
 
 
 class LabStatus(BaseModel):
@@ -48,10 +45,6 @@ class WorkspaceInfo(BaseModel):
     created_at: str
 
 
-def _current_project_root() -> Path:
-    return Path(os.environ.get("MCP_LAB_ROOT", Path.cwd())).expanduser()
-
-
 def _workspace_info(workspace: Workspace) -> WorkspaceInfo:
     return WorkspaceInfo(
         id=workspace.id,
@@ -62,31 +55,8 @@ def _workspace_info(workspace: Workspace) -> WorkspaceInfo:
 
 
 def lab_status_snapshot() -> LabStatus:
-    """Build the canonical status snapshot from the same fast inventory as MCP tools."""
-    components = component_inventory(_current_project_root(), verify_integrity=False)
-    qualified = sum(item["qualification"] == "qualified" for item in components)
-    installed = sum(item["installed"] for item in components)
-    agent_side = sum(item["installation_model"] == "agent-side" for item in components)
-    try:
-        workspace_count = len(list_workspaces())
-        state_status = "ready"
-    except (OSError, ValueError, RuntimeError, sqlite3.Error):
-        workspace_count = 0
-        state_status = "unavailable"
-
-    return LabStatus(
-        product="MCP Lab",
-        version=__version__,
-        core_status="ready",
-        state_status=state_status,
-        product_stage="foundation",
-        developer_profile_status="pending" if qualified != len(components) else "qualified",
-        developer_component_count=len(components),
-        installed_developer_component_count=installed,
-        agent_side_developer_component_count=agent_side,
-        qualified_developer_component_count=qualified,
-        registered_workspace_count=workspace_count,
-    )
+    """Build the typed MCP status model from the shared lightweight snapshot."""
+    return LabStatus(**_lab_status_snapshot())
 
 
 def create_server() -> MCPServer:
@@ -114,7 +84,7 @@ def create_server() -> MCPServer:
         """List upstream Developer components, installation state and qualification evidence."""
         return [
             DeveloperComponent(**item)
-            for item in component_inventory(_current_project_root(), verify_integrity=False)
+            for item in component_inventory(current_project_root(), verify_integrity=False)
         ]
 
     @server.tool()
@@ -138,7 +108,7 @@ def create_server() -> MCPServer:
         from mcp_lab.codebase import query_graph
 
         return query_graph(
-            _current_project_root(),
+            current_project_root(),
             workspace_id,
             operation="search_graph",
             query=query,
@@ -159,7 +129,7 @@ def create_server() -> MCPServer:
         from mcp_lab.codebase import query_graph
 
         return query_graph(
-            _current_project_root(),
+            current_project_root(),
             workspace_id,
             operation="trace_path",
             function_name=function_name,
