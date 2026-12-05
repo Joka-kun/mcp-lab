@@ -1,56 +1,32 @@
 # MCP Lab roadmap
 
-This roadmap records project milestones. OpenSpec owns specifications. Beads owns engineering tasks in the designated writable checkout. Its configuration and initial backlog are versioned here. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
+MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. The live task store records their current status.
 
-## Shipped on main
+## Working today
 
-- One stdio MCP Core and operator CLI, distributed as a wheel and standalone Docker Compose image with locked Python dependencies.
-- Persistent owner-only SQLite workspace registry and explicit workspace registration.
-- Checksum-pinned component installation, bounded archive extraction and concurrent installation locking.
-- Bounded OpenSpec list, show, strict validation and confirmed archive through a registered workspace.
-- Codebase Memory indexing with exact-revision receipts and read-only, freshness-gated Scout search and trace.
-- A shared native process runner and workspace resolver. Performance measurements live in [the benchmark notes](docs/performance.md).
+| Area | Available | Boundary |
+| --- | --- | --- |
+| Distribution | One Docker image carries MCP Lab, Beads, OpenSpec and Codebase Memory. The image was verified with fresh state and networking disabled. | Building the image downloads pinned artifacts. A prepared image runs offline. |
+| Local projects | Explicit Local, GitHub and Hybrid attachments. Local verification uses a recorded Git base and retains the original checkout. | GitHub inspection and delivery use the operator host's authenticated GitHub CLI. |
+| Queue and worker | SQLite records attempts, reviews and delivery evidence. One queue worker per state directory runs isolated Docker steps, recovers interrupted work and supports cancelling waiting runs and retrying failed Docker runs. | Multi-worker coordination and cross-host leases remain open. |
+| Beads intake | The CLI reads task details, queues a selected ready task or picks the highest-priority ready task. An idle worker can pull tasks and rechecks readiness before execution. | Updating Beads with verified outcomes remains open. |
+| Review and delivery | Separate review checks the verified tree. Confirmed publication can create a draft PR and inspect CI for its recorded commit. | A durable remote-operation queue and explicit reconciliation are still needed. |
+| Mini-PC | The release with bundled tools runs under Olympus at revision [4718e02e](https://github.com/Joka-kun/mcp-lab/commit/4718e02ea8f967aaade49dc5ecc29e793ff1753a7440db972d8b09404c8c5da1). The state directory is mounted from the deployment directory. | Production operation and new commits in main have separate verification evidence. |
 
-The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation and persistent registry, Gitleaks, and real OpenSpec and Codebase Memory workflows, including a long checkout path. The exact revision and independent status checks are recorded in [GitHub](https://github.com/Joka-kun/mcp-lab/commit/673454e269d06ca5862ffcaf019fb7782d2214229b1f791fcee5409829732bfd). Automatic GitHub-hosted CI remains blocked by the account payment or spending-limit check.
-
-The Docker image carries pinned Beads, OpenSpec and Codebase Memory executables in a cached build layer. Project data and component files have separate lifecycles.
-
-## Development workflow
-
-The [local-first workflow](docs/architecture.md#12-development-workflow) runs on the coordinator. The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
-
-- Local, GitHub and Hybrid attachments support arbitrary Git projects. GitHub inspection can request smaller result sets directly from the API.
-- The CLI inspects checks against the recorded PR revision and supports passing Beads and OpenSpec references through the execution record and draft PR.
-- Durable GitHub reconciliation, project-local Compose data and additional worker qualification remain open.
-
-## Standalone acceptance
-
-- Qualify remote SSH stdio and the pinned OpenAI tunnel client with a separate connector fixture.
-- Implement the infrastructure profile, starting with read-only host diagnostics and scoped file and Docker inventory. Privileged operations require named helpers, confirmation and an audit record.
-- Complete clean-host backup, restore and rollback exercises, signed artifact verification and native ARM64 qualification.
-- Qualify component activation and updates, configurable profiles and Codebase Memory reindex/recovery.
-- Verify Superpowers discovery in a supported agent harness and exercise the developer workflow end to end.
-- Compare used Home Lab operations with the standalone implementation before switching production clients.
-
-ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs and an offline worker option. Concurrent access on one coordinator uses the per-run process lock and attempt IDs. Multi-host leases and durable GitHub effects remain follow-ups.
-
-The queue admits one worker process per state directory. SQLite exposes queued Docker runs after saving their inputs, request keys deduplicate submission before Git inspection on a repeat, repeated completion is idempotent, and `workflow worker --once` returns the status of the scan.
-
-
-The workflow database indexes workspace request keys and pending Docker runs. Existing SQLite databases upgrade automatically. See [the query benchmark](docs/performance.md#workflow-queue-indexes).
-
-Recovery clears abandoned attempt checkouts while retaining logs and patches. Successful Docker commands rely on automatic container removal. Workers read staged Git objects from the read-only mount and keep new objects in their disposable checkout.
+The most recent checked GitHub-hosted [CI](https://github.com/Joka-kun/mcp-lab/actions/runs/47557173842) and [secret scan](https://github.com/Joka-kun/mcp-lab/actions/runs/47557173879) on `d8044c59` had no assigned runner and executed zero steps. Use local and mini-PC results as separate evidence until a hosted job executes. See [performance measurements](docs/performance.md).
 
 ## Remaining orchestrator work
 
-| Work | Acceptance |
-| --- | --- |
-| Product workflow and architecture | Document the end-to-end entry points, state transitions and choices that need operator input |
-| Operator CLI and guide | Qualify the full operator lifecycle, including inspection, cancellation of waiting runs and requeueing failed Docker runs |
-| Executor adapters | Define the adapter contract and qualify one real implementation with deterministic fixtures |
-| Recovery and scheduling | Persist leases, bound retries, verify interrupted execution and measure one-host concurrency |
-| Worker isolation and storage | Qualify worker limits and privilege boundaries. Persist Compose data under the project directory and verify recovery |
-| GitHub delivery | Persist approved remote operations, reconcile after connection loss and retain checks bound to the published SHA |
-| Release acceptance | Repeat the end-to-end scenario on disposable local and Hybrid projects before switching any existing instance |
+| Priority | Deliverable | Acceptance |
+| --- | --- | --- |
+| Next | **Qualify one complete Local and Hybrid workflow** (`mcplab-accept`) | Register a disposable project from a fresh release. Use an actual Beads task, OpenSpec change and configured executor. Verify the patch, review the same Git tree, and confirm the source checkout is clean. For Hybrid, exercise read-only GitHub access and the approved draft PR path with a test fixture. |
+| Next | **Backup and restore** (`mcplab-recovery`) | Take and restore a backup of Beads, SQLite and required artifacts in a fresh directory. Recover an interrupted run and demonstrate rollback without touching the live instance. |
+| Next | **GitHub reconciliation** (`mcplab-delivery`) | Persist approved remote actions. Simulate a lost response after draft creation and verify that the retry finds the same PR and exact head. |
+| After workflow qualification | **Superpowers** (`mcplab-skills`) | Confirm discovery and use of the pinned skills in a supported agent harness. |
+| After workflow qualification | **BMad Loop decision** (`mcplab-bmad`) | Compare the existing workflow with BMad Loop on the same task and record the integration decision in OpenSpec. |
+| After recovery qualification | **Multiple workers** | Run two isolated tasks, prove that only one attempt claims a task, recover on process loss and measure the mini-PC resource budget. |
+| Later | **Platform qualification** | Qualify native ARM64 and artifact signatures, managed tunnel restart, and scoped read-only host diagnostics. |
 
-Qualify the repository-managed backup and restore workflow for the designated Beads checkout. The operator CLI reads an existing Beads task and its linked SQLite run. The CLI can enqueue a selected ready task using its Beads title and description. The operator can also pick the highest-priority ready task without a run. New Beads-admitted runs recheck readiness before claiming an attempt. An operator-configured worker can pull one ready Beads task when SQLite has no runnable work. Task lifecycle updates still need qualification. Build an operator view on the verified task and run interfaces.
+## Release gate
+
+Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.

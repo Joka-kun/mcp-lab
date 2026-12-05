@@ -21,14 +21,14 @@ def lab_status_snapshot() -> dict[str, Any]:
     import sqlite3
 
     from mcp_lab.artifacts import component_inventory
-    from mcp_lab.state import list_workspaces
+    from mcp_lab.state import count_workspaces
 
     components = component_inventory(current_project_root(), verify_integrity=False)
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
     agent_side = sum(item["installation_model"] == "agent-side" for item in components)
     try:
-        workspace_count = len(list_workspaces())
+        workspace_count = count_workspaces()
         state_status = "ready"
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         workspace_count = 0

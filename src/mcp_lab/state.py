@@ -268,6 +268,12 @@ def resolve_workspace(workspace_id: str) -> tuple[Workspace, Path]:
     return workspace, resolved
 
 
+def count_workspaces() -> int:
+    """Count registered workspaces without returning their metadata."""
+    with _database() as connection:
+        return connection.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0]
+
+
 def list_workspaces() -> list[Workspace]:
     """List only explicitly registered workspaces; never discover or scan projects."""
     with _database() as connection:

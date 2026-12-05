@@ -91,3 +91,7 @@ A local SQLite benchmark used 50,000 synthetic runs, including 500 queued runs a
 ### Docker worker Git objects
 
 In a mini-PC SHA-256 Git fixture with a 4 MiB file, the worker read an existing 4,196,834-byte Git object store from the read-only mount while keeping new Git objects in tmpfs. The fixture verified lookup of the recorded Git revision, writes to the local object directory, offline recovery and independent review. This measures bytes avoided in the temporary copy.
+
+### Workspace count in status
+
+On a temporary SQLite registry with 20,000 synthetic workspaces, the median of 20 warm calls fell from 17.56 ms when loading the full workspace list to 0.19 ms with SQLite `COUNT(*)`. The timer includes opening the registry connection. Listing workspace metadata still uses the separate workspace-list operation.
