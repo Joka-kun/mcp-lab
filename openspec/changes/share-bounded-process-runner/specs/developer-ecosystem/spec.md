@@ -36,3 +36,9 @@ MCP Lab MUST use one internal process runner for native adapters that require th
 - **WHEN** runtime source is checked in CI
 - **THEN** the architecture fitness test fails if a module outside mcp_lab.process imports or invokes native process-supervision APIs
 - **AND** the shared runner remains the only owner of subprocess creation, selector-based stream draining and process-group termination
+
+#### Scenario: Unsupported process-group platform
+
+- **WHEN** a native adapter runs on a platform without POSIX process-group and pipe-selector support
+- **THEN** the shared runner returns an explicit unsupported-platform error before spawning the child
+- **AND** it does not fall back to shell execution or unbounded process handling

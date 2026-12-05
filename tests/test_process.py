@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from mcp_lab.process import BoundedProcessError, run_bounded_process
 
@@ -84,3 +85,8 @@ class BoundedProcessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_non_posix_platform_fails_before_spawning(self):
+        with patch("mcp_lab.process.os.name", "nt"):
+            with self.assertRaisesRegex(BoundedProcessError, "POSIX process-group support"):
+                self.run_python("print('must not start')")

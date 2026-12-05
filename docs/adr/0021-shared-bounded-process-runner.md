@@ -5,6 +5,8 @@
 
 ## Context
 
+The implementation currently relies on POSIX process groups and selector support for pipes. Linux and macOS are the supported targets for this helper; Windows Job Object-based process-tree supervision is not implemented and must not be claimed as supported.
+
 The Codebase Memory and OpenSpec adapters each implemented their own selector-based subprocess runner, deadline handling, output buffering and process-group cleanup. The duplicated mechanisms can drift in timeout, cancellation and descendant cleanup behavior even though both adapters require the same low-level guarantees.
 
 ## Decision
@@ -23,6 +25,7 @@ The Codebase Memory and OpenSpec adapters each implemented their own selector-ba
 - Codebase Memory and OpenSpec retain independent policies and upstream semantics.
 - The change adds no runtime dependency, service or background process.
 - Selector polling is removed; the runner waits for readiness or the actual deadline rather than waking periodically.
+- Non-POSIX platforms fail before spawning a child; Windows Job Object support remains a separate implementation requirement.
 - Future native adapters may reuse this helper only when they satisfy the same explicit argv/cwd/environment contract.
 
 ## Verification

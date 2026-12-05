@@ -73,6 +73,11 @@ def run_bounded_process(
     ):
         raise BoundedProcessError(f"{label} total output limit must be a positive integer")
 
+    if os.name != "posix":
+        raise BoundedProcessError(
+            f"{label} requires POSIX process-group support; Windows process-tree supervision is not implemented"
+        )
+
     try:
         process = subprocess.Popen(
             list(argv), cwd=str(cwd), env=dict(env), stdin=subprocess.DEVNULL,
