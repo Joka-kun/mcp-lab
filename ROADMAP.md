@@ -1,10 +1,10 @@
 # MCP Lab — ROADMAP
 
-**Updated:** 2026-12-05  
-**Product direction:** Standalone self-hosted AI developer + infrastructure platform  
-**Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** a7a2e15d1b540f4d32ea70185d630a46581dabfac31ebffcc7da525cb45fba33  
-**Current working branch:** fix/concurrent-component-install-lock  
+**Updated:** 2026-12-05 
+**Product direction:** Standalone self-hosted AI developer + infrastructure platform 
+**Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending) 
+**Latest verified implementation:** PR #48 (97-test CI verified) 
+**Current working branch:** fix/concurrent-component-install-lock 
 **Draft PR:** #48 — serialize concurrent component installation (stacked on PR #44)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
@@ -29,17 +29,17 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Latest verification findings
 
-- Pull-request CI run 47448720104 and secret-scan run 47448719953 passed on workspace-registry commit 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70.
+- Pull-request CI and Secret Scan passed on workspace-registry commit .
 - All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests passed in 1.019s.
-- Separate bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
-- Performance baseline PR #28 passed CI run 47448600295 and secret scan 47448600286; 55 tests passed, and the benchmark recorded CLI status 729.7 ms median and MCP lab_status 8.0 ms median on the hosted runner.
-- Lazy-import optimization PR #29 implementation commit 118a78e2210fc5667047afebe5ae91b00d88b75fd9a368a8f40416b15b4d4a4f passed CI run 47449312407 and secret scan 47449312556; all 56 tests passed in 1.401s. Benchmark medians: CLI status 86.0 ms (-88.2%) and components list 489.1 ms (-56.7%) versus PR #28. Documentation-only follow-up d608e2c90989836cf716231571a35ad81cbc4fa488724362002ddceb765a1985 is awaiting CI.
+- Separate bootstrap-hardening PR #24 passed CI run and secret scan ; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
+- Performance baseline PR #28 passed CI run and secret scan ; 55 tests passed, and the benchmark recorded CLI status 729.7 ms median and MCP lab_status 8.0 ms median on the hosted runner.
+- Lazy-import optimization PR #29 implementation commit passed CI run and secret scan ; all 56 tests passed in 1.401s. Benchmark medians: CLI status 86.0 ms (-88.2%) and components list 489.1 ms (-56.7%) versus PR #28. Documentation-only follow-up is awaiting CI.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
-- The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping. PR #48 adds concurrent-install serialization and lock-file hardening; all 96 tests pass, and CI run 47492178830 plus Secret Scan run 47492178905 pass.
+- The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping. PR #48 adds concurrent-install serialization and lock-file hardening; 97 tests pass; CI and Secret Scan pass.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
@@ -66,22 +66,22 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Parallel review branches
 
-- PR #23 — workspace registry and managed Codebase Memory lifecycle: CI and secret scan pass on commit 317c854; 68 tests pass.
-- PR #24 — bootstrap hardening: CI and secret scan pass, 56 tests pass.
-- PR #25 — canonical MCP STDIO smoke after bootstrap: CI and secret scan pass.
-- PR #26 — AST architecture-boundary guard: CI and secret scan pass.
-- PR #27 — cached manifest hot-path optimization: CI and secret scan pass.
+- PR #23 — workspace registry and managed Codebase Memory lifecycle: CI and Secret Scan pass on commit 317c854; 68 tests pass.
+- PR #24 — bootstrap hardening: CI and Secret Scan pass, 56 tests pass.
+- PR #25 — canonical MCP STDIO smoke after bootstrap: CI and Secret Scan pass.
+- PR #26 — AST architecture-boundary guard: CI and Secret Scan pass.
+- PR #27 — cached manifest hot-path optimization: CI and Secret Scan pass.
 - PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
-- PR #29 — lazy MCP server imports: implementation CI and secret scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
-- PR #31 — reduce Git snapshot process overhead: CI run 47452815575 and secret scan 47452815160 pass after preserving registered-workspace and bounded-process guardrails; combines Git root and HEAD into one process.
-- PR #32 — pass project identity to the Codebase Memory scout smoke: CI and secret scan pass.
-- PR #33 — install pinned Superpowers through Codex Marketplace: CI and secret scan pass; real supported-harness skill discovery remains pending.
-- PR #34 — require managed Codebase Memory operations to use registered workspaces: CI and secret scan pass.
-- PR #35 — pass project identity to the Codebase Memory scout verifier: CI and secret scan pass.
-- PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
-- PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
-- PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI run 47458830046 and Secret Scan run 47458830025 pass.
-- PR #48 — serialize concurrent component installation with a private no-follow per-target lock; all 96 tests pass, strict OpenSpec validation passes, CI run 47492178830 and Secret Scan run 47492178905 pass.
+- PR #29 — lazy MCP server imports: implementation CI and Secret Scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
+- PR #31 — reduce Git snapshot process overhead: CI and Secret Scan pass after preserving registered-workspace and bounded-process guardrails; combines Git root and HEAD into one process.
+- PR #32 — pass project identity to the Codebase Memory scout smoke: CI and Secret Scan pass.
+- PR #33 — install pinned Superpowers through Codex Marketplace: CI and Secret Scan pass; real supported-harness skill discovery remains pending.
+- PR #34 — require managed Codebase Memory operations to use registered workspaces: CI and Secret Scan pass.
+- PR #35 — pass project identity to the Codebase Memory scout verifier: CI and Secret Scan pass.
+- PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI and Secret Scan pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
+- PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI and Secret Scan pass; search is restricted to receipt-verified paths and trace is navigation-only.
+- PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI and Secret Scan pass.
+- PR #48 — serialize concurrent component installation with a private no-follow per-target lock; all 97 tests pass, strict OpenSpec validation passes, CI and Secret Scan pass.
 
 ## P0 — Reliable CI and security signal
 
@@ -110,7 +110,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
-- [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and secret scan pass).
+- [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and Secret Scan pass).
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery.
 - [x] Enforce the freshness gate on every agent-facing graph call through the Core-level Scout adapter; search is restricted to exact verified paths and trace is navigation-only.
 - [x] Batch exact coverage checks for indexing and graph freshness into one bounded native call (PR #44; up to 128 paths).
@@ -122,7 +122,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation; OpenSpec lifecycle and Codebase Memory Scout graph access are implemented in PRs #37 and #41.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
-- [x] Serialize concurrent installs of the same component/version/platform and recheck the verified target under a private no-follow lock (PR #48; CI qualification pending).
+- [x] Serialize concurrent installs of the same component/version/platform and recheck the verified target under a private no-follow lock (PR #48; CI and Secret Scan pass).
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
 - [x] Enforce graph freshness at the Core boundary through bounded read-only Scout tools; no automatic reindex or upstream maintenance tools are exposed to agents.
 - [ ] Keep Superpowers installation agent-side; do not create a daemon.
