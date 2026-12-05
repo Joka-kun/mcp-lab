@@ -191,5 +191,5 @@ After every project-changing request/session, update the exact branch baseline, 
 - Kept `mcp_lab.status` lightweight; SQLite, artifact inventory and workspace registry are imported only when a status snapshot is requested.
 - Preserved the lazy Codebase Memory imports and added a clean-subprocess regression test for MCP initialize and `tools/list`.
 - Updated the performance notes with the exact import boundaries. No new latency or RSS improvement is claimed until measured.
-- Hosted CI and Secret Scan are pending for PR #72. Latest attempts on PR #29 and superseded PR #63 failed before runner assignment (`runner_id=0`, no steps); this is not a test result or a secret-scan finding.
+- PR #72 hosted CI run 47497014307 (attempt 2) and Secret Scan run 47497014272 (attempt 2) both failed before runner assignment (`runner_id=0`, no steps/logs). No tests or secret scanning ran on this head; this is not a code-test failure or a secret finding.
 - Cleanup review found no confirmed dead/generated tracked files; no source files were deleted. PR #62 separately covers generated/local-state ignores.
