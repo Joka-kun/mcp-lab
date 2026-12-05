@@ -196,7 +196,7 @@ After every project-changing request/session, update the exact branch baseline, 
 
 ## Current engineering cycle — registered workspace resolution
 
-- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_registered_workspace`.
+- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_workspace`.
 - Codebase Memory now delegates to the shared resolver and maps its typed error into CodebaseMemoryError; no duplicate path-resolution policy remains in that adapter.
 - The resolver reads only one registered ID, never scans or auto-registers directories, and rejects missing, non-canonical and symlink-replaced roots.
 - PR #93 consumes the shared resolver for every OpenSpec operation; no raw workspace path is accepted.
@@ -205,7 +205,7 @@ After every project-changing request/session, update the exact branch baseline, 
 
 ## Current engineering cycle — registered-workspace OpenSpec lifecycle
 
-- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_registered_workspace`; Codebase Memory delegates to it.
+- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_workspace`; Codebase Memory delegates to it.
 - PR #93 uses the same resolver and the shared `mcp_lab._process` runner. It does not introduce another workspace-root resolver, process supervisor or OpenSpec engine.
 - Every OpenSpec operation requires a registered `workspace_id`; archive also requires `--confirm`. Native OpenSpec retains validation and owns schema/delta/archive semantics.
 - Archive checks the active change, source delta tree, archive directory and destination spec merge targets; symlinked and hard-linked source/destination files are rejected. Targets are checked again after pinned-binary lookup immediately before process launch.

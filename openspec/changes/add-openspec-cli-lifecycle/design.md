@@ -24,7 +24,7 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 
 ## Technical approach
 
-- Resolve the registered workspace ID through `mcp_lab.state.resolve_registered_workspace`; verify the canonical root and real `openspec/` directory.
+- Resolve the registered workspace ID through `mcp_lab.state.resolve_workspace`; verify the canonical root and real `openspec/` directory.
 - Resolve the installed binary through the existing checksum/receipt verifier.
 - Construct a fixed argument vector for each supported operation.
 - Validate item names as lowercase kebab-case; for archive, also require an existing non-symlink active change directory.
