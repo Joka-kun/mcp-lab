@@ -93,7 +93,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI pending.
 - PR #69 — selected shared bounded process runner, including graceful process-group shutdown.
-- PR #93 — registered-workspace OpenSpec lifecycle adapter; 15 focused adapter scenarios and 11 process-runner scenarios passed in isolated local harnesses; full-suite and hosted CI/Secret Scan pending.
+- PR #93 — registered-workspace OpenSpec lifecycle adapter; 17 focused adapter scenarios, 18 workspace-registry tests and 11 process-runner scenarios passed in isolated local harnesses; full-suite and hosted CI/Secret Scan pending.
 - PR #88 — superseded by PR #93.
 
 ## P0 — Reliable CI and security signal
