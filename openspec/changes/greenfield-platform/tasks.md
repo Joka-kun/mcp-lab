@@ -36,6 +36,10 @@
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
 - [x] 3.8 Enforce the freshness gate on every agent-facing graph call through the canonical Core-level Codebase Memory Scout adapter; search is restricted to exact verified paths and trace is explicitly navigation-only.
 - [x] 3.9 Batch exact Codebase Memory coverage checks for indexing and graph freshness into one bounded native call (maximum 128 paths), avoiding per-path subprocess overhead (PR #44).
+- [x] 3.10 Resolve the workspace ID and product root once per graph request; avoid duplicate SQLite registry reads (PR #49).
+- [x] 3.11 Lazy-load Codebase Memory adapters only for explicit indexing/graph operations (PR #53).
+- [x] 3.12 Canonicalize requested coverage paths once and reuse one prepared process environment across freshness and graph execution (PR #58).
+- [x] 3.13 Recheck the resolved workspace root with a no-follow `lstat` before receipt access to reject post-resolution symlink replacement (PR #60).
 
 ## 4. Self-hosted product ownership
 
