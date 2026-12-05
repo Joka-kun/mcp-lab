@@ -34,7 +34,7 @@
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
-- [x] 3.8 Expose Codebase Memory status, graph search and trace through the canonical MCP server; require registered workspace IDs, verified coverage and a fresh receipt before every graph call, and use only the upstream scout profile.
+- [x] 3.8 Expose Codebase Memory status, `codebase_search_graph` and `codebase_trace_path` through the canonical MCP server; require registered workspace IDs, caller-declared verified coverage and a fresh receipt before every graph call, and use only fixed scout-profile CLI operations.
 
 ## 4. Self-hosted product ownership
 
