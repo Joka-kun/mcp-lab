@@ -1,9 +1,9 @@
 # Development Orchestrator Security Threat Model
 
-**Task:** GitHub Issue #159 — CHAT 10 / Security Engineer  
-**Status:** Security decision confirmed; documentation committed for review.  
-**Architecture reference:** ORCH-001 design v1.0 review draft in Issue #153.  
-**Approved development base:** perf/artifact-inventory-rebased-current-20261205 at 9a8790941b79ede5dad3fdb5c4c4092ecb84692e6b6897c86c279f7bed7e07b0.  
+**Task:** GitHub Issue #159 — CHAT 10 / Security Engineer
+**Status:** Security decision confirmed; documentation committed for review.
+**Architecture reference:** ORCH-001 v1.5 cross-role contract proposal in Issue #153; final freeze remains with CHAT 04/coordinator.
+**Approved development base:** perf/artifact-inventory-rebased-current-20261205 at 9a8790941b79ede5dad3fdb5c4c4092ecb84692e6b6897c86c279f7bed7e07b0.
 **Qualification status:** NOT QUALIFIED. This document defines the required boundary and tests; it does not claim that a sandbox, worker account or approval broker has been implemented or tested.
 
 ## 1. Purpose and security decision
