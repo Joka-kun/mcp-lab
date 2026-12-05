@@ -145,16 +145,16 @@ assert not unexpected, sorted(unexpected)
                     root, "beads", manifest_path=manifest_path,
                     system="Linux", machine="x86_64",
                 )
+                loader.assert_called_once_with(manifest_path)
+                loader.reset_mock()
+                status = component_install_status(
+                    root, "beads", manifest_path=manifest_path,
+                    system="Linux", machine="x86_64",
+                )
             loader.assert_called_once_with(manifest_path)
             self.assertIsNotNone(evidence)
             self.assertEqual(evidence.binary, binary)
-            loader.reset_mock()
-            status = component_install_status(
-                root, "beads", manifest_path=manifest_path,
-                system="Linux", machine="x86_64",
-            )
             self.assertEqual(status, binary)
-            loader.assert_called_once_with(manifest_path)
             self.assertEqual(evidence.version, "1.3.4")
             beads = next(item for item in manifest["components"] if item["id"] == "beads")
             self.assertEqual(

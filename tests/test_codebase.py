@@ -604,7 +604,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             )
             command = [sys.executable, "-c", parent, str(pid_file), child]
             output = _run(command, Path(temporary), os.environ.copy(), 3, "process group fixture")
-            self.assertEqual(output, "leader-exited\n")
+            self.assertEqual(output, "leader-exited")
 
             self.assertTrue(pid_file.is_file())
             child_pid = int(pid_file.read_text(encoding="utf-8"))

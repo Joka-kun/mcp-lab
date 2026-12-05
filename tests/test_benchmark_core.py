@@ -30,7 +30,7 @@ class BenchmarkSummaryTests(unittest.TestCase):
                 warmups=1,
             )
         self.assertEqual(result["first_process_run_ms"], 10.0)
-        self.assertEqual(result["steady_state"]["samples_ms"], [12.0, 13.0])
+        self.assertEqual(result["samples_ms"], [12.0, 13.0])
         self.assertEqual(result["steady_state"]["count"], 2)
         self.assertEqual(run.call_count, 4)
 

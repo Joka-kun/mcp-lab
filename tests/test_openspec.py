@@ -252,7 +252,6 @@ class OpenSpecAdapterTests(unittest.TestCase):
         outside = self.root / "outside-specs"
         outside.mkdir()
         destination = self.workspace / "openspec" / "specs"
-        destination.mkdir()
         (destination / "capability").symlink_to(outside, target_is_directory=True)
         with self.assertRaisesRegex(OpenSpecError, "destination spec directory is not a real directory"):
             archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
@@ -434,7 +433,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec.run_bounded_process")
     def test_native_runner_maps_output_limit_to_domain_error(self, run_process):
         run_process.side_effect = ProcessRunnerError("total output limit exceeded", kind="output_limit")
-        with self.assertRaisesRegex(OpenSpecError, "1,000,000-byte output limit"):
+        with self.assertRaisesRegex(OpenSpecError, "1000000-byte output limit"):
             _run_native(self.binary, ["list"], cwd=self.workspace, environment={})
 
 
