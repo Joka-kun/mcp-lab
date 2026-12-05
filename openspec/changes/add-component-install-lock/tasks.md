@@ -3,4 +3,4 @@
 - [x] Preserve verified staging and atomic publication; reject corrupt existing targets without overwriting.
 - [x] Test concurrent install callers share one download and one verified binary.
 - [x] Test symlinked and broadly permissioned lock files fail before network access.
-- [x] Run full CI, secret scan and strict OpenSpec validation; review concurrent bootstrap behavior (96 tests; CI 47492178830 and Secret Scan 47492178905 pass).
+- [x] Run full CI, secret scan and strict OpenSpec validation; review concurrent bootstrap behavior (97 tests; CI 47492178830 and Secret Scan 47492178905 pass).

@@ -240,6 +240,31 @@ class ArtifactInstallerTests(unittest.TestCase):
             beads = next(item for item in inventory if item["id"] == "beads")
             self.assertFalse(beads["installed"])
 
+    def test_archive_expansion_limit_includes_unselected_members(self):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, payload in (
+                ("docs/unused.bin", b"x" * 20),
+                ("docs/another.bin", b"y" * 20),
+            ):
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+        compressed = buffer.getvalue()
+        manifest = beads_manifest(compressed)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts._MAX_ARCHIVE_EXPANSION_BYTES", 32),
+                patch("mcp_lab.artifacts.urlopen", return_value=FakeResponse(compressed)),
+            ):
+                with self.assertRaisesRegex(ArtifactError, "expanded size"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+            version_root = root / ".state" / "components" / "beads" / "1.3.4"
+            self.assertFalse((version_root / "linux_amd64").exists())
+            self.assertEqual(list(version_root.glob(".install-*")), [])
+
     def test_bad_digest_does_not_create_installation(self):
         archive = make_archive()
         manifest = beads_manifest(archive)

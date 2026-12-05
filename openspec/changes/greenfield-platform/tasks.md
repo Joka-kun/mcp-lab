@@ -42,7 +42,8 @@
 - [x] 4.1 Record the standalone control-plane boundary and prohibit installed Home Lab runtime/registry dependencies.
 - [x] 4.2 Add a source-level regression guard against imports from external Home Lab control-plane modules.
 - [x] 4.3 Implement the initial checksum-verified project-local bootstrap path for pinned Beads, OpenSpec and Codebase Memory binaries; signed verification and managed lifecycle remain open.
-- [x] 4.3.1 Serialize concurrent component installation with a private per-target lock; reject symlinked, non-regular, wrong-owner or broadly permissioned lock files (PR #48; 96 tests, CI and Secret Scan pass).
+- [x] 4.3.1 Serialize concurrent component installation with a private per-target lock; reject symlinked, non-regular, wrong-owner or broadly permissioned lock files (PR #48; 97 tests, CI and Secret Scan pass).
+- [ ] 4.3.2 Bound total declared tar archive expansion across all members, including files that are not extracted.
 - [x] 4.4.1 Implement the MCP Lab-owned local workspace registry with explicit registration/listing, canonical paths, duplicate protection and owner-only embedded SQLite state.
 - [ ] 4.4.2 Implement profiles, product configuration and independent component lifecycle.
 - [ ] 4.5 Validate install, developer workflows, update and recovery on a clean host with no Home Lab installed or reachable.

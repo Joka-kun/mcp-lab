@@ -112,6 +112,7 @@ jobs:
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-component-install-lock --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate add-artifact-expansion-bounds --strict --json --no-interactive
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:
           BD_DISABLE_METRICS: "1"

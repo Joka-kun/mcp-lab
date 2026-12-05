@@ -4,9 +4,9 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Current working branch:** fix/concurrent-component-install-lock
-**Unverified draft head:** PR #48 latest commit; hosted jobs ended before runner assignment.
-**Draft PR:** #48 — serialize concurrent component installation (stacked on PR #44)
+**Current working branch:** fix/archive-expansion-bounds
+**Unverified draft head:** PR #57 latest commit; hosted jobs ended before runner assignment.
+**Draft PR:** #57 — bound total declared release archive expansion (stacked on PR #48)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 

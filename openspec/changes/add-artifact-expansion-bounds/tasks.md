@@ -1,0 +1,4 @@
+- [x] Add a fixed 1 GiB aggregate declared-size limit across all archive members.
+- [x] Check member size validity and aggregate budget before path filtering or executable selection.
+- [x] Add a regression test proving unrelated members count toward the expansion budget and staging is cleaned.
+- [ ] Run full CI, secret scan and strict OpenSpec validation; review real pinned release archive compatibility.

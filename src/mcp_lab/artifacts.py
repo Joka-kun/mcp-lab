@@ -47,6 +47,7 @@ _ALLOWED_REDIRECT_HOSTS = {
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
 _MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+_MAX_ARCHIVE_EXPANSION_BYTES = 1024 * 1024 * 1024
 _MAX_BINARY_BYTES = 512 * 1024 * 1024
 _MAX_RECEIPT_BYTES = 64 * 1024
 _HASH_CHUNK_BYTES = 1024 * 1024
@@ -213,11 +214,17 @@ def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: i
 
 def _extract_executable(archive_path: Path, destination: Path, allowed_names: tuple[str, ...]) -> None:
     matches: list[tarfile.TarInfo] = []
+    expanded_bytes = 0
     try:
         with tarfile.open(archive_path, mode="r:gz") as archive:
             for index, member in enumerate(archive):
                 if index >= 10000:
                     raise ArtifactError("archive contains too many entries")
+                if type(member.size) is not int or member.size < 0:
+                    raise ArtifactError("archive contains an invalid member size")
+                expanded_bytes += member.size
+                if expanded_bytes > _MAX_ARCHIVE_EXPANSION_BYTES:
+                    raise ArtifactError("archive declared expanded size exceeds the installer limit")
                 name = member.name
                 path = PurePosixPath(name)
                 if "\\" in name or path.is_absolute() or ".." in path.parts:
