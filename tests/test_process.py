@@ -122,6 +122,28 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         time.sleep(0.8)
         self.assertFalse(marker.exists(), "descendant survived successful leader cleanup")
 
+    def test_leader_exit_terminates_descendant_that_inherits_output_pipes(self):
+        marker = self.root / "orphan-inherited-pipes"
+        child = (
+            "import sys,time; time.sleep(1.0); "
+            "open(sys.argv[1], 'w').write('alive')"
+        )
+        parent = (
+            "import subprocess,sys; "
+            "subprocess.Popen([sys.executable, '-I', '-S', '-c', sys.argv[1], sys.argv[2]]); "
+            "print('leader-output')"
+        )
+        result = run_bounded_process(
+            [sys.executable, "-I", "-S", "-c", parent, child, str(marker)],
+            cwd=self.root,
+            environment=self.environment,
+            timeout_seconds=3,
+            max_total_output_bytes=1024,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "leader-output\n")
+        self.assertFalse(marker.exists(), "descendant kept inherited output pipes open after leader exit")
+
     def test_descendants_receive_graceful_shutdown_after_leader_exits(self):
         marker = self.root / "descendant-shutdown"
         ready = self.root / "descendant-ready"
