@@ -111,6 +111,7 @@ jobs:
       - name: Validate OpenSpec changes
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-openspec-cli-lifecycle --strict --json --no-interactive
       - name: Exercise bounded OpenSpec lifecycle through registered workspaces
         run: python scripts/ci/smoke_openspec.py
