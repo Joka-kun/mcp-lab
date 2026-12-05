@@ -4,8 +4,8 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 59e882790f7edf4ef99f67bb34c989debc7ef6a12cf103330dbc62cbb22622fb  
-**Current working branch:** refactor/shared-bounded-process-runner  
-**Stacked review:** shared bounded process runner, based on PR #29 (CI pending)
+**Current working branch:** refactor/openspec-runner-boundary-current  
+**Stacked review:** PR #83 — OpenSpec adapter/result/test-boundary cleanup, based on PR #73 → PR #69
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -46,11 +46,13 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Current engineering cycle
 
-- The active review branch is refactor/shared-bounded-process-runner, stacked on the optimized CLI branch from PR #29.
-- Codebase Memory's duplicated subprocess supervision is being replaced by one internal bounded runner. The adapter retains its existing 2 MiB per-stream cap, fixed argv, explicit workspace cwd, environment policy and domain-specific errors.
-- The shared runner adds no runtime dependency, daemon, container or network hop.
-- The current branch has not yet received hosted CI/secret-scan results. Historical measurements and tests from earlier commits are not evidence for this new head.
-- The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files. Its OpenSpec feature will be ported separately onto the optimized current base rather than merged as-is.
+- PR #69 extracts Codebase Memory subprocess supervision into one internal bounded runner, stacked on the optimized CLI branch from PR #29. The runner now validates argv/environment/output bounds and allows a bounded graceful-shutdown period before force-killing remaining descendants.
+- PR #73 ports the bounded OpenSpec lifecycle onto PR #69, including pre-execution lstat revalidation of the workspace and archive target plus a disposable archive smoke test.
+- PR #83 (current branch) removes the duplicate OpenSpec result dataclass and returns the shared ProcessResult directly; the shared runner is the single owner of generic timeout/output/argv validation.
+- Generic subprocess lifecycle tests are centralized in tests/test_process.py; OpenSpec tests retain workspace/archive symlink-race checks and focus on adapter-specific error mapping and CLI behavior.
+- OpenSpec retains fixed argv, explicit workspace cwd, an environment allowlist, a 30-second default deadline, a 120-second archive deadline and a 1 MB combined output cap. Archive requires explicit confirmation.
+- The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files; it is not the basis for this implementation.
+- Parent PR #69 and PR #73 hosted CI/Secret Scan remain blocked before runner assignment; no test result is inferred from those runs. PR #83 exact-head checks must execute before it can be qualified.
 
 ## Implemented
 
