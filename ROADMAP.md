@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 108442a19f7dce17e934713a0116a7df1cdc7d8de4e3332b28d1dc7b491622da  
 **Current working branch:** fix/concurrent-component-install-lock  
-**Draft PR:** #45 — serialize concurrent component installation (stacked on PR #44)
+**Draft PR:** #48 — serialize concurrent component installation (stacked on PR #44)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -81,7 +81,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47454022501 and secret scan 47454022428 pass; adds descriptor-based no-follow checks, strict schema/permission validation and bounded reads; stacked on PR #31.
 - PR #41 — Core-level freshness-gated Codebase Memory Scout gateway: CI run 47455884520 and secret scan 47455884458 pass; search is restricted to receipt-verified paths and trace is navigation-only.
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI run 47458830046 and Secret Scan run 47458830025 pass.
-- PR #45 — serialize concurrent component installation with a private no-follow per-target lock; add concurrency, symlink and permission regression tests; CI pending.
+- PR #48 — serialize concurrent component installation with a private no-follow per-target lock; add concurrency, symlink and permission regression tests; CI pending.
 
 ## P0 — Reliable CI and security signal
 
