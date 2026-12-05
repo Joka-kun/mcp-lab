@@ -104,7 +104,7 @@ def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None =
     return result.stdout.removesuffix("\n")
 
 
-def start_run(workspace_id: str, request: str, check: list[str]) -> dict[str, Any]:
+def start_run(workspace_id: str, request: str, check: list[str], *, project_id: str | None = None) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
         raise ValueError("request must contain 1–16000 characters")
@@ -129,6 +129,8 @@ def start_run(workspace_id: str, request: str, check: list[str]) -> dict[str, An
         "base_commit": base, "request": request, "check": check,
         "status": "awaiting_candidate", "attempts": [],
     }
+    if project_id is not None:
+        run["project_id"] = project_id
     _write(directory / "request.txt", (request + "\n").encode())
     _save(directory, run)
     return run

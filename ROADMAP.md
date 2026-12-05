@@ -17,6 +17,9 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the [local-first workflow](docs/architecture.md#12-development-workflow). The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
 
+- [#174 Project connections](https://github.com/Joka-kun/mcp-lab/issues/174) adds Local, GitHub and Hybrid attachments and explicit GitHub reads.
+- The [worker-isolation follow-up](https://github.com/Joka-kun/mcp-lab/issues/176) covers constrained worktree execution and project-directory Compose state. The [GitHub provider follow-up](https://github.com/Joka-kun/mcp-lab/issues/175) covers durable synchronization and remote effects. The CLI can inspect check runs on the stored PR revision.
+
 ## Standalone acceptance
 
 - Qualify remote SSH stdio and the pinned OpenAI tunnel client with a separate connector fixture.

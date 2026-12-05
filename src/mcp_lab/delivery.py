@@ -11,35 +11,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from mcp_lab._process import run_bounded_process
-from mcp_lab.orchestrator import _environment, _git, _locked_run, _save, _snapshot, _write
-
-_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
-
-
-def _github(gh: str, home: Path, environment: dict[str, str], *args: str) -> Any:
-    result = run_bounded_process(
-        [gh, "api", "--hostname", "github.com", *args],
-        cwd=home, environment=_environment(home) | environment,
-        timeout_seconds=90, max_total_output_bytes=1024 * 1024,
-    )
-    if result.returncode:
-        raise RuntimeError(f"GitHub API request failed (exit {result.returncode}); check authentication and repository access")
-    return json.loads(result.stdout)
-
-
-def _github_environment(gh: str) -> dict[str, str]:
-    config = os.environ.get("GH_CONFIG_DIR") or str(
-        Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "gh"
-    )
-    return {
-        "PATH": os.pathsep.join((str(Path(gh).parent), os.defpath)),
-        "GH_CONFIG_DIR": config,
-        "GH_PROMPT_DISABLED": "1",
-        "GH_HOST": "github.com",
-        **{key: os.environ[key] for key in ("GH_TOKEN", "GITHUB_TOKEN") if os.environ.get(key)},
-    }
-
+from mcp_lab.github import _github, _github_environment, repository_name
+from mcp_lab.orchestrator import _git, _locked_run, _save, _snapshot, _write
 
 def _remote_heads(checkout: Path, home: Path, environment: dict[str, str], url: str, base: str, branch: str) -> dict[str, str]:
     output = _git(
@@ -64,9 +37,7 @@ def _matching_pr(rows: Any, repository: str, branch: str, commit: str) -> dict[s
 def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dict[str, Any]:
     if not confirmed:
         raise ValueError("publishing pushes a branch and creates a draft PR; pass --confirm")
-    if not _REPOSITORY.fullmatch(repository) or repository.split("/")[1] in {".", ".."}:
-        raise ValueError("specify the GitHub repository as owner/name")
-    repository = repository.lower()
+    repository = repository_name(repository)
     with _locked_run(run_id) as (directory, run):
         review = run.get("review", {})
         if run["status"] != "verified" or review.get("decision") != "approved":
@@ -76,6 +47,12 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
             raise ValueError("this run is already bound to another delivery destination")
         if delivery and delivery.get("pull_request"):
             return run
+        if run.get("project_id"):
+            from mcp_lab.projects import resolve_local_project
+
+            project = resolve_local_project(run["project_id"])
+            if project.repository != repository or project.workspace_id != run["workspace_id"]:
+                raise ValueError("the run's attached project does not match the GitHub delivery destination")
 
         gh = shutil.which("gh")
         if gh is None:

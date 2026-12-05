@@ -56,6 +56,8 @@ The installed mcp-lab CLI provides status, component inventory/install, Develope
 
 Workspace registration stores only a canonical path and small metadata record. It does not scan the host, inspect project contents, run Git, invoke an upstream tool or contact an external service. No project is automatically registered.
 
+Project connections are explicit records over the workspace registry. Local connects an arbitrary Git root. GitHub records an owner and repository for remote reads without a clone. Hybrid ties the two identities to a selected Git remote, verifies its URLs locally and keeps local development independent of GitHub. All three are CLI entry points. GitHub remains the authority for remote metadata.
+
 ## 5. Native Developer Ecosystem and artifact lifecycle
 
 - **Beads:** a pinned compatibility candidate exercised in disposable fixtures with embedded Dolt. The initial local workflow needs a single source of work items; choosing a Beads provider is a separate design decision.

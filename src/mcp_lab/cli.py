@@ -67,6 +67,24 @@ def _parser() -> argparse.ArgumentParser:
     workspace_add.add_argument("path", type=Path)
     workspace_add.set_defaults(handler="workspace_add")
 
+    project = commands.add_parser("project", help="attach and inspect an explicit Git project")
+    project.set_defaults(handler="project")
+    project_commands = project.add_subparsers(dest="project_action", required=True)
+    project_attach = project_commands.add_parser("attach", help="attach a local, GitHub or hybrid repository")
+    project_attach.add_argument("name")
+    project_attach.add_argument("--path", type=Path)
+    project_attach.add_argument("--repo", help="GitHub repository in owner/name form")
+    project_attach.add_argument("--remote", help="Git remote for a hybrid attachment (defaults to origin)")
+    project_commands.add_parser("list", help="list saved attachments")
+    project_show = project_commands.add_parser("show", help="show a saved attachment")
+    project_show.add_argument("project_id")
+    project_github = project_commands.add_parser("github", help="read GitHub metadata without cloning")
+    project_github.add_argument("project_id")
+    project_github.add_argument(
+        "--section", choices=("repository", "issues", "pulls", "branches", "commits", "actions", "releases"),
+        default="repository",
+    )
+
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
     codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
@@ -111,7 +129,9 @@ def _parser() -> argparse.ArgumentParser:
     workflow = commands.add_parser("workflow", help="verify a local development change")
     workflow_commands = workflow.add_subparsers(dest="workflow_action", required=True)
     workflow_start = workflow_commands.add_parser("start", help="record a request and its Git base")
-    workflow_start.add_argument("--workspace-id", required=True)
+    workflow_root = workflow_start.add_mutually_exclusive_group(required=True)
+    workflow_root.add_argument("--workspace-id")
+    workflow_root.add_argument("--project-id", help="local or hybrid project ID")
     workflow_start.add_argument("--request", required=True)
     initial_candidate = workflow_start.add_mutually_exclusive_group()
     initial_candidate.add_argument("--patch", type=Path)
@@ -137,6 +157,11 @@ def _parser() -> argparse.ArgumentParser:
     workflow_publish.add_argument("--base", required=True, help="target GitHub branch")
     workflow_publish.add_argument("--confirm", action="store_true")
     workflow_publish.set_defaults(handler="workflow_publish")
+
+    workflow_ci = workflow_commands.add_parser("ci", help="read check runs for the exact published PR head")
+    workflow_ci.add_argument("run_id")
+    workflow_ci.add_argument("--require-check", action="append", default=[], metavar="NAME")
+    workflow_ci.set_defaults(handler="workflow_ci")
 
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
@@ -168,11 +193,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
+        if args.command == "project":
+            from mcp_lab.projects import attach_project, get_project, inspect_github_project, list_projects
+
+            if args.project_action == "attach":
+                result = asdict(attach_project(args.name, path=args.path, repository=args.repo, remote=args.remote))
+            elif args.project_action == "list":
+                result = [asdict(project) for project in list_projects()]
+            elif args.project_action == "show":
+                result = asdict(get_project(args.project_id))
+            else:
+                result = inspect_github_project(args.project_id, args.section)
+            _print_json(result)
+            return 0
         if args.command == "workflow":
             from mcp_lab.orchestrator import get_run, resume_run, review_run, start_run
 
             if args.handler == "workflow_start":
-                run = start_run(args.workspace_id, args.request, args.check)
+                workspace_id = args.workspace_id
+                if args.project_id is not None:
+                    from mcp_lab.projects import resolve_local_project
+
+                    workspace_id = resolve_local_project(args.project_id).workspace_id
+                run = start_run(workspace_id, args.request, args.check, project_id=args.project_id)
                 if args.patch is not None or args.executor is not None:
                     run = resume_run(run["id"], args.patch, args.executor)
             elif args.handler == "workflow_resume":
@@ -185,6 +228,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from mcp_lab.delivery import publish_run
 
                 run = publish_run(args.run_id, args.repo, args.base, args.confirm)
+            elif args.handler == "workflow_ci":
+                from mcp_lab.ci import inspect_run_ci
+
+                evidence = inspect_run_ci(args.run_id, args.require_check)
+                _print_json(evidence)
+                return 0 if evidence["status"] in {"observed", "success"} else 1
             else:
                 run = get_run(args.run_id)
             _print_json(run)

@@ -124,6 +124,8 @@ jobs:
       - name: Validate OpenSpec changes
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate add-project-connections --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate check-exact-pr-head --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-local-development-workflow --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-review-and-pr-delivery --strict --json --no-interactive
           "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive

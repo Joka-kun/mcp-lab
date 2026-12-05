@@ -17,7 +17,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_WORKSPACE_NAME = 80
 
 
@@ -103,7 +103,7 @@ def _open_database() -> sqlite3.Connection:
     connection.execute("PRAGMA synchronous = FULL")
 
     version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-    if version == 0:
+    if version in (0, 1):
         connection.execute("BEGIN IMMEDIATE")
         try:
             # Re-read after acquiring the write lock: another process may have
@@ -121,14 +121,29 @@ def _open_database() -> sqlite3.Connection:
                     )
                     """
                 )
+            if version in (0, 1):
+                connection.execute(
+                    """
+                    CREATE TABLE projects (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        workspace_id TEXT UNIQUE REFERENCES workspaces(id),
+                        repository TEXT UNIQUE,
+                        remote TEXT,
+                        CHECK (workspace_id IS NOT NULL OR repository IS NOT NULL),
+                        CHECK ((remote IS NOT NULL) = (workspace_id IS NOT NULL AND repository IS NOT NULL))
+                    )
+                    """
+                )
                 connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                version = _SCHEMA_VERSION
             connection.commit()
         except Exception:
             connection.rollback()
             connection.close()
             raise
 
-    if version not in (0, _SCHEMA_VERSION):
+    if version != _SCHEMA_VERSION:
         connection.close()
         raise RuntimeError(
             f"unsupported MCP Lab state schema version {version}; "
@@ -241,55 +256,55 @@ def list_workspaces() -> list[Workspace]:
     return [_from_row(row) for row in rows]
 
 
-def register_workspace(name: str, path: str | Path) -> Workspace:
-    """Register one operator-selected directory, storing metadata only."""
+def _register_workspace(connection: sqlite3.Connection, name: str, canonical_path: str) -> Workspace:
     normalized_name, name_key = _validate_name(name)
-    canonical_path = str(_canonical_workspace_path(path))
     workspace_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+    existing_path = connection.execute(
+        """
+        SELECT id, name, root_path, created_at
+        FROM workspaces WHERE root_path = ?
+        """,
+        (canonical_path,),
+    ).fetchone()
+    if existing_path is not None:
+        if existing_path["name"].casefold() != name_key:
+            raise ValueError("workspace path is already registered under another name")
+        return _from_row(existing_path)
+
+    existing_name = connection.execute(
+        """
+        SELECT id, name, root_path, created_at
+        FROM workspaces WHERE name_key = ?
+        """,
+        (name_key,),
+    ).fetchone()
+    if existing_name is not None:
+        raise ValueError("workspace name is already in use")
+
+    connection.execute(
+        """
+        INSERT INTO workspaces (id, name, name_key, root_path, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (workspace_id, normalized_name, name_key, canonical_path, created_at),
+    )
+    row = connection.execute(
+        """
+        SELECT id, name, root_path, created_at
+        FROM workspaces WHERE id = ?
+        """,
+        (workspace_id,),
+    ).fetchone()
+    return _from_row(row)
+
+
+def register_workspace(name: str, path: str | Path) -> Workspace:
+    """Register one operator-selected directory, storing metadata only."""
+    canonical_path = str(_canonical_workspace_path(path))
     with _database() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        try:
-            existing_path = connection.execute(
-                """
-                SELECT id, name, root_path, created_at
-                FROM workspaces WHERE root_path = ?
-                """,
-                (canonical_path,),
-            ).fetchone()
-            if existing_path is not None:
-                if existing_path["name"].casefold() != name_key:
-                    raise ValueError("workspace path is already registered under another name")
-                connection.commit()
-                return _from_row(existing_path)
-
-            existing_name = connection.execute(
-                """
-                SELECT id, name, root_path, created_at
-                FROM workspaces WHERE name_key = ?
-                """,
-                (name_key,),
-            ).fetchone()
-            if existing_name is not None:
-                raise ValueError("workspace name is already in use")
-
-            connection.execute(
-                """
-                INSERT INTO workspaces (id, name, name_key, root_path, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (workspace_id, normalized_name, name_key, canonical_path, created_at),
-            )
-            row = connection.execute(
-                """
-                SELECT id, name, root_path, created_at
-                FROM workspaces WHERE id = ?
-                """,
-                (workspace_id,),
-            ).fetchone()
-            connection.commit()
-            return _from_row(row)
-        except Exception:
-            connection.rollback()
-            raise
+        workspace = _register_workspace(connection, name, canonical_path)
+        connection.commit()
+    return workspace

@@ -51,6 +51,19 @@ mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path s
 
 For specification commands and archive confirmation, see the [OpenSpec CLI guide](docs/openspec.md). MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
 
+### Attach a Git project
+
+~~~sh
+mcp-lab project attach local-tool --path /absolute/path/to/local-tool
+mcp-lab project attach remote-tool --repo owner/remote-tool
+mcp-lab project attach team-tool --path /absolute/path/to/team-tool --repo owner/team-tool --remote origin
+mcp-lab project list
+~~~
+
+The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
+
+Run `mcp-lab project github <project-id> --section issues` to explicitly read GitHub through an authenticated `gh`. Other sections include repository, pulls, branches, commits, actions and releases. An attached local or hybrid project can start the workflow using `--project-id` in place of `--workspace-id`. GitHub-only projects need a local checkout before running local development.
+
 ### Verify a local change
 
 ~~~sh
@@ -70,6 +83,7 @@ To supply a candidate from a local agent, pass `--executor /path/to/trusted-adap
 ~~~sh
 mcp-lab workflow review <run-id> --reviewer /path/to/trusted-reviewer
 mcp-lab workflow publish <run-id> --repo owner/project --base main --confirm
+mcp-lab workflow ci <run-id> --require-check "tests"
 ~~~
 
 The reviewer works in a fresh checkout of the tested patch and receives `MCP_LAB_REQUEST_FILE` and `MCP_LAB_PATCH_FILE`. It returns JSON with `decision` set to `approved` or `changes_requested`, plus a non-empty `summary`. If changes are requested, submit a new patch through `resume` and run review again after it passes checks.
@@ -93,6 +107,8 @@ mcp-lab server run
 The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
 The server uses MCP stdio. Protocol messages go to stdout and diagnostics go to stderr.
+
+CI inspection reads GitHub check runs for the stored delivery commit and checks the PR head again before reporting a pass. Supply each required check name with `--require-check`. Without configured names the command reports observations only.
 
 ### Isolated Docker Compose runtime
 
