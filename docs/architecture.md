@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018 and ADR 0021.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0019 and ADR 0021.
 
 ## 1. Objective
 
@@ -91,17 +91,23 @@ Downloaded component binaries and installation receipts remain in project-local 
 
 No central database service is required for v1.
 
-## 8. Connectivity
+## 8. Python dependency management
+
+`pyproject.toml` is the source of truth for direct runtime and build requirements; `uv.lock` pins the complete transitive runtime graph and registry artifact hashes. Development and CI use the pinned uv 0.10.0 toolchain with `uv sync --locked` / `uv run --locked`. A stale lock is a hard failure, not an invitation for CI to resolve newer packages.
+
+uv is a build/development tool, not a runtime service or a second MCP Lab installer. Direct `pip install .` remains supported for operators, but it does not enforce the lockfile. Upgrade the MCP SDK or any runtime dependency deliberately by changing the direct requirement, regenerating `uv.lock`, and running the full native/STDIO test suite. External component binaries remain governed by `versions/components.lock.json`; they are not Python dependencies.
+
+## 9. Connectivity
 
 The official OpenAI tunnel-client owns tunnel authentication, polling, queueing and response delivery. MCP Lab must not reimplement those protocols. The first target is stdio. Qualify the exact tunnel-client version and ChatGPT connector behavior before selecting multi-channel composition. Long-running work must be asynchronous or split into bounded job/status/result operations.
 
 Local agents should connect directly over stdio where possible. Remote agents use SSH stdio. Streamable HTTP is deferred until a concrete client requirement exists.
 
-## 9. Infrastructure boundary
+## 10. Infrastructure boundary
 
 Start with read-only diagnostics and SSH to explicitly configured hosts. Docker inventory must use a restricted read-only API boundary or remote Docker context over SSH. Never mount the raw Docker socket into Core. Privileged mutations require named allowlisted operations, separate privilege boundary, explicit confirmation and audit.
 
-## 10. Performance and reliability
+## 11. Performance and reliability
 
 Measure the real product: cold startup, MCP initialize/list/call latency, RSS, idle CPU, native CLI startup/call overhead, indexing duration/freshness, concurrent agents, tunnel deadlines and recovery. Do not use legacy migration scan metrics as product performance evidence.
 
@@ -109,7 +115,7 @@ The shared bounded process runner removes duplicate subprocess-supervision code 
 
 The workspace registry uses the Python standard-library SQLite driver, indexed uniqueness constraints and short transactions. It avoids an extra service, network hop and third-party persistence dependency. The database is opened per operation with a bounded busy timeout and closed immediately; no long-lived connection pool or background watcher is required.
 
-## 11. Current implementation boundary
+## 12. Current implementation boundary
 
 Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with an atomic exact-revision receipt and coverage check; in-process, CLI and stdio tests.
 
