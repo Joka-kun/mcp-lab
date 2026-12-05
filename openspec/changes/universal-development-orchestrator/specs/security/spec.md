@@ -125,8 +125,9 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 
 - **WHEN** the operator consents to the exact RequestId, PlanId, canonical plan digest and scope digest
 - **THEN** consent authorizes only that approved plan outcome and scope
-- **AND** it does not create or update an Issue, create a Run/worktree, start an executor, push a branch or create a PR
-- **AND** each side effect requires its own applicable PLAN_ITEM_ACTION or ACTION grant.
+- **AND** consent alone does not create or update an Issue, create a Run/worktree, start an executor, push a branch or create a PR
+- **AND** subsequent local transitions remain subject to deterministic host-policy and lifecycle gates
+- **AND** remote writes require the applicable action grant: PLAN_ITEM_ACTION only for issue.create, ACTION for post-binding writes.
 
 #### Scenario: Operator approves an exact action
 
