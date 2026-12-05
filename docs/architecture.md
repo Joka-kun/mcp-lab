@@ -115,4 +115,4 @@ OpenSpec archive lifecycle is implemented in PR #77 but remains unqualified unti
 
 ## 12. Shared native process supervision
 
-Codebase Memory and OpenSpec adapters use one internal bounded process runner for the common OS-level lifecycle: concurrent stdout/stderr draining, monotonic deadlines, output caps and process-group cleanup. Each adapter retains its own fixed operation allowlist, explicit workspace, environment, limits and domain-specific exit behavior. This is not a shell tool or a separate service. See ADR 0021.
+Codebase Memory and OpenSpec adapters use one internal bounded process runner for the common OS-level lifecycle: concurrent stdout/stderr draining, monotonic deadlines, output caps and process-group cleanup. Each adapter retains its own fixed operation allowlist, explicit workspace, environment, limits and domain-specific exit behavior. An AST-based architecture fitness test ensures no other runtime module can introduce subprocess, selector or process-group logic. This is not a shell tool or a separate service. See ADR 0021.

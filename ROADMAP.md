@@ -195,6 +195,7 @@ After every project-changing request/session, update the exact branch baseline, 
 - [x] Preserve adapter-specific output limits and domain error/exit behavior.
 - [x] Update the MCP STDIO smoke to assert the six-tool Core and four-component Developer inventory.
 - [x] Run isolated process-runner tests: 7/7 passed, including descendant cleanup after timeout and normal parent exit.
+- [x] Add an AST-based architecture fitness test to prevent native process supervision from being duplicated outside mcp_lab.process.
 - [ ] Run full repository tests and strict OpenSpec validation.
 - [x] Audit the tracked tree for generated caches, build outputs, local state, databases and logs: none found, so no tracked files were deleted. PR #89 adds ignore coverage to prevent future accidental additions.
 - [ ] Re-run CI and Secret Scan when hosted runners are assigned. Runs 47497679067 and 47497679028 ended with runner_id=0 and no executed steps; they provide no code-test or secret-scan verdict.

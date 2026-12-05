@@ -30,3 +30,7 @@ The Codebase Memory and OpenSpec adapters each implemented their own selector-ba
 - Shared unit tests cover concurrent stream capture, per-stream and aggregate output limits, invalid command strings, deadlines and descendant cleanup.
 - Existing adapter tests continue to verify Codebase Memory and OpenSpec error/return-code behavior.
 - CI strictly validates this OpenSpec change and runs the full adapter test suite.
+
+## Architecture fitness function
+
+A repository-wide scan of the current runtime modules found no other subprocess, selector or process-group implementation. CI now enforces this single-owner boundary through an AST-based architecture test: only mcp_lab.process may import or invoke native process-supervision APIs.
