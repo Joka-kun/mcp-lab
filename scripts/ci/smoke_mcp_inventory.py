@@ -62,6 +62,8 @@ async def main() -> None:
             installed = {item["id"] for item in components if item["installed"]}
             if installed != expected_installed:
                 raise RuntimeError(f"installed component set mismatch: {installed}")
+            if any(item.get("integrity_verified") is not False for item in components):
+                raise RuntimeError("fast MCP component inventory must report integrity_verified=false")
             for item in components:
                 if item["id"] in expected_installed:
                     binary = Path(item["binary"]).resolve()
