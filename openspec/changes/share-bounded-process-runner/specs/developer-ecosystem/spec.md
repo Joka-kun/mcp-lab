@@ -30,3 +30,9 @@ MCP Lab MUST use one internal process runner for native adapters that require th
 - **WHEN** a native process exits with a nonzero status
 - **THEN** the runner returns its exit status and bounded output
 - **AND** the calling adapter applies its own domain-specific error and CLI behavior
+
+#### Scenario: Enforce a single native process boundary
+
+- **WHEN** runtime source is checked in CI
+- **THEN** the architecture fitness test fails if a module outside mcp_lab.process imports or invokes native process-supervision APIs
+- **AND** the shared runner remains the only owner of subprocess creation, selector-based stream draining and process-group termination
