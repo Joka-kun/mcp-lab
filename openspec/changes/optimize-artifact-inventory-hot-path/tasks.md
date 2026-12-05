@@ -6,6 +6,7 @@
 - [x] Preserve archive, redirect, receipt and full binary-digest security checks; keep the reduced-assurance hash skip scoped to MCP inventory and label it explicitly.
 - [x] Replace repeated state-directory `is_symlink`/`exists`/`is_dir` checks with one no-follow `lstat` per reached path segment; add a call-count regression test.
 - [x] Consolidate duplicate 1 MiB download/hash chunk constants into one shared I/O constant.
+- [x] Validate target/bin/receipt/binary entries through `O_NOFOLLOW` descriptors; read receipts and full hashes from the already-open descriptors, and use `O_PATH` for metadata-only fast inventory.
 - [ ] Run full unit/MCP integration suite and strict OpenSpec validation on the exact head.
 - [ ] Record same-host before/after status, component-inventory and cold-import benchmarks; make no percentage claim before those measurements.
 - [x] Extend the repeatable benchmark with cold artifact/status imports and MCP Developer inventory timing.
