@@ -2,6 +2,7 @@
 """Exercise the pinned OpenSpec lifecycle through MCP Lab in registered scratch workspaces."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,25 @@ def run(*arguments: str, timeout: int = 120) -> str:
     return completed.stdout
 
 
+def tree_digest(root: Path) -> str:
+    """Hash a small project tree without following symlinks."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise RuntimeError(f"unexpected symlink in OpenSpec smoke tree: {path}")
+        relative = path.relative_to(root).as_posix()
+        digest.update(relative.encode("utf-8"))
+        if path.is_dir():
+            digest.update(b"\0D")
+        elif path.is_file():
+            digest.update(b"\0F")
+            with path.open("rb") as source:
+                digest.update(hashlib.file_digest(source, "sha256").digest())
+        else:
+            raise RuntimeError(f"unsupported file in OpenSpec smoke tree: {path}")
+    return digest.hexdigest()
+
+
 def register_workspace(name: str, path: Path) -> str:
     record = json.loads(run("workspace", "add", name, str(path)))
     workspace_id = record.get("id") if isinstance(record, dict) else None
@@ -45,6 +65,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-state-") as state:
         os.environ["MCP_LAB_STATE_DIR"] = str(Path(state) / "state")
         workspace_id = register_workspace("openspec-smoke", ROOT)
+        active_repo_change = ROOT / "openspec" / "changes" / "greenfield-platform"
+        active_repo_digest = tree_digest(active_repo_change)
         listed = json.loads(run("openspec", "list", "--workspace-id", workspace_id))
         shown = json.loads(
             run("openspec", "show", "greenfield-platform", "--workspace-id", workspace_id)
@@ -73,6 +95,8 @@ def main() -> int:
                 )
                 for delta in delta_specs
             }
+            if not any(expected_requirements.values()):
+                raise RuntimeError("greenfield-platform delta specs contain no requirement headings to verify")
             shutil.copytree(source_change, changes / fixture_name)
             tasks = changes / fixture_name / "tasks.md"
             content = tasks.read_text(encoding="utf-8")
@@ -108,7 +132,7 @@ def main() -> int:
                     raise RuntimeError(
                         f"OpenSpec archive did not merge requirements from {relative_path}: {missing}"
                     )
-            if not (ROOT / "openspec" / "changes" / "greenfield-platform").is_dir():
+            if not active_repo_change.is_dir() or tree_digest(active_repo_change) != active_repo_digest:
                 raise RuntimeError("OpenSpec archive smoke modified the repository's active change")
 
     print("OpenSpec 2.3.0 through MCP Lab: registered workspace list/show/strict-validate/archive: PASS")
