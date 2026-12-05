@@ -60,28 +60,34 @@ def create_backup(destination: Path) -> Path:
     return destination
 
 
-def verify_backup(bundle: Path) -> dict:
+def _read_manifest(bundle: Path) -> dict:
     bundle = bundle.absolute()
     _assert_owned_private(bundle, directory=True)
     receipt = bundle / "manifest.json"
     _assert_owned_private(receipt, directory=False)
     manifest = json.loads(receipt.read_text(encoding="utf-8"))
-    content = bundle / "state"
     if (
         not isinstance(manifest, dict)
         or manifest.get("schema") != 1
         or not isinstance(manifest.get("state_dir"), str)
         or not isinstance(manifest.get("files"), dict)
         or "state.sqlite3" not in manifest["files"]
-        or _inventory(content) != manifest["files"]
     ):
+        raise ValueError("backup manifest or file checksums do not match")
+    return manifest
+
+
+def verify_backup(bundle: Path) -> dict:
+    manifest = _read_manifest(bundle)
+    content = (bundle / "state").absolute()
+    if _inventory(content) != manifest["files"]:
         raise ValueError("backup manifest or file checksums do not match")
     _check_database(content / "state.sqlite3")
     return manifest
 
 
 def restore_backup(bundle: Path) -> Path:
-    manifest = verify_backup(bundle)
+    manifest = _read_manifest(bundle)
     configured = default_state_dir()
     destination = configured.parent.resolve(strict=True) / configured.name
     if str(destination) != manifest["state_dir"]:
@@ -90,9 +96,10 @@ def restore_backup(bundle: Path) -> Path:
         raise ValueError("stop MCP Lab and move the current state aside before restoring")
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         staged = Path(temp) / "state"
+        _inventory(bundle / "state", hash_files=False)
         shutil.copytree(bundle / "state", staged)
         if _inventory(staged) != manifest["files"]:
-            raise ValueError("backup changed during restore")
+            raise ValueError("backup manifest or file checksums do not match")
         _check_database(staged / "state.sqlite3")
         staged.rename(destination)
     return destination

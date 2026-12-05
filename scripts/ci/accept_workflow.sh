@@ -132,16 +132,26 @@ test "$code" = 137
 cli workflow status "$first" > "$root/interrupted.json"
 test "$(field status < "$root/interrupted.json")" = running
 
-# The coordinator and all CLI writers are stopped here. Copy the full SQLite
-# directory (including companions) and artifacts, preserving private modes.
+# The coordinator and all CLI writers are stopped here.
 (
     cd "$repo"
     "$BEADS_BIN" close "$local_task" --reason "simulate a later state"
     "$BEADS_BIN" backup restore "$root/beads-backup" --force
 )
-cp -a "$MCP_LAB_STATE_DIR" "$root/backup"
+cli backup create "$root/backup" >/dev/null
+cli backup verify "$root/backup" >/dev/null
 mv "$MCP_LAB_STATE_DIR" "$root/previous"
-cp -a "$root/backup" "$MCP_LAB_STATE_DIR"
+artifact="$root/backup/state/runs/$first/request.txt"
+cp -p "$artifact" "$root/original-request"
+printf '\ncorrupted\n' >> "$artifact"
+if cli backup restore "$root/backup" >"$root/restore.out" 2>"$root/restore.err"; then
+    echo "corrupted backup was accepted" >&2
+    exit 1
+fi
+grep -q 'file checksums do not match' "$root/restore.err"
+test ! -e "$MCP_LAB_STATE_DIR"
+mv "$root/original-request" "$artifact"
+cli backup restore "$root/backup" >/dev/null
 cli workflow worker --jobs 2 --once
 cli workflow review "$first" --reviewer /tmp/work/reviewer > "$root/first.json"
 cli workflow review "$second" --reviewer /tmp/work/reviewer > "$root/second.json"
