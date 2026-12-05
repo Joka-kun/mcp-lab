@@ -40,19 +40,19 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
+- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's bounded list/show/strict-validate/archive CLI is implemented in PR #91; exact-head hosted CI and scratch archive smoke qualification remain pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 
 ## Current engineering cycle
 
-- PR #91 is stacked on PR #75, the shared bounded process-runner foundation, and the optimized CLI base from PR #29.
+- PR #91 is stacked on PR #92 (registered workspace resolver), which is stacked on PR #75 (shared bounded process runner) and PR #29 (CLI lazy imports).
 - Codebase Memory and OpenSpec use one internal process supervisor and one registered-workspace resolver; there is no duplicate subprocess supervisor or workspace-root resolver.
 - OpenSpec operations accept registered `workspace_id` values, fixed native argv, an environment allowlist and explicit confirmation for archive.
 - Archive validates the active change, archive directory and delta-spec merge targets before lookup and again after pinned-binary lookup immediately before launch; symlinked and hard-linked targets are rejected.
-- The shared process suite contains 11 focused tests, including a timeout case where a descendant inherits open output pipes. The OpenSpec adapter suite contains 19 scenarios; generic process lifecycle tests remain centralized.
-- Exact head `50ece784d3f61ea8b3d5ac6c6355145d7bc86a66faf87af70c8cecbdeb9df42c`: no workflow run is yet recorded for this head. The previous head's CI and Secret Scan were queued; earlier attempts failed before any step. Do not mark the exact head verified until tests, strict OpenSpec validation, scratch archive smoke and Secret Scan finish successfully.
-- The old OpenSpec PR #37 is non-mergeable and contains stale CLI/Codebase files; only its lifecycle behavior was ported to the registered-workspace contract.
+- The shared process suite contains 10 focused tests, including a timeout case where a descendant inherits open output pipes. The OpenSpec adapter suite contains 20 scenarios; generic process lifecycle tests remain centralized.
+- Recent exact-head attempts: CI run 47500310468 remained queued without a runner; Gitleaks run 47500310526 failed before any step with runner_id=0 and an empty step list. No code tests or secret scan executed. Do not mark this stack verified until tests, strict OpenSpec validation, scratch archive smoke and Secret Scan finish successfully.
+- Superseded OpenSpec branches/PRs #37, #73, #83, #87 and #88 are closed. The canonical review stack is #75 → #92 → #91; their historical branches remain available for reference.
 - ADR numbering is reconciled: ADR 0019 is reserved for the Python dependency-lock decision (PR #80); OpenSpec lifecycle uses ADR 0020; shared bounded process supervision remains ADR 0021.
 
 ## Implemented
@@ -118,7 +118,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
 - [ ] Verify Beads ARM64 execution and canonical local embedded-Dolt workflow.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
-- [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
+- [x] Add a disposable scratch-workspace archive smoke that verifies every delta requirement is merged into its main spec.
+- [ ] Execute that smoke on an assigned hosted runner.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
 - [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and secret scan pass).
@@ -134,7 +135,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
-- [ ] Port the bounded OpenSpec lifecycle adapter onto the current optimized CLI base; the existing PR #37 branch is not mergeable.
+- [x] Port the bounded OpenSpec lifecycle adapter onto the current optimized CLI base in PR #91; it requires registered workspace IDs and reuses the resolver from PR #92.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
