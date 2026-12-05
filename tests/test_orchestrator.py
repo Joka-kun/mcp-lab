@@ -209,6 +209,44 @@ class LocalWorkflowTests(unittest.TestCase):
             submit("Different request")
         self.assertEqual(len(list((state / "runs").iterdir())), 1)
 
+    def test_cancelled_run_is_skipped_and_cannot_be_resumed(self):
+        _, queued = self.call(
+            "start", "--workspace-id", self.workspace, "--request", "Update the value",
+            "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
+            "--check", "/usr/local/bin/python",
+        )
+        self.assertEqual(self.call("cancel", queued["id"])[1]["status"], "cancelled")
+        self.assertEqual(self.call("cancel", queued["id"])[1]["status"], "cancelled")
+        with patch("mcp_lab.docker_worker.launch") as launch:
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+            launch.assert_not_called()
+        with redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(main(["workflow", "resume", queued["id"]]), 1)
+        self.assertIn("cannot be resumed", stderr.getvalue())
+        self.assertEqual(self.call("status", queued["id"])[1]["attempts"], [])
+
+    def test_retry_queues_saved_candidate_and_preserves_attempt_history(self):
+        _, queued = self.call(
+            "start", "--workspace-id", self.workspace, "--request", "Update the value",
+            "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
+            "--check", "/usr/local/bin/python",
+        )
+        with (
+            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+                stdout="", stderr="", returncode=4,
+            )),
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 1)
+        self.assertEqual(self.call("retry", queued["id"])[1]["status"], "queued")
+        with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+            stdout="", stderr="", returncode=0,
+        )):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+        run = self.call("status", queued["id"])[1]
+        self.assertEqual(run["base_commit"], self.base)
+        self.assertEqual([attempt["status"] for attempt in run["attempts"]], ["failed", "verified"])
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 

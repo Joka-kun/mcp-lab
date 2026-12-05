@@ -236,10 +236,42 @@ def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
         yield directory, _read(directory)
 
 
+def cancel_run(run_id: str) -> dict[str, Any]:
+    """Cancel a waiting run while preserving its audit history."""
+    with _locked_run(run_id) as (directory, run):
+        if run["status"] == "cancelled":
+            return run
+        if run["status"] not in {"queued", "awaiting_candidate"}:
+            raise ValueError("only a waiting workflow run can be cancelled")
+        run["status"] = "cancelled"
+        _save(directory, run)
+        return run
+
+
+def retry_run(run_id: str) -> dict[str, Any]:
+    """Return a failed Docker run to the queue using its saved inputs."""
+    with _locked_run(run_id) as (directory, run):
+        if run["status"] != "failed" or not run.get("worker_image"):
+            raise ValueError("only a failed Docker workflow run can be queued for retry")
+        if len(run["attempts"]) >= _MAX_ATTEMPTS:
+            raise ValueError("attempt limit reached; retained evidence is available through status")
+        saved = directory / "candidate.patch"
+        if saved.exists():
+            _read_patch(saved)
+        elif not run.get("executor"):
+            raise ValueError("workflow has no saved patch or executor")
+        run.pop("error", None)
+        run["status"] = "queued"
+        _save(directory, run)
+        return run
+
+
 def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover: bool = False) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
         if recover and run["status"] not in {"queued", "running"}:
             return run
+        if run["status"] == "cancelled":
+            raise ValueError("cancelled workflow runs cannot be resumed")
         if run["status"] == "verified":
             revising = run.get("review", {}).get("decision") == "changes_requested"
             if not revising or (patch is None and executor is None):

@@ -39,7 +39,7 @@ The queue admits one worker process per state directory. SQLite exposes queued D
 | Work | Acceptance | Earlier records |
 | --- | --- | --- |
 | Product workflow and architecture | Document the end-to-end entry points, state transitions and choices that need operator input | #151, #153, #154 |
-| Operator CLI and guide | Build on run discovery and status with cancel and retry controls and document the supported lifecycle | #155, #162 |
+| Operator CLI and guide | Qualify the full operator lifecycle, including inspection, cancellation of waiting runs and requeueing failed Docker runs | #155, #162 |
 | Executor adapters | Define the adapter contract and qualify one real implementation with deterministic fixtures | #156 |
 | Recovery and scheduling | Persist leases, bound retries, verify interrupted execution and measure one-host concurrency | #157, #160, #161 |
 | Worker isolation and storage | Qualify worker limits and privilege boundaries. Persist Compose data under the project directory and verify recovery | #159, #176 |

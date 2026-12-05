@@ -153,6 +153,12 @@ def _parser() -> argparse.ArgumentParser:
     candidate.add_argument("--patch", type=Path)
     candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
     workflow_resume.set_defaults(handler="workflow_resume")
+    workflow_cancel = workflow_commands.add_parser("cancel", help="cancel a waiting workflow run")
+    workflow_cancel.add_argument("run_id")
+    workflow_cancel.set_defaults(handler="workflow_cancel")
+    workflow_retry = workflow_commands.add_parser("retry", help="queue a failed Docker run using its saved inputs")
+    workflow_retry.add_argument("run_id")
+    workflow_retry.set_defaults(handler="workflow_retry")
     workflow_worker = workflow_commands.add_parser("worker", help="consume and recover queued Docker runs")
     workflow_worker.add_argument("--once", action="store_true", help="scan the queue once and exit")
     workflow_worker.set_defaults(handler="workflow_worker")
@@ -216,7 +222,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json(result)
             return 0
         if args.command == "workflow":
-            from mcp_lab.orchestrator import get_run, resume_run, review_run, start_run, work_queue
+            from mcp_lab.orchestrator import (
+                cancel_run, get_run, resume_run, retry_run, review_run, start_run, work_queue,
+            )
 
             if args.handler == "workflow_list":
                 from mcp_lab.run_store import recent_runs
@@ -242,6 +250,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return work_queue(once=args.once)
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
+            elif args.handler == "workflow_cancel":
+                run = cancel_run(args.run_id)
+            elif args.handler == "workflow_retry":
+                run = retry_run(args.run_id)
             elif args.handler == "workflow_review":
                 run = review_run(args.run_id, args.reviewer)
                 _print_json(run)

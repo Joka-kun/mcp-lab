@@ -20,6 +20,16 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **WHEN** a second queue worker starts with the same state directory
 - **THEN** it reports that the first worker already owns the queue before scanning pending runs
 
+#### Scenario: An operator cancels waiting work
+
+- **WHEN** an operator cancels a waiting run before a worker claims it
+- **THEN** the worker skips it and preserves its history
+
+#### Scenario: An operator retries a failed Docker run
+
+- **WHEN** an operator retries a failed Docker run with saved inputs and attempts remaining
+- **THEN** the worker can take a new attempt on the same recorded Git base
+
 ### Requirement: Offline Docker execution
 
 MCP Lab SHALL support executing workflow commands in a dedicated container with scoped inputs and resource limits.
