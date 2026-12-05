@@ -131,19 +131,15 @@ The CLI displays TaskRef, RunId, workspace/worktree identity, repository, branch
 
 ### 5.2 Grant binding and consumption
 
-A grant contains:
+A grant is scoped to the lifecycle stage. Missing identifiers are explicit typed pre-binding fields, never wildcards:
 
-- TaskRef and RunId;
-- approved workspace ID and worktree identity;
-- repository and branch;
-- exact base/head SHA where applicable;
-- action enum and target;
-- canonical argument digest;
-- risk tier and policy version;
-- approver OS UID;
-- random nonce and short expiry (default maximum five minutes).
+- **Pre-Run Issue.create:** bind RequestId, approved PlanId, exact approved plan/scope digest, canonical repository identity, deterministic plan_item_key, canonical work-item/item digest, exact action enum (issue.create), canonical argument digest, stable provider effect/idempotency key, risk tier, policy version, approver OS UID, nonce and short expiry. TaskRef and RunId are absent because the Issue and Run do not yet exist.
+- **Issue.update before RunId:** bind the exact existing TaskRef, repository, canonical update arguments/digest, action and idempotency key. RunId may be absent until a Run is created, but TaskRef is mandatory for every update.
+- **Post-binding run action:** require TaskRef, RunId, approved workspace/worktree identity, repository, branch, exact base/head SHA where applicable, action enum, target, canonical argument digest, current lease/fencing token, risk tier, policy version, approver OS UID, nonce and expiry.
 
-Canonical arguments use deterministic serialization and normalization. The broker checks current plan scope, run state, worktree identity, lease/fencing token, repository and revision immediately before the operation. Grant creation and consumption are recorded by the trusted host state writer. Consumption is atomic and single-use. Expired, replayed, cross-task, cross-run, stale-revision, changed-argument and stale-lease grants are rejected before side effect.
+Canonical arguments use deterministic serialization and normalization. The broker checks the plan/scope, run state when one exists, worktree identity when applicable, lease/fencing token when applicable, repository and revision immediately before the operation. The broker remains authoritative for authentication, grant issuance and atomic one-time consumption. The durable audit representation is owned by CHAT 08; a pre-Run action may use a PLAN_ITEM_ACTION approval/effect record or broker audit, but it must not create a plans/task table or a nullable-RunId per-Run journal event.
+
+After a successful pre-Run Issue.create, the trusted host provider records an operation receipt containing the consumed grant/effect identity, RequestId, PlanId, plan_item_key, canonical item digest, idempotency key, GitHub response/Issue number and resulting TaskRef. The Run is created only after TaskRef binding and links back to the RequestId/PlanId/item key. A lost create response is reconciled using the same stable effect identity before retry; an ambiguous outcome remains UNKNOWN/ESCALATED and is never blindly replayed. A pre-Run grant cannot authorize a different work item or any later push/PR action.
 
 The broker does not hand credentials to the worker. The host-side provider performs the exact approved operation with its own least-privilege credential and records the external response ID.
 

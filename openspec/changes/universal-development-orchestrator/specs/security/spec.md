@@ -127,6 +127,20 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **THEN** the broker issues a short-lived single-use grant bound to TaskRef, RunId, workspace/worktree, repository, branch, base/head SHA where applicable, action, canonical argument digest, risk tier, policy version, approver UID and nonce
 - **AND** the broker atomically consumes the grant immediately before the side effect.
 
+#### Scenario: Issue is created before TaskRef and RunId exist
+
+- **WHEN** an approved plan item requires a new GitHub Issue before any TaskRef or RunId has been bound
+- **THEN** the one-time issue.create grant is bound to RequestId, approved PlanId and plan/scope digest, canonical repository identity, deterministic plan_item_key, canonical work-item digest, exact create arguments and provider idempotency key
+- **AND** the absence of TaskRef/RunId is an explicit pre-binding scope, not a wildcard
+- **AND** the host provider records the resulting GitHub Issue number and TaskRef in the operation receipt
+- **AND** an ambiguous/lost create response is reconciled using the same effect identity and is never blindly replayed.
+
+#### Scenario: Issue is updated before a RunId exists
+
+- **WHEN** an existing GitHub Issue must be updated after TaskRef binding but before RunId creation
+- **THEN** the action grant binds the exact existing TaskRef and canonical update arguments
+- **AND** RunId may be absent, but TaskRef is mandatory and cannot be a wildcard.
+
 #### Scenario: Approval is stale, replayed or mismatched
 
 - **WHEN** a grant is expired, already consumed, belongs to another task/run/workspace, or its repository, branch, revision, action, target, argument digest, lease or fencing token differs
