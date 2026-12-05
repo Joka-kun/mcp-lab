@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `refactor/shared-bounded-process-runner-current` (stacked on PR #29).  
+**Current working branch:** `refactor/registered-workspace-resolver-20261205` (PR #92, stacked on PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
 **Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
@@ -193,3 +193,11 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## Update policy
 
 After every project-changing request/session, update the exact branch baseline, CI evidence, actual component qualification state, blockers and next actions. Never mark planned or partially checked work complete.
+
+## Current engineering cycle — registered workspace resolution
+
+- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_registered_workspace`.
+- Codebase Memory now delegates to the shared resolver and maps its typed error into CodebaseMemoryError; no duplicate path-resolution policy remains in that adapter.
+- The resolver reads only one registered ID, never scans or auto-registers directories, and rejects missing, non-canonical and symlink-replaced roots.
+- This is the prerequisite boundary for the OpenSpec CLI: its current path-based draft is being replaced with required `--workspace-id` arguments.
+- Exact-head state/Codebase tests and hosted CI/Secret Scan remain pending; do not mark this refactor qualified until they execute.
