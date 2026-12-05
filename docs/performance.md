@@ -116,3 +116,11 @@ their three pinned release archives (145,010,318 bytes total). With the
 Python and OS layers cached, the build completed in 4.0 seconds. A separate
 fixture rejected a modified Beads binary. The resulting image passed the
 offline upgrade and rollback rehearsal.
+
+With parallel component preparation on the same host, a build without a
+seed image downloaded and verified all three archives in 139 seconds.
+The full image build took 142 seconds with Python and OS layers cached.
+The overlapping sequential comparison hit a 150-second limit, so these runs
+do not establish a controlled speedup. The parallel build passed the offline
+upgrade and rollback rehearsal. Its component directory held only the three
+executables and their receipts.

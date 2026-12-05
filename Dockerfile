@@ -27,6 +27,7 @@ if [ -d /seed/opt/mcp-lab/components ]; then
     export MCP_LAB_BUNDLED_COMPONENTS_DIR=/seed/opt/mcp-lab/components
 fi
 python - <<'PYTHON'
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from shutil import copy2
 
@@ -35,14 +36,23 @@ from mcp_lab.artifacts import install_component
 root = Path.cwd()
 local = root / ".state/components"
 seed = Path("/seed/opt/mcp-lab/components")
-for component in ("beads", "openspec", "codebase-memory"):
-    binary = install_component(root, component, manifest_path=root / "versions/components.lock.json")
+components = ("beads", "openspec", "codebase-memory")
+manifest = root / "versions/components.lock.json"
+
+def bundle(component):
+    print(f"Preparing {component}", flush=True)
+    binary = install_component(root, component, manifest_path=manifest)
     installed = binary.parent.parent
     source = seed if installed.is_relative_to(seed) else local
     target = Path("/bundle/components") / installed.relative_to(source)
     (target / "bin").mkdir(parents=True)
     copy2(binary, target / "bin" / binary.name)
     copy2(installed / "install.json", target / "install.json")
+    print(f"Bundled {component}", flush=True)
+
+with ThreadPoolExecutor(max_workers=len(components)) as executor:
+    for _ in executor.map(bundle, components):
+        pass
 PYTHON
 chmod -R a+rX,a-w /bundle/components
 SH
