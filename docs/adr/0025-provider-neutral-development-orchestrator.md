@@ -129,4 +129,6 @@ PR #142 exact-head CI and Secret Scan were reported with runner_id=0 and zero ex
 
 ## Acceptance
 
+The complete OpenSpec change must pass openspec validate universal-development-orchestrator --strict --json --no-interactive after proposal, user-workflow, design and security artifacts are assembled. The current CI strict-validation allowlist does not yet include this change ID; the coordinator must assign that workflow update to its CI owner. This ADR does not claim native strict validation passed.
+
 The decision is implemented only when ORCH-001 acceptance criteria in #150 are met with exact commit, verification, independent-review and CI evidence. An agent completion claim or a zero-step CI job is not acceptance.
