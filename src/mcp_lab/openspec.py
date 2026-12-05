@@ -27,21 +27,11 @@ def _validate_item_name(value: str) -> str:
     return value
 
 
-def _require_real_directory(path: Path, label: str) -> None:
-    try:
-        mode = path.lstat().st_mode
-    except OSError as exc:
-        raise OpenSpecError(f"{label} is missing or unsafe") from exc
-    if not stat.S_ISDIR(mode):
-        raise OpenSpecError(f"{label} is missing or unsafe")
-
-
 def _workspace_root(workspace_id: str) -> Path:
     try:
         _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc)) from exc
-    _require_real_directory(root / "openspec", "workspace openspec/ directory")
     return root
 
 
