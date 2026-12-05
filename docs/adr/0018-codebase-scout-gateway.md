@@ -18,7 +18,7 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 5. Run `codebase_search` with bounded arguments, then post-filter its structured rows by the exact file-path column against the validated receipt-covered path set. Fail closed if the upstream result has no supported row/file schema or boolean pagination metadata. Preserve the upstream continuation signal after filtering: when unfiltered pages remain, report the verified subset as incomplete and never claim an exact filtered total. Bound query length, result count and coverage-path count.
 6. Mark `codebase_trace` results as navigation-only. Resolve any source file used as evidence through `codebase_search` with explicit verified coverage.
 7. Fail closed on stale/missing receipts, dirty workspaces, binary mismatch, missing coverage or unknown workspace IDs. Never silently reindex or repair a workspace in response to a graph query.
-8. Keep subprocess execution structured: fixed executable, fixed operation allowlist, JSON arguments, explicit workspace cwd, bounded timeout and output limits. Use the shared internal `mcp_lab._process` runner for process-group supervision; retain Codebase Memory-specific argument validation, environment policy, timeouts, output limits and domain errors.
+8. Keep subprocess execution structured: fixed executable, fixed operation allowlist, JSON arguments, explicit workspace cwd, bounded timeout and output limits. Use the shared internal `mcp_lab._process` runner for process-group supervision; terminate the full process group on timeout, output-limit failure or adapter exit, including descendants that outlive the CLI leader or retain inherited pipes. Retain Codebase Memory-specific argument validation, environment policy, timeout budgets, output limits and domain errors.
 
 ## Consequences
 
@@ -39,6 +39,5 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 ## Verification
 
 - Unit tests cover the Scout profile allowlist, registered-workspace resolution, exact path filtering, stale/dirty receipt rejection and navigation-only trace semantics.
-- Unit tests reject duplicate, malformed, missing, unrequested, mismatched and paginated coverage rows, and require exact upstream path totals and one-to-one request/path correspondence.
 - MCP in-process tests verify both tools reject unknown workspace IDs and delegate only through the guarded query adapter.
 - CI uses the pinned Codebase Memory 0.12.1 binary and real MCP STDIO to exercise Core search and trace after a fresh MCP Lab-owned index receipt.

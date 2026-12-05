@@ -143,13 +143,14 @@ MCP Lab SHALL expose bounded read-only Codebase Memory graph operations only thr
 - **WHEN** an agent supplies an unknown workspace identifier
 - **THEN** MCP Lab SHALL reject the request without accepting an arbitrary filesystem path
 
+#### Scenario: No maintenance tools exposed
+
+- **WHEN** an agent lists MCP Lab tools
+- **THEN** the Core SHALL expose only the read-only Scout graph operations and SHALL NOT expose upstream indexing, deletion, trace-ingestion or ADR mutation tools
+
+
 #### Scenario: Exact upstream coverage response
 
 - **WHEN** Codebase Memory returns coverage results for a graph request
 - **THEN** MCP Lab SHALL require exact path totals, a complete non-paginated response, and exactly one row whose requested and normalized paths match each requested path
 - **AND** MCP Lab SHALL reject duplicate, malformed, missing, unrequested or mismatched rows before treating the index evidence as fresh
-
-#### Scenario: No maintenance tools exposed
-
-- **WHEN** an agent lists MCP Lab tools
-- **THEN** the Core SHALL expose only the read-only Scout graph operations and SHALL NOT expose upstream indexing, deletion, trace-ingestion or ADR mutation tools
