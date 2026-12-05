@@ -334,6 +334,24 @@ assert not unexpected, sorted(unexpected)
             with self.assertRaisesRegex(ArtifactError, "state path is not a real directory"):
                 _existing_directory_chain(root, (".state", "components"))
 
+    def test_inventory_checks_shared_component_state_root_once_per_request(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_root = root / ".state"
+            state_root.mkdir()
+            calls = []
+            original_lstat = Path.lstat
+
+            def counted_lstat(path):
+                calls.append(path)
+                return original_lstat(path)
+
+            with patch.object(Path, "lstat", new=counted_lstat):
+                component_inventory(root, system="Linux", machine="x86_64")
+
+            self.assertEqual(calls.count(state_root), 1)
+            self.assertEqual(calls.count(state_root / "components"), 1)
+
     def test_inventory_rejects_symlinked_component_parent(self):
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
             root = Path(temporary)
