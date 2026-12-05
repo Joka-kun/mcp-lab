@@ -147,8 +147,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         "installation_model": "project-local",
                     }
                 ]) as inventory:
-                    lab_status_snapshot()
+                    status = lab_status_snapshot()
             inventory.assert_called_once_with(ROOT, verify_integrity=False)
+            self.assertEqual(status.component_integrity_status, "not_checked")
 
     async def test_real_stdio_initialize_list_and_call(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -176,6 +177,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status["core_status"], "ready")
                     self.assertEqual(status["state_status"], "ready")
                     self.assertEqual(status["installed_developer_component_count"], 0)
+                    self.assertEqual(status["component_integrity_status"], "not_checked")
                     self.assertEqual(status["agent_side_developer_component_count"], 1)
                     self.assertEqual(status["registered_workspace_count"], 0)
 
