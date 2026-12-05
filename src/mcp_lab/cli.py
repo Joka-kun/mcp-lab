@@ -19,6 +19,15 @@ def _print_json(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+def _emit_native_result(result: Any) -> int:
+    """Preserve native stdout/stderr and exit status for bounded upstream commands."""
+    if result.stdout:
+        sys.stdout.write(result.stdout)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    return result.returncode
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-lab",
@@ -71,6 +80,28 @@ def _parser() -> argparse.ArgumentParser:
     codebase_status.add_argument("--coverage-path", action="append", default=[])
     codebase_status.add_argument("--require-fresh", action="store_true")
     codebase_status.set_defaults(handler="codebase_status")
+
+    openspec = commands.add_parser("openspec", help="run bounded native OpenSpec operations in an explicit workspace")
+    openspec_commands = openspec.add_subparsers(dest="openspec_action", required=True)
+    openspec_list = openspec_commands.add_parser("list", help="list active changes or specs as JSON")
+    openspec_list.add_argument("--workspace", type=Path, required=True)
+    openspec_list.add_argument("--specs", action="store_true")
+    openspec_list.add_argument("--sort", choices=("recent", "name"), default="recent")
+    openspec_list.set_defaults(handler="openspec_list")
+    openspec_show = openspec_commands.add_parser("show", help="show one change or spec as JSON")
+    openspec_show.add_argument("item")
+    openspec_show.add_argument("--workspace", type=Path, required=True)
+    openspec_show.add_argument("--type", choices=("change", "spec"))
+    openspec_show.set_defaults(handler="openspec_show")
+    openspec_validate = openspec_commands.add_parser("validate", help="strictly validate one change")
+    openspec_validate.add_argument("item")
+    openspec_validate.add_argument("--workspace", type=Path, required=True)
+    openspec_validate.set_defaults(handler="openspec_validate")
+    openspec_archive = openspec_commands.add_parser("archive", help="archive a completed change after review")
+    openspec_archive.add_argument("change")
+    openspec_archive.add_argument("--workspace", type=Path, required=True)
+    openspec_archive.add_argument("--confirm", action="store_true")
+    openspec_archive.set_defaults(handler="openspec_archive")
 
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
@@ -164,6 +195,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.require_fresh and not result["fresh"]:
                 return 2
             return 0
+        if args.handler.startswith("openspec_"):
+            from mcp_lab import openspec as openspec_ops
+
+            if args.handler == "openspec_list":
+                result = openspec_ops.list_items(
+                    project_root, args.workspace, specs=args.specs, sort=args.sort,
+                    manifest_path=manifest_path,
+                )
+            elif args.handler == "openspec_show":
+                result = openspec_ops.show_item(
+                    project_root, args.workspace, args.item, item_type=args.type,
+                    manifest_path=manifest_path,
+                )
+            elif args.handler == "openspec_validate":
+                result = openspec_ops.validate_item(
+                    project_root, args.workspace, args.item, manifest_path=manifest_path,
+                )
+            else:
+                if not args.confirm:
+                    print(
+                        "mcp-lab: archiving merges delta specs and moves the change; review the workspace and pass --confirm",
+                        file=sys.stderr,
+                    )
+                    return 2
+                result = openspec_ops.archive_change(
+                    project_root, args.workspace, args.change,
+                    confirmed=args.confirm, manifest_path=manifest_path,
+                )
+            return _emit_native_result(result)
         if args.handler == "server_run":
             from mcp_lab.server import create_server
 

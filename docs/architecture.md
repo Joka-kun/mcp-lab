@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018 and ADR 0021.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0017, ADR 0018, ADR 0021 and ADR 0022.
 
 ## 1. Objective
 
@@ -68,7 +68,12 @@ The project-local artifact installer downloads only pinned GitHub release assets
 
 ## 6. Bounded adapter contract
 
-Every native CLI adapter must use a fixed executable and operation-to-argv mapping, explicit workspace cwd, environment allowlist, bounded timeout, output cap and cancellation. Codebase Memory and future OpenSpec adapters share the internal mcp_lab._process runner for concurrent stdout/stderr draining, deadlines, output caps and process-group cleanup. Adapters retain their own argument validation, workspace policy, environment allowlist, timeout budgets, output limits and domain-specific errors. The shared runner is not a shell API or a separate service. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes. Workspace registration is metadata only; every file/process operation must resolve a registered workspace ID and revalidate that its canonical root still exists and has not been replaced by a symlink.
+Every native CLI adapter must use a fixed executable and operation-to-argv mapping, explicit workspace cwd, environment allowlist, bounded timeout, output cap and cancellation. Codebase Memory and OpenSpec share the internal mcp_lab._process runner for concurrent stdout/stderr draining, deadlines, output caps and process-group cleanup. Adapters retain their own argument validation, workspace policy, environment allowlist, timeout budgets, output limits and domain-specific errors. The shared runner is not a shell API or a separate service. Caller input must never become a shell command string. Validate paths before process execution and reject symlink/path traversal escapes. Workspace registration is metadata only; every file/process operation must resolve a registered workspace ID and revalidate that its canonical root still exists and has not been replaced by a symlink.
+
+
+### OpenSpec lifecycle
+
+OpenSpec remains the authoritative specification engine. MCP Lab exposes only fixed native list, show, strict-validate and explicitly confirmed archive operations for an explicit workspace. The adapter verifies the pinned binary receipt and delegates process supervision to the shared `mcp_lab._process` runner; it does not expose arbitrary arguments, shell passthrough, `openspec init/update` or `--no-validate`.
 
 ## 7. State ownership
 
@@ -113,4 +118,4 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 
 Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with an atomic exact-revision receipt and coverage check; in-process, CLI and stdio tests.
 
-Not yet qualified as a complete production product: canonical Beads workspace, OpenSpec archive lifecycle, incremental reindex/rebuild/recovery, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.
+Not yet qualified as a complete production product: canonical Beads workspace; fresh exact-head CI for the bounded OpenSpec adapter; OpenSpec proposal/create/update agent workflows; incremental reindex/rebuild/recovery; Superpowers skill discovery; component activation/update/rollback; Docker packaging; tunnel integration; workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.

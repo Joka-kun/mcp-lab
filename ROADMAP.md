@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `refactor/shared-bounded-process-runner-current` (stacked on PR #29).  
-**Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
+**Current working branch:** `feat/openspec-managed-lifecycle-current` (stacked on PR #75, itself stacked on PR #29).  
+**Parallel work:** PR #29 (CLI lazy imports), #75 (shared process supervisor), #83 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
+**Draft PRs:** #75 — shared bounded native process supervision; #83 — bounded OpenSpec lifecycle adapter using the shared runner. Both await successful hosted CI/Secret Scan.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -44,18 +44,18 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. The bounded OpenSpec adapter exists on stale PR #37, but it is not integrated into the current Core and its latest branch is not mergeable. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
+- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. The bounded OpenSpec adapter is being ported from stale PR #37 into PR #83 on the shared process runner; exact-head CI and Secret Scan are pending. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 - Repository hygiene audit of the current 52-file tree found no tracked generated caches, downloaded binaries, databases, logs, build outputs or zero-byte files. No deletion was justified. PR #62 now ignores explicit local-state/build/cache artifacts while keeping generic product directories and shared editor configuration trackable.
 
 ## Current engineering cycle
 
-- The active branch `refactor/shared-bounded-process-runner-current` is based on the latest PR #29 head, not the older pre-rebase CLI commit.
-- Codebase Memory's duplicated subprocess implementation is being replaced by one internal `mcp_lab._process` runner for concurrent pipe draining, deadlines, per-stream/total output limits and process-group cleanup.
-- The Codebase adapter keeps its existing 2 MiB per-stream budget and domain-specific errors; the shared helper adds no dependency, daemon, container or network hop.
-- Tests cover concurrent stdout/stderr capture, native exit codes, per-stream and total limits, invalid inputs and descendant cleanup after the original process exits. A new regression test also verifies that descendants receive time to complete SIGTERM handlers before forced termination.
-- PR #75 hosted CI and Secret Scan attempts failed before runner assignment (`runner_id=0`, empty runner name, zero steps); no suite or scan ran on this exact head. Eight focused process-runner checks were reported for the earlier head; the graceful-shutdown regression is newly added and still requires execution.
-- The OpenSpec lifecycle from PR #37 will be ported separately onto the current Core after the shared process runner is reviewed.
+- The active branch `feat/openspec-managed-lifecycle-current` is stacked on PR #75, which is based on the latest PR #29 head.
+- Codebase Memory and OpenSpec delegate native process supervision to one internal `mcp_lab._process` runner; no second selector/process-group implementation is added.
+- Codebase Memory keeps its 2 MiB per-stream budget; OpenSpec uses a 1 MB combined/per-stream cap, explicit workspace selection and explicit archive confirmation.
+- CI now includes a canonical six-tool MCP STDIO smoke, unknown-workspace gate checks, OpenSpec list/show/strict-validation and a disposable-copy archive lifecycle.
+- Eight focused local process-runner checks passed. The full PR #75 CI and Secret Scan jobs failed before their first workflow step and reruns repeated that infrastructure failure.
+- PR #83 has not yet received successful hosted CI or Secret Scan on its exact head; OpenSpec tasks remain unchecked until those checks run.
 
 ## Implemented
 
@@ -97,7 +97,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI and Secret Scan pass (93 tests).
 - PR #49 — resolve the workspace ID and product root once per graph request; remove nested registry reads and duplicate canonicalization; CI and Secret Scan pass (93 tests).
 - PR #53 — defer Codebase Memory adapter imports until explicit index/graph operations; CI and Secret Scan pass (92 tests).
-- PR #37 — bounded OpenSpec native lifecycle adapter; code-equivalent CI/Secret Scan passed (84 tests), but the latest PR head needs base/conflict reconciliation and fresh hosted verification.
+- PR #37 — original bounded OpenSpec native lifecycle branch; code-equivalent CI/Secret Scan passed (84 tests), but the latest PR head is stale and non-mergeable. Its feature is being ported into PR #83.
 - PR #55 — documentation-only architecture/roadmap reconciliation; latest CI and Secret Scan attempts and targeted job reruns ended before any workflow step, so the exact head remains unverified.
 - PR #62 — align .gitignore with generated/local-state policy. Direct audit of its head found 52 tracked files (295,586 bytes), no zero-byte files, duplicate basenames or generated/cache/database/log/build/local-state artifacts; no tracked files were deleted. Latest CI/Secret Scan attempts and targeted reruns ended before any workflow step.
 - PR #58 — validate coverage paths once and reuse one allowlisted environment; the latest hosted CI and Secret Scan attempts ended before any job step or log was produced, so the new assertion is not yet verified.
@@ -132,7 +132,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
 - [ ] Verify Beads ARM64 execution and canonical local embedded-Dolt workflow.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
-- [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
+- [ ] Pass exact-head list/show/strict-validate/archive scratch smoke for PR #83; exercise upstream proposal/create/update workflows separately through supported agent skills.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
 - [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and secret scan pass).
@@ -151,7 +151,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 ## P3 — Bounded native adapters and lifecycle
 
 - [ ] Add allowlisted Beads operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation; Codebase Memory Scout graph access is implemented in PR #41.
-- [ ] Reuse the shared bounded process runner for all native adapters; Codebase Memory is migrated in the current branch and OpenSpec remains to be ported.
+- [ ] Obtain successful hosted CI/Secret Scan for PR #75 and PR #83; Codebase Memory and OpenSpec now use the shared bounded process runner.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
 - [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.

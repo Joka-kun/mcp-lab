@@ -16,7 +16,7 @@ MCP Lab integrates and manages these tools. It does not create a second task dat
 The greenfield branch includes:
 
 - One canonical MCP server using the official MCP Python SDK 2.3.0.
-- An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap and STDIO server startup.
+- An installed mcp-lab CLI for status, component inventory, checksum-verified component installation, Developer bootstrap, bounded OpenSpec lifecycle operations and STDIO server startup.
 - A managed Codebase Memory index/receipt workflow bound to an explicit clean Git workspace, exact revision, installed binary identity and requested coverage paths.
 - A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
 - A wheel that includes the canonical component manifest and can run without a source checkout.
@@ -57,6 +57,9 @@ mcp-lab --version
 mcp-lab status
 mcp-lab components list
 mcp-lab bootstrap --profile developer
+mcp-lab --root /path/to/mcp-lab openspec list --workspace /path/to/project
+mcp-lab --root /path/to/mcp-lab openspec validate greenfield-platform --workspace /path/to/project
+mcp-lab --root /path/to/mcp-lab openspec archive completed-change --workspace /path/to/project --confirm
 mcp-lab workspace add my-project /path/to/repo
 mcp-lab workspace list  # copy the registered workspace ID
 mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
@@ -64,7 +67,7 @@ mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path s
 mcp-lab server run
 ~~~
 
-The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
+The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. The OpenSpec adapter supports only fixed list/show/strict-validate/archive operations; every operation requires an explicit workspace, and archive additionally requires --confirm. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
 The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to stderr. Docker Compose packaging, the official OpenAI tunnel integration, full component lifecycle and infrastructure tools remain in progress.
 

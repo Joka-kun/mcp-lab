@@ -85,11 +85,13 @@
         "status": "partial",
         "evidence": [
           "CI verified the official Linux amd64 standalone artifact digest and version",
-          "openspec validate greenfield-platform --strict --json --no-interactive returned valid=true in push and pull-request CI"
+          "openspec validate greenfield-platform --strict --json --no-interactive returned valid=true in push and pull-request CI",
+          "A code-equivalent adapter revision passed CI #691 and Secret Scan #1156; the current rebased integration uses the shared bounded process runner and requires fresh exact-head CI."
         ],
         "required": [
           "verify and execute the Linux arm64 artifact",
-          "exercise proposal/create/update/archive lifecycle in an isolated project copy"
+          "rerun MCP Lab list/show/strict-validate/archive scratch smoke on the current shared-runner integration",
+          "exercise upstream proposal/create/update workflows through supported agent skills"
         ]
       }
     },
