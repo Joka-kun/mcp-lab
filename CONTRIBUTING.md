@@ -30,7 +30,7 @@ uv sync --locked --no-dev
 uv run --locked python scripts/validate_components.py
 uv run --locked python -m unittest discover -s tests -v
 uv run --locked python -m compileall -q src tests scripts
-uv pip check
+uv pip check --python .venv/bin/python
 git diff --check
 ~~~
 
