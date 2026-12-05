@@ -63,6 +63,8 @@ jobs:
       - name: Validate JSON manifest
         run: python -m json.tool versions/components.lock.json > /dev/null
       - name: Bootstrap pinned Developer Ecosystem through MCP Lab
+        env:
+          MCP_LAB_STATE_DIR: ${{ runner.temp }}/mcp-lab-state
         run: |
           set -euo pipefail
           mcp-lab --root "$GITHUB_WORKSPACE" bootstrap --profile developer
@@ -107,12 +109,17 @@ jobs:
             echo "OPENSPEC_BIN=$OPENSPEC_BIN"
             echo "BEADS_BIN=$BEADS_BIN"
             echo "CBM_BIN=$CBM_BIN"
+            echo "MCP_LAB_ROOT=$GITHUB_WORKSPACE"
+            echo "MCP_LAB_STATE_DIR=$MCP_LAB_STATE_DIR"
           } >> "$GITHUB_ENV"
       - name: Validate OpenSpec changes
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate share-bounded-process-runner --strict --json --no-interactive
           "$OPENSPEC_BIN" validate add-openspec-cli-lifecycle --strict --json --no-interactive
-      - name: Exercise bounded OpenSpec lifecycle through registered workspaces
+      - name: Smoke-test canonical MCP STDIO endpoint after bootstrap
+        run: python scripts/ci/smoke_mcp_inventory.py
+      - name: Exercise bounded OpenSpec lifecycle through MCP Lab CLI
         run: python scripts/ci/smoke_openspec.py
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:
