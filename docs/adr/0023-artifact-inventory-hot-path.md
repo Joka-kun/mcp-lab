@@ -1,4 +1,4 @@
-# ADR 0023: Keep component inventory on a lightweight verified path
+# ADR 0023: Keep inventory lightweight and installation evidence verified
 
 - **Status:** Accepted
 - **Date:** 2026-12-05
@@ -19,14 +19,16 @@ Codebase Memory also needs the installed component version and artifact/binary d
 4. Preserve `component_install_status` as a path-only compatibility API implemented through the evidence function.
 5. Make Codebase Memory consume the shared evidence and remove its duplicate receipt read.
 6. Preserve full receipt and binary SHA-256 verification by default. Do not add a digest cache or weaken the operator CLI's default integrity path.
-7. Permit `component_inventory(verify_integrity=False)` only for the MCP developer-component listing fast path. It must still validate the installation receipt, binary type/size/executable metadata and installation layout, but may skip the full executable hash; the returned row must set `integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification. Never cache a successful integrity result across requests.
+7. Permit `component_inventory(verify_integrity=False)` only for the shared CLI/MCP `lab_status_snapshot` and the MCP developer-component listing. These are non-authoritative summary paths: they must still validate the installation receipt, binary type/size/executable metadata and installation layout, but may skip the full executable hash. The status snapshot reports `component_integrity_status="not_checked"`; each MCP component row reports `integrity_verified=false`. Operator CLI `components list` and Codebase Memory evidence retain full SHA-256 verification. Never cache a successful integrity result across requests.
+8. Inspect each existing component-state directory segment with one no-follow `lstat` call. Stop at the first missing segment; reject symlinks and non-directories; map other inspection errors to a bounded artifact error. Do not cache path or integrity results. Reuse one 1 MiB I/O chunk constant for download, archive copy and binary hashing.
 
 ## Consequences
 
 - Routine status/inventory imports avoid installer-only module loading.
 - Cached manifest validation is performed once per cache miss, not once per caller.
 - Codebase Memory avoids duplicate receipt I/O and JSON parsing.
-- The MCP developer-component tool avoids rehashing every installed executable on every routine inventory call while explicitly reporting reduced assurance.
-- Operator CLI inventory and Codebase Memory evidence retain full integrity checks.
+- The shared CLI/MCP status snapshot and MCP developer-component tool avoid rehashing every installed executable on routine summary/list calls while explicitly reporting reduced assurance.
+- Operator CLI `components list` and Codebase Memory evidence retain full integrity checks.
 - No third-party dependency, daemon, network hop or public MCP tool is added.
 - Same-host benchmarks are required before quantifying performance improvement.
+- Component inventory performs one metadata lookup per existing state-path segment rather than separate symlink, existence and directory-type probes; no-follow classification remains explicit.
