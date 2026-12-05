@@ -11,6 +11,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+_LEADER_EXIT_POLL_SECONDS = 0.05
+
 
 @dataclass(frozen=True, slots=True)
 class ProcessResult:
@@ -139,6 +141,7 @@ def run_bounded_process(
     output = {"stdout": bytearray(), "stderr": bytearray()}
     total_bytes = 0
     deadline = time.monotonic() + timeout_seconds
+    group_terminated = False
 
     try:
         for name, stream in streams.items():
@@ -155,7 +158,15 @@ def run_bounded_process(
                     kind="timeout",
                 )
 
-            for key, _ in selector.select(remaining):
+            # A descendant may inherit stdout/stderr after the CLI leader exits.
+            # Do not wait for those pipes until the command deadline: stop the
+            # leftover process group, then drain the leader's buffered output.
+            if not group_terminated and process.poll() is not None:
+                _terminate_process_group(process)
+                group_terminated = True
+                continue
+
+            for key, _ in selector.select(min(remaining, _LEADER_EXIT_POLL_SECONDS)):
                 name = key.data
                 remaining_limits = []
                 if max_total_output_bytes is not None:
@@ -205,7 +216,8 @@ def run_bounded_process(
             if stream is not None and not stream.closed:
                 stream.close()
         selector.close()
-        _terminate_process_group(process)
+        if not group_terminated:
+            _terminate_process_group(process)
 
     return ProcessResult(
         returncode=returncode,
