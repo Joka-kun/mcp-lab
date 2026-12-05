@@ -109,6 +109,8 @@ def complete_run(run_id: str) -> dict[str, Any]:
                 if task.get("close_reason") != reason:
                     raise ValueError("Beads task was closed with a different outcome")
             else:
+                if previous is not None:
+                    raise ValueError("the Beads task was reopened after the recorded outcome")
                 command("close", task_id, "--reason", reason)
                 task = _exact_task(command, task_id)
                 if task.get("status") != "closed" or task.get("close_reason") != reason:

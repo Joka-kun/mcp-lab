@@ -168,7 +168,20 @@ cmp "$root/completed.json" "$root/completed-again.json"
     cd "$repo"
     "$BEADS_BIN" show "$local_task" --json --brief-deps | python3 -c 'import json,sys; task=json.load(sys.stdin)[0]; assert task["status"]=="closed" and "MCP Lab run " in task["close_reason"]'
 )
-echo "PASS: Beads outcome recovered after a lost response and repeated without duplication"
+(
+    cd "$repo"
+    "$BEADS_BIN" reopen "$local_task"
+)
+if cli workflow complete-task "$first" > "$root/reopened.json" 2> "$root/reopened.err"; then
+    echo "reopened task was closed again" >&2
+    exit 1
+fi
+grep -q "reopened after the recorded outcome" "$root/reopened.err"
+(
+    cd "$repo"
+    "$BEADS_BIN" show "$local_task" --json --brief-deps | python3 -c 'import json,sys; assert json.load(sys.stdin)[0]["status"] != "closed"'
+)
+echo "PASS: Beads outcome recovered after a lost response; a reopened task remained open"
 
 python3 - "$root" "$local_task" "$hybrid_task" <<'PY'
 import json
