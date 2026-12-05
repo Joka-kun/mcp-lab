@@ -51,6 +51,18 @@ class CodebaseReceiptTests(unittest.TestCase):
     def identity(self):
         return self.binary, "0.12.1", ARTIFACT_SHA, BINARY_SHA
 
+
+    def git_snapshot_runner(self, status="", identity=None):
+        identity = identity if identity is not None else f"{self.workspace}{os.linesep}{HEAD}"
+
+        def run(argv, *_args):
+            if "rev-parse" in argv:
+                return identity
+            if "status" in argv:
+                return status
+            raise AssertionError(f"unexpected Git operation: {argv}")
+
+        return run
     def fake_call(self, binary, workspace, env, tool, arguments, timeout=90):
         if tool == "index_repository":
             return json.dumps({"project": arguments["name"], "status": "indexed"})
