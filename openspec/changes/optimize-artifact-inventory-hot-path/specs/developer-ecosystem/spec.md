@@ -72,3 +72,15 @@ MCP Lab MUST inspect each existing component-state directory segment with one no
 - **THEN** it uses one no-follow metadata lookup for each path segment it reaches
 - **AND** rejects symlinked and non-directory segments without following them
 - **AND** stops at the first missing segment without probing deeper paths
+
+
+### Requirement: Reuse common component-state root within one inventory request
+
+MCP Lab MUST inspect the common `.state/components/` directory prefix once per component-inventory request and MUST continue to inspect each component/version suffix independently. Filesystem identity MUST NOT be cached across requests.
+
+#### Scenario: Inventory multiple executable components
+
+- **WHEN** a single inventory request checks more than one executable component
+- **THEN** MCP Lab inspects the common `.state/components/` prefix once
+- **AND** checks each component/version path separately with no-follow metadata lookups
+- **AND** rechecks the filesystem on the next inventory request
