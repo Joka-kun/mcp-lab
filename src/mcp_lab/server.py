@@ -1,12 +1,15 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
 
 from mcp_lab.status import current_project_root, lab_status_snapshot as _lab_status_snapshot
+
+if TYPE_CHECKING:
+    from mcp_lab.state import Workspace
 
 
 class LabStatus(BaseModel):
@@ -43,7 +46,7 @@ class WorkspaceInfo(BaseModel):
     created_at: str
 
 
-def _workspace_info(workspace: Any) -> WorkspaceInfo:
+def _workspace_info(workspace: Workspace) -> WorkspaceInfo:
     return WorkspaceInfo(
         id=workspace.id,
         name=workspace.name,
