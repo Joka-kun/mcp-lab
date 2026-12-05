@@ -2,13 +2,13 @@
 
 **Change:** ORCH-001
 **Architecture owner:** CHAT 04 — System Architect
-**Status:** Architecture frozen v1.6 for implementation; this document is the canonical design deliverable for #153
+**Status:** ORCH-001 architecture contract v1.7 — normative design for implementation; formal implementation freeze pending final reciprocal CHAT 05/08 sign-off
 **Date:** 2026-12-05
 **Related GitHub Issues:** #148, #150, #151, #152, #153, #154, #155, #156, #157, #159, #160, #161, #162, #163, #165
 **ADR:** 0025 — Provider-neutral Development Orchestrator inside the MCP Lab modular monolith
 **Approved structural base:** perf/artifact-inventory-rebased-current-20261205 at 9a8790941b79ede5dad3fdb5c4c4092ecb84692e6b6897c86c279f7bed7e07b0
 
-This document freezes architecture and cross-module contracts. It does not claim that executor isolation, approval broker, provider adapters, sandbox qualification, end-to-end execution or CI have been implemented. Those remain separately owned work.
+This document is the normative architecture and cross-module contract for ORCH-001 v1.7. The three non-interchangeable approval targets below are part of that contract. Formal implementation freeze is pending final reciprocal CHAT 05/08 sign-off. This document does not claim that executor isolation, approval broker, provider adapters, sandbox qualification, end-to-end execution or CI have been implemented. Those remain separately owned work.
 
 ## 1. Purpose
 
@@ -96,7 +96,7 @@ Plan intake occurs before any RunId, TaskRef or AttemptId exists. It is an appli
 
 Plan preview is side-effect-free: it creates no Issue, Run, worktree or executor session. Plan rejection or revision creates no Issue and dispatches no work.
 
-Plan consent and action grants are three distinct decisions:
+ORCH-001 v1.7 defines exactly three non-interchangeable authorization targets:
 
 - **PLAN consent** confirms the requested outcome, work-item decomposition, owners, dependencies, scope and acceptance criteria. It is bound to the exact PlanId and canonical plan/scope digest; it creates no Issue and is not an action grant.
 - **PLAN_ITEM_ACTION** is a separate one-time host-broker grant for pre-Run GitHub Issue creation, before TaskRef/RunId exist. It binds RequestId + PlanId + approval_id + canonical repository identity + plan_item_key + canonical item/action digest + effect identity/idempotency key + action=issue.create + risk/policy version + approver UID + nonce + expiry. TaskRef/RunId are absent by design; the resulting TaskRef/Issue number is recorded in the provider effect receipt.
