@@ -168,6 +168,6 @@ After every project-changing request/session, update the exact branch baseline, 
 
 - Deferred the artifact installer and workspace registry imports from MCP server module initialization to the specific tool handlers that use them.
 - Kept the shared status module lightweight; it loads artifact/state modules only when the status snapshot is requested.
-- Kept Codebase Memory lazy and added a fresh-subprocess regression test proving server construction does not import any domain adapter.
+- Kept Codebase Memory lazy and added a fresh-subprocess regression test proving MCP initialize and tools/list do not import any domain adapter.
 - Performance benchmark and hosted CI/Secret Scan for this branch are pending; no latency improvement is claimed before measurement.
 - Repository hygiene audit: the 52-file tracked tree contains source, tests, CI, manifests, architecture/provenance and operational documentation; no confirmed generated or dead tracked files were found, so no source files were deleted. Generated/local-state exclusions are handled separately by PR #62.
