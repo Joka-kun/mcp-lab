@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `fix/codebase-coverage-contract-final-20261205` (PR #119, stacked on PR #113 → PR #95 → PR #92 → PR #75).  
+**Current working branch:** `fix/codebase-coverage-contract-final-20261205` (PR #120, stacked on PR #95 → PR #92 → PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #119 (exact Scout coverage), #113 (bounded OpenSpec scan), #118 (artifact hot path), #107 (process descendant cleanup), #114 (dependency lock), #48 → #57 (installer hardening).  
 **Unverified heads:** PRs #75, #92, #95, #97, #107, #113, #114, #118 and #119. Hosted CI/Secret Scan attempts on the implementation stack ended before runner assignment (`runner_id=0`, zero steps and no job logs). No exact-head tests or scans are claimed.  
 **Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #113 — bounded OpenSpec archive scan; #119 — exact Scout coverage (child of #113); #118 — artifact hot path (child of #119); #97, #107 and #114 remain parallel on #75.
@@ -213,7 +213,7 @@ After every project-changing request/session, update the exact branch baseline, 
 
 ## Current engineering cycle — exact Scout coverage response contract
 
-- PR #119 requires the bounded Scout coverage response to match the requested path set exactly: matching generation, complete hash records, exact path totals, no continuation and one unique row per requested path.
+- PR #120 requires the bounded Scout coverage response to match the requested path set exactly: matching generation, complete hash records, exact path totals, no continuation and one unique row per requested path.
 - Duplicate input paths, missing rows, duplicate rows, mismatched requested/normalized paths, unrequested paths and malformed metadata fail closed before graph evidence is accepted.
 - The Codebase Memory adapter owns this domain contract; the shared process runner and registered-workspace resolver remain the lower-level boundaries.
 - Exact-head tests and hosted CI/Secret Scan remain unverified until GitHub assigns a runner; runner_id=0 with zero steps is not a test result.
