@@ -2,7 +2,7 @@
 
 **Task:** GitHub Issue #159 — CHAT 10 / Security Engineer
 **Status:** Security decision confirmed; documentation committed for review.
-**Architecture reference:** ORCH-001 v1.5 cross-role contract proposal in Issue #153; final freeze remains with CHAT 04/coordinator.
+**Architecture reference:** ORCH-001 architecture/ADR in Issue #153 and Draft PR #170; the v1.7 addendum (Issue #153 comment 7437676664) defines the distinct PLAN, PLAN_ITEM_ACTION and ACTION approval targets. This is a contract reference, not evidence that the CLI, sandbox or broker is implemented or qualified.
 **Approved development base:** perf/artifact-inventory-rebased-current-20261205 at 9a8790941b79ede5dad3fdb5c4c4092ecb84692e6b6897c86c279f7bed7e07b0.
 **Qualification status:** NOT QUALIFIED. This document defines the required boundary and tests; it does not claim that a sandbox, worker account or approval broker has been implemented or tested.
 
