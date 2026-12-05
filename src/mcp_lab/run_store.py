@@ -145,11 +145,14 @@ _READY_PAGE = f"""
 def recoverable_ids() -> Iterator[str]:
     """Page the queue without keeping a SQLite reader open during execution."""
     cutoff = int(time.time())
-    with _database() as db:
-        through = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM workflow_runs").fetchone()[0]
     after = 0
-    while after < through:
+    through = None
+    while through is None or after < through:
         with _database() as db:
+            if through is None:
+                through = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM workflow_runs").fetchone()[0]
+                if not through:
+                    return
             page = db.execute(
                 _READY_PAGE, {"after": after, "through": through, "cutoff": cutoff, "size": _READY_PAGE_SIZE},
             ).fetchall()

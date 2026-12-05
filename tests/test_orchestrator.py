@@ -482,7 +482,9 @@ class LocalWorkflowTests(unittest.TestCase):
         first, second, third = (queue(name) for name in ("first", "second", "third"))
         with patch("mcp_lab.run_store._READY_PAGE_SIZE", 1):
             scan = run_store.recoverable_ids()
-            self.assertEqual(next(scan), first)
+            with patch("mcp_lab.run_store._database", wraps=run_store._database) as database:
+                self.assertEqual(next(scan), first)
+                database.assert_called_once_with()
             fourth = queue("new during scan")
             self.assertEqual(self.call("cancel", second)[0], 0)
             self.assertEqual(list(scan), [third])

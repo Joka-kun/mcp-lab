@@ -17,12 +17,12 @@
 - [x] 2.2 Verify the Beads 1.3.4 amd64 artifact and isolated init/create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI without modifying AGENTS.md.
 - [ ] 2.3 Verify local embedded-Dolt lifecycle and remote sync in a disposable workspace and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
-- [ ] 2.5 Exercise the OpenSpec proposal/validate/archive lifecycle in an isolated project copy.
+- [x] 2.5 Verify proposal creation, strict validation, spec merging and archive in a disposable OpenSpec project. The registered-workspace smoke test also passed on the mini-PC.
 - [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; match the exact workflow Git SHA around a clean synchronous fast index; verify root/head context, metadata_match coverage, graph search, inbound trace_path and native STDIO scout-profile tests in CI.
 - [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; add incremental reindex and rebuild/recovery tests.
 - [x] 2.10 Implement an MCP Lab-owned atomic Codebase Memory receipt bound to an explicit workspace root, exact Git SHA, clean-tree state, installed binary identity and requested metadata_match coverage; add CLI status/fail-closed behavior and a real upstream CI smoke test.
 - [ ] 2.10.1 Harden receipt, lock and state-directory reads with no-follow descriptors, current-user ownership and exact 0700/0600 modes; validate the complete schema, timestamp, digest and coverage paths; disable repository fsmonitor during Git snapshot capture.
-- [ ] 2.8 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
+- [x] 2.8 Verify discovery of the pinned Superpowers 7.0.2 skills and exercise verification-before-completion in read-only Codex. The execution log recorded the skill read, command execution and expected independently generated token.
 - [ ] 2.9 Exercise one end-to-end engineering change using all four components.
 
 ## 3. Product lifecycle and access
@@ -32,7 +32,7 @@
 - [x] 3.3.1 Implement operator-only read-only host diagnostics and qualify a documented backup and rollback.
 - [ ] 3.3.2 Implement managed update and restore operations.
 - [x] 3.4.1 Qualify 0.0.22 with the isolated loopback proxy and verify hosted ChatGPT routing on the mini-PC's installed 0.0.20. Both hosted `lab_status` calls succeeded around intentional process loss and automatic systemd recovery. See [qualification results](../../../ROADMAP.md#qualification).
-- [ ] 3.4.2 Repeat the hosted ChatGPT test with the pinned tunnel-client 0.0.22 before promoting that version.
+- [x] 3.4.2 Verify hosted ChatGPT routing with the pinned 0.0.22 before and after a managed restart of an isolated mini-PC process. Verify the archive digest and executable version, then uninstall the fixture plugin and remove the test tunnel and runtime.
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.
 - [x] 3.7 Implement the atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.

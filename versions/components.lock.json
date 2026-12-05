@@ -169,12 +169,13 @@
       "integration": "agent-plugin-and-skills",
       "status": "candidate",
       "verification": {
-        "status": "pending",
+        "status": "partial",
+        "evidence": [
+          "Codex 0.158.0 discovered four skills from the pinned commit in a disposable workspace.",
+          "An authenticated read-only Codex session read verification-before-completion, executed the fixture check and returned its independently generated token."
+        ],
         "required": [
-          "verify exact Git commit",
-          "install through supported Codex plugin marketplace or another harness",
-          "verify skill discovery",
-          "exercise brainstorming, TDD, systematic debugging and verification"
+          "exercise brainstorming, TDD and systematic debugging on a representative engineering change"
         ]
       }
     }
@@ -224,12 +225,14 @@
         }
       },
       "qualification": {
-        "status": "pending",
+        "status": "partial",
+        "evidence": [
+          "Both release archives matched the locked SHA-256 digests and their binaries reported 0.0.22 on x86-64 or under ARM64 emulation.",
+          "Read-only MCP discovery and lab_status passed through the official loopback proxy.",
+          "A temporary hosted ChatGPT connector called lab_status successfully before and after systemd replaced the verified 0.0.22 on the mini-PC."
+        ],
         "required": [
-          "verify release asset digest",
-          "inspect archive and startup config",
-          "run isolated doctor and stdio smoke tests",
-          "test ChatGPT connector routing without modifying existing tunnels"
+          "run doctor and stdio smoke tests on a native ARM64 host"
         ]
       }
     }

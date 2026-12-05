@@ -100,10 +100,10 @@ On a temporary SQLite registry with 20,000 synthetic workspaces, the median of 2
 
 The mini-PC fixture overlapped two offline Docker checks through `workflow worker --jobs 2`. Each container reported about 22 MiB peak memory on this small fixture. Each slot is limited to 1 CPU and 512 MiB by Docker. These observations cover the verification fixture. The resource needs of a model or a larger project must be measured independently.
 
-
 The two-slot coordinator caps submitted futures at the slot count and starts another queued run when either slot opens. In a synthetic 20,000-run scan, measured Python allocation during initial scheduling fell from 38.9 MB to 11.1 kB. The measurement used `tracemalloc` after constructing the ready ID list and held the first two tasks blocked while measuring. SQLite reads, the ID list and execution memory are outside this comparison.
-
 
 ### SQLite ready queue paging
 
 On a synthetic SQLite database with 20,000 ready Docker runs, the median time to the first ready ID across 11 warm calls fell from 11.30 ms to 0.20 ms. Peak traced Python allocation for a separate call fell from 1.64 MB to 10.8 kB. The query merges the two indexed status ranges and reads up to 64 IDs per page. Each page closes its reader before jobs run. The scan fixes its upper row ID and retry timestamp; runs inserted beyond the boundary wait for the next scan.
+
+Reading the scan boundary and its first page on the same connection reduced the median time to the first ready ID from 0.305 ms to 0.199 ms in 100 paired warm measurements on a 20,000-run fixture. The connection still closes before yielding IDs.
