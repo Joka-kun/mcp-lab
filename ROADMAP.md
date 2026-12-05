@@ -52,7 +52,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Generic subprocess lifecycle tests are centralized in tests/test_process.py; OpenSpec tests retain workspace/archive symlink-race checks and focus on adapter-specific error mapping and CLI behavior.
 - OpenSpec retains fixed argv, explicit workspace cwd, an environment allowlist, a 30-second default deadline, a 120-second archive deadline and a 1 MB combined output cap. Archive requires explicit confirmation.
 - The old OpenSpec PR #37 is non-mergeable (dirty) and contains stale CLI/Codebase files; it is not the basis for this implementation.
-- Parent PR #69 and PR #73 hosted CI/Secret Scan remain blocked before runner assignment; no test result is inferred from those runs. PR #87 exact-head checks must execute before it can be qualified.
+- Parent PR #69 and PR #73 hosted CI/Secret Scan remain blocked before runner assignment. Exact PR #87 head CI #877 and Secret Scan #1716 (attempt 2) also failed with `runner_id=0`, empty runner name and no steps. No tests or secret scanning ran; keep PR #87 Draft until both exact-head checks execute.
 
 ## Implemented
 
