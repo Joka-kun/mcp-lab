@@ -156,8 +156,11 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(result["git_head_sha"], receipt["git_head_sha"])
         self.assertEqual(result["verified_coverage"], ["src/mcp_lab/components.py"])
         self.assertFalse(result["navigation_only"])
+        coverage_calls = [call for call in cbm.call_args_list if call.args[3] == "check_index_coverage"]
         graph_calls = [call for call in cbm.call_args_list if call.args[3] == "search_graph"]
+        self.assertEqual(len(coverage_calls), 1)
         self.assertEqual(len(graph_calls), 1)
+        self.assertIs(coverage_calls[0].args[2], graph_calls[0].args[2])
         arguments = graph_calls[0].args[4]
         self.assertEqual(arguments["project"], receipt["project_id"])
         self.assertNotIn("file_pattern", arguments)
