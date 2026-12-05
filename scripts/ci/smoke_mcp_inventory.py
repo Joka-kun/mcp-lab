@@ -43,7 +43,10 @@ async def main() -> None:
                 raise RuntimeError(f"MCP Lab Core is not ready: {status}")
             if status.get("developer_component_count") != 4:
                 raise RuntimeError(f"expected four Developer components, got: {status}")
-            if status.get("state_status") != "ready" or status.get("registered_workspace_count") != 0:
+            if (
+                status.get("state_status") != "ready"
+                or status.get("registered_workspace_count") != 0
+            ):
                 raise RuntimeError(f"unexpected initial MCP Lab state: {status}")
 
             components_result = await session.call_tool("developer_components", arguments={})

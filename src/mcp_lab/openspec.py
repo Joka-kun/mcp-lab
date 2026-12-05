@@ -24,7 +24,9 @@ OpenSpecResult = BoundedProcessResult
 
 def _validate_item_name(value: str) -> str:
     if not isinstance(value, str) or not _ITEM_NAME.fullmatch(value):
-        raise OpenSpecError("OpenSpec item names must be lowercase kebab-case without paths or options")
+        raise OpenSpecError(
+            "OpenSpec item names must be lowercase kebab-case without paths or options"
+        )
     return value
 
 
@@ -32,7 +34,9 @@ def _workspace_root(value: Path) -> Path:
     try:
         root = value.expanduser().resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        raise OpenSpecError(f"OpenSpec workspace does not exist or cannot be resolved safely: {value}") from exc
+        raise OpenSpecError(
+            f"OpenSpec workspace does not exist or cannot be resolved safely: {value}"
+        ) from exc
     if not root.is_dir():
         raise OpenSpecError(f"OpenSpec workspace is not a directory: {root}")
     openspec_dir = root / "openspec"
@@ -176,7 +180,8 @@ def archive_change(
 ) -> OpenSpecResult:
     if not confirmed:
         raise OpenSpecError(
-            "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
+            "archiving merges delta specs and moves the change; "
+            "review the workspace and pass --confirm"
         )
     name = _validate_item_name(change)
     root = _workspace_root(workspace)

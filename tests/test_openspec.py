@@ -128,7 +128,9 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     @patch("mcp_lab.openspec.component_install_status")
     @patch("mcp_lab.openspec._run_native")
-    def test_archive_uses_native_yes_only_after_explicit_confirmation(self, run_native, install_status):
+    def test_archive_uses_native_yes_only_after_explicit_confirmation(
+        self, run_native, install_status
+    ):
         install_status.return_value = self.binary
         run_native.return_value = OpenSpecResult(0, "archived", "")
         result = archive_change(

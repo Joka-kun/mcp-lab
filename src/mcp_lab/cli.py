@@ -95,7 +95,9 @@ def _parser() -> argparse.ArgumentParser:
     openspec_show.add_argument("--workspace", type=Path, required=True)
     openspec_show.add_argument("--type", choices=("change", "spec"))
     openspec_show.set_defaults(handler="openspec_show")
-    openspec_validate = openspec_commands.add_parser("validate", help="strictly validate one change or spec")
+    openspec_validate = openspec_commands.add_parser(
+        "validate", help="strictly validate one change or spec"
+    )
     openspec_validate.add_argument("item")
     openspec_validate.add_argument("--workspace", type=Path, required=True)
     openspec_validate.set_defaults(handler="openspec_validate")
@@ -202,19 +204,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.handler == "openspec_list":
             from mcp_lab.openspec import list_items
-            result = list_items(project_root, args.workspace, specs=args.specs, sort=args.sort, manifest_path=manifest_path)
+            result = list_items(
+                project_root, args.workspace, specs=args.specs,
+                sort=args.sort, manifest_path=manifest_path,
+            )
             return _emit_native_result(result)
         if args.handler == "openspec_show":
             from mcp_lab.openspec import show_item
-            result = show_item(project_root, args.workspace, args.item, item_type=args.type, manifest_path=manifest_path)
+            result = show_item(
+                project_root, args.workspace, args.item,
+                item_type=args.type, manifest_path=manifest_path,
+            )
             return _emit_native_result(result)
         if args.handler == "openspec_validate":
             from mcp_lab.openspec import validate_item
-            result = validate_item(project_root, args.workspace, args.item, manifest_path=manifest_path)
+            result = validate_item(
+                project_root, args.workspace, args.item, manifest_path=manifest_path
+            )
             return _emit_native_result(result)
         if args.handler == "openspec_archive":
             if not args.confirm:
-                print("mcp-lab: OpenSpec archive merges delta specs and moves the change; review the workspace and pass --confirm", file=sys.stderr)
+                print(
+                    "mcp-lab: OpenSpec archive merges delta specs and moves the change; "
+                    "review the workspace and pass --confirm",
+                    file=sys.stderr,
+                )
                 return 2
             from mcp_lab.openspec import archive_change
             result = archive_change(project_root, args.workspace, args.change, confirmed=True, manifest_path=manifest_path)

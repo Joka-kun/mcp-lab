@@ -96,7 +96,9 @@ def run_bounded_process(
         while selector.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise BoundedProcessError(f"{label} timed out after {timeout_seconds:g}s (deadline exceeded)")
+                raise BoundedProcessError(
+                    f"{label} timed out after {timeout_seconds:g}s (deadline exceeded)"
+                )
             for key, _ in selector.select(remaining):
                 name = key.data
                 read_limit = min(65536, max_output_bytes_per_stream - len(output[name]) + 1)
@@ -112,18 +114,25 @@ def run_bounded_process(
                     continue
                 if len(output[name]) + len(chunk) > max_output_bytes_per_stream:
                     raise BoundedProcessError(f"{label} exceeded the {name} output limit")
-                if max_total_output_bytes is not None and total_bytes + len(chunk) > max_total_output_bytes:
+                if (
+                    max_total_output_bytes is not None
+                    and total_bytes + len(chunk) > max_total_output_bytes
+                ):
                     raise BoundedProcessError(f"{label} exceeded the total output limit")
                 output[name].extend(chunk)
                 total_bytes += len(chunk)
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise BoundedProcessError(f"{label} timed out after {timeout_seconds:g}s (deadline exceeded)")
+            raise BoundedProcessError(
+                    f"{label} timed out after {timeout_seconds:g}s (deadline exceeded)"
+                )
         try:
             returncode = process.wait(timeout=remaining)
         except subprocess.TimeoutExpired as exc:
-            raise BoundedProcessError(f"{label} timed out after {timeout_seconds:g}s (deadline exceeded)") from exc
+            raise BoundedProcessError(
+                    f"{label} timed out after {timeout_seconds:g}s (deadline exceeded)"
+                ) from exc
         return BoundedProcessResult(
             returncode,
             output["stdout"].decode("utf-8", errors="replace"),

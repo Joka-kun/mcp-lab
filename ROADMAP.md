@@ -193,5 +193,5 @@ After every project-changing request/session, update the exact branch baseline, 
 - [x] Run isolated process-runner tests: 7/7 passed, including descendant cleanup after normal leader exit.
 - [ ] Run the complete repository suite and strict OpenSpec validation on the replacement branch.
 - [ ] Re-run hosted CI when a GitHub Actions runner is assigned. Runs 47497679067 (CI) and 47497679028 (Gitleaks) ended before any steps ran (runner_id=0); these are infrastructure failures, not test results.
-- Active PR: #77 (draft), branch `feat/openspec-lifecycle-rebased`, head `ad3dbcb10185a9ce8762dd7648ca5de15a1192902f4523dc22413e64554418ad`, based on `perf/cli-lazy-server-imports` at `45c74122fedc06df01f55043e6f456d0a013e07bbd60e41f093a0bbaf828a1af`.
+- Active PR: #77 (draft), branch `feat/openspec-lifecycle-rebased`, based on `perf/cli-lazy-server-imports` at `45c74122fedc06df01f55043e6f456d0a013e07bbd60e41f093a0bbaf828a1af`.
 - [ ] Close the superseded OpenSpec PR only after the replacement is reviewable.
