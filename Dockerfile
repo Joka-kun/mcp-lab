@@ -5,10 +5,11 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/mcp-lab/.venv \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /build
 COPY pyproject.toml uv.lock ./
+RUN python -m pip install --no-cache-dir uv==0.10.0 \
+    && uv sync --locked --no-dev --no-install-project
 COPY src ./src
 COPY versions ./versions
-RUN python -m pip install --no-cache-dir uv==0.10.0 \
-    && uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-dev --no-editable
 
 FROM ${PYTHON_BASE_IMAGE} AS runtime
 RUN apt-get update \
