@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
-**Current working branch:** `perf/artifact-inventory-rebased-current-20261205` (PR #142, stacked directly on PR #128 → PR #127 → PR #124 → PR #92 → PR #75).
-**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128 and #142; installer hardening remains PR #48 → #57.
-**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128 and #142; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.
-**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #142 — combined exact Scout coverage and artifact inventory/evidence. PR #97 is repository hygiene; PR #114 tracks dependency locking.
+**Current working branch:** `chore/remove-empty-script-package-markers-latest-20261205` (PR #146, stacked on PR #142 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).
+**Parallel work:** PR #29, #72, #75, #92, #97, #114, #124, #127, #128, #142 and #146; installer hardening remains PR #48 → #57.
+**Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #142 and #146; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.
+**Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #142 — combined exact Scout coverage and artifact inventory/evidence; #146 — empty script-package cleanup. PR #97 is preventive repository hygiene; PR #114 tracks dependency locking.
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -50,7 +50,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
 - Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
-- Repository hygiene audit of the current PR #128 head found 82 tracked files (442,135 bytes), including two zero-byte Python package markers (`scripts/__init__.py` and `scripts/benchmarks/__init__.py`). No tracked caches, databases, logs, downloaded binaries or build outputs were found. The empty markers are being removed in a separate cleanup review because scripts are not distributed from `src` and the benchmark test uses Python namespace-package imports.
+- Repository hygiene audit of the current PR #146 head found 80 tracked files, with no tracked caches, databases, logs, downloaded binaries, build outputs or empty package markers. PR #146 removes the two zero-byte `scripts` package markers; the existing benchmark test retains its import through Python namespace-package semantics.
 
 ## Current engineering cycle
 
@@ -59,6 +59,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - **Scout correctness:** PR #142 carries the exact Scout contract directly on PR #128 and requires exact generation, complete hash records, exact totals, no continuation and one unique requested/normalized path row per requested path. Its live smoke validates structured MCP and CLI responses.
 - **Artifact hot path:** PR #142 combines the Scout contract with artifact optimization directly on PR #128. It defers installer-only imports, uses the validated manifest boundary, shares typed verified installation evidence with Codebase Memory, and makes reduced-assurance status explicit without caching integrity results. CLI component inventory and Codebase Memory still verify full binary SHA-256.
 - **Filesystem efficiency:** PR #142 uses one no-follow `lstat` per reached component-state directory segment and one shared 1 MiB I/O chunk constant; exact call-count and path-classification regression tests are included.
+- **Repository cleanup:** PR #146 removes only the two empty `scripts` package markers; the benchmark test continues to import the script module through Python namespace-package semantics.
 - **Parallel work:** PR #114 tracks hash-locked dependencies; PR #97 handles generated/local-state ignores; PR #72 defers server adapters until tool invocation; PR #48 → #57 retain installer hardening.
 - **Superseded coverage/artifact branches:** PRs #122, #129, #130, #133 and #135–#141 were superseded during stack reconciliation; use PR #142 for the combined coverage/artifact implementation.
 - **Verification:** hosted CI/Secret Scan on the implementation stack have failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries. No exact-head test or scan pass is claimed. No latency/RSS percentage is claimed without same-host measurements.
@@ -118,7 +119,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Re-run push and pull-request CI and secret scanning after verified baseline changes.
 - [x] Validate the active OpenSpec change with the pinned standalone CLI in strict mode.
 - [x] Keep CI and Secret Scan green on the verified baseline PRs #44, #49 and #53.
-- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128 and #142 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries; this is infrastructure evidence, not a code test or a secret-scan result.
+- [ ] Restore executable hosted CI/Secret Scan runs for the current heads of #29, #48, #57, #72, #75, #92, #97, #114, #124, #127, #128, #142 and #146 before marking their changes verified. Recent implementation-stack jobs failed before runner assignment (`runner_id=0`, zero steps and no job logs), including retries; this is infrastructure evidence, not a code test or a secret-scan result.
 
 ## P1 — Self-contained bootstrap and reproducible runtime
 
