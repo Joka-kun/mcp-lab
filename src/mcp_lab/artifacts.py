@@ -463,6 +463,7 @@ def component_inventory(
     manifest = load_manifest(manifest_path)
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
+    state_components_root = _existing_directory_chain(root, (".state", "components"))
     inventory: list[dict[str, Any]] = []
     for component in manifest["components"]:
         component_id = component["id"]
@@ -471,8 +472,12 @@ def component_inventory(
         binary = None
         if component_id in _EXECUTABLES:
             artifact = _artifact_for(component, architecture)
-            version_root = _existing_directory_chain(
-                root, (".state", "components", component_id, component["version"])
+            version_root = (
+                _existing_directory_chain(
+                    state_components_root, (component_id, component["version"])
+                )
+                if state_components_root is not None
+                else None
             )
             if version_root is not None:
                 target = version_root / architecture.replace("/", "_")
