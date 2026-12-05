@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_lab.artifacts import ComponentInstallEvidence
 from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _root, _run, index_status, index_workspace, query_graph
 from mcp_lab.state import WorkspaceResolutionError, register_workspace, resolve_workspace
 
@@ -75,8 +76,14 @@ class CodebaseReceiptTests(unittest.TestCase):
                 "metadata": {"generation_matches": True, "hash_records_complete": True},
                 "path_total": len(paths),
                 "path_returned": len(paths),
+                "path_has_more": False,
                 "paths": [
-                    {"path": path, "status": "no_recorded_issue", "freshness": "metadata_match"}
+                    {
+                        "requested_path": path,
+                        "path": path,
+                        "status": "no_recorded_issue",
+                        "freshness": "metadata_match",
+                    }
                     for path in paths
                 ],
             })
@@ -279,6 +286,32 @@ class CodebaseReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(CodebaseMemoryError, "unsupported Codebase Memory operation"):
             _cbm(self.binary, self.workspace, {}, "delete_project", {"project": "test"})
 
+    def test_installed_binary_uses_centralized_component_evidence(self):
+        from mcp_lab.codebase import _installed_binary
+
+        evidence = ComponentInstallEvidence(
+            binary=self.product / ".state" / "components" / "codebase-memory" / "0.12.1" / "linux_amd64" / "bin" / "codebase-memory-mcp",
+            version="0.12.1",
+            artifact_sha256=ARTIFACT_SHA,
+            binary_sha256=BINARY_SHA,
+        )
+        with patch("mcp_lab.codebase.component_install_evidence", return_value=evidence) as lookup:
+            result = _installed_binary(self.product)
+        self.assertEqual(
+            result,
+            (
+                evidence.binary,
+                evidence.version,
+                evidence.artifact_sha256,
+                evidence.binary_sha256,
+            ),
+        )
+        lookup.assert_called_once_with(
+            self.product,
+            "codebase-memory",
+            manifest_path=None,
+        )
+
     def test_current_git_binary_and_coverage_are_fresh(self):
         self.index_once()
         with (
@@ -290,7 +323,9 @@ class CodebaseReceiptTests(unittest.TestCase):
                     "metadata": {"generation_matches": True, "hash_records_complete": True},
                     "path_total": 1,
                     "path_returned": 1,
+                    "path_has_more": False,
                     "paths": [{
+                        "requested_path": "src/mcp_lab/components.py",
                         "path": "src/mcp_lab/components.py",
                         "status": "no_recorded_issue",
                         "freshness": "metadata_match",
@@ -305,6 +340,64 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertTrue(result["fresh"])
         self.assertEqual(result["status"], "fresh")
         cbm.assert_called_once()
+
+    def test_coverage_response_must_match_exact_requested_path_set(self):
+        from mcp_lab.codebase import _coverage_status_map
+
+        paths = ("src/mcp_lab/components.py", "src/mcp_lab/server.py")
+
+        def row(path):
+            return {
+                "requested_path": path,
+                "path": path,
+                "status": "no_recorded_issue",
+                "freshness": "metadata_match",
+            }
+
+        def response(rows, **overrides):
+            payload = {
+                "metadata": {"generation_matches": True, "hash_records_complete": True},
+                "path_total": len(paths),
+                "path_returned": len(paths),
+                "path_has_more": False,
+                "paths": rows,
+            }
+            payload.update(overrides)
+            return json.dumps(payload)
+
+        cases = {
+            "duplicate path": response([row(paths[0]), row(paths[0])]),
+            "unrequested path": response([row(paths[0]), row("src/other.py")]),
+            "malformed row": response([row(paths[0]), None]),
+            "missing row": response([row(paths[0])]),
+            "truncated page": response([row(paths[0]), row(paths[1])], path_has_more=True),
+            "missing pagination flag": response([row(paths[0]), row(paths[1])], path_has_more=None),
+            "incorrect total": response([row(paths[0]), row(paths[1])], path_total=3),
+            "incorrect returned count": response([row(paths[0]), row(paths[1])], path_returned=1),
+            "request/path mismatch": response([
+                {**row(paths[0]), "requested_path": "src/other.py"},
+                row(paths[1]),
+            ]),
+        }
+
+        for case, payload in cases.items():
+            with self.subTest(case=case):
+                with patch("mcp_lab.codebase._cbm", return_value=payload):
+                    with self.assertRaises(CodebaseMemoryError):
+                        _coverage_status_map(
+                            self.binary, self.workspace, {}, "mcp-lab-test", paths
+                        )
+
+    def test_duplicate_coverage_request_is_rejected_before_native_call(self):
+        from mcp_lab.codebase import _coverage_status_map
+
+        path = "src/mcp_lab/components.py"
+        with patch("mcp_lab.codebase._cbm") as cbm:
+            with self.assertRaisesRegex(CodebaseMemoryError, "must be unique"):
+                _coverage_status_map(
+                    self.binary, self.workspace, {}, "mcp-lab-test", (path, path)
+                )
+        cbm.assert_not_called()
 
     def test_index_workspace_batches_coverage_paths_into_one_native_call(self):
         second = self.workspace / "src" / "mcp_lab" / "server.py"
@@ -455,7 +548,10 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(result["status"], "missing")
 
     def test_unregistered_workspace_id_is_rejected(self):
-        with patch("mcp_lab.codebase.resolve_workspace", side_effect=WorkspaceResolutionError("workspace is not registered: not-registered")):
+        with patch(
+            "mcp_lab.codebase.resolve_workspace",
+            side_effect=WorkspaceResolutionError("workspace is not registered: not-registered"),
+        ):
             with self.assertRaisesRegex(CodebaseMemoryError, "workspace is not registered"):
                 index_status(self.product, "not-registered")
 
@@ -501,14 +597,13 @@ class CodebaseReceiptTests(unittest.TestCase):
                 "time.sleep(30)"
             )
             parent = (
-                "import os,subprocess,sys,time; "
+                "import subprocess,sys; "
                 "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]]); "
-                "[time.sleep(0.005) for _ in range(200) if not os.path.exists(sys.argv[1])]; "
                 "print('leader-exited', flush=True)"
             )
             command = [sys.executable, "-c", parent, str(pid_file), child]
-            output = _run(command, Path(temporary), os.environ.copy(), 3, "process group fixture")
-            self.assertEqual(output, "leader-exited\n")
+            with self.assertRaisesRegex(CodebaseMemoryError, "timed out after 1s"):
+                _run(command, Path(temporary), os.environ.copy(), 1, "process group fixture")
 
             self.assertTrue(pid_file.is_file())
             child_pid = int(pid_file.read_text(encoding="utf-8"))
