@@ -31,6 +31,20 @@ class ProcessRunnerError(RuntimeError):
         self.kind = kind
 
 
+def git_environment(home: Path) -> dict[str, str]:
+    """Build the minimal isolated host environment used by local Git commands."""
+    return {
+        "PATH": os.defpath,
+        "HOME": str(home),
+        "TMPDIR": str(home),
+        "LC_ALL": "C.UTF-8",
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
 def _reap_leader(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is None:
         try:

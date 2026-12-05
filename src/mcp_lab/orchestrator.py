@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from mcp_lab import run_store
-from mcp_lab._process import ProcessResult, run_bounded_process
+from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.state import (
     WORKFLOW_SCRATCH, _assert_owned_private, guarded_operation, maintenance_lock,
     private_state_dir, remove_workflow_scratch, resolve_workspace,
@@ -88,17 +88,7 @@ def _executable(value: str) -> str:
 
 
 def _environment(home: Path) -> dict[str, str]:
-    return {
-        "PATH": os.defpath,
-        "HOME": str(home),
-        "TMPDIR": str(home),
-        "LC_ALL": "C.UTF-8",
-        "GIT_ALLOW_PROTOCOL": "file",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_TERMINAL_PROMPT": "0",
-    }
-
+    return gitgit_environment(home)
 
 def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None = None) -> str:
     executable = shutil.which("git", path=os.defpath)
@@ -107,7 +97,7 @@ def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None =
     result = run_bounded_process(
         [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],
         cwd=cwd,
-        environment=_environment(home) | (environment or {}),
+        environment=git_environment(home) | (environment or {}),
         timeout_seconds=120,
         max_total_output_bytes=65536,
     )
@@ -253,7 +243,7 @@ def _launch(
 
         return launch(image, argv, workspace, home, variables)
     return run_bounded_process(
-        argv, cwd=workspace, environment=_environment(home) | variables,
+        argv, cwd=workspace, environment=git_environment(home) | variables,
         timeout_seconds=180, max_total_output_bytes=_MAX_PATCH,
     )
 

@@ -7,8 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from mcp_lab._process import run_bounded_process
-from mcp_lab.orchestrator import _environment
+from mcp_lab._process import git_environment, run_bounded_process
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
 
@@ -16,7 +15,7 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
 def _github(gh: str, home: Path, environment: dict[str, str], *args: str) -> Any:
     result = run_bounded_process(
         [gh, "api", "--hostname", "github.com", *args],
-        cwd=home, environment=_environment(home) | environment,
+        cwd=home, environment=git_environment(home) | environment,
         timeout_seconds=90, max_total_output_bytes=1024 * 1024,
     )
     if result.returncode:
