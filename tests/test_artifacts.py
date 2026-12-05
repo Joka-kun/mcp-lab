@@ -172,7 +172,7 @@ class ArtifactInstallerTests(unittest.TestCase):
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
                 patch(
-                    "mcp_lab.artifacts.urlopen",
+                    "urllib.request.urlopen",
                     return_value=FakeResponse(archive, "https://evil.example/payload"),
                 ),
             ):
