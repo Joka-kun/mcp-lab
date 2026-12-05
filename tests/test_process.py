@@ -81,7 +81,7 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         invalid_environments = (
             {"": "value"},
             {"INVALID=KEY": "value"},
-            {"INVALID": "value\\x00"},
+            {"INVALID": "value" + chr(0)},
         )
         for environment in invalid_environments:
             with self.subTest(environment=environment):
