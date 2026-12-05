@@ -32,6 +32,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **WHEN** an operator selects a registered workspace and the exact ID of a task in its Beads store
 - **THEN** the CLI reads the task and reports the associated SQLite run if it exists
 
+#### Scenario: An operator submits an existing Beads task
+
+- **WHEN** an operator requests a new queued run using the content of an existing Beads task
+- **THEN** the CLI uses the title and description only if Beads reports that exact task as ready
+- **AND** a repeated submission uses the original run and the existing submission checks
+
 #### Scenario: An operator cancels waiting work
 
 - **WHEN** an operator cancels a waiting run before a worker claims it

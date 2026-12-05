@@ -152,3 +152,6 @@ For an existing Beads task, add `--beads-task mcplab-abc --spec-change recover-l
 
 
 Read an existing task and its execution status using `mcp-lab --root /path/to/mcp-lab workflow task TASK-ID --project-id PROJECT_ID`. The workspace must already contain a local Beads store, and the MCP Lab installation must have the pinned Beads component. This view reads the task from Beads and looks up the linked run in SQLite by its existing request key.
+
+
+For a queued call, replace `--request` with `--from-beads --beads-task TASK-ID` to take the request title and description from Beads. MCP Lab checks readiness for that exact ID before creating a new run. If the run already exists, SQLite supplies the original request for replay validation.

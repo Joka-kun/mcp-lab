@@ -321,6 +321,35 @@ class LocalWorkflowTests(unittest.TestCase):
                 self.assertEqual(main(["workflow", "task", "mcplab-abc", "--workspace-id", self.workspace]), 1)
             self.assertIn("exact requested task ID", stderr.getvalue())
 
+    def test_from_beads_requires_ready_task_and_replays_original_submission(self):
+        (self.repo / ".beads").mkdir()
+        arguments = [
+            "start", "--workspace-id", self.workspace, "--from-beads", "--beads-task", "mcplab-abc",
+            "--worker-image", "fixture", "--queue", "--patch", str(self.patch),
+            "--check", "/usr/local/bin/python",
+        ]
+        with (
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path(sys.executable)),
+            patch("mcp_lab.beads.run_bounded_process") as reader,
+        ):
+            reader.return_value = SimpleNamespace(returncode=0, stdout="[]")
+            with redirect_stderr(StringIO()) as stderr:
+                self.assertEqual(main(["workflow", *arguments]), 1)
+            self.assertIn("missing or not ready", stderr.getvalue())
+            self.assertEqual(self.call("list")[1], [])
+            reader.side_effect = [
+                SimpleNamespace(returncode=0, stdout='[{"id":"mcplab-abc"}]'),
+                SimpleNamespace(returncode=0, stdout=json.dumps([
+                    {"id": "mcplab-abc", "title": "Update", "description": "Use the existing base."},
+                ])),
+            ]
+            code, run = self.call(*arguments)
+            self.assertEqual(code, 0)
+            self.assertEqual(run["request"], "Update\n\nUse the existing base.")
+            self.assertIn("ready", reader.call_args_list[-2].args[0])
+            reader.side_effect = AssertionError("replay queried Beads again")
+            self.assertEqual(self.call(*arguments)[1], run)
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 

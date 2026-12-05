@@ -132,7 +132,9 @@ def _parser() -> argparse.ArgumentParser:
     workflow_root = workflow_start.add_mutually_exclusive_group(required=True)
     workflow_root.add_argument("--workspace-id")
     workflow_root.add_argument("--project-id", help="local or hybrid project ID")
-    workflow_start.add_argument("--request", required=True)
+    workflow_request = workflow_start.add_mutually_exclusive_group(required=True)
+    workflow_request.add_argument("--request")
+    workflow_request.add_argument("--from-beads", action="store_true", help="use the title and description of a ready Beads task")
     initial_candidate = workflow_start.add_mutually_exclusive_group()
     initial_candidate.add_argument("--patch", type=Path)
     initial_candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
@@ -204,7 +206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
 
     manifest_path = None
-    if args.command in {"components", "bootstrap", "openspec"} or args.handler == "workflow_task":
+    if args.command in {"components", "bootstrap", "openspec"} or args.handler == "workflow_task" or getattr(args, "from_beads", False):
         checkout_manifest = project_root / "versions" / "components.lock.json"
         if checkout_manifest.is_file():
             manifest_path = checkout_manifest
@@ -257,8 +259,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     from mcp_lab.projects import resolve_local_project
 
                     workspace_id = resolve_local_project(args.project_id).workspace_id
+                request = args.request
+                if args.from_beads:
+                    from mcp_lab.beads import ready_request
+
+                    if not args.queue or args.beads_task is None:
+                        raise ValueError("--from-beads requires --queue and --beads-task")
+                    request = ready_request(project_root, workspace_id, args.beads_task, manifest_path=manifest_path)
                 run = start_run(
-                    workspace_id, args.request, args.check, project_id=args.project_id,
+                    workspace_id, request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
                     executor=args.executor, request_key=args.request_key,
                     beads_task=args.beads_task, spec_change=args.spec_change,
