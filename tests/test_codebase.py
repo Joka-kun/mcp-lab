@@ -233,6 +233,66 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(result["status"], "fresh")
         cbm.assert_called_once()
 
+    def test_coverage_status_map_rejects_inexact_path_sets(self):
+        from mcp_lab.codebase import _coverage_status_map
+
+        first = {
+            "path": "src/mcp_lab/components.py",
+            "status": "no_recorded_issue",
+            "freshness": "metadata_match",
+        }
+        second = {
+            "path": "src/mcp_lab/server.py",
+            "status": "no_recorded_issue",
+            "freshness": "metadata_match",
+        }
+        requested = ("src/mcp_lab/components.py", "src/mcp_lab/server.py")
+        cases = (
+            ("duplicate", [first, first], "duplicate path"),
+            ("unrequested", [first, {**second, "path": "README.md"}], "unrequested path"),
+            ("missing", [first], "requested path set"),
+            ("malformed", [first, None], "invalid path result"),
+        )
+        for name, rows, message in cases:
+            with self.subTest(name=name):
+                payload = {
+                    "metadata": {"generation_matches": True, "hash_records_complete": True},
+                    "path_total": len(requested),
+                    "path_returned": len(requested),
+                    "paths": rows,
+                }
+                with patch("mcp_lab.codebase._cbm", return_value=json.dumps(payload)):
+                    with self.assertRaisesRegex(CodebaseMemoryError, message):
+                        _coverage_status_map(
+                            Path("/unused/codebase-memory"),
+                            self.workspace,
+                            {},
+                            "mcp-lab-test",
+                            requested,
+                        )
+
+    def test_coverage_status_map_rejects_mismatched_total(self):
+        from mcp_lab.codebase import _coverage_status_map
+
+        payload = {
+            "metadata": {"generation_matches": True, "hash_records_complete": True},
+            "path_total": 3,
+            "path_returned": 2,
+            "paths": [
+                {"path": "src/mcp_lab/components.py", "status": "no_recorded_issue", "freshness": "metadata_match"},
+                {"path": "src/mcp_lab/server.py", "status": "no_recorded_issue", "freshness": "metadata_match"},
+            ],
+        }
+        with patch("mcp_lab.codebase._cbm", return_value=json.dumps(payload)):
+            with self.assertRaisesRegex(CodebaseMemoryError, "requested path set"):
+                _coverage_status_map(
+                    Path("/unused/codebase-memory"),
+                    self.workspace,
+                    {},
+                    "mcp-lab-test",
+                    ("src/mcp_lab/components.py", "src/mcp_lab/server.py"),
+                )
+
     def test_index_workspace_batches_coverage_paths_into_one_native_call(self):
         second = self.workspace / "src" / "mcp_lab" / "server.py"
         second.write_text("def create_server(): pass\n", encoding="utf-8")
