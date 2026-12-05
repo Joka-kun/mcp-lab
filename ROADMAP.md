@@ -5,10 +5,10 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `refactor/shared-bounded-process-runner-current` (stacked on PR #29).  
+**Current working branch:** `chore/reconcile-generated-artifact-ignores-on-pr75` (stacked on PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
-**Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
+**Draft PR:** #94 — repository hygiene and generated-artifact ignore policy (stacked on PR #75).
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -55,7 +55,10 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - The Codebase adapter keeps its existing 2 MiB per-stream budget and domain-specific errors; the shared helper adds no dependency, daemon, container or network hop.
 - Tests cover concurrent stdout/stderr capture, native exit codes, per-stream and total limits, invalid inputs and descendant cleanup after the original process exits. A new regression test also verifies that descendants receive time to complete SIGTERM handlers before forced termination.
 - PR #75 hosted CI and Secret Scan attempts failed before runner assignment (`runner_id=0`, empty runner name, zero steps); no suite or scan ran on this exact head. Eight focused process-runner checks were reported for the earlier head; the graceful-shutdown regression is newly added and still requires execution.
-- The OpenSpec lifecycle from PR #37 will be ported separately onto the current Core after the shared process runner is reviewed.
+- PR #91 (stacked on PR #92 → PR #75) is the selected OpenSpec lifecycle: registered workspace IDs, shared resolver, strict validation, explicit archive confirmation and disposable-copy delta-merge smoke.
+- PR #94 (current branch) rebases the generated-artifact/local-state ignore policy onto the selected PR #75 base; it does not delete files or change runtime behavior.
+- The selected PR #75 tree contains 62 tracked files (338,725 bytes), no zero-byte files, and no tracked caches, databases, logs, downloaded binaries or build outputs. No deletion was justified.
+- ADR #0019 is reserved for dependency locking (PR #80); OpenSpec uses ADR #0020; the shared process runner uses ADR #0021.
 
 ## Implemented
 
