@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,8 +44,7 @@ _SAFE_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
 _MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 _MAX_BINARY_BYTES = 512 * 1024 * 1024
 _MAX_RECEIPT_BYTES = 64 * 1024
-_HASH_CHUNK_BYTES = 1024 * 1024
-_CHUNK_SIZE = 1024 * 1024
+_IO_CHUNK_BYTES = 1024 * 1024
 
 
 class ArtifactError(RuntimeError):
@@ -95,14 +95,19 @@ def _safe_directory_chain(root: Path, parts: tuple[str, ...]) -> Path:
 
 
 def _existing_directory_chain(root: Path, parts: tuple[str, ...]) -> Path | None:
+    """Inspect each existing state directory with one no-follow metadata lookup."""
     current = root
     for part in parts:
         current = current / part
-        if current.is_symlink():
-            raise ArtifactError(f"refusing symlinked state directory: {current}")
-        if not current.exists():
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
             return None
-        if not current.is_dir():
+        except OSError as exc:
+            raise ArtifactError(f"cannot inspect state directory: {current}") from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise ArtifactError(f"refusing symlinked state directory: {current}")
+        if not stat.S_ISDIR(info.st_mode):
             raise ArtifactError(f"state path is not a real directory: {current}")
     return current
 
@@ -181,7 +186,7 @@ def _download_verified(
                 raise ArtifactError(f"release redirected to an untrusted host: {final_host}")
             with destination.open("xb") as output:
                 while True:
-                    chunk = response.read(_CHUNK_SIZE)
+                    chunk = response.read(_IO_CHUNK_BYTES)
                     if not chunk:
                         break
                     received += len(chunk)
@@ -207,7 +212,7 @@ def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: i
     copied = 0
     with destination.open("xb") as output:
         while True:
-            chunk = source.read(_CHUNK_SIZE)
+            chunk = source.read(_IO_CHUNK_BYTES)
             if not chunk:
                 break
             copied += len(chunk)
@@ -259,7 +264,7 @@ def _extract_executable(archive_path: Path, destination: Path, allowed_names: tu
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
-        while chunk := source.read(_HASH_CHUNK_BYTES):
+        while chunk := source.read(_IO_CHUNK_BYTES):
             digest.update(chunk)
     return digest.hexdigest()
 
