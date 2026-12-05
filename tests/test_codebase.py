@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.codebase import CodebaseMemoryError, _cbm, _root, _run, index_status, index_workspace, query_graph
+from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _root, _run, index_status, index_workspace, query_graph
 from mcp_lab.state import get_workspace, register_workspace
 
 HEAD = "a" * 40
@@ -133,9 +133,10 @@ class CodebaseReceiptTests(unittest.TestCase):
         with (
             patch("mcp_lab.codebase._root", wraps=_root) as root_check,
             patch("mcp_lab.codebase.get_workspace", wraps=get_workspace) as workspace_lookup,
+            patch("mcp_lab.codebase._coverage_path", wraps=_coverage_path) as coverage_check,
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
-            patch("mcp_lab.codebase._env", return_value={}),
+            patch("mcp_lab.codebase._env", return_value={}) as env_builder,
             patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
         ):
             result = query_graph(
@@ -148,6 +149,8 @@ class CodebaseReceiptTests(unittest.TestCase):
             )
         root_check.assert_called_once_with(self.product)
         workspace_lookup.assert_called_once_with(self.workspace_id)
+        coverage_check.assert_called_once_with(self.workspace, "src/mcp_lab/components.py")
+        env_builder.assert_called_once_with(self.product, self.workspace)
         self.assertEqual(result["workspace_id"], self.workspace_id)
         self.assertEqual(result["workspace_name"], "workspace")
         self.assertEqual(result["git_head_sha"], receipt["git_head_sha"])
