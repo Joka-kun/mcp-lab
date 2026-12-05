@@ -27,6 +27,7 @@
 - Reuse `mcp_lab._process.run_bounded_process` for native process supervision; do not create per-adapter selector, timeout or process-group implementations.
 - Reuse `mcp_lab.state.resolve_workspace` for registered-root validation; do not duplicate workspace lookup/path-canonicalization logic in adapters.
 - Keep fixed argv, registered-workspace validation, environment allowlists, timeout budgets, output limits and domain-specific error mapping in each adapter.
+- Treat `mcp_lab.components.load_manifest` as the validated manifest boundary; do not call `validate_manifest` again on its detached result.
 - Scope file access to explicitly selected workspaces and reject traversal and symlink escapes.
 - Keep secrets out of Git, logs, test fixtures and generated artifacts.
 - Never add raw Docker socket, unrestricted shell, root or host-network access to the Core.
