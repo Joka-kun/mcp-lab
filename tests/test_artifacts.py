@@ -20,6 +20,8 @@ from mcp_lab.artifacts import (
     component_inventory,
     install_component,
     _existing_directory_chain,
+    _installed_binary,
+    _sha256_fd,
     linux_architecture,
 )
 from mcp_lab.components import load_manifest
@@ -179,7 +181,7 @@ assert not unexpected, sorted(unexpected)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
                 patch(
-                    "mcp_lab.artifacts._sha256_file",
+                    "mcp_lab.artifacts._sha256_fd",
                     side_effect=AssertionError("fast inventory must not hash installed binaries"),
                 ),
             ):
@@ -206,6 +208,83 @@ assert not unexpected, sorted(unexpected)
                 machine="x86_64",
             )
         self.assertEqual(validator.call_count, 1)
+
+    def test_installed_binary_uses_nofollow_openat_and_hashes_the_open_descriptor(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+            target = binary.parents[1]
+            beads = next(item for item in manifest["components"] if item["id"] == "beads")
+            artifact = beads["artifacts"]["linux/amd64"]
+            calls = []
+            original_open = os.open
+
+            def counted_open(path, flags, *args, **kwargs):
+                calls.append((path, flags, kwargs.get("dir_fd")))
+                return original_open(path, flags, *args, **kwargs)
+
+            with (
+                patch("mcp_lab.artifacts.os.open", side_effect=counted_open),
+                patch(
+                    "mcp_lab.artifacts._sha256_file",
+                    side_effect=AssertionError("verification must hash the already-open descriptor"),
+                ),
+                patch("mcp_lab.artifacts._sha256_fd", wraps=_sha256_fd) as hash_fd,
+            ):
+                installed = _installed_binary(
+                    target, "beads", "1.3.4", "linux/amd64", artifact
+                )
+
+            self.assertIsNotNone(installed)
+            self.assertEqual(installed[0], binary)
+            self.assertEqual([call[0] for call in calls], [target, "bin", "install.json", "bd"])
+            self.assertTrue(all(flags & os.O_NOFOLLOW for _, flags, _ in calls))
+            self.assertEqual([dir_fd is None for _, _, dir_fd in calls], [True, False, False, False])
+            self.assertEqual(hash_fd.call_count, 1)
+
+    def test_symlinked_install_receipt_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+            receipt = binary.parents[1] / "install.json"
+            external_receipt = Path(outside) / "install.json"
+            external_receipt.write_text("{}", encoding="utf-8")
+            receipt.unlink()
+            receipt.symlink_to(external_receipt)
+            with patch("mcp_lab.artifacts.load_manifest", return_value=manifest):
+                with self.assertRaisesRegex(ArtifactError, "symlink inside component installation"):
+                    component_inventory(root, system="Linux", machine="x86_64")
+
+    def test_symlinked_installed_binary_is_rejected(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+            external_binary = Path(outside) / "bd"
+            external_binary.write_bytes(b"#!/bin/sh\\nexit 0\\n")
+            external_binary.chmod(0o755)
+            binary.unlink()
+            binary.symlink_to(external_binary)
+            with patch("mcp_lab.artifacts.load_manifest", return_value=manifest):
+                with self.assertRaisesRegex(ArtifactError, "symlink inside component installation"):
+                    component_inventory(root, system="Linux", machine="x86_64")
 
     def test_installed_binary_tampering_is_rejected(self):
         archive = make_archive()
