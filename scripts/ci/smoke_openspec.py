@@ -46,7 +46,19 @@ def main() -> int:
         shutil.copytree(source, scratch / "openspec")
         changes = scratch / "openspec" / "changes"
         fixture_name = "archive-smoke-ci"
-        shutil.copytree(changes / "greenfield-platform", changes / fixture_name)
+        source_change = changes / "greenfield-platform"
+        delta_root = source_change / "specs"
+        delta_specs = list(delta_root.rglob("spec.md"))
+        if not delta_specs:
+            raise RuntimeError("greenfield-platform has no spec deltas to verify")
+        expected_requirements = {
+            delta.relative_to(delta_root): re.findall(
+                r"(?m)^### Requirement: .+$",
+                delta.read_text(encoding="utf-8"),
+            )
+            for delta in delta_specs
+        }
+        shutil.copytree(source_change, changes / fixture_name)
         tasks = changes / fixture_name / "tasks.md"
         content = tasks.read_text(encoding="utf-8")
         content = re.sub(r"(?m)^(\s*-\s*)\[ \]", r"\1[x]", content)
@@ -69,9 +81,17 @@ def main() -> int:
                 f"OpenSpec archive did not move the change atomically: "
                 f"active={active.exists()}, archives={len(archived)}"
             )
-        spec_files = list((scratch / "openspec" / "specs").rglob("spec.md"))
-        if not spec_files:
-            raise RuntimeError("OpenSpec archive did not retain the merged main specifications")
+        merged_specs = scratch / "openspec" / "specs"
+        for relative_path, requirement_headers in expected_requirements.items():
+            merged_spec = merged_specs / relative_path
+            if not merged_spec.is_file():
+                raise RuntimeError(f"OpenSpec archive did not create merged spec: {relative_path}")
+            merged_content = merged_spec.read_text(encoding="utf-8")
+            missing = [header for header in requirement_headers if header not in merged_content]
+            if missing:
+                raise RuntimeError(
+                    f"OpenSpec archive did not merge requirements from {relative_path}: {missing}"
+                )
 
     print("OpenSpec 2.3.0 through MCP Lab: list/show/strict-validate/archive scratch lifecycle: PASS")
     return 0
