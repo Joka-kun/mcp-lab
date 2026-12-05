@@ -20,6 +20,7 @@ class LabStatus(BaseModel):
     developer_profile_status: str
     developer_component_count: int
     installed_developer_component_count: int
+    component_integrity_status: str
     agent_side_developer_component_count: int
     qualified_developer_component_count: int
     registered_workspace_count: int
