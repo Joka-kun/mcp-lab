@@ -49,6 +49,9 @@ def _child_environment() -> dict[str, str]:
         "XDG_DATA_HOME",
     )
     environment = {key: os.environ[key] for key in allowed if os.environ.get(key)}
+    # The executable is absolute; never let a caller-controlled PATH select
+    # helpers if the native CLI invokes any child tools.
+    environment["PATH"] = os.defpath
     environment.update(
         {
             "CI": "true",

@@ -12,6 +12,7 @@ from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab.cli import main
 from mcp_lab.openspec import (
     OpenSpecError,
+    _child_environment,
     _run_native,
     _workspace_root,
     archive_change,
@@ -47,6 +48,12 @@ class OpenSpecAdapterTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    @patch.dict(os.environ, {"PATH": "/tmp/untrusted-bin", "OPENAI_API_KEY": "must-not-leak"}, clear=True)
+    def test_child_environment_uses_fixed_path_and_does_not_inherit_secrets(self):
+        environment = _child_environment()
+        self.assertEqual(environment["PATH"], os.defpath)
+        self.assertNotIn("OPENAI_API_KEY", environment)
 
     @patch("mcp_lab.openspec.component_install_status")
     @patch("mcp_lab.openspec._run_native")

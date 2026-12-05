@@ -28,7 +28,7 @@ MCP Lab already owns a small workspace registry. Every file/process adapter must
 - Resolve the installed binary through the existing checksum/receipt verifier.
 - Construct a fixed argument vector for each supported operation.
 - Validate item names as lowercase kebab-case; for archive, also require an existing non-symlink active change directory.
-- Use stdin=DEVNULL, a minimal environment, no shell, a 30-second default timeout, a 120-second archive timeout and a 1 MB combined output cap.
+- Use stdin=DEVNULL, a minimal environment with fixed system PATH, no shell, a 30-second default timeout, a 120-second archive timeout and a 1 MB combined output cap.
 - Delegate concurrent stdout/stderr draining, deadlines, output bounds and process-group cleanup to `mcp_lab._process.run_bounded_process`.
 - Preserve native exit status and output.
 - Require `--confirm` before invoking native archive with `--yes`; always retain native validation.

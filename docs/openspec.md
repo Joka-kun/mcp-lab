@@ -58,7 +58,7 @@ Without `--confirm`, MCP Lab rejects the request before resolving the workspace,
 - Fixed executable: the checksum-verified OpenSpec binary installed in MCP Lab's project-local component state.
 - Fixed argv per operation; caller input is limited to a validated item name and enumerated options.
 - Explicit cwd resolved from the registered workspace ID.
-- Environment allowlist; update checks and telemetry are disabled for the child process.
+- Environment allowlist with a fixed system PATH (the binary itself is absolute); update checks and telemetry are disabled for the child process.
 - Shared `mcp_lab._process` runner; no second selector/subprocess/process-group implementation.
 - 30-second default deadline, 120 seconds for archive and a 1 MB combined stdout/stderr cap.
 - Process-group cleanup on success, timeout, output overflow or exceptional exit.
