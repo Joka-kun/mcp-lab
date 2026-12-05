@@ -8,24 +8,24 @@ MCP Lab is a standalone, local-first development system. OpenSpec owns requireme
 | --- | --- | --- |
 | Distribution | One Docker image carries MCP Lab, Beads, OpenSpec and Codebase Memory. The image was verified with fresh state and networking disabled. | Building the image downloads pinned artifacts. A prepared image runs offline. |
 | Local projects | Explicit Local, GitHub and Hybrid attachments. Local verification uses a recorded Git base and retains the original checkout. | GitHub inspection and delivery use the operator host's authenticated GitHub CLI. |
-| Queue and worker | SQLite records attempts, reviews and delivery evidence. One queue worker per state directory runs isolated Docker steps, recovers interrupted work and supports cancelling waiting runs and retrying failed Docker runs. | Multi-worker coordination and cross-host leases remain open. |
+| Queue and worker | SQLite records attempts, reviews and delivery evidence. One coordinator per state directory runs up to two isolated Docker executions, recovers interrupted work and supports cancelling waiting runs and retrying failed Docker runs. | The coordinator runs on one host. The default is one execution slot. |
 | Beads intake | The CLI reads task details, queues a selected ready task or picks the highest-priority ready task. An idle worker can pull tasks and rechecks readiness before execution. | Updating Beads with verified outcomes remains open. |
-| Review and delivery | Separate review checks the verified tree. Confirmed publication can create a draft PR and inspect CI for its recorded commit. | A durable remote-operation queue and explicit reconciliation are still needed. |
+| Review and delivery | Separate review checks the verified tree. Confirmed publication can create a draft PR and inspect CI for its recorded commit. | Approved intents persist in SQLite. The operator can reconcile a pending PR with read-only GitHub calls. |
 | Mini-PC | The release with bundled tools runs under Olympus at revision [4718e02e](https://github.com/Joka-kun/mcp-lab/commit/4718e02ea8f967aaade49dc5ecc29e793ff1753a7440db972d8b09404c8c5da1). The state directory is mounted from the deployment directory. | Production operation and new commits in main have separate verification evidence. |
 
-The most recent checked GitHub-hosted [CI](https://github.com/Joka-kun/mcp-lab/actions/runs/47557173842) and [secret scan](https://github.com/Joka-kun/mcp-lab/actions/runs/47557173879) on `d8044c59` had no assigned runner and executed zero steps. Use local and mini-PC results as separate evidence until a hosted job executes. See [performance measurements](docs/performance.md).
+GitHub-hosted [CI](https://github.com/Joka-kun/mcp-lab/actions/runs/47557579273) and [Secret Scan](https://github.com/Joka-kun/mcp-lab/actions/runs/47557579353) on `91f5ef3f` had no assigned runner and executed zero steps. The local suite and pinned Gitleaks ran separately. See [performance measurements](docs/performance.md).
 
-## Remaining orchestrator work
+## Qualification
 
-| Priority | Deliverable | Acceptance |
+| Area | Verified | Remaining |
 | --- | --- | --- |
-| Next | **Qualify one complete Local and Hybrid workflow** (`mcplab-accept`) | Register a disposable project from a fresh release. Use an actual Beads task, OpenSpec change and configured executor. Verify the patch, review the same Git tree, and confirm the source checkout is clean. For Hybrid, exercise read-only GitHub access and the approved draft PR path with a test fixture. |
-| Next | **Backup and restore** (`mcplab-recovery`) | Take and restore a backup of Beads, SQLite and required artifacts in a fresh directory. Recover an interrupted run and demonstrate rollback without touching the live instance. |
-| Next | **GitHub reconciliation** (`mcplab-delivery`) | Persist approved remote actions. Simulate a lost response after draft creation and verify that the retry finds the same PR and exact head. |
-| After workflow qualification | **Superpowers** (`mcplab-skills`) | Confirm discovery and use of the pinned skills in a supported agent harness. |
-| After workflow qualification | **BMad Loop decision** (`mcplab-bmad`) | Compare the existing workflow with BMad Loop on the same task and record the integration decision in OpenSpec. |
-| After recovery qualification | **Multiple workers** | Run two isolated tasks, prove that only one attempt claims a task, recover on process loss and measure the mini-PC resource budget. |
-| Later | **Platform qualification** | Qualify native ARM64 and artifact signatures, managed tunnel restart, and scoped read-only host diagnostics. |
+| Local and Hybrid (`mcplab-accept`) | The [acceptance fixture](scripts/ci/accept_workflow.sh) connects real Beads and OpenSpec to offline verification and exact-tree review. Authenticated read-only access was checked through MCP Lab on the real GitHub repository. | Run a real AI executor and an independent AI reviewer with an available free model. |
+| Backup and recovery (`mcplab-recovery`) | [Rehearsal and rollback](docs/recovery.md) use Beads backup, SQLite and workflow artifacts in disposable directories. | Test an approved production upgrade using the corresponding backup. |
+| GitHub reconciliation (`mcplab-delivery`) | Local bare Git and a GitHub API fixture simulate a dropped response, a pending intent, SHA drift and recovery of the original draft. | A real draft publication requires a dedicated test destination and explicit approval. |
+| Superpowers (`mcplab-skills`) | Codex 0.158.0 discovered four pinned 7.0.2 skills in a fresh trusted fixture. | Exercise skill use in an actual agent run. |
+| BMad Loop (`mcplab-bmad`) | The [OpenSpec decision](openspec/changes/repository-developer-profile/design.md#bmad-loop-integration-decision) keeps one scheduler and one task ledger. | Compare the same task as an optional methodology pilot with a free runner for both sides. |
+| Parallel work | Two independent fixture checks ran simultaneously under the same coordinator on the mini-PC. Repeated Beads intake returned the original run ID. | Larger workloads and separate coordinator hosts require their own qualification. |
+| Platform | Offline amd64 candidate, Codebase Memory Sigstore checksums for both architecture pins, and read-only `mcp-lab doctor`. | Native ARM64 execution and managed tunnel restart against an isolated ChatGPT connector. |
 
 ## Release gate
 

@@ -40,6 +40,17 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["developer_component_count"], 4)
         self.assertEqual(payload["qualified_developer_component_count"], 0)
 
+    def test_doctor_does_not_initialize_missing_state(self):
+        output = StringIO()
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary) / "missing"
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}), redirect_stdout(output):
+                self.assertEqual(main(["doctor"]), 0)
+            self.assertFalse(state.exists())
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["state_directory"], "missing")
+        self.assertIsNone(payload["state_free_bytes"])
+
     def test_components_list_reports_installation_and_qualification(self):
         code, output = self.run_cli(["components", "list"])
         payload = json.loads(output)

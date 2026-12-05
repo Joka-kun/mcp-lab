@@ -146,11 +146,16 @@ def recent_runs(limit: int) -> list[dict[str, Any]]:
                       json_extract(payload, '$.workspace_id') AS workspace_id,
                       json_array_length(payload, '$.attempts') AS attempts,
                       json_extract(payload, '$.beads_task') AS beads_task,
-                      json_extract(payload, '$.spec_change') AS spec_change
+                      json_extract(payload, '$.spec_change') AS spec_change,
+                      CASE WHEN json_type(payload, '$.delivery') = 'object'
+                           THEN CASE WHEN json_type(payload, '$.delivery.pull_request') = 'text'
+                                     THEN 'published' ELSE 'pending' END
+                           END AS delivery_status
                FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
             (limit,),
         )
         return [
-            {key: row[key] for key in row.keys() if key not in {"beads_task", "spec_change"} or row[key] is not None}
+            {key: row[key] for key in row.keys()
+             if key not in {"beads_task", "spec_change", "delivery_status"} or row[key] is not None}
             for row in rows
         ]

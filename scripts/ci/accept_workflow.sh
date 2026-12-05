@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Exercises the host coordinator against a prebuilt distribution on a Docker host.
+set -euo pipefail
+
+: "${MCP_LAB_WORKER_IMAGE:?set to the candidate image tag}"
+: "${BEADS_BIN:?set to the checksum-verified bd executable from that image}"
+: "${MCP_LAB_BUNDLED_COMPONENTS_DIR:?set to the component directory copied from the candidate image}"
+source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(mktemp -d)"
+trap 'rm -rf -- "$root"' EXIT
+export PYTHONPATH="$source_root/src" PYTHONDONTWRITEBYTECODE=1
+export MCP_LAB_STATE_DIR="$root/state" CI=true BD_DISABLE_METRICS=1
+cli() { python3 -m mcp_lab.cli --root "$source_root" "$@"; }
+field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+
+repo="$root/local"
+git init -q "$repo"
+git -C "$repo" config user.name "MCP Lab fixture"
+git -C "$repo" config user.email "fixture@example.invalid"
+printf 'before\n' > "$repo/value"
+mkdir -p "$repo/openspec/changes"
+cp "$source_root/openspec/config.yaml" "$repo/openspec/"
+cp -R "$source_root/openspec/changes/recover-local-runs" "$repo/openspec/changes/"
+cat > "$repo/executor" <<'PY'
+#!/usr/local/bin/python
+import os
+from pathlib import Path
+assert "fixture change" in Path(os.environ["MCP_LAB_REQUEST_FILE"]).read_text()
+print("""diff --git a/value b/value
+--- a/value
++++ b/value
+@@ -1 +1 @@
+-before
++after""")
+PY
+cat > "$repo/check.py" <<'PY'
+import os
+import time
+from pathlib import Path
+
+assert Path("value").read_text() == "after\n"
+assert len(Path("/proc/net/route").read_text().splitlines()) == 1
+assert not Path("/var/run/docker.sock").exists()
+assert Path(".git/objects/info/alternates").read_text().strip() == "/source/.git/objects"
+start = time.monotonic()
+time.sleep(3)
+peak = Path("/sys/fs/cgroup/memory.peak")
+print(start, time.monotonic(), peak.read_text().strip() if peak.exists() else 0)
+PY
+cat > "$repo/reviewer" <<'PY'
+#!/usr/local/bin/python
+import json
+from pathlib import Path
+assert Path("value").read_text() == "after\n"
+print(json.dumps({"decision": "approved", "summary": "fixture verification passed"}))
+PY
+chmod +x "$repo/executor" "$repo/reviewer"
+git -C "$repo" add .
+git -C "$repo" commit -qm base
+hybrid="$root/hybrid"
+git clone -q "$repo" "$hybrid"
+git -C "$hybrid" remote remove origin
+git -C "$hybrid" config user.name "MCP Lab fixture"
+git -C "$hybrid" config user.email "fixture@example.invalid"
+
+task_for() (
+    cd "$1"
+    "$BEADS_BIN" init --skip-agents --skip-hooks --non-interactive --prefix fixture >&2
+    "$BEADS_BIN" create "fixture change" -p 1 --silent
+)
+queue() {
+    cli workflow start --project-id "$1" --beads-task "$2" --from-beads \
+        --spec-change recover-local-runs --worker-image "$MCP_LAB_WORKER_IMAGE" --queue \
+        --executor /tmp/work/executor --check /usr/local/bin/python check.py | field id
+}
+local_task="$(task_for "$repo")"
+hybrid_task="$(task_for "$hybrid")"
+# Mark only the Beads operational receipt as local fixture state. Beads may
+# rewrite it during recovery, so keep it out of the verified source tree.
+printf '/dolt-backup.json\n/dolt-backup-state.json\n' >> "$repo/.beads/.gitignore"
+git -C "$repo" rm --cached --ignore-unmatch -- .beads/dolt-backup.json .beads/dolt-backup-state.json
+git -C "$repo" add .beads/.gitignore
+git -C "$repo" commit -qm "ignore the local backup receipt"
+mkdir -m 700 "$root/beads-backup"
+(
+    cd "$repo"
+    "$BEADS_BIN" backup init "$root/beads-backup"
+    "$BEADS_BIN" backup sync
+)
+for checkout in "$repo" "$hybrid"; do
+    status="$(git -C "$checkout" status --porcelain)"
+    if [[ -n "$status" ]]; then
+        printf '%s: %s\n' "$(basename "$checkout")" "$status" >&2
+        exit 1
+    fi
+    git -C "$checkout" rev-parse HEAD > "$root/$(basename "$checkout").head"
+done
+git -C "$hybrid" remote add origin https://github.com/joka-kun/mcp-lab.git
+local_id="$(cli project attach local --path "$repo" | field id)"
+hybrid_id="$(cli project attach hybrid --path "$hybrid" --repo joka-kun/mcp-lab | field id)"
+for id in "$local_id" "$hybrid_id"; do
+    workspace="$(cli project show "$id" | field workspace_id)"
+    cli openspec validate recover-local-runs --workspace-id "$workspace" >/dev/null
+done
+if [[ "${MCP_LAB_ACCEPT_GITHUB_READ:-0}" == 1 ]]; then
+    cli project github "$hybrid_id" --section repository >/dev/null
+    echo "PASS: authenticated read-only GitHub repository inspection"
+fi
+first="$(queue "$local_id" "$local_task")"
+second="$(queue "$hybrid_id" "$hybrid_task")"
+test "$(queue "$local_id" "$local_task")" = "$first"
+
+# Abruptly stop an in-flight attempt before verification, with no background
+# Docker process left behind at this fault injection point.
+set +e
+python3 - <<'PY'
+import os
+import signal
+from unittest.mock import patch
+from mcp_lab.orchestrator import work_queue
+
+def interrupt(*args):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+with patch("mcp_lab.orchestrator._verify", side_effect=interrupt):
+    work_queue(once=True)
+raise AssertionError("fault injection was not reached")
+PY
+code=$?
+set -e
+test "$code" = 137
+cli workflow status "$first" > "$root/interrupted.json"
+test "$(field status < "$root/interrupted.json")" = running
+
+# The coordinator and all CLI writers are stopped here. Copy the full SQLite
+# directory (including companions) and artifacts, preserving private modes.
+(
+    cd "$repo"
+    "$BEADS_BIN" close "$local_task" --reason "simulate a later state"
+    "$BEADS_BIN" backup restore "$root/beads-backup" --force
+)
+cp -a "$MCP_LAB_STATE_DIR" "$root/backup"
+mv "$MCP_LAB_STATE_DIR" "$root/previous"
+cp -a "$root/backup" "$MCP_LAB_STATE_DIR"
+cli workflow worker --jobs 2 --once
+cli workflow review "$first" --reviewer /tmp/work/reviewer > "$root/first.json"
+cli workflow review "$second" --reviewer /tmp/work/reviewer > "$root/second.json"
+python3 - "$root" "$local_task" "$hybrid_task" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+windows = []
+for name, task, expected in (
+    ("first", sys.argv[2], ["interrupted", "verified"]),
+    ("second", sys.argv[3], ["verified"]),
+):
+    run = json.loads((root / (name + ".json")).read_text())
+    assert run["beads_task"] == task and run["spec_change"] == "recover-local-runs", run
+    assert [attempt["status"] for attempt in run["attempts"]] == expected, run
+    attempt = run["attempts"][-1]
+    assert run["review"]["decision"] == "approved", run
+    assert run["review"]["verified_tree"] == attempt["verified_tree"], run
+    windows.append(tuple(float(value) for value in (Path(attempt["directory"]) / "check.stdout.txt").read_text().split()))
+assert max(window[0] for window in windows) < min(window[1] for window in windows), windows
+print("PASS: parallel isolated checks overlapped; peak bytes per container:", *(int(w[2]) for w in windows))
+PY
+for checkout in "$repo" "$hybrid"; do
+    test "$(cat "$checkout/value")" = before
+    git -C "$checkout" status --porcelain > "$root/$(basename "$checkout").status"
+    if [[ -s "$root/$(basename "$checkout").status" ]]; then
+        cat "$root/$(basename "$checkout").status" >&2
+        exit 1
+    fi
+    test "$(git -C "$checkout" rev-parse HEAD)" = "$(cat "$root/$(basename "$checkout").head")"
+done
+
+# Roll back to the untouched state at its original path and check the receipt.
+mv "$MCP_LAB_STATE_DIR" "$root/verified"
+mv "$root/previous" "$MCP_LAB_STATE_DIR"
+cli workflow status "$first" > "$root/rolled-back.json"
+cmp "$root/interrupted.json" "$root/rolled-back.json"
+echo "PASS: Local and Hybrid Beads → OpenSpec → Docker → review; backup restored, interrupted run recovered, rollback verified"

@@ -167,3 +167,12 @@ MCP Lab SHALL expose bounded read-only Codebase Memory graph operations only thr
 - **WHEN** Codebase Memory returns coverage results for a graph request
 - **THEN** MCP Lab SHALL require exact path totals, a complete non-paginated response, and exactly one row whose requested and normalized paths match each requested path
 - **AND** MCP Lab SHALL reject duplicate, malformed, missing, unrequested or mismatched rows before treating the index evidence as fresh
+
+### Requirement: Read-only host diagnostics
+
+The operator CLI SHALL report a fixed set of platform, Docker availability and state storage indicators without initializing state or connecting to the Docker socket.
+
+#### Scenario: An operator checks a new host
+
+- **WHEN** the operator invokes `mcp-lab doctor` with an absent state directory
+- **THEN** the CLI reports the directory is missing and leaves it absent

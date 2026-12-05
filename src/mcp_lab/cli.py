@@ -43,6 +43,9 @@ def _parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="print the verified Core and Developer profile status")
     status.set_defaults(handler="status")
 
+    doctor = commands.add_parser("doctor", help="read fixed host and state-directory indicators without initializing state")
+    doctor.set_defaults(handler="doctor")
+
     components = commands.add_parser("components", help="inspect or install upstream components")
     component_commands = components.add_subparsers(dest="component_action", required=True)
     component_list = component_commands.add_parser("list", help="list pinned components and local installation state")
@@ -178,6 +181,7 @@ def _parser() -> argparse.ArgumentParser:
     workflow_worker.add_argument("--worker-image", help="prebuilt image used for pulled tasks")
     workflow_worker.add_argument("--executor", help="absolute executable inside the worker image")
     workflow_worker.add_argument("--check", nargs=argparse.REMAINDER, help="verification command for pulled tasks; place last")
+    workflow_worker.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="parallel local Docker slots")
     workflow_worker.set_defaults(handler="workflow_worker")
     workflow_review = workflow_commands.add_parser("review", help="review a verified candidate in a fresh checkout")
     workflow_review.add_argument("run_id")
@@ -189,6 +193,10 @@ def _parser() -> argparse.ArgumentParser:
     workflow_publish.add_argument("--base", required=True, help="target GitHub branch")
     workflow_publish.add_argument("--confirm", action="store_true")
     workflow_publish.set_defaults(handler="workflow_publish")
+
+    workflow_reconcile = workflow_commands.add_parser("reconcile", help="find a draft PR for a recorded publication without writing to GitHub")
+    workflow_reconcile.add_argument("run_id")
+    workflow_reconcile.set_defaults(handler="workflow_reconcile")
 
     workflow_ci = workflow_commands.add_parser("ci", help="read check runs for the exact published PR head")
     workflow_ci.add_argument("run_id")
@@ -302,7 +310,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.pull_beads is None:
                     if args.worker_image or args.executor or args.check is not None:
                         raise ValueError("worker intake options require --pull-beads")
-                    return work_queue(once=args.once)
+                    return work_queue(once=args.once, jobs=args.jobs)
                 if not args.worker_image or not args.executor or not args.check:
                     raise ValueError("--pull-beads requires --worker-image, --executor and --check")
                 from functools import partial
@@ -314,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     project_id=project.id, worker_image=args.worker_image, executor=args.executor,
                     manifest_path=manifest_path,
                 )
-                return work_queue(once=args.once, admit=admit)
+                return work_queue(once=args.once, admit=admit, jobs=args.jobs)
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
             elif args.handler == "workflow_cancel":
@@ -329,6 +337,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from mcp_lab.delivery import publish_run
 
                 run = publish_run(args.run_id, args.repo, args.base, args.confirm)
+            elif args.handler == "workflow_reconcile":
+                from mcp_lab.delivery import reconcile_run
+
+                run = reconcile_run(args.run_id)
+                _print_json(run)
+                return 0 if run["delivery"].get("pull_request") else 1
             elif args.handler == "workflow_ci":
                 from mcp_lab.ci import inspect_run_ci
 
@@ -339,6 +353,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run = get_run(args.run_id)
             _print_json(run)
             return 1 if args.handler != "workflow_status" and run["status"] == "failed" else 0
+        if args.handler == "doctor":
+            from mcp_lab.diagnostics import host_snapshot
+
+            _print_json(host_snapshot())
+            return 0
         if args.handler == "status":
             from mcp_lab.status import lab_status_snapshot
 

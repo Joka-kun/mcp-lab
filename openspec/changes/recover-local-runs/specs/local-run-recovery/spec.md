@@ -74,3 +74,13 @@ MCP Lab SHALL support executing workflow commands in a dedicated container with 
 
 - **WHEN** a configured workflow command executes
 - **THEN** it receives only its isolated checkout and staged inputs and runs without network or coordinator state mounts
+
+### Requirement: Bounded local concurrency
+
+The coordinator SHALL support explicitly bounded parallel verification without running more than one attempt for a run simultaneously.
+
+#### Scenario: Two independent runs are queued
+
+- **WHEN** a coordinator with two slots processes two distinct Docker runs
+- **THEN** it MAY verify them concurrently while protecting each run with its existing lock
+- **AND** a replacement coordinator can recover running attempts after process loss

@@ -95,3 +95,7 @@ In a mini-PC SHA-256 Git fixture with a 4 MiB file, the worker read an existing 
 ### Workspace count in status
 
 On a temporary SQLite registry with 20,000 synthetic workspaces, the median of 20 warm calls fell from 17.56 ms when loading the full workspace list to 0.19 ms with SQLite `COUNT(*)`. The timer includes opening the registry connection. Listing workspace metadata still uses the separate workspace-list operation.
+
+### Concurrent Docker slots
+
+The mini-PC fixture overlapped two offline Docker checks through `workflow worker --jobs 2`. Each container reported about 22 MiB peak memory on this small fixture. Each slot is limited to 1 CPU and 512 MiB by Docker. These observations cover the verification fixture. The resource needs of a model or a larger project must be measured independently.

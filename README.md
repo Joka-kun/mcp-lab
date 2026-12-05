@@ -96,6 +96,7 @@ To supply a candidate from a local agent, pass `--executor /path/to/trusted-adap
 ~~~sh
 mcp-lab workflow review <run-id> --reviewer /path/to/trusted-reviewer
 mcp-lab workflow publish <run-id> --repo owner/project --base main --confirm
+mcp-lab workflow reconcile <run-id>
 mcp-lab workflow ci <run-id> --require-check "tests"
 ~~~
 
@@ -158,8 +159,14 @@ mcp-lab workflow start --project-id PROJECT_ID --request 'Verify this change' \
 mcp-lab workflow worker
 ```
 
-Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow retry <run-id>` to requeue a failed Docker run within its original attempt limit. Use `mcp-lab workflow list` to see recent runs and `workflow status <run-id>` to inspect one. Queued runs become visible after their inputs are saved. Add `--request-key` to make repeated submissions in the same workspace return the original run. Reusing the key with different inputs fails. Each state directory admits one queue worker process at a time. Restart the worker command against the same state directory to recover an interrupted run. It retries the saved patch, or reruns the recorded executor if interruption occurred before it emitted a patch. `workflow worker --once` consumes one scan of the Docker queue and returns a nonzero exit code if any processed run fails. An explicit `workflow review` for a Docker run also uses the chosen image. Build a worker image containing the reviewer or point to its executable in the checkout. The coordinator retains control of the Git source, artifacts and database. Each executable stage gets a disposable copy of the checkout inside a resource-limited container without network access.
+Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow retry <run-id>` to requeue a failed Docker run within its original attempt limit. Use `mcp-lab workflow list` to see recent runs and `workflow status <run-id>` to inspect one. Queued runs become visible after their inputs are saved. Add `--request-key` to make repeated submissions in the same workspace return the original run. Reusing the key with different inputs fails. Each state directory admits one coordinator. It runs one Docker execution by default. Use `workflow worker --jobs 2` for two independent executions on the same host. Each container has a limit of 1 CPU and 512 MiB of memory. Restart the worker command against the same state directory to recover an interrupted run. It retries the saved patch, or reruns the recorded executor if interruption occurred before it emitted a patch. `workflow worker --once` consumes one scan of the Docker queue and returns a nonzero exit code if any processed run fails. An explicit `workflow review` for a Docker run also uses the chosen image. Build a worker image containing the reviewer or point to its executable in the checkout. The coordinator retains control of the Git source, artifacts and database. Each executable stage gets a disposable copy of the checkout inside a resource-limited container without network access.
 
+
+If draft publication loses its response, `mcp-lab workflow list` shows pending publication intents. Run `workflow reconcile RUN_ID` to look for the matching pull request and record its URL using GitHub reads. It exits with status 1 while the intent is pending. Publishing again requires `--confirm`.
+
+Use `mcp-lab doctor` on the operator host for CPU, disk, state directory and Docker availability indicators.
+
+See [backup and recovery](docs/recovery.md) for a tested restore and rollback procedure.
 
 ### Self-contained image
 

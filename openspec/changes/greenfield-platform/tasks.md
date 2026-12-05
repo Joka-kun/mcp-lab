@@ -13,7 +13,7 @@
 
 ## 2. Bootstrap native Developer Ecosystem
 
-- [x] 2.1 Record GitHub Issues as MCP Lab's engineering task registry in coordination issue #148.
+- [x] 2.1 Record engineering task ownership. The original issue #148 decision was superseded by the repository-managed Beads registry.
 - [x] 2.2 Verify the Beads 1.3.4 amd64 artifact and isolated init/create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI without modifying AGENTS.md.
 - [ ] 2.3 Verify local embedded-Dolt lifecycle and remote sync in a disposable workspace and execute the arm64 artifact.
 - [x] 2.4 Verify the OpenSpec 2.3.0 standalone artifact and validate this change with strict mode in CI.
@@ -29,7 +29,8 @@
 
 - [ ] 3.1 Implement bounded native CLI adapters and workspace scoping.
 - [ ] 3.2 Implement artifact activation, health checks, update and rollback with signed/checksum verification.
-- [ ] 3.3 Implement doctor/update/backup/restore/rollback.
+- [x] 3.3.1 Implement operator-only read-only host diagnostics and qualify a documented backup and rollback.
+- [ ] 3.3.2 Implement managed update and restore operations.
 - [ ] 3.4 Qualify tunnel-client 0.0.22 and ChatGPT connector routing in an isolated profile.
 - [ ] 3.5 Add safe read-only infrastructure capabilities and separately authorized mutations.
 - [ ] 3.6 Add clean-room amd64/arm64, security, performance and recovery acceptance.

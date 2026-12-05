@@ -11,7 +11,7 @@ MCP Lab is intended to replace the installed Home Lab system, not extend it. A p
 ## Decision
 
 - MCP Lab is a standalone, self-hosted product with its own installer, runtime, project/workspace metadata, configuration/state, profiles, component lifecycle, health, access policy, audit, backup and recovery.
-- Git is authoritative for source history. GitHub Issues owns engineering tasks. OpenSpec owns change specifications. Codebase Memory owns its derived index. Superpowers remains agent-side.
+- Git is authoritative for source history. Beads owns engineering tasks. GitHub hosts Git repositories, pull requests and CI. OpenSpec owns change specifications. Codebase Memory owns its derived index. Superpowers remains agent-side.
 - No installed Home Lab component is a product dependency, source of truth, bootstrap service or required control plane.
 - MCP Lab must initialize and operate on a clean host with no other home-lab platform installed or reachable.
 - Existing host-management systems may be used only as ordinary hosts or as explicit, optional migration sources. Migration must be scoped, reviewable and never required for normal operation.

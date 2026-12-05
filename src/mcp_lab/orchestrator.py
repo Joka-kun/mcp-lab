@@ -550,11 +550,32 @@ def enqueue_next_beads(
 
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
+    jobs: int = 1,
 ) -> int:
-    """Recover persisted Docker runs after the previous local owner releases its lock."""
+    """Process isolated runs under one coordinator with at most two local slots."""
     import sys
+    from concurrent.futures import ThreadPoolExecutor
 
-    with _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"):
+    if jobs not in (1, 2):
+        raise ValueError("workflow worker supports one or two local slots")
+
+    def execute(run_id: str) -> bool:
+        try:
+            run = resume_run(run_id, None, None, recover=True)
+            if run["status"] == "failed":
+                print(f"{run_id}: verification failed; see workflow status", file=sys.stderr)
+                return True
+        except RunBusyError:
+            pass
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"{run_id}: {exc}", file=sys.stderr)
+            return True
+        return False
+
+    with (
+        _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"),
+        ThreadPoolExecutor(max_workers=jobs) as pool,
+    ):
         next_admission = 0.0
         while True:
             failed = False
@@ -569,17 +590,9 @@ def work_queue(
                     print(f"Beads intake: {exc}", file=sys.stderr)
                 if not ready:
                     next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
-            for run_id in ready:
-                try:
-                    run = resume_run(run_id, None, None, recover=True)
-                    if run["status"] == "failed":
-                        failed = True
-                        print(f"{run_id}: verification failed; see workflow status", file=sys.stderr)
-                except RunBusyError:
-                    continue
-                except (OSError, ValueError, RuntimeError) as exc:
-                    failed = True
-                    print(f"{run_id}: {exc}", file=sys.stderr)
+            results = map(execute, ready) if jobs == 1 else pool.map(execute, ready)
+            for run_failed in results:
+                failed |= run_failed
             if once:
                 return int(failed)
             time.sleep(1)

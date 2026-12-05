@@ -583,6 +583,7 @@ class LocalWorkflowTests(unittest.TestCase):
             created.append({
                 "draft": True, "html_url": "https://github.com/Owner/Project/pull/42",
                 "head": {"ref": branch, "sha": head, "repo": {"full_name": "Owner/Project"}},
+                "base": {"ref": "main", "repo": {"full_name": "Owner/Project"}},
             })
             raise RuntimeError("connection interrupted after creating the draft")
 
@@ -594,9 +595,28 @@ class LocalWorkflowTests(unittest.TestCase):
             arguments = ["workflow", "publish", run_id, "--repo", "Owner/Project", "--base", "main", "--confirm"]
             with redirect_stderr(StringIO()):
                 self.assertEqual(main(arguments), 1)
-            code, published = self.call(*arguments[1:])
+            pending_pr = created.pop()
+            pending_code, pending = self.call("reconcile", run_id)
+            self.assertEqual(pending_code, 1)
+            self.assertNotIn("pull_request", pending["delivery"])
+            self.assertEqual(
+                next(row for row in run_store.recent_runs(20) if row["id"] == run_id)["delivery_status"],
+                "pending",
+            )
+            created.append(pending_pr)
+            expected_head = pending_pr["head"]["sha"]
+            pending_pr["head"]["sha"] = "0" * len(expected_head)
+            with redirect_stderr(StringIO()) as stderr:
+                self.assertEqual(main(["workflow", "reconcile", run_id]), 1)
+            self.assertIn("different commit", stderr.getvalue())
+            pending_pr["head"]["sha"] = expected_head
+            code, published = self.call("reconcile", run_id)
             duplicate_code, duplicate_result = self.call("publish", duplicate, *arguments[3:])
         self.assertEqual(code, 0)
+        self.assertEqual(
+            next(row for row in run_store.recent_runs(20) if row["id"] == run_id)["delivery_status"],
+            "published",
+        )
         self.assertEqual(published["delivery"]["pull_request"], "https://github.com/Owner/Project/pull/42")
         self.assertEqual(duplicate_code, 0)
         self.assertEqual(duplicate_result["delivery"]["commit"], published["delivery"]["commit"])

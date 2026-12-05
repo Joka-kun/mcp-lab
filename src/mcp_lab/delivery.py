@@ -22,16 +22,64 @@ def _remote_heads(checkout: Path, home: Path, environment: dict[str, str], url: 
     return {ref: sha for sha, ref in (line.split("\t") for line in output.splitlines())}
 
 
-def _matching_pr(rows: Any, repository: str, branch: str, commit: str) -> dict[str, Any] | None:
+def _matching_pr(rows: Any, repository: str, base: str, branch: str, commit: str) -> dict[str, Any] | None:
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("unexpected GitHub pull request list")
     for row in rows:
         head = row.get("head") or {}
         if head.get("ref") == branch and (head.get("repo") or {}).get("full_name", "").lower() == repository:
+            target = row.get("base") or {}
+            if target.get("ref") != base or (target.get("repo") or {}).get("full_name", "").lower() != repository:
+                raise ValueError("existing pull request targets a different base")
             if head.get("sha") != commit:
                 raise ValueError("existing pull request points at a different commit")
             return row
     return None
+
+
+def _github_cli() -> str:
+    gh = shutil.which("gh")
+    if gh is None:
+        raise ValueError("GitHub delivery requires the gh CLI")
+    return str(Path(gh).resolve())
+
+
+def _find_pr(gh: str, home: Path, environment: dict[str, str], delivery: dict[str, Any]) -> dict[str, Any] | None:
+    repository, base, branch, commit = (delivery[key] for key in ("repository", "base", "branch", "commit"))
+    owner = repository.split("/")[0]
+    rows = _github(
+        gh, home, environment, "--method", "GET", f"repos/{repository}/pulls",
+        "-f", f"head={owner}:{branch}", "-f", f"base={base}", "-f", "state=all",
+    )
+    return _matching_pr(rows, repository, base, branch, commit)
+
+
+def _record_pr(directory: Path, run: dict[str, Any], pr: dict[str, Any]) -> None:
+    delivery = run["delivery"]
+    repository = re.escape(delivery["repository"])
+    url = pr.get("html_url")
+    if not isinstance(url, str) or not re.fullmatch(
+        rf"https://github\.com/{repository}/pull/[1-9][0-9]*", url, re.IGNORECASE,
+    ):
+        raise ValueError("unexpected GitHub pull request URL")
+    delivery["pull_request"] = url
+    _save(directory, run)
+
+
+def reconcile_run(run_id: str) -> dict[str, Any]:
+    """Recover a delivery receipt using GitHub reads and the persisted intent."""
+    with _locked_run(run_id) as (directory, run):
+        delivery = run.get("delivery")
+        if not delivery:
+            raise ValueError("no recorded publication intent")
+        if delivery.get("pull_request"):
+            return run
+        gh = _github_cli()
+        with tempfile.TemporaryDirectory(prefix="reconcile-", dir=directory) as temporary:
+            existing = _find_pr(gh, Path(temporary), _github_environment(gh), delivery)
+        if existing is not None:
+            _record_pr(directory, run, existing)
+        return run
 
 
 def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dict[str, Any]:
@@ -54,10 +102,7 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
             if project.repository != repository or project.workspace_id != run["workspace_id"]:
                 raise ValueError("the run's attached project does not match the GitHub delivery destination")
 
-        gh = shutil.which("gh")
-        if gh is None:
-            raise ValueError("GitHub delivery requires the gh CLI")
-        gh = str(Path(gh).resolve())
+        gh = _github_cli()
         with tempfile.TemporaryDirectory(prefix="publish-", dir=directory) as temporary:
             stage = Path(temporary)
             checkout, home, _, tree = _snapshot(directory, stage, run)
@@ -93,13 +138,8 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
                 "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
                 "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": f"!{shlex.quote(gh)} auth git-credential",
             }
-            owner = repository.split("/")[0]
             endpoint = f"repos/{repository}/pulls"
             url = f"https://github.com/{repository}.git"
-            existing = _matching_pr(_github(
-                gh, home, gh_env, "--method", "GET", endpoint,
-                "-f", f"head={owner}:{branch}", "-f", f"base={base}", "-f", "state=all",
-            ), repository, branch, commit)
             if not delivery:
                 delivery = {
                     "repository": repository, "base": base, "branch": branch,
@@ -107,6 +147,7 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
                 }
                 run["delivery"] = delivery
                 _save(directory, run)
+            existing = _find_pr(gh, home, gh_env, delivery)
             if existing is None:
                 heads = _remote_heads(checkout, home, git_env, url, base, branch)
                 if heads.get(f"refs/heads/{base}") != run["base_commit"]:
@@ -133,14 +174,8 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
                     "title": title, "head": branch, "base": base, "draft": True, "body": body,
                 }).encode())
                 created = _github(gh, home, gh_env, "--method", "POST", endpoint, "--input", str(payload))
-                existing = _matching_pr([created], repository, branch, commit)
+                existing = _matching_pr([created], repository, base, branch, commit)
                 if existing is None or existing.get("draft") is not True:
                     raise RuntimeError("GitHub did not return the expected draft pull request")
-            if not isinstance(existing.get("html_url"), str) or not re.fullmatch(
-                rf"https://github\.com/{re.escape(repository)}/pull/[1-9][0-9]*",
-                existing["html_url"], re.IGNORECASE,
-            ):
-                raise ValueError("unexpected GitHub pull request URL")
-            delivery["pull_request"] = existing["html_url"]
-            _save(directory, run)
+            _record_pr(directory, run, existing)
             return run

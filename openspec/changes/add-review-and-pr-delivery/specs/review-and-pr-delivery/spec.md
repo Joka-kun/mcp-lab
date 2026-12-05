@@ -25,3 +25,13 @@ MCP Lab SHALL bind review and optional PR publication to the verified tree.
 
 - **WHEN** another approved run publishes the same tree against the same base revision and destination
 - **THEN** it reuses the same branch and existing PR
+
+### Requirement: Read-only reconciliation
+
+The system SHALL reconcile a persisted publication intent without pushing or creating a pull request.
+
+#### Scenario: GitHub creates a draft but the response is lost
+
+- **WHEN** the operator reconciles the recorded intent
+- **THEN** the system records the existing pull request only if the destination, head branch and commit match
+- **AND** leaves the intent pending if GitHub has no matching pull request
