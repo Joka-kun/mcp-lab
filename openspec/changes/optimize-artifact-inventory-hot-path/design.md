@@ -18,5 +18,5 @@
 
 - Pinned URL host/redirect checks, archive entry bounds and executable allowlists remain unchanged.
 - Receipt schema, binary size, executable bit and SHA-256 checks remain unchanged.
-- The MCP developer-component inventory may skip full hashing only when explicitly requested; receipt schema, binary type, size, executable metadata and installation layout remain checked, and the result must report `integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full hashing.
+- The shared CLI/MCP status summary and MCP developer-component inventory may skip full hashing only when explicitly requested; receipt schema, binary type, size, executable metadata and installation layout remain checked. The summary reports `component_integrity_status="not_checked"`; component rows report `integrity_verified=false`. Operator CLI `components list` and Codebase Memory evidence retain full hashing.
 - No mutable cached manifest object is exposed to callers.

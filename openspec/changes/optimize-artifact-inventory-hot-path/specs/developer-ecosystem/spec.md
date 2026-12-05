@@ -43,7 +43,15 @@ MCP Lab MUST expose one internal verified installation-evidence result for calle
 
 ### Requirement: Explicit reduced-assurance inventory
 
-MCP Lab MAY skip the full executable SHA-256 calculation only for the routine MCP developer-component inventory path, and MUST label that result as not integrity-verified.
+MCP Lab MAY skip the full executable SHA-256 calculation only for the shared CLI/MCP status summary and the MCP developer-component inventory, and MUST explicitly label those reduced-assurance results.
+
+#### Scenario: Fast CLI/MCP status summary
+
+- **WHEN** the shared status snapshot builds the CLI or MCP `lab_status` response
+- **THEN** MCP Lab validates installation receipts, layout, binary type, size and executable metadata
+- **AND** skips only the full executable SHA-256 calculation
+- **AND** returns `component_integrity_status="not_checked"`
+- **AND** does not imply cryptographic binary integrity from installed-component counts
 
 #### Scenario: Fast MCP component inventory
 
