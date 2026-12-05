@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
-**Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
+**Canonical task tracker:** GitHub Issues (coordination issue #148)\
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** PR #29 (verified CLI-lazy-import baseline; descendants remain subject to exact-head verification).  
 **Current working branch:** `perf/artifact-inventory-rebased-current-20261205` (PR #142, child of PR #136 → PR #128 → PR #127 → PR #124 → PR #92 → PR #75).
@@ -10,7 +10,7 @@
 **Unverified heads:** PRs #75, #92, #97, #114, #124, #127, #128, #136 and #142; hosted jobs have repeatedly failed before runner assignment or before any workflow step. No exact-head test or scan pass is claimed.
 **Draft PR stack:** #75 — shared process runner; #92 — workspace resolver; #124 — prompt descendant cleanup; #127 — registered-workspace OpenSpec lifecycle; #128 — bounded archive preflight; #136 — exact Scout coverage; #142 — artifact inventory/evidence child of #136. PR #97 is preventive repository hygiene; PR #114 tracks dependency locking.
 
-This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
+Track individual tasks, dependencies and owners in GitHub Issues. Use this roadmap for milestones and qualification evidence.
 
 ## Product ownership boundary
 
@@ -47,7 +47,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
+- Beads ARM64 execution and remote sync qualification remain pending. OpenSpec list/show/strict-validate/archive is implemented in PR #95 but awaits exact-head CI and archive-smoke qualification. Codebase Memory signed-checksum verification, ARM64 and incremental reindex/rebuild/recovery remain pending; the MCP Lab-owned exact-revision receipt, CLI stale-evidence gate and Core-level read-only Scout graph adapter are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 - Repository hygiene audit of the current PR #142 head found 82 tracked files. The two zero-byte `scripts` package markers are intentionally retained as explicit package boundaries; no tracked caches, databases, logs, downloaded binaries or build outputs were found, so no generated-file deletion was justified.
 
@@ -124,7 +124,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - [ ] Generate a hash-locked transitive Python dependency lock for supported platforms.
 - [ ] Implement a minimal self-hosted runtime and Docker Compose packaging; do not import the old Home Lab runtime or its service topology.
-- [ ] Execute the project-local bootstrap, initialize the canonical Beads workspace and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
+- [ ] Execute product bootstrap in a clean environment and qualify the installed Beads/OpenSpec/Codebase Memory binaries; signed-checksum verification and ARM64 qualification remain open.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [x] Implement the MCP Lab-owned workspace registry with explicit registration/listing and owner-only embedded SQLite state.
 - [ ] Implement profiles and product configuration.
@@ -133,9 +133,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## P2 — Bootstrap native Developer Ecosystem
 
-- [ ] Initialize the project-owned Beads workspace and create real task/dependency records.
+- [ ] Track MCP Lab engineering work in GitHub Issues.
 - [x] Verify Beads 1.3.4 amd64 artifact and isolated create/dependency/ready/claim/close plus Dolt backup/restore workflow in CI.
-- [ ] Verify Beads ARM64 execution and canonical local embedded-Dolt workflow.
+- [ ] Verify Beads ARM64 execution and remote push/pull in a disposable workspace.
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [x] Add a disposable scratch-workspace archive smoke that verifies every delta requirement is merged into its main spec.
 - [ ] Execute that smoke on an assigned hosted runner.
