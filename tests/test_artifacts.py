@@ -151,6 +151,19 @@ class ArtifactInstallerTests(unittest.TestCase):
                     install_component(root, "beads", system="Linux", machine="x86_64")
             opener.assert_not_called()
 
+    def test_install_lock_with_hard_link_is_rejected(self):
+        from mcp_lab.artifacts import _installation_lock
+
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary)
+            target = root / "linux_amd64"
+            lock_path = root / ".linux_amd64.install.lock"
+            lock_path.touch(mode=0o600)
+            os.link(lock_path, Path(outside) / "linked-lock")
+            with self.assertRaisesRegex(ArtifactError, "unsafe ownership or permissions"):
+                with _installation_lock(target):
+                    self.fail("hard-linked install lock must be rejected")
+
     def test_install_lock_with_broad_permissions_is_rejected(self):
         archive = make_archive()
         manifest = beads_manifest(archive)
