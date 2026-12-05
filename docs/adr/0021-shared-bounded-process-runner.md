@@ -12,7 +12,7 @@ Codebase Memory owns its graph and native CLI, while MCP Lab owns workspace vali
 1. Provide one internal mcp_lab._process runner for trusted, pinned upstream executables.
 2. Require an explicit argv sequence, cwd, environment mapping and finite deadline. Never invoke a shell.
 3. Drain stdout and stderr concurrently and enforce either a total output cap, per-stream caps, or both.
-4. Start each child in a new process session and terminate its complete process group on success, timeout, output overflow or other exceptional exit. This includes descendants that outlive the original leader.
+4. Start each child in a new process session and terminate its complete process group on success, timeout, output overflow or other exceptional exit. This includes descendants that outlive the original leader. After `SIGTERM`, wait up to one second for the process group itself to disappear; send `SIGKILL` only if the group remains. Waiting for the original leader alone is not evidence that descendants have exited.
 5. Return the native exit status and captured output without interpreting domain semantics.
 6. Keep executable selection, workspace/path validation, environment allowlists, timeout budgets, output limits and domain-specific errors in each adapter.
 7. Do not expose the shared runner as an MCP tool or general-purpose shell interface.
