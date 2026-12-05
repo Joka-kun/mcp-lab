@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 1bb985f0ab90245aeeb0d687ef87cdab1cb86ca954ef18112db47c83b91298a2  
 **Current working branch:** docs/codebase-gateway-status-20261205  
-**Draft PR:** #53 — reconcile gateway architecture and verified implementation status (stacked on PR #51)
+**Current work:** reconcile Codebase Memory gateway architecture and verified implementation status (stacked on PR #51)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
