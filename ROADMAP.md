@@ -3,7 +3,7 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** f04b9607de984fe814d2b9b0004e61adce3a52ceebe61e8899aa01084c7c1223  
+**Latest verified implementation commit:** 41a46f89b9df6ce8db20b67cd80470bfca0ccf78f10fa99bf60b9c6265a74068  
 **Current working branch:** fix/codebase-coverage-response-shape-20261205  
 **Draft PR:** #52 — require exact Codebase Memory coverage response rows (stacked on PR #51)
 
@@ -83,7 +83,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #44 — batch exact Codebase Memory coverage checks for index and graph freshness; up to 128 paths are checked in one native process; CI run 47458830046 and secret scan 47458830025 pass.
 - PR #46 — reuse one validated workspace request context and one execution environment per graph call; CI run 47491986355 and secret scan 47491986217 pass (95 tests).
 - PR #51 — preserve filtered Scout search pagination state and reject missing pagination metadata; CI run 47492132146 and secret scan 47492132098 pass (95 tests).
-- PR #52 — require exact batch coverage response rows; reject duplicate, unexpected and malformed rows even when upstream counters claim success; CI pending.
+- PR #52 — require exact batch coverage response rows; reject duplicate, unexpected and malformed rows even when upstream counters claim success; CI run 47492464807 passed (96 tests in 1.250s), secret scan 47492464810 passed, and the native Codebase Memory 0.12.1 smoke passed.
 
 ## P0 — Reliable CI and security signal
 
