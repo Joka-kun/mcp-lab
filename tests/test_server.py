@@ -23,13 +23,24 @@ def unwrap_result(result):
 class MCPServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_in_process_initialize_list_and_calls(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
-            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": state_dir}, clear=False):
+            with patch.dict(
+                os.environ,
+                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                clear=False,
+            ):
                 async with Client(create_server()) as client:
                     listed = await client.list_tools()
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {
+                            "lab_status",
+                            "developer_components",
+                            "codebase_search_graph",
+                            "codebase_trace_path",
+                            "workspace_list",
+                            "workspace_register",
+                        },
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -59,6 +70,56 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                     workspaces = await client.call_tool("workspace_list", {})
                     self.assertEqual(len(unwrap_result(workspaces)), 1)
+
+                    with patch(
+                        "mcp_lab.codebase.search_graph",
+                        return_value={"results": [{"symbol": "component_summaries"}]},
+                    ) as search_graph:
+                        graph = await client.call_tool(
+                            "codebase_search_graph",
+                            {
+                                "workspace_id": workspace_data["id"],
+                                "query": "component_summaries",
+                                "limit": 3,
+                            },
+                        )
+                    self.assertEqual(
+                        unwrap_result(graph)["results"][0]["symbol"],
+                        "component_summaries",
+                    )
+                    search_graph.assert_called_once_with(
+                        ROOT,
+                        workspace_data["id"],
+                        "component_summaries",
+                        limit=3,
+                    )
+
+                    with patch(
+                        "mcp_lab.codebase.trace_path",
+                        return_value={"results": [{"function": "component_summaries"}]},
+                    ) as trace_path:
+                        trace = await client.call_tool(
+                            "codebase_trace_path",
+                            {
+                                "workspace_id": workspace_data["id"],
+                                "function_name": "component_summaries",
+                                "direction": "inbound",
+                                "depth": 2,
+                                "limit": 8,
+                            },
+                        )
+                    self.assertEqual(
+                        unwrap_result(trace)["results"][0]["function"],
+                        "component_summaries",
+                    )
+                    trace_path.assert_called_once_with(
+                        ROOT,
+                        workspace_data["id"],
+                        "component_summaries",
+                        direction="inbound",
+                        depth=2,
+                        limit=8,
+                    )
 
                     updated_status = await client.call_tool("lab_status", {})
                     self.assertEqual(unwrap_result(updated_status)["registered_workspace_count"], 1)
@@ -98,7 +159,14 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register"},
+                        {
+                            "lab_status",
+                            "developer_components",
+                            "codebase_search_graph",
+                            "codebase_trace_path",
+                            "workspace_list",
+                            "workspace_register",
+                        },
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)

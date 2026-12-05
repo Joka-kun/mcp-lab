@@ -108,14 +108,15 @@ jobs:
             echo "BEADS_BIN=$BEADS_BIN"
             echo "CBM_BIN=$CBM_BIN"
           } >> "$GITHUB_ENV"
-      - name: Validate OpenSpec change
+      - name: Validate OpenSpec changes
         run: |
           "$OPENSPEC_BIN" validate greenfield-platform --strict --json --no-interactive
+          "$OPENSPEC_BIN" validate add-codebase-memory-mcp-proxy --strict --json --no-interactive
       - name: Exercise Beads task, dependency, backup and restore lifecycle
         env:
           BD_DISABLE_METRICS: "1"
         run: bash scripts/ci/smoke_beads.sh
-      - name: Exercise Codebase Memory index and scout MCP profile
+      - name: Exercise Codebase Memory receipt, MCP Core graph proxy and scout profile
         run: python scripts/ci/smoke_codebase_memory.py
       - name: Check whitespace errors
         run: git diff --check

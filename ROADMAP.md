@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified implementation commit:** 06cf7e1224ee5e516e4bc57ef9b7a7cbd4df925b0f39007a1f813fa630c96d83  
 **Current working branch:** fix/codebase-receipt-hardening  
-**Draft PR:** #36 — harden Codebase Memory receipt and state boundaries (stacked on PR #31)
+**Draft PR:** #39 — freshness-gated Codebase Memory MCP graph proxy (stacked on PR #36)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -40,7 +40,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - Codebase Memory 0.12.1 official Linux amd64 artifact digest, byte size and executable version were verified. CI matched the checkout HEAD to GITHUB_SHA before the synchronous fast index, verified a clean checkout afterward, checked metadata_match coverage, graph search, inbound trace_path and the restricted scout MCP STDIO profile.
 - Codebase Memory 0.12.1 reports live Git context in verbose index_status; it does not persist the Git SHA that produced the published graph. MCP Lab's CLI records an atomic exact-revision receipt and requires a registered workspace ID for indexing/status; arbitrary paths and roots replaced by symlinks are rejected.
 - The installer tests cover wrong digests, untrusted redirects, archive traversal, symlinked state, idempotence, binary receipt integrity and supported Linux architecture mapping.
-- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and Core-level graph-proxy enforcement remain pending; the MCP Lab-owned exact-revision receipt and CLI stale-evidence gate are implemented. Superpowers skill discovery remains pending.
+- Canonical Beads workspace initialization, ARM64 execution and canonical local task workflow remain pending. OpenSpec's full archive lifecycle remains pending. Codebase Memory signed-checksum verification, ARM64, incremental reindex/rebuild/recovery and additional scout tools remain pending; the MCP Lab-owned receipt, CLI stale-evidence gate and initial Core search/trace proxy are implemented. Superpowers skill discovery remains pending.
 - No uv.lock is committed yet; a hash-locked transitive Python dependency set remains an explicit packaging task.
 
 ## Implemented
@@ -65,6 +65,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Add checksum-verified project-local installation of pinned Beads, OpenSpec and Codebase Memory binaries with safe archive handling and binary integrity receipts.
 
 ## Parallel review branches
+
+- PR #39 — freshness-gated Codebase Memory Core graph proxy: two read-only scout tools, exact-revision receipt gate and stale-worktree rejection; CI acceptance pending.
 
 - PR #23 — workspace registry and managed Codebase Memory lifecycle: CI and secret scan pass on commit 317c854; 68 tests pass.
 - PR #24 — bootstrap hardening: CI and secret scan pass, 56 tests pass.
@@ -108,7 +110,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
 - [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
 - [x] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks, complete schema validation and bounded short-read handling (PR #36; CI and secret scan pass).
-- [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and enforce the freshness gate on every agent-facing graph call through the Core-level adapter/proxy.
+- [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and qualify additional read-only scout operations.
+- [x] Add Core codebase_search_graph and codebase_trace_path tools with receipt verification before every query.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 
@@ -117,7 +120,9 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [ ] Add allowlisted Beads, OpenSpec and Codebase Memory operations using fixed argv, explicit cwd, environment allowlists, deadlines, output caps and cancellation.
 - [x] Add checksum-pinned, versioned candidate binary installation with safe archive handling and project-local integrity receipts; installation does not activate or qualify components.
 - [ ] Add signed-checksum verification, doctor/update/backup/restore/rollback and explicit side-by-side activation.
-- [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output; graph-answer enforcement through the Core proxy remains open.
+- [x] Store an atomic Codebase Memory index receipt, require registered workspace IDs, reject symlink-replaced roots and bound Codebase Memory subprocess output.
+- [x] Add a narrow Core graph proxy for search_graph and trace_path, restricted to the scout profile and guarded by the current receipt.
+- [ ] Verify Core graph search/trace and stale-index rejection over real STDIO in CI.
 - [ ] Keep Superpowers installation agent-side; do not create a daemon.
 
 ## P4 — ChatGPT and local-agent access

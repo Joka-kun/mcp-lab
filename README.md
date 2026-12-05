@@ -23,9 +23,9 @@ The greenfield branch includes:
 - An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
 - Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
 
-The MCP tools are lab_status, developer_components, workspace_list and workspace_register. A component candidate is not reported as installed or qualified merely because it has been downloaded.
+The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search_graph and codebase_trace_path. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
-The CLI also provides codebase index/status commands. They accept only an ID returned by the workspace registry, revalidate its canonical path at execution time, and require a clean Git workspace plus explicit coverage paths. Status fails closed when the current revision, binary identity or requested coverage no longer matches the MCP Lab-owned receipt. The Core does not yet proxy every agent-facing graph call, so this receipt check remains an explicit prerequisite for using the separate scout profile.
+The CLI also provides codebase index/status commands. They accept only an ID returned by the workspace registry, revalidate its canonical path at execution time, and require a clean Git workspace plus explicit coverage paths. Status fails closed when the current revision, binary identity or requested coverage no longer matches the MCP Lab-owned receipt. The Core exposes two read-only graph tools through Codebase Memory's scout profile. Before each query it verifies the registered workspace, exact Git revision, clean working tree and installed binary identity; stale indexes fail closed and are never rebuilt automatically.
 
 The greenfield Core plus workspace-registry revision `317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70` passes GitHub CI and secret scanning. All 68 unit, CLI, workspace-state, artifact-safety, Codebase Memory and MCP integration tests pass. CI exercises MCP Lab's own bootstrap for Beads, OpenSpec and Codebase Memory, native Beads and Codebase Memory workflows, and the canonical MCP STDIO inventory. CLI startup/import overhead has been reduced in a separate optimization PR; its CI measurements show 88.2% lower status latency and 56.7% lower component-list latency. Native ARM64 qualification, signed-checksum verification, component activation/rollback and clean-host recovery remain open.
 
@@ -77,4 +77,4 @@ The server uses MCP stdio. Protocol messages go to stdout; diagnostics go to std
 - No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
 
-See docs/architecture.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.
+See docs/architecture.md, docs/codebase-memory.md, docs/product-vision.md, docs/research/ready-made-components.md and ROADMAP.md.

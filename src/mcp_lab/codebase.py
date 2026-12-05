@@ -251,13 +251,23 @@ def _env(product: Path, workspace: Path) -> dict[str, str]:
 
 
 def _cbm(
-    binary: Path, workspace: Path, env: dict[str, str],
-    tool: str, arguments: dict[str, Any], timeout: int = 90,
+    binary: Path,
+    workspace: Path,
+    env: dict[str, str],
+    tool: str,
+    arguments: dict[str, Any],
+    timeout: int = 90,
+    *,
+    profile: str = "all",
 ) -> str:
-    if tool not in {"index_repository", "index_status", "check_index_coverage"}:
-        raise CodebaseMemoryError(f"unsupported Codebase Memory operation: {tool}")
+    allowed = {
+        "all": {"index_repository", "index_status", "check_index_coverage"},
+        "scout": {"search_graph", "trace_path"},
+    }
+    if profile not in allowed or tool not in allowed[profile]:
+        raise CodebaseMemoryError(f"unsupported Codebase Memory {profile} operation: {tool}")
     raw = _run(
-        [str(binary), "--tool-profile=all", "cli", "--quiet", "--json", tool,
+        [str(binary), f"--tool-profile={profile}", "cli", "--quiet", "--json", tool,
          json.dumps(arguments, separators=(",", ":"), sort_keys=True)],
         workspace, env, timeout, f"Codebase Memory {tool}",
     )
@@ -543,19 +553,24 @@ def index_workspace(
         return receipt
 
 
-def index_status(
+def _index_status_context(
     product_root: Path,
     workspace_id: str,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+) -> tuple[dict[str, Any], Path, Path, Path | None]:
+    """Return status plus the already verified product/workspace/binary context."""
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}
+        return (
+            {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]},
+            product,
+            workspace,
+            None,
+        )
 
     reasons: list[str] = []
     try:
@@ -601,13 +616,32 @@ def index_status(
             if path not in result_text or "metadata_match" not in result_text:
                 reasons.append(f"coverage_stale:{path}")
 
-    return {
-        "status": "fresh" if not reasons else "stale",
-        "fresh": not reasons,
-        "reasons": reasons,
-        "receipt": receipt,
-    }
+    return (
+        {
+            "status": "fresh" if not reasons else "stale",
+            "fresh": not reasons,
+            "reasons": reasons,
+            "receipt": receipt,
+        },
+        product,
+        workspace,
+        binary,
+    )
 
+
+def index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
+    result, _, _, _ = _index_status_context(
+        product_root,
+        workspace_id,
+        coverage_paths=coverage_paths,
+    )
+    return result
 
 def require_fresh_index(
     product_root: Path,
@@ -615,7 +649,116 @@ def require_fresh_index(
     *,
     coverage_paths: tuple[str, ...],
 ) -> dict[str, Any]:
-    result = index_status(product_root, workspace_id, coverage_paths=coverage_paths)
+    result, _, _, _ = _index_status_context(
+        product_root,
+        workspace_id,
+        coverage_paths=coverage_paths,
+    )
     if not result["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
     return result["receipt"]
+
+
+def _require_fresh_index_context(
+    product_root: Path,
+    workspace_id: str,
+) -> tuple[Path, Path, dict[str, Any], Path]:
+    result, product, workspace, binary = _index_status_context(product_root, workspace_id)
+    if not result["fresh"]:
+        raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
+    if binary is None:
+        raise CodebaseMemoryError("Codebase Memory binary is unavailable")
+    return product, workspace, result["receipt"], binary
+
+
+def _decode_graph_result(raw: str, operation: str) -> Any:
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CodebaseMemoryError(f"Codebase Memory {operation} returned invalid JSON") from exc
+    if not isinstance(result, (dict, list)):
+        raise CodebaseMemoryError(f"Codebase Memory {operation} returned an unexpected result type")
+    return result
+
+
+def search_graph(
+    product_root: Path,
+    workspace_id: str,
+    query: str,
+    *,
+    limit: int = 5,
+) -> dict[str, Any]:
+    """Search the native graph only when the MCP Lab-owned index receipt is fresh."""
+    if not isinstance(query, str) or not query.strip() or len(query) > 500 or "\x00" in query:
+        raise CodebaseMemoryError("graph query must contain 1-500 non-NUL characters")
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise CodebaseMemoryError("graph search limit must be an integer from 1 to 50")
+    product, workspace, receipt, binary = _require_fresh_index_context(product_root, workspace_id)
+    raw = _cbm(
+        binary,
+        workspace,
+        _env(product, workspace),
+        "search_graph",
+        {
+            "project": receipt["project_id"],
+            "query": query,
+            "limit": limit,
+            "format": "json",
+        },
+        profile="scout",
+    )
+    return {
+        "workspace_id": workspace_id,
+        "project_id": receipt["project_id"],
+        "git_head_sha": receipt["git_head_sha"],
+        "indexed_at": receipt["indexed_at"],
+        "results": _decode_graph_result(raw, "search_graph"),
+    }
+
+
+def trace_path(
+    product_root: Path,
+    workspace_id: str,
+    function_name: str,
+    *,
+    direction: str = "inbound",
+    depth: int = 3,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Trace graph relationships only when the MCP Lab-owned index receipt is fresh."""
+    if (
+        not isinstance(function_name, str)
+        or not function_name.strip()
+        or len(function_name) > 256
+        or "\x00" in function_name
+        or any(ord(char) < 32 for char in function_name)
+    ):
+        raise CodebaseMemoryError("function name must contain 1-256 printable characters")
+    if direction not in {"inbound", "outbound", "both"}:
+        raise CodebaseMemoryError("trace direction must be inbound, outbound or both")
+    if type(depth) is not int or not 1 <= depth <= 5:
+        raise CodebaseMemoryError("trace depth must be an integer from 1 to 5")
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise CodebaseMemoryError("trace limit must be an integer from 1 to 50")
+    product, workspace, receipt, binary = _require_fresh_index_context(product_root, workspace_id)
+    raw = _cbm(
+        binary,
+        workspace,
+        _env(product, workspace),
+        "trace_path",
+        {
+            "project": receipt["project_id"],
+            "function_name": function_name,
+            "direction": direction,
+            "depth": depth,
+            "limit": limit,
+        },
+        profile="scout",
+    )
+    return {
+        "workspace_id": workspace_id,
+        "project_id": receipt["project_id"],
+        "git_head_sha": receipt["git_head_sha"],
+        "indexed_at": receipt["indexed_at"],
+        "results": _decode_graph_result(raw, "trace_path"),
+    }

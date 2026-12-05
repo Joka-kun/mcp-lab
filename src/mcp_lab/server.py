@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 from mcp.server import MCPServer
@@ -96,7 +97,7 @@ def create_server() -> MCPServer:
             "It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
-            "A component marked candidate or pending is not installed or qualified."
+            "A component marked candidate or pending is not installed or qualified. Codebase graph tools require an explicitly registered workspace and a fresh MCP Lab-owned exact-revision receipt; they never auto-index and fail closed when the index is stale."
         ),
     )
 
@@ -112,6 +113,33 @@ def create_server() -> MCPServer:
             DeveloperComponent(**item)
             for item in component_inventory(_current_project_root(), verify_integrity=False)
         ]
+
+    @server.tool()
+    def codebase_search_graph(workspace_id: str, query: str, limit: int = 5) -> dict[str, Any]:
+        """Search a registered workspace's Codebase Memory graph; stale indexes are rejected."""
+        from mcp_lab.codebase import search_graph
+
+        return search_graph(_current_project_root(), workspace_id, query, limit=limit)
+
+    @server.tool()
+    def codebase_trace_path(
+        workspace_id: str,
+        function_name: str,
+        direction: str = "inbound",
+        depth: int = 3,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Trace graph relationships for a registered workspace with a fresh index receipt."""
+        from mcp_lab.codebase import trace_path
+
+        return trace_path(
+            _current_project_root(),
+            workspace_id,
+            function_name,
+            direction=direction,
+            depth=depth,
+            limit=limit,
+        )
 
     @server.tool()
     def workspace_list() -> list[WorkspaceInfo]:
