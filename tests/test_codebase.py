@@ -597,13 +597,14 @@ class CodebaseReceiptTests(unittest.TestCase):
                 "time.sleep(30)"
             )
             parent = (
-                "import subprocess,sys; "
+                "import os,subprocess,sys,time; "
                 "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]]); "
+                "[time.sleep(0.005) for _ in range(200) if not os.path.exists(sys.argv[1])]; "
                 "print('leader-exited', flush=True)"
             )
             command = [sys.executable, "-c", parent, str(pid_file), child]
-            with self.assertRaisesRegex(CodebaseMemoryError, "timed out after 1s"):
-                _run(command, Path(temporary), os.environ.copy(), 1, "process group fixture")
+            output = _run(command, Path(temporary), os.environ.copy(), 3, "process group fixture")
+            self.assertEqual(output, "leader-exited\n")
 
             self.assertTrue(pid_file.is_file())
             child_pid = int(pid_file.read_text(encoding="utf-8"))
