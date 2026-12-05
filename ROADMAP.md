@@ -115,6 +115,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Batch exact coverage checks for indexing and graph freshness into one bounded native call (PR #44; up to 128 paths).
 - [x] Resolve registered workspace identity once per graph request and reuse it across freshness validation and execution; remove redundant registry reads and canonical-path resolution.
 - [x] Defer Codebase Memory adapter imports until explicit index or graph operations; ordinary CLI status and MCP server initialization no longer import it.
+- [x] Reuse validated coverage paths and one subprocess environment across graph freshness and execution; avoid duplicate filesystem checks and environment copies.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.
 

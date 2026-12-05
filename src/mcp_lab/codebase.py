@@ -602,12 +602,12 @@ def _index_status_resolved(
     workspace: Path,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> tuple[dict[str, Any], Path | None]:
+) -> tuple[dict[str, Any], Path | None, dict[str, str] | None]:
     """Check a previously resolved workspace without reopening the registry or resolving paths again."""
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None, None
 
     reasons: list[str] = []
     try:
@@ -640,9 +640,10 @@ def _index_status_resolved(
     if receipt.get("working_tree_status_sha256") != snapshot["status_sha256"]:
         reasons.append("working_tree_state_mismatch")
 
-    requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
+    requested = tuple(dict.fromkeys(coverage_paths))
     if len(requested) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    env: dict[str, str] | None = None
     if not reasons:
         env = _env(product, workspace)
         for path in requested:
@@ -659,7 +660,7 @@ def _index_status_resolved(
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
-    }, binary
+    }, binary, env
 
 
 def _index_status(
@@ -671,7 +672,9 @@ def _index_status(
     """Resolve and verify a workspace for standalone CLI status checks."""
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
-    return _index_status_resolved(product, workspace, coverage_paths=coverage_paths)
+    requested = tuple(dict.fromkeys(_coverage_path(workspace, path) for path in coverage_paths))
+    result, binary, _ = _index_status_resolved(product, workspace, coverage_paths=requested)
+    return result, binary
 
 
 def index_status(
@@ -737,7 +740,7 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary = _index_status_resolved(product, workspace, coverage_paths=paths)
+    status, binary, env = _index_status_resolved(product, workspace, coverage_paths=paths)
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
@@ -758,7 +761,9 @@ def query_graph(
             "limit": limit,
         })
 
-    raw = _cbm(binary, workspace, _env(product, workspace), operation, arguments)
+    if env is None:
+        raise CodebaseMemoryError("verified Codebase Memory environment is unavailable")
+    raw = _cbm(binary, workspace, env, operation, arguments)
     try:
         result = json.loads(raw)
     except json.JSONDecodeError as exc:
