@@ -42,13 +42,8 @@ def _root(path: Path) -> Path:
     return root
 
 
-def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
-    """Resolve a workspace ID and reject paths that drifted after registration."""
-    if not isinstance(workspace_id, str) or not workspace_id.strip():
-        raise CodebaseMemoryError("a registered workspace ID is required")
-    workspace = get_workspace(workspace_id)
-    if workspace is None:
-        raise CodebaseMemoryError(f"workspace is not registered: {workspace_id}")
+def _registered_workspace_root(workspace: Workspace) -> Path:
+    """Revalidate a previously loaded registry record without reopening SQLite."""
     registered_path = Path(workspace.path)
     try:
         resolved = registered_path.resolve(strict=True)
@@ -58,7 +53,17 @@ def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
         raise CodebaseMemoryError(
             "registered workspace path changed or is no longer canonical; register it again explicitly"
         )
-    return workspace, resolved
+    return resolved
+
+
+def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
+    """Resolve a workspace ID once and reject paths that drifted after registration."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise CodebaseMemoryError("a registered workspace ID is required")
+    workspace = get_workspace(workspace_id)
+    if workspace is None:
+        raise CodebaseMemoryError(f"workspace is not registered: {workspace_id}")
+    return workspace, _registered_workspace_root(workspace)
 
 
 def _ensure_private_directory(path: Path, *, create: bool) -> None:
@@ -597,19 +602,21 @@ def index_workspace(
         return receipt
 
 
-def _index_status(
-    product_root: Path,
-    workspace_id: str,
+def _index_status_for_workspace(
+    product: Path,
+    workspace_record: Workspace,
+    expected_workspace: Path,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> tuple[dict[str, Any], Path | None]:
-    """Return freshness status and the once-verified binary path for internal callers."""
-    product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+) -> tuple[dict[str, Any], Path | None, dict[str, str] | None]:
+    """Check receipt freshness using one registry lookup and one reusable request context."""
+    workspace = _registered_workspace_root(workspace_record)
+    if workspace != expected_workspace:
+        raise CodebaseMemoryError("registered workspace path changed during the graph request")
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None, None
 
     reasons: list[str] = []
     try:
@@ -645,12 +652,13 @@ def _index_status(
     requested = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
     if len(requested) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    env: dict[str, str] | None = None
     if not reasons:
-        env = _env(product, workspace)
         for path in requested:
             if receipt["coverage"].get(path) != "metadata_match":
                 reasons.append(f"coverage_not_recorded:{path}")
         if requested and not reasons:
+            env = _env(product, workspace)
             try:
                 _coverage_status_map(binary, workspace, env, project_id, requested)
             except CodebaseMemoryError:
@@ -661,7 +669,22 @@ def _index_status(
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
-    }, binary
+    }, binary, env
+
+
+def _index_status(
+    product_root: Path,
+    workspace_id: str,
+    *,
+    coverage_paths: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], Path | None]:
+    """Return freshness status and the once-verified binary path for internal callers."""
+    product = _root(product_root)
+    workspace_record, workspace = _registered_workspace(workspace_id)
+    result, binary, _ = _index_status_for_workspace(
+        product, workspace_record, workspace, coverage_paths=coverage_paths
+    )
+    return result, binary
 
 
 def index_status(
@@ -701,7 +724,7 @@ def query_graph(
 ) -> dict[str, Any]:
     """Run a bounded read-only Scout query against a fresh registered workspace."""
     product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
+    workspace_record, workspace = _registered_workspace(workspace_id)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, item) for item in coverage_paths))
     if not paths or len(paths) > 8:
         raise CodebaseMemoryError("one to eight verified coverage paths are required")
@@ -727,7 +750,9 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary = _index_status(product, workspace_id, coverage_paths=paths)
+    status, binary, env = _index_status_for_workspace(
+        product, workspace_record, workspace, coverage_paths=paths
+    )
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
@@ -748,7 +773,9 @@ def query_graph(
             "limit": limit,
         })
 
-    raw = _cbm(binary, workspace, _env(product, workspace), operation, arguments)
+    if env is None:
+        raise CodebaseMemoryError("freshness check did not produce a verified execution environment")
+    raw = _cbm(binary, workspace, env, operation, arguments)
     try:
         result = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -791,7 +818,8 @@ def query_graph(
         result["verified_only"] = True
         result["verified_results_complete"] = not bool(result["unfiltered_has_more"])
     return {
-        "workspace_id": workspace_id,
+        "workspace_id": workspace_record.id,
+        "workspace_name": workspace_record.name,
         "project_id": receipt["project_id"],
         "git_head_sha": receipt["git_head_sha"],
         "verified_coverage": list(paths),
