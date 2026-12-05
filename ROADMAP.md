@@ -51,7 +51,7 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - **Focused tests:** PR #69 has 10 process-runner tests. PR #93 adds an 11th timeout regression for a descendant that inherits the output pipe. Eleven process-runner scenarios passed in an isolated local harness.
 - **No architectural weight:** the shared runner adds no third-party dependency, daemon, container, network hop or MCP tool. Adapter-specific workspace and operation policy remains outside it.
 - **OpenSpec selection:** PR #93 is the selected child of PR #69. It requires registered workspace IDs, centralizes root revalidation in `state.resolve_workspace`, and reuses the shared runner. PR #73 and PR #83 retain path-based OpenSpec variants; PR #75 is an alternate runner foundation. Do not merge competing stacks together.
-- **ADR numbering:** Python dependency-lock work retains ADR 0019; OpenSpec lifecycle is assigned ADR 0022, avoiding the numbering collision.
+- **ADR numbering:** Python dependency-lock work retains ADR 0019; OpenSpec lifecycle is assigned ADR 0023; ADR 0022 remains reserved by the alternate PR #83 stack.
 - **Historical branches:** PR #37 is stale/non-mergeable and includes unrelated CLI/Codebase changes; do not merge it as-is. PR #88 is superseded by PR #93.
 
 - **OpenSpec contract:** `openspec/changes/share-bounded-process-runner` records the shared runner's bounded argv, timeout, output and process-group guarantees. `add-openspec-cli-lifecycle` records the registered-workspace native adapter. Fifteen focused OpenSpec adapter scenarios passed in an isolated local harness; full-suite/strict-validation and the disposable native archive smoke remain pending.
