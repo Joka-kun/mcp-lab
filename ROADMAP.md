@@ -4,10 +4,10 @@
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
-**Integration anchor:** `perf/cli-lazy-server-imports` (PR #29; exact-head CI pending).  
-**Current working branch:** `perf/artifact-inventory-hot-path-current-scout` (PR #103, stacked on PR #101 → PR #95 → PR #92 → PR #75).  
-**Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #101 (exact Scout coverage contract), #103 (artifact hot-path/evidence optimization), #48 → #57 (installer hardening); PR #80 still needs its dependency-lock changes ported off the obsolete PR #56 base.  
-**Unverified heads:** PRs #75, #80, #92, #95, #97, #101 and #103; recent CI/Secret Scan attempts on the active stack ended before runner assignment or before any workflow step. No exact-head tests or scans are claimed.  
+**Integration anchor:** `perf/cli-lazy-server-imports` (PR #29; exact-head CI pending).
+**Current working branch:** `perf/artifact-inventory-hot-path-current-scout` (PR #103, stacked on PR #101 → PR #95 → PR #92 → PR #75).
+**Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #101 (exact Scout coverage contract), #103 (artifact hot-path/evidence optimization), #48 → #57 (installer hardening); PR #80 still needs its dependency-lock changes ported off the obsolete PR #56 base.
+**Unverified heads:** PRs #75, #80, #92, #95, #97, #101 and #103; recent CI/Secret Scan attempts on the active stack ended before runner assignment or before any workflow step. No exact-head tests or scans are claimed.
 **Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #101 — exact Scout coverage contract; #103 — artifact hot-path/evidence optimization; #97 — generated-artifact ignore policy (parallel on #75).
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
