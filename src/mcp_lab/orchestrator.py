@@ -175,17 +175,21 @@ class RunBusyError(ValueError):
 
 
 @contextmanager
-def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
-    directory = _directory(run_id)
-    _read(directory)
-    descriptor = os.open(
-        directory / "lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600,
-    )
+def _exclusive_operation(path: Path, message: str) -> Iterator[None]:
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(descriptor, "rb") as lock:
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise RunBusyError("a workflow operation is already running") from exc
+            raise RunBusyError(message) from exc
+        yield
+
+
+@contextmanager
+def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
+    directory = _directory(run_id)
+    _read(directory)
+    with _exclusive_operation(directory / "lock", "a workflow operation is already running"):
         yield directory, _read(directory)
 
 
@@ -380,19 +384,20 @@ def work_queue(*, once: bool = False) -> int:
     """Recover persisted Docker runs after the previous local owner releases its lock."""
     import sys
 
-    while True:
-        failed = False
-        for run_id in run_store.recoverable_ids():
-            try:
-                run = resume_run(run_id, None, None, recover=True)
-                if run["status"] == "failed":
+    with _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"):
+        while True:
+            failed = False
+            for run_id in run_store.recoverable_ids():
+                try:
+                    run = resume_run(run_id, None, None, recover=True)
+                    if run["status"] == "failed":
+                        failed = True
+                        print(f"{run_id}: verification failed; see workflow status", file=sys.stderr)
+                except RunBusyError:
+                    continue
+                except (OSError, ValueError, RuntimeError) as exc:
                     failed = True
-                    print(f"{run_id}: verification failed; see workflow status", file=sys.stderr)
-            except RunBusyError:
-                continue
-            except (OSError, ValueError, RuntimeError) as exc:
-                failed = True
-                print(f"{run_id}: {exc}", file=sys.stderr)
-        if once:
-            return int(failed)
-        time.sleep(1)
+                    print(f"{run_id}: {exc}", file=sys.stderr)
+            if once:
+                return int(failed)
+            time.sleep(1)

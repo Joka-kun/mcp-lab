@@ -31,4 +31,4 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs and an offline worker option. Concurrent access on one coordinator uses the per-run process lock and attempt IDs. Multi-host leases and durable GitHub effects remain follow-ups.
 
-The worker now selects Docker runs in SQLite, preserves a single journal entry for repeated completion, and reports failed checks to callers of `workflow worker --once`.
+The queue admits one worker process per state directory. SQLite filters ready Docker runs, repeated completion is idempotent, and `workflow worker --once` returns the status of the scan.

@@ -177,6 +177,18 @@ class LocalWorkflowTests(unittest.TestCase):
             run_store.save(run, completing=run["attempts"][-1]["id"])
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], before)
 
+    def test_second_queue_worker_cannot_scan_while_first_is_active(self):
+        from mcp_lab.orchestrator import RunBusyError, work_queue
+
+        def reject_second_worker():
+            with self.assertRaisesRegex(RunBusyError, "already has a worker"):
+                work_queue(once=True)
+            return []
+
+        with patch("mcp_lab.run_store.recoverable_ids", side_effect=reject_second_worker):
+            self.assertEqual(work_queue(once=True), 0)
+        self.assertEqual(work_queue(once=True), 0)
+
     def test_worker_once_returns_failure_for_a_failed_queued_check(self):
         _, queued = self.call(
             "start", "--workspace-id", self.workspace, "--request", "Update the value",

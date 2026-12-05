@@ -9,6 +9,11 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **WHEN** a queued attempt loses its local coordinator process
 - **THEN** a restarted worker can recover the run and record a new attempt without changing the source checkout
 
+#### Scenario: Another local queue worker is active
+
+- **WHEN** a second queue worker starts with the same state directory
+- **THEN** it reports that the first worker already owns the queue before scanning pending runs
+
 ### Requirement: Offline Docker execution
 
 MCP Lab SHALL support executing workflow commands in a dedicated container with scoped inputs and resource limits.
