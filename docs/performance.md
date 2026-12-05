@@ -67,6 +67,19 @@ Both reports used the same GitHub Actions hosted-runner class, with 3 measured s
 - MCP initialization and individual tool-call values were lower in the second run, but the shared-runner samples are not paired; no causal improvement is claimed for server startup or MCP request latency.
 - The sample count is intentionally small for CI smoke validation. Repeat on a controlled reference host before setting targets or accepting small differences as regressions.
 
+## Command-scoped import boundaries
+
+The rebased CLI path now defers each adapter until the selected command handler runs:
+
+- Importing `mcp_lab.cli`, including `--help` and `--version`, loads no MCP server, artifact installer, workspace registry, status module or Codebase Memory adapter.
+- `workspace list/add` load only the workspace-state adapter.
+- `components list/install` load the artifact installer only when selected.
+- `status` loads the shared non-MCP status snapshot but does not import the MCP server or Codebase Memory.
+- `codebase index/status` load Codebase Memory only for those explicit commands.
+- `server run` is the only CLI command that imports the MCP server and its protocol dependencies.
+
+Subprocess regression tests assert the import boundaries. The CI benchmark smoke is retained to measure fresh-process CLI and MCP latency on the hosted runner. The historical measurements above predate this deeper command-scoped split; no additional speedup is claimed until the rebased head produces a new report.
+
 ## Current acceptance gaps
 
 The harness currently measures latency, not peak RSS, idle CPU, concurrent-agent throughput, indexing duration or recovery time. Add those only when the product has a concrete lifecycle path and a reproducible measurement method. No performance target is considered met until it has a recorded baseline and a repeatable comparison.
