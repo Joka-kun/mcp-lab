@@ -116,7 +116,7 @@ def start_run(
     workspace_id: str, request: str, check: list[str], *,
     project_id: str | None = None, worker_image: str | None = None,
     queue: bool = False, patch: Path | None = None, executor: str | None = None,
-    request_key: str | None = None,
+    request_key: str | None = None, beads_task: str | None = None, spec_change: str | None = None,
 ) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
@@ -126,6 +126,16 @@ def start_run(
     check = [_workflow_executable(check[0], worker_image), *check[1:]]
     if queue and (not worker_image or (patch is None) == (executor is None)):
         raise ValueError("--queue requires --worker-image and exactly one patch or executor")
+    if beads_task is not None:
+        if not queue or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", beads_task):
+            raise ValueError("--beads-task requires --queue and a valid Beads task ID")
+        if request_key is not None:
+            raise ValueError("the Beads task ID supplies the request key")
+        request_key = f"beads:{beads_task}"
+    elif request_key is not None and request_key.startswith("beads:"):
+        raise ValueError("use --beads-task for Beads request keys")
+    if spec_change is not None and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", spec_change):
+        raise ValueError("use an OpenSpec change name with --spec-change")
     if request_key is not None and (not queue or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", request_key)):
         raise ValueError("--request-key requires --queue and 1–128 letters, digits or ._:-")
     candidate = _read_patch(patch) if queue and patch is not None else None
@@ -134,6 +144,17 @@ def start_run(
     home = private_state_dir()
     if home.is_relative_to(root):
         raise ValueError("MCP Lab state for run attempts must be outside the registered worktree")
+    if request_key is not None:
+        identity = [
+            project_id, request, check, worker_image, selected_executor,
+            hashlib.sha256(candidate).hexdigest() if candidate is not None else None,
+        ]
+        if spec_change is not None:
+            identity.append(spec_change)
+        fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        previous = run_store.find_submission(workspace_id, request_key)
+        if previous is not None:
+            return _match_submission(previous, fingerprint)
     git_root = Path(_git(root, home, "rev-parse", "--show-toplevel"))
     if git_root != root:
         raise ValueError("register the Git repository root as the workspace")
@@ -148,6 +169,10 @@ def start_run(
         "base_commit": base, "request": request, "check": check,
         "status": "awaiting_candidate", "attempts": [],
     }
+    if beads_task is not None:
+        run["beads_task"] = beads_task
+    if spec_change is not None:
+        run["spec_change"] = spec_change
     if project_id is not None:
         run["project_id"] = project_id
     if worker_image is not None:
@@ -161,10 +186,7 @@ def start_run(
             run["executor"] = selected_executor
         if request_key is not None:
             run["request_key"] = request_key
-            run["request_fingerprint"] = hashlib.sha256(json.dumps([
-                project_id, request, check, worker_image, selected_executor,
-                hashlib.sha256(candidate).hexdigest() if candidate is not None else None,
-            ]).encode()).hexdigest()
+            run["request_fingerprint"] = fingerprint
     _sync_directory(directory.parent)
     if queue:
         _sync_directory(directory.parent.parent)
@@ -172,12 +194,16 @@ def start_run(
         previous = run_store.enqueue_once(run)
         if previous is not None:
             shutil.rmtree(directory)
-            if previous["request_fingerprint"] != run["request_fingerprint"]:
-                raise ValueError("request key is already associated with a different submission")
-            return previous
+            return _match_submission(previous, fingerprint)
     else:
         _save(directory, run)
     return run
+
+
+def _match_submission(previous: dict[str, Any], fingerprint: str) -> dict[str, Any]:
+    if previous["request_fingerprint"] != fingerprint:
+        raise ValueError("request key is already associated with a different submission")
+    return previous
 
 
 def _read_patch(path: Path) -> bytes:

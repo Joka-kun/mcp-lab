@@ -280,6 +280,22 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(run["base_commit"], self.base)
         self.assertEqual([attempt["status"] for attempt in run["attempts"]], ["failed", "verified"])
 
+    def test_beads_task_links_and_deduplicates_queued_runs(self):
+        def submit(change):
+            return start_run(
+                self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+                queue=True, patch=self.patch, beads_task="mcplab-abc", spec_change=change,
+            )
+
+        run = submit("recover-local-runs")
+        with patch("mcp_lab.orchestrator._git", side_effect=AssertionError("replay accessed Git")):
+            self.assertEqual(submit("recover-local-runs"), run)
+        with self.assertRaisesRegex(ValueError, "different submission"):
+            submit("another-change")
+        self.assertEqual(run["request_key"], "beads:mcplab-abc")
+        self.assertEqual(self.call("list")[1][0]["beads_task"], "mcplab-abc")
+        self.assertEqual(self.call("status", run["id"])[1]["spec_change"], "recover-local-runs")
+
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
 
@@ -360,13 +376,16 @@ class LocalWorkflowTests(unittest.TestCase):
         github.assert_not_called()
 
     def test_publish_retries_without_replacing_branch_or_duplicating_draft(self):
-        run_id, _ = self.verified()
+        run_id, run = self.verified()
+        references = {"beads_task": "mcplab-abc", "spec_change": "recover-local-runs"}
+        run_store.save(dict(run, **references))
         code, reviewed = self.call("review", run_id, "--reviewer", self.reviewer("approved"))
         self.assertEqual(code, 0, reviewed)
         remote = self.root / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
         self.git("push", str(remote), "HEAD:refs/heads/main")
-        duplicate, _ = self.verified()
+        duplicate, duplicate_run = self.verified()
+        run_store.save(dict(duplicate_run, **references))
         self.assertEqual(self.call("review", duplicate, "--reviewer", self.reviewer("approved"))[0], 0)
         pushes = []
         requests = []
@@ -410,6 +429,8 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(len(pushes), 1)
         self.assertEqual(len(requests), 1)
         self.assertTrue(requests[0]["draft"])
+        self.assertIn("Beads task: `mcplab-abc`", requests[0]["body"])
+        self.assertIn("OpenSpec change: `recover-local-runs`", requests[0]["body"])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
 
     def test_publish_refuses_a_moved_base_or_a_conflicting_branch(self):

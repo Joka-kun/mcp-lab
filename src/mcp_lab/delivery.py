@@ -64,7 +64,10 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
             if tree != review.get("verified_tree"):
                 raise ValueError("the reviewer did not approve this exact tree")
             _git(checkout, home, "check-ref-format", f"refs/heads/{base}")
-            key = hashlib.sha256(json.dumps([repository, base, run["base_commit"], tree]).encode()).hexdigest()[:24]
+            identity = [repository, base, run["base_commit"], tree]
+            if run.get("beads_task") or run.get("spec_change"):
+                identity += [run.get("beads_task"), run.get("spec_change")]
+            key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
             branch = delivery["branch"] if delivery else f"mcp-lab/change-{key}"
             if base == branch:
                 raise ValueError("the base must be different from the delivery branch")
@@ -122,6 +125,10 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
                 payload = stage / "pull-request.json"
                 title = f"MCP Lab change {key[:12]}"
                 body = f"Verified locally and approved in MCP Lab.\n\nBase: `{run['base_commit']}`\nReviewed tree: `{tree}`"
+                if run.get("beads_task"):
+                    body += f"\nBeads task: `{run['beads_task']}`"
+                if run.get("spec_change"):
+                    body += f"\nOpenSpec change: `{run['spec_change']}`"
                 _write(payload, json.dumps({
                     "title": title, "head": branch, "base": base, "draft": True, "body": body,
                 }).encode())

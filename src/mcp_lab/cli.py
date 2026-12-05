@@ -139,6 +139,8 @@ def _parser() -> argparse.ArgumentParser:
     workflow_start.add_argument("--worker-image", help="prebuilt local Docker image for isolated execution")
     workflow_start.add_argument("--queue", action="store_true", help="persist the candidate for workflow worker")
     workflow_start.add_argument("--request-key", help="reuse an earlier queued submission in this workspace")
+    workflow_start.add_argument("--beads-task", help="existing Beads task ID for queued execution")
+    workflow_start.add_argument("--spec-change", help="OpenSpec change associated with the run")
     workflow_start.add_argument("--check", nargs=argparse.REMAINDER, required=True, help="absolute executable followed by arguments; place last")
     workflow_start.set_defaults(handler="workflow_start")
     workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
@@ -243,6 +245,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     workspace_id, args.request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
                     executor=args.executor, request_key=args.request_key,
+                    beads_task=args.beads_task, spec_change=args.spec_change,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)

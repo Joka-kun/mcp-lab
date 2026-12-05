@@ -1,6 +1,6 @@
 # MCP Lab roadmap
 
-This roadmap and OpenSpec track MCP Lab development. Issues #148 and #150 record the original coordination and orchestrator plans. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
+This roadmap records project milestones. OpenSpec owns specifications. Beads is the planned engineering task authority once its repository workflow is qualified. The archive tag `archive/pre-main-only-20261205` retains the earlier branch tips and PR mapping.
 
 ## Shipped on main
 
@@ -15,10 +15,11 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 ## Development workflow
 
-[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the [local-first workflow](docs/architecture.md#12-development-workflow). The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
+The [local-first workflow](docs/architecture.md#12-development-workflow) runs on the coordinator. The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
 
-- [#174 Completed project connections](https://github.com/Joka-kun/mcp-lab/issues/174) adds Local, GitHub and Hybrid attachments and explicit GitHub reads.
-- The [worker-isolation follow-up](https://github.com/Joka-kun/mcp-lab/issues/176) covers constrained worktree execution and project-directory Compose state. The [GitHub provider follow-up](https://github.com/Joka-kun/mcp-lab/issues/175) covers durable synchronization and remote effects. The CLI can inspect check runs on the stored PR revision.
+- Local, GitHub and Hybrid attachments support arbitrary Git projects.
+- The CLI inspects checks against the recorded PR revision and supports passing Beads and OpenSpec references through the execution record and draft PR.
+- Durable GitHub reconciliation, project-local Compose data and additional worker qualification remain open.
 
 ## Standalone acceptance
 
@@ -31,7 +32,7 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 ORCH-001 adds a SQLite execution journal, recovery of interrupted Docker runs and an offline worker option. Concurrent access on one coordinator uses the per-run process lock and attempt IDs. Multi-host leases and durable GitHub effects remain follow-ups.
 
-The queue admits one worker process per state directory. SQLite exposes queued Docker runs after saving their inputs, request keys deduplicate submission, repeated completion is idempotent, and `workflow worker --once` returns the status of the scan.
+The queue admits one worker process per state directory. SQLite exposes queued Docker runs after saving their inputs, request keys deduplicate submission before Git inspection on a repeat, repeated completion is idempotent, and `workflow worker --once` returns the status of the scan.
 
 
 The workflow database indexes workspace request keys and pending Docker runs. Existing SQLite databases upgrade automatically. See [the query benchmark](docs/performance.md#workflow-queue-indexes).
@@ -40,12 +41,14 @@ Recovery clears abandoned attempt checkouts while retaining logs and patches. Su
 
 ## Remaining orchestrator work
 
-| Work | Acceptance | Earlier records |
-| --- | --- | --- |
-| Product workflow and architecture | Document the end-to-end entry points, state transitions and choices that need operator input | #151, #153, #154 |
-| Operator CLI and guide | Qualify the full operator lifecycle, including inspection, cancellation of waiting runs and requeueing failed Docker runs | #155, #162 |
-| Executor adapters | Define the adapter contract and qualify one real implementation with deterministic fixtures | #156 |
-| Recovery and scheduling | Persist leases, bound retries, verify interrupted execution and measure one-host concurrency | #157, #160, #161 |
-| Worker isolation and storage | Qualify worker limits and privilege boundaries. Persist Compose data under the project directory and verify recovery | #159, #176 |
-| GitHub delivery | Persist approved remote operations, reconcile after connection loss and retain checks bound to the published SHA | #175 |
-| Release acceptance | Repeat the end-to-end scenario on disposable local and Hybrid projects before switching any existing instance | #165 |
+| Work | Acceptance |
+| --- | --- |
+| Product workflow and architecture | Document the end-to-end entry points, state transitions and choices that need operator input |
+| Operator CLI and guide | Qualify the full operator lifecycle, including inspection, cancellation of waiting runs and requeueing failed Docker runs |
+| Executor adapters | Define the adapter contract and qualify one real implementation with deterministic fixtures |
+| Recovery and scheduling | Persist leases, bound retries, verify interrupted execution and measure one-host concurrency |
+| Worker isolation and storage | Qualify worker limits and privilege boundaries. Persist Compose data under the project directory and verify recovery |
+| GitHub delivery | Persist approved remote operations, reconcile after connection loss and retain checks bound to the published SHA |
+| Release acceptance | Repeat the end-to-end scenario on disposable local and Hybrid projects before switching any existing instance |
+
+Qualify Beads as the task authority for MCP Lab with a disposable repository first. The next integration step reads existing tasks and readiness from Beads, then submits eligible work through the existing queue. Build an operator view on the verified task and run interfaces.

@@ -75,19 +75,29 @@ def save(run: dict[str, Any], *, completing: str | None = None) -> None:
         db.commit()
 
 
+def _submission(db, workspace_id: str, request_key: str) -> dict[str, Any] | None:
+    row = db.execute(
+        """SELECT payload FROM workflow_runs
+           WHERE json_extract(payload, '$.workspace_id') = ?
+             AND json_extract(payload, '$.request_key') = ?
+             AND json_type(payload, '$.request_key') = 'text'""",
+        (workspace_id, request_key),
+    ).fetchone()
+    return json.loads(row["payload"]) if row else None
+
+
+def find_submission(workspace_id: str, request_key: str) -> dict[str, Any] | None:
+    with _database() as db:
+        return _submission(db, workspace_id, request_key)
+
+
 def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
     """Insert a queued run or return the existing receipt for its workspace key."""
     with _database() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            """SELECT payload FROM workflow_runs
-               WHERE json_extract(payload, '$.workspace_id') = ?
-                 AND json_extract(payload, '$.request_key') = ?
-                 AND json_type(payload, '$.request_key') = 'text'""",
-            (run["workspace_id"], run["request_key"]),
-        ).fetchone()
-        if row is not None:
-            return json.loads(row["payload"])
+        previous = _submission(db, run["workspace_id"], run["request_key"])
+        if previous is not None:
+            return previous
         db.execute(
             "INSERT INTO workflow_runs VALUES (?, ?, NULL, ?)",
             (run["id"], run["status"], json.dumps(run)),
@@ -111,12 +121,16 @@ def recoverable_ids() -> list[str]:
 def recent_runs(limit: int) -> list[dict[str, Any]]:
     """List persisted run receipts without reading artifacts or request content."""
     with _database() as db:
+        rows = db.execute(
+            """SELECT id, status, json_extract(payload, '$.project_id') AS project_id,
+                      json_extract(payload, '$.workspace_id') AS workspace_id,
+                      json_array_length(payload, '$.attempts') AS attempts,
+                      json_extract(payload, '$.beads_task') AS beads_task,
+                      json_extract(payload, '$.spec_change') AS spec_change
+               FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
+            (limit,),
+        )
         return [
-            dict(row) for row in db.execute(
-                """SELECT id, status, json_extract(payload, '$.project_id') AS project_id,
-                          json_extract(payload, '$.workspace_id') AS workspace_id,
-                          json_array_length(payload, '$.attempts') AS attempts
-                   FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
-                (limit,),
-            )
+            {key: row[key] for key in row.keys() if key not in {"beads_task", "spec_change"} or row[key] is not None}
+            for row in rows
         ]

@@ -21,6 +21,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **WHEN** a second queue worker starts with the same state directory
 - **THEN** it reports that the first worker already owns the queue before scanning pending runs
 
+#### Scenario: Multiple clients submit the same Beads task
+
+- **WHEN** clients submit the same task ID with matching inputs in one workspace
+- **THEN** they receive the same run
+- **AND** the task ID and any OpenSpec reference remain visible in workflow receipts and newly created draft PRs
+
 #### Scenario: An operator cancels waiting work
 
 - **WHEN** an operator cancels a waiting run before a worker claims it
