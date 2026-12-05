@@ -35,6 +35,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["product"], "MCP Lab")
         self.assertEqual(payload["core_status"], "ready")
         self.assertEqual(payload["state_status"], "ready")
+        self.assertEqual(payload["component_integrity_status"], "not_checked")
         self.assertEqual(payload["registered_workspace_count"], 0)
         self.assertEqual(payload["developer_component_count"], 4)
         self.assertEqual(payload["qualified_developer_component_count"], 0)
