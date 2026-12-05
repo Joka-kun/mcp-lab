@@ -109,6 +109,6 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 
 ## 11. Current implementation boundary
 
-Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with an atomic exact-revision receipt and coverage check; in-process, CLI and stdio tests.
+Implemented in source: one SDK-backed stdio Core; local CLI; pinned component manifest; checksum-verified project-local artifact installer; wheel manifest packaging; MCP Lab-owned local workspace registry; explicit workspace add/list; candidate component inventory; Codebase Memory indexing/status with atomic exact-revision receipts; a freshness-gated read-only Scout gateway with exact verified-path search and navigation-only trace; strict batch coverage validation (up to 128 paths, exact row/path cardinality); one validated workspace request context and shared execution environment per graph request; conservative filtered-search pagination; in-process, CLI and stdio tests.
 
 Not yet qualified as a complete production product: canonical Beads workspace, OpenSpec archive lifecycle, incremental reindex/rebuild/recovery, Superpowers installation, component activation/update/rollback, Docker packaging, tunnel integration, workspace-scoped developer tools and infrastructure operations. Clean-room AMD64/ARM64 and performance acceptance remain open.

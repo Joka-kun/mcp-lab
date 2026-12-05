@@ -27,6 +27,7 @@ The canonical MCP Core must therefore be the only agent-facing graph access path
 - Search results are limited to verified repository-relative files; trace remains structural navigation rather than source evidence.
 - Filtered search pagination is conservative: an upstream `has_more` signal remains visible, and the result is marked incomplete rather than falsely reporting that all verified matches were returned.
 - The Core verifies the installed binary once per request and reuses that verified path for the graph operation, avoiding a second full binary hash.
+- Each graph request resolves the workspace once, revalidates the loaded canonical path without reopening SQLite, and reuses the same bounded execution environment for freshness and Scout operations.
 - Multi-file coverage checks are batched into one native process instead of spawning one subprocess per path; the request is capped at 128 exact paths.
 - Indexing and other maintenance remain explicit operator workflows; no second graph database or generic shell adapter is introduced.
 - Any additional Scout operation requires a reviewed schema, explicit path/coverage semantics, bounded arguments and end-to-end tests.
