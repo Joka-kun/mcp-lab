@@ -18,5 +18,10 @@ MCP Lab SHALL bind review and optional PR publication to the verified tree.
 #### Scenario: The operator approves GitHub delivery
 
 - **WHEN** a verified and reviewer-approved run is published with explicit confirmation
-- **THEN** MCP Lab checks the destination's base revision, pushes a run-specific branch, and creates a draft PR
+- **THEN** MCP Lab checks the destination's base revision, pushes a change-specific branch, and creates a draft PR
 - **AND** retrying publication reuses matching remote changes and refuses to replace a different commit
+
+#### Scenario: Another run verifies the same change
+
+- **WHEN** another approved run publishes the same tree against the same base revision and destination
+- **THEN** it reuses the same branch and existing PR

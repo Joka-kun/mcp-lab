@@ -141,6 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
+    server_run.add_argument("--read-only", action="store_true", help="expose only read tools for a remote client")
     server_run.set_defaults(handler="server_run")
     return parser
 
@@ -307,7 +308,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.handler == "server_run":
             from mcp_lab.server import create_server
 
-            create_server().run(transport="stdio")
+            create_server(read_only=args.read_only).run(transport="stdio")
             return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"mcp-lab: {exc}", file=sys.stderr)

@@ -74,7 +74,7 @@ mcp-lab workflow publish <run-id> --repo owner/project --base main --confirm
 
 The reviewer works in a fresh checkout of the tested patch and receives `MCP_LAB_REQUEST_FILE` and `MCP_LAB_PATCH_FILE`. It returns JSON with `decision` set to `approved` or `changes_requested`, plus a non-empty `summary`. If changes are requested, submit a new patch through `resume` and run review again after it passes checks.
 
-Publishing requires an authenticated `gh` CLI and write access to the selected GitHub repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes an independent branch and a draft PR. A retry reuses matching remote changes. Request text and reviewer logs stay in local state.
+Publishing requires an authenticated `gh` CLI and write access to the selected GitHub repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes a branch and draft PR. The same verified tree on the same base and destination reuses the same change branch, including across runs. Request text and reviewer logs stay in local state. Verification, review and publication remove their temporary Git checkouts after use.
 
 ## Install and run
 
@@ -103,6 +103,8 @@ docker compose run --rm -T mcp server run
 ~~~
 
 Use the last command as the MCP client's stdio transport. The container runs as UID 65532 with a read-only filesystem, a dedicated state volume, no network and no exposed ports. The default profile can report status and persist the registry without any external service. Native components and repository mounts require an explicit operator configuration. The source-install route above supports component installation and local workspaces.
+
+For a private ChatGPT connection, run the official `tunnel-client` on the host and use `mcp-lab server run --read-only` as its stdio command. If using Compose, the equivalent command is `docker compose run --rm -T mcp server run --read-only` from the directory containing the Compose file. The tunnel client uses a Platform Tunnel ID and a runtime API key with tunnel access. In ChatGPT, select that Tunnel ID in the workspace's custom MCP connection. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
 ## Architecture
 

@@ -216,6 +216,20 @@ if eager:
                     self.assertEqual(status["agent_side_developer_component_count"], 1)
                     self.assertEqual(status["registered_workspace_count"], 0)
 
+    async def test_read_only_stdio_excludes_workspace_registration(self):
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "mcp_lab.cli", "server", "run", "--read-only"],
+            env=dict(os.environ) | {"PYTHONPATH": str(ROOT / "src")},
+        )
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                tools = await session.list_tools()
+                self.assertEqual(
+                    {tool.name for tool in tools.tools},
+                    {"lab_status", "developer_components", "workspace_list", "codebase_search", "codebase_trace"},
+                )
 
 if __name__ == "__main__":
     unittest.main()

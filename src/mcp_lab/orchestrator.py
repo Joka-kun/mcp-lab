@@ -202,7 +202,8 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[st
             _write(directory / "candidate.patch", candidate)
         _save(directory, run)
         try:
-            _verify(root, directory, attempt_dir, run, attempt, candidate, selected_executor)
+            with tempfile.TemporaryDirectory(prefix="checkout-", dir=attempt_dir) as scratch:
+                _verify(root, directory, attempt_dir, Path(scratch), run, attempt, candidate, selected_executor)
         except (OSError, ValueError, RuntimeError) as exc:
             attempt.update(status="failed", error=str(exc))
         run["status"] = attempt["status"]
@@ -214,9 +215,9 @@ def _checkout(root: Path, directory: Path, base: str) -> tuple[Path, Path]:
     home = directory / "home"
     home.mkdir(mode=0o700)
     checkout = directory / "checkout"
-    # Local clone copies object files without preserving hooks or remote settings.
-    _git(directory, home, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(root), str(checkout))
-    _git(checkout, home, "remote", "remove", "origin")
+    object_format = _git(root, home, "rev-parse", "--show-object-format")
+    _git(directory, home, "init", "--quiet", f"--object-format={object_format}", str(checkout))
+    _git(checkout, home, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", str(root), base)
     _git(checkout, home, "checkout", "--detach", base)
     return checkout, home
 
@@ -257,30 +258,31 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
         run["review"] = review
         _save(directory, run)
         try:
-            checkout, home, patch, tree = _snapshot(directory, stage, run)
-            verified_patch = _read_patch(patch)
-            result = _launch(
-                [reviewer], checkout, home,
-                MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
-                MCP_LAB_PATCH_FILE=str(patch),
-            )
-            _write(stage / "review.stdout.txt", result.stdout.encode())
-            _write(stage / "review.stderr.txt", result.stderr.encode())
-            if result.returncode:
-                raise ValueError(f"reviewer exited with status {result.returncode}")
-            verdict = json.loads(result.stdout)
-            if (
-                not isinstance(verdict, dict)
-                or verdict.get("decision") not in ("approved", "changes_requested")
-                or not isinstance(verdict.get("summary"), str)
-                or not verdict["summary"].strip()
-                or len(verdict["summary"]) > 8000
-            ):
-                raise ValueError("reviewer must return a decision and a non-empty summary")
-            if _read_patch(patch) != verified_patch:
-                raise ValueError("reviewer changed the verified patch file")
-            _require_checkout(checkout, home, tree, run["base_commit"])
-            review.update(decision=verdict["decision"], summary=verdict["summary"], verified_tree=tree)
+            with tempfile.TemporaryDirectory(prefix="checkout-", dir=stage) as scratch:
+                checkout, home, patch, tree = _snapshot(directory, Path(scratch), run)
+                verified_patch = _read_patch(patch)
+                result = _launch(
+                    [reviewer], checkout, home,
+                    MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
+                    MCP_LAB_PATCH_FILE=str(patch),
+                )
+                _write(stage / "review.stdout.txt", result.stdout.encode())
+                _write(stage / "review.stderr.txt", result.stderr.encode())
+                if result.returncode:
+                    raise ValueError(f"reviewer exited with status {result.returncode}")
+                verdict = json.loads(result.stdout)
+                if (
+                    not isinstance(verdict, dict)
+                    or verdict.get("decision") not in ("approved", "changes_requested")
+                    or not isinstance(verdict.get("summary"), str)
+                    or not verdict["summary"].strip()
+                    or len(verdict["summary"]) > 8000
+                ):
+                    raise ValueError("reviewer must return a decision and a non-empty summary")
+                if _read_patch(patch) != verified_patch:
+                    raise ValueError("reviewer changed the verified patch file")
+                _require_checkout(checkout, home, tree, run["base_commit"])
+                review.update(decision=verdict["decision"], summary=verdict["summary"], verified_tree=tree)
         except (OSError, RuntimeError, ValueError) as exc:
             review.update(decision="failed", error=str(exc))
         _save(directory, run)
@@ -288,10 +290,10 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
 
 
 def _verify(
-    root: Path, directory: Path, attempt_dir: Path, run: dict[str, Any],
+    root: Path, directory: Path, attempt_dir: Path, scratch: Path, run: dict[str, Any],
     attempt: dict[str, Any], candidate: bytes | None, executor: str | None,
 ) -> None:
-    checkout, home = _checkout(root, attempt_dir, run["base_commit"])
+    checkout, home = _checkout(root, scratch, run["base_commit"])
     if executor is not None:
         generated = _launch([executor], checkout, home, MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())

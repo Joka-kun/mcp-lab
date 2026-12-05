@@ -61,7 +61,7 @@ def lab_status_snapshot() -> LabStatus:
     return LabStatus(**_lab_status_snapshot())
 
 
-def create_server() -> MCPServer:
+def create_server(*, read_only: bool = False) -> MCPServer:
     server = MCPServer(
         "MCP Lab",
         instructions=(
@@ -98,12 +98,13 @@ def create_server() -> MCPServer:
 
         return [_workspace_info(item) for item in list_workspaces()]
 
-    @server.tool()
-    def workspace_register(name: str, path: str) -> WorkspaceInfo:
-        """Register one operator-selected existing absolute directory; no project files are read."""
-        from mcp_lab.state import register_workspace
+    if not read_only:
+        @server.tool()
+        def workspace_register(name: str, path: str) -> WorkspaceInfo:
+            """Register one operator-selected existing absolute directory; no project files are read."""
+            from mcp_lab.state import register_workspace
 
-        return _workspace_info(register_workspace(name, path))
+            return _workspace_info(register_workspace(name, path))
 
     @server.tool()
     def codebase_search(

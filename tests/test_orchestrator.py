@@ -85,7 +85,13 @@ class LocalWorkflowTests(unittest.TestCase):
         return str(executable)
 
     def test_patch_is_verified_on_recorded_base_without_changing_original_worktree(self):
-        run_id = self.start("from pathlib import Path; assert Path('value.txt').read_text().strip() == 'after'; print('checked')")
+        run_id = self.start(
+            "from pathlib import Path; import subprocess; "
+            "assert Path('value.txt').read_text().strip() == 'after'; "
+            "assert subprocess.check_output(['git', 'remote']) == b''; "
+            "assert subprocess.check_output(['git', 'rev-list', '--count', 'HEAD']).strip() == b'1'; "
+            "print('checked')"
+        )
         (self.repo / "value.txt").write_text("operator edit\n")
         code, run = self.call("resume", run_id, "--patch", str(self.patch))
         self.assertEqual(code, 0, run)
@@ -95,8 +101,7 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual((self.repo / "value.txt").read_text(), "operator edit\n")
         evidence = Path(run["attempts"][0]["directory"])
         self.assertEqual((evidence / "check.stdout.txt").read_text(), "checked\n")
-        config = subprocess.check_output(["git", "remote"], cwd=evidence / "checkout", text=True)
-        self.assertEqual(config, "")
+        self.assertEqual(list(evidence.glob("checkout-*")), [])
         self.assertEqual(self.call("status", run_id)[1], run)
 
     def test_failed_checks_are_retained_and_do_not_create_a_result(self):
@@ -159,9 +164,10 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(rejected["review"]["decision"], "changes_requested")
         self.assertEqual(rejected["review"]["verified_tree"], initial["attempts"][0]["verified_tree"])
         self.assertNotEqual(
-            Path(rejected["review"]["directory"]) / "checkout",
-            Path(initial["attempts"][0]["directory"]) / "checkout",
+            Path(rejected["review"]["directory"]),
+            Path(initial["attempts"][0]["directory"]),
         )
+        self.assertEqual(list(Path(rejected["review"]["directory"]).glob("checkout-*")), [])
         self.patch.write_text(_PATCH.replace("+after", "+revised"))
         code, revised = self.call("resume", run_id, "--patch", str(self.patch))
         self.assertEqual(code, 0, revised)
@@ -184,7 +190,8 @@ class LocalWorkflowTests(unittest.TestCase):
         remote = self.root / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
         self.git("push", str(remote), "HEAD:refs/heads/main")
-        branch = f"mcp-lab/run-{run_id}"
+        duplicate, _ = self.verified()
+        self.assertEqual(self.call("review", duplicate, "--reviewer", self.reviewer("approved"))[0], 0)
         pushes = []
         requests = []
         created = []
@@ -201,6 +208,7 @@ class LocalWorkflowTests(unittest.TestCase):
             if args[1] == "GET":
                 return created
             requests.append(json.loads(Path(args[-1]).read_text()))
+            branch = requests[-1]["head"]
             head = subprocess.check_output(["git", "-C", str(remote), "rev-parse", branch], text=True).strip()
             created.append({
                 "draft": True, "html_url": "https://github.com/Owner/Project/pull/42",
@@ -217,8 +225,12 @@ class LocalWorkflowTests(unittest.TestCase):
             with redirect_stderr(StringIO()):
                 self.assertEqual(main(arguments), 1)
             code, published = self.call(*arguments[1:])
+            duplicate_code, duplicate_result = self.call("publish", duplicate, *arguments[3:])
         self.assertEqual(code, 0)
         self.assertEqual(published["delivery"]["pull_request"], "https://github.com/Owner/Project/pull/42")
+        self.assertEqual(duplicate_code, 0)
+        self.assertEqual(duplicate_result["delivery"]["commit"], published["delivery"]["commit"])
+        self.assertEqual(duplicate_result["delivery"]["pull_request"], published["delivery"]["pull_request"])
         self.assertEqual(len(pushes), 1)
         self.assertEqual(len(requests), 1)
         self.assertTrue(requests[0]["draft"])
@@ -230,16 +242,16 @@ class LocalWorkflowTests(unittest.TestCase):
                 run_id, _ = self.verified()
                 code, reviewed = self.call("review", run_id, "--reviewer", self.reviewer("approved"))
                 self.assertEqual(code, 0, reviewed)
-                branch = f"refs/heads/mcp-lab/run-{run_id}"
                 other = "a" * 40
-                remote = {"refs/heads/main": other} if conflict == "base" else {
-                    "refs/heads/main": self.base, branch: other,
-                }
+                def remote(_checkout, _home, _environment, _url, base, branch):
+                    if conflict == "base":
+                        return {f"refs/heads/{base}": other}
+                    return {f"refs/heads/{base}": self.base, f"refs/heads/{branch}": other}
                 with (
                     patch("mcp_lab.delivery.shutil", SimpleNamespace(which=lambda name: sys.executable)),
                     patch("mcp_lab.delivery._git", side_effect=_git) as git,
                     patch("mcp_lab.delivery._github", return_value=[]) as github,
-                    patch("mcp_lab.delivery._remote_heads", return_value=remote),
+                    patch("mcp_lab.delivery._remote_heads", side_effect=remote),
                     redirect_stderr(StringIO()) as stderr,
                 ):
                     self.assertEqual(main(["workflow", "publish", run_id, "--repo", "Owner/Project", "--base", "main", "--confirm"]), 1)
