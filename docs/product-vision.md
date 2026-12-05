@@ -19,7 +19,7 @@ MCP Lab is a standalone replacement platform, not a plugin or child service of a
 | Codebase Memory | Repository structure, symbols, relationships, impact and index coverage | Native CLI and MCP server |
 | Superpowers | Agent engineering methodology, TDD, debugging and review | Agent plugin/skills |
 
-The planned [development workflow](architecture.md#12-development-workflow-planned) starts from a local workspace and can finish with a verified local patch or commit. Teams can enable GitHub for task tracking, PRs and CI. Beads remains a pinned compatibility candidate for disposable qualification.
+The [development workflow](architecture.md#12-development-workflow) starts from a local workspace and can verify a patch. The planned extensions support broader orchestration and optional GitHub task tracking, PRs and CI. Beads remains a pinned compatibility candidate for disposable qualification.
 
 ### Infrastructure
 

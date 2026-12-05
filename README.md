@@ -26,7 +26,7 @@ MCP Lab includes:
 
 The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace. GitHub Issues tracks MCP Lab development.
 
-The [development workflow](docs/architecture.md#12-development-workflow-planned) is planned under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150). It starts in a local workspace and can deliver a verified local result. GitHub work items, PRs and CI are optional integrations. The current CLI and Core expose workspace and developer tools.
+The [development workflow](docs/architecture.md#12-development-workflow) can verify a local patch without a GitHub account. The broader workflow, including planning and optional GitHub integrations, is tracked under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150).
 
 Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
@@ -50,6 +50,20 @@ mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path s
 ~~~
 
 For specification commands and archive confirmation, see the [OpenSpec CLI guide](docs/openspec.md). MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
+
+### Verify a local change
+
+~~~sh
+mcp-lab workflow start --workspace-id <workspace-id> \
+  --request "Improve the parser error message" \
+  --check /usr/bin/python3 -m unittest discover -s tests
+mcp-lab workflow resume <run-id> --patch /path/to/candidate.patch
+mcp-lab workflow status <run-id>
+~~~
+
+Put `--check` last and use a trusted, absolute executable path. The run records the committed Git revision and verifies a candidate in a separate clone. A passing run shows the local result patch and the attempt directory containing the check output. Use `resume` without a patch to repeat the last saved candidate, or pass a replacement patch after a failure. The run allows three attempts.
+
+To supply a candidate from a local agent, pass `--executor /path/to/trusted-adapter` to `start` (before `--check`) or `resume`. The adapter reads the request from `MCP_LAB_REQUEST_FILE`, writes a Git patch to stdout and leaves the checkout untouched. The clone isolates Git state. An executable and its tests still run with the operator's OS permissions.
 
 ## Install and run
 

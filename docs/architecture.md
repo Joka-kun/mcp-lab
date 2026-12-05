@@ -116,9 +116,9 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 
 The Core, CLI, wheel and standalone Compose runtime ship on `main`. The workspace registry, bounded OpenSpec lifecycle and freshness-gated Codebase Memory Scout integration have native smoke coverage. See the roadmap for verification and remaining production acceptance.
 
-## 12. Development workflow (planned)
+## 12. Development workflow
 
-[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the proposed workflow. The default path begins with a natural-language request and a local workspace. The operator can obtain a patch or local Git commit with verification evidence without connecting a GitHub account.
+[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the wider workflow. The implemented CLI records the operator's request and the registered project's committed Git revision. It can verify a patch supplied by the operator or a trusted local executable. It returns a patch with check evidence without a GitHub account.
 
 ```mermaid
 flowchart TD
@@ -147,6 +147,6 @@ flowchart TD
 - [BMad Method](https://docs.bmad-method.org/) informs the workflow templates: scale planning to the change, clarify requirements before large changes, and use specialist review where it adds evidence.
 - [BMad Loop](https://github.com/bmad-code-org/bmad-loop/blob/main/docs/FEATURES.md) informs the execution model: deterministic transitions, bounded attempts, independent verification and operator handoff. MCP Lab owns its state transitions and retains one task authority and one specification system per project.
 
-For the first local acceptance test, start with a local Git repository and no GitHub credentials. A request produces a patch and a verification summary. Restarting MCP Lab restores the run at its last saved checkpoint. A failing check sends the work back for revision or pauses the run when the retry limit is reached.
+The implemented local path stores the request and its attempts in owner-only state. Each attempt uses a detached local clone. Failed and interrupted attempts remain inspectable, and a new process can resume a saved candidate within three attempts. A successful check must leave the staged Git tree and its tracked files unchanged. The clone provides checkout isolation; the selected executor and check are trusted local programs.
 
-The scheduler, execution journal, agent adapters and end-to-end command are pending. The workspace registry on `main` stores workspace metadata.
+The diagram also shows planned capabilities. Automatic route selection, provider-specific model adapters, separate reviewer dispatch and remote delivery are pending.

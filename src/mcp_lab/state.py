@@ -66,7 +66,8 @@ def _assert_owned_private(path: Path, *, directory: bool) -> None:
         raise PermissionError(f"MCP Lab state path must be owner-only (mode 0700/0600): {path.name}")
 
 
-def _database_path() -> Path:
+def private_state_dir() -> Path:
+    """Create and verify the owner-only MCP Lab state root."""
     state_dir = default_state_dir()
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     if state_dir.is_symlink():
@@ -74,6 +75,11 @@ def _database_path() -> Path:
 
     state_dir = state_dir.resolve(strict=True)
     _assert_owned_private(state_dir, directory=True)
+    return state_dir
+
+
+def _database_path() -> Path:
+    state_dir = private_state_dir()
 
     database = state_dir / _DATABASE_NAME
     try:

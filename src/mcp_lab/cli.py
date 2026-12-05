@@ -108,6 +108,26 @@ def _parser() -> argparse.ArgumentParser:
     openspec_archive.add_argument("--confirm", action="store_true")
     openspec_archive.set_defaults(handler="openspec_archive")
 
+    workflow = commands.add_parser("workflow", help="verify a local development change")
+    workflow_commands = workflow.add_subparsers(dest="workflow_action", required=True)
+    workflow_start = workflow_commands.add_parser("start", help="record a request and its Git base")
+    workflow_start.add_argument("--workspace-id", required=True)
+    workflow_start.add_argument("--request", required=True)
+    initial_candidate = workflow_start.add_mutually_exclusive_group()
+    initial_candidate.add_argument("--patch", type=Path)
+    initial_candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
+    workflow_start.add_argument("--check", nargs=argparse.REMAINDER, required=True, help="absolute executable followed by arguments; place last")
+    workflow_start.set_defaults(handler="workflow_start")
+    workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
+    workflow_status.add_argument("run_id")
+    workflow_status.set_defaults(handler="workflow_status")
+    workflow_resume = workflow_commands.add_parser("resume", help="apply and verify a local candidate")
+    workflow_resume.add_argument("run_id")
+    candidate = workflow_resume.add_mutually_exclusive_group()
+    candidate.add_argument("--patch", type=Path)
+    candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
+    workflow_resume.set_defaults(handler="workflow_resume")
+
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
@@ -137,6 +157,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
+        if args.command == "workflow":
+            from mcp_lab.orchestrator import get_run, resume_run, start_run
+
+            if args.handler == "workflow_start":
+                run = start_run(args.workspace_id, args.request, args.check)
+                if args.patch is not None or args.executor is not None:
+                    run = resume_run(run["id"], args.patch, args.executor)
+            elif args.handler == "workflow_resume":
+                run = resume_run(args.run_id, args.patch, args.executor)
+            else:
+                run = get_run(args.run_id)
+            _print_json(run)
+            return 1 if args.handler != "workflow_status" and run["status"] == "failed" else 0
         if args.handler == "status":
             from mcp_lab.status import lab_status_snapshot
 

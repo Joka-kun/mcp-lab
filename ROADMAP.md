@@ -15,7 +15,7 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 ## Development workflow
 
-[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) covers the planned request-to-verified-result workflow. Its [architecture](docs/architecture.md#12-development-workflow-planned) makes local workspaces and local results the default, with GitHub task tracking and delivery available as integrations. The engine, local work-item format, resumable execution state, provider adapters and approval gates are pending.
+[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the [local-first workflow](docs/architecture.md#12-development-workflow). The first CLI increment records a request and base revision, verifies a patch from a file or trusted local executable, and retains bounded attempts and evidence. Automatic planning, provider-specific adapters, independent reviewer dispatch and GitHub delivery are pending.
 
 ## Standalone acceptance
 
