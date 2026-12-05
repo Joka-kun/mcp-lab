@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `fix/codebase-coverage-contract-final-20261205` (PR #122, stacked on PR #113 → PR #95 → PR #92 → PR #75).  
+**Current working branch:** `perf/artifact-inventory-latest-stack-20261205` (PR #118, stacked on PR #122 → PR #113 → PR #95 → PR #92 → PR #75).  
 **Parallel work:** PR #29 (CLI lazy imports), #75 (shared bounded process runner), #92 (registered workspace resolver), #95 (OpenSpec lifecycle), #97 (generated-artifact ignore policy), #122 (exact Scout coverage), #113 (bounded OpenSpec scan), #118 (artifact hot path), #107 (process descendant cleanup), #114 (dependency lock), #48 → #57 (installer hardening).  
 **Unverified heads:** PRs #75, #92, #95, #97, #107, #113, #114, #118 and #122. Hosted CI/Secret Scan attempts on the implementation stack ended before runner assignment (`runner_id=0`, zero steps and no job logs). No exact-head tests or scans are claimed.  
 **Draft PR stack:** #75 — shared bounded process runner; #92 — registered workspace resolver; #95 — OpenSpec lifecycle adapter; #113 — bounded OpenSpec archive scan; #122 — exact Scout coverage (child of #113); #118 — artifact hot path (child of #122); #97, #107 and #114 remain parallel on #75.
@@ -217,3 +217,14 @@ After every project-changing request/session, update the exact branch baseline, 
 - Duplicate input paths, missing rows, duplicate rows, mismatched requested/normalized paths, unrequested paths and malformed metadata fail closed before graph evidence is accepted.
 - The Codebase Memory adapter owns this domain contract; the shared process runner and registered-workspace resolver remain the lower-level boundaries.
 - Exact-head tests and hosted CI/Secret Scan remain unverified until GitHub assigns a runner; runner_id=0 with zero steps is not a test result.
+
+
+## Current engineering cycle — component inventory and verified installation evidence
+
+- PR #118 defers installer-only imports from ordinary status/inventory paths and removes repeated manifest validation after the cached loader has already validated the source.
+- ComponentInstallEvidence is the single verified result for executable path, version, pinned artifact digest and verified binary digest; Codebase Memory no longer reopens or reparses install.json.
+- MCP developer-component inventory uses the explicit fast path: receipt/layout/binary metadata are checked, full binary hashing is skipped, and integrity_verified=false is visible. CLI inventory retains full verification by default.
+- A dedicated OpenSpec change spec and strict CI validation cover the artifact evidence and fast-inventory contract.
+- Fresh-process tests isolate Python site packages and verify both artifact-module and status-module import boundaries, including urllib.parse.
+- Exact-head tests, strict OpenSpec validation, same-host timing/RSS benchmarks and Secret Scan remain pending until GitHub assigns a runner. No performance percentage is claimed.
+- No tracked generated artifacts or disposable files were found in the selected tree; no deletion was justified.
