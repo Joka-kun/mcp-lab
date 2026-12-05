@@ -109,7 +109,7 @@ Executor network egress MUST be denied by default. Any provider traffic MUST be 
 
 ### Requirement: Operator approvals are local, explicit, scoped and non-replayable
 
-Approval-required operations MUST be approved by the state-owner local OS principal through the trusted host approval broker. The executor and MCP request path MUST NOT approve actions or mint grants.
+Approval-required operations MUST be approved by the state-owner local OS principal through the trusted host approval broker. The broker MUST verify the connecting peer UID with SO_PEERCRED over an owner-only socket that is inaccessible to the worker. The executor and MCP request path MUST NOT approve actions or mint grants.
 
 #### Scenario: Executor or MCP request attempts self-approval
 
@@ -121,6 +121,12 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **WHEN** approval is attempted from a pipe, non-interactive process, automatic yes flag, remote request or executor context
 - **THEN** the approval is refused without issuing a grant.
 
+#### Scenario: Broker rejects a non-owner peer UID
+
+- **WHEN** a process whose peer UID differs from the configured state-owner UID connects to the approval socket, or the worker attempts to access that socket
+- **THEN** the broker rejects the connection before issuing or consuming a grant
+- **AND** the worker cannot stat, connect to or mount the broker socket.
+
 #### Scenario: PLAN consent does not authorize side effects
 
 - **WHEN** the operator consents to the exact RequestId, PlanId, canonical plan digest and scope digest
@@ -128,6 +134,12 @@ Approval-required operations MUST be approved by the state-owner local OS princi
 - **AND** consent alone does not create or update an Issue, create a Run/worktree, start an executor, push a branch or create a PR
 - **AND** subsequent local transitions remain subject to deterministic host-policy and lifecycle gates
 - **AND** remote writes require the applicable action grant: PLAN_ITEM_ACTION only for issue.create, ACTION for post-binding writes.
+
+#### Scenario: PLAN consent with a mismatched digest is rejected
+
+- **WHEN** the supplied RequestId, PlanId, canonical plan digest or scope digest differs from the pending PlanPreview
+- **THEN** the plan consent is rejected without changing approval state
+- **AND** no Issue, Run, worktree, executor session or remote write is created.
 
 #### Scenario: Operator approves an exact action
 
