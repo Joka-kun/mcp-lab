@@ -16,7 +16,7 @@ from typing import Any, Iterator
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_status, linux_architecture
 from mcp_lab.components import load_manifest
-from mcp_lab.state import Workspace, get_workspace
+from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_registered_workspace
 
 _SCHEMA = 1
 _MAX_RECEIPT = 64 * 1024
@@ -41,22 +41,11 @@ def _root(path: Path) -> Path:
 
 
 def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
-    """Resolve a workspace ID and reject paths that drifted after registration."""
-    if not isinstance(workspace_id, str) or not workspace_id.strip():
-        raise CodebaseMemoryError("a registered workspace ID is required")
-    workspace = get_workspace(workspace_id)
-    if workspace is None:
-        raise CodebaseMemoryError(f"workspace is not registered: {workspace_id}")
-    registered_path = Path(workspace.path)
+    """Translate shared workspace-resolution failures into Codebase Memory errors."""
     try:
-        resolved = registered_path.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise CodebaseMemoryError("registered workspace no longer exists or cannot be resolved") from exc
-    if not resolved.is_dir() or str(resolved) != workspace.path:
-        raise CodebaseMemoryError(
-            "registered workspace path changed or is no longer canonical; register it again explicitly"
-        )
-    return workspace, resolved
+        return resolve_registered_workspace(workspace_id)
+    except WorkspaceResolutionError as exc:
+        raise CodebaseMemoryError(str(exc)) from exc
 
 
 def _ensure_private_directory(path: Path, *, create: bool) -> None:

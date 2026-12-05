@@ -9,7 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.state import get_workspace, list_workspaces, register_workspace
+from mcp_lab.state import (
+    WorkspaceResolutionError,
+    get_workspace,
+    list_workspaces,
+    register_workspace,
+    resolve_registered_workspace,
+)
 
 
 class WorkspaceRegistryTests(unittest.TestCase):
@@ -49,6 +55,28 @@ class WorkspaceRegistryTests(unittest.TestCase):
         self.assertIsNone(get_workspace("missing-workspace"))
         with self.assertRaisesRegex(ValueError, "non-empty"):
             get_workspace(" ")
+
+    def test_resolve_registered_workspace_returns_record_and_canonical_path(self):
+        workspace = self.make_workspace()
+        registered = register_workspace("example", workspace)
+        resolved_record, resolved_path = resolve_registered_workspace(registered.id)
+        self.assertEqual(resolved_record, registered)
+        self.assertEqual(resolved_path, workspace.resolve())
+
+    def test_resolve_registered_workspace_rejects_unknown_id(self):
+        with self.assertRaisesRegex(WorkspaceResolutionError, "workspace is not registered"):
+            resolve_registered_workspace("missing-workspace")
+
+    def test_resolve_registered_workspace_rejects_symlink_replacement(self):
+        workspace = self.make_workspace()
+        registered = register_workspace("example", workspace)
+        original = workspace.with_name("workspace-original")
+        workspace.rename(original)
+        replacement = workspace.parent / "replacement"
+        replacement.mkdir()
+        workspace.symlink_to(replacement, target_is_directory=True)
+        with self.assertRaisesRegex(WorkspaceResolutionError, "path changed"):
+            resolve_registered_workspace(registered.id)
 
     def test_register_is_idempotent_for_same_name_and_path(self):
         workspace = self.make_workspace()

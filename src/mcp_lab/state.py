@@ -187,6 +187,37 @@ def get_workspace(workspace_id: str) -> Workspace | None:
     return _from_row(row) if row is not None else None
 
 
+class WorkspaceResolutionError(ValueError):
+    """A registered workspace ID could not be resolved to its original safe root."""
+
+
+def resolve_registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
+    """Resolve one registered ID and reject a missing or symlink-replaced root."""
+    try:
+        workspace = get_workspace(workspace_id)
+    except ValueError as exc:
+        raise WorkspaceResolutionError(str(exc)) from exc
+    if workspace is None:
+        raise WorkspaceResolutionError(f"workspace is not registered: {workspace_id}")
+
+    registered_path = Path(workspace.path)
+    if registered_path.is_symlink():
+        raise WorkspaceResolutionError(
+            "registered workspace path changed or is no longer canonical; register it again explicitly"
+        )
+    try:
+        resolved = registered_path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise WorkspaceResolutionError(
+            "registered workspace no longer exists or cannot be resolved safely"
+        ) from exc
+    if not resolved.is_dir() or str(resolved) != workspace.path:
+        raise WorkspaceResolutionError(
+            "registered workspace path changed or is no longer canonical; register it again explicitly"
+        )
+    return workspace, resolved
+
+
 def list_workspaces() -> list[Workspace]:
     """List only explicitly registered workspaces; never discover or scan projects."""
     with _database() as connection:
