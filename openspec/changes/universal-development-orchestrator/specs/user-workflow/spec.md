@@ -76,6 +76,8 @@ MCP Lab MUST turn an intake request into a bounded, reviewable plan before creat
 
 - **WHEN** sufficient information exists to propose the work
 - **THEN** the plan preview identifies the expected outcome, in-scope work, explicit non-goals, acceptance criteria, one accountable owner per work item, dependencies, known conflicts, risks, target workspace, exact base revision and verification expectations
+- **AND** is side-effect-free and ephemeral until explicit plan approval
+- **AND** creates no GitHub Issue, TaskRef, RunId or remote side effect before approval
 - **AND** identifies assumptions that still require confirmation
 - **AND** offers explicit approve, revise and reject decisions
 
@@ -88,8 +90,16 @@ MCP Lab MUST turn an intake request into a bounded, reviewable plan before creat
 #### Scenario: The plan is approved
 
 - **WHEN** the operator approves the displayed plan and its target workspace/revision
-- **THEN** MCP Lab records the approved scope and permitted actions
-- **AND** may proceed to specification/task preparation only within those approved boundaries
+- **THEN** MCP Lab records plan consent bound to that exact outcome/scope
+- **AND** may proceed to OpenSpec preparation and GitHub task binding only within those approved boundaries
+- **AND** does not treat plan consent as authorization for a remote write
+
+#### Scenario: A plan contains multiple independently owned work items
+
+- **WHEN** an approved plan contains multiple independently owned work items
+- **THEN** MCP Lab creates or reuses one GitHub Issue TaskRef per work item
+- **AND** creates one RunId only after each individual TaskRef is bound
+- **AND** uses PlanId only to correlate the resulting independent runs
 
 ### Requirement: GitHub Issues is the sole task authority
 
@@ -124,6 +134,7 @@ MCP Lab MUST use GitHub Issues as the only authoritative task registry for the M
 - **THEN** it does not initialize, install, query or write Beads
 - **AND** does not create a second task database, task board or independently writable mirror of GitHub Issue title, owner, labels, dependencies or status
 - **AND** limits SQLite to execution/run metadata and references to remote Task IDs
+- **AND** does not persist a local plan/task table or a second plan DAG; the approved plan is represented by linked OpenSpec artifacts and GitHub Issues
 
 ### Requirement: OpenSpec owns approved specifications
 
@@ -266,6 +277,13 @@ MCP Lab MUST make operator decisions explicit and bind each approval to the spec
 - **WHEN** the operator approves a plan preview
 - **THEN** MCP Lab records the approved outcome, scope, owner, workspace, base revision, verification expectations and permitted actions
 - **AND** does not exceed those boundaries during execution
+- **AND** does not treat plan consent as an action grant for any remote side effect
+
+#### Scenario: A remote write requires its own action grant
+
+- **WHEN** MCP Lab is about to create/update a GitHub Issue, push a branch or create a Draft PR
+- **THEN** it obtains a separate one-time host-broker action approval bound to the exact operation, target and arguments
+- **AND** plan approval or an executor message alone cannot authorize the write
 
 #### Scenario: Scope, target or risk changes during execution
 
@@ -326,22 +344,22 @@ MCP Lab MUST allow an operator to pause, resume or cancel a run without losing i
 - **THEN** MCP Lab reports an escalated/unknown condition rather than terminal CANCELLED
 - **AND** preserves the worktree and prevents a replacement run or cleanup until reconciliation
 
-### Requirement: Deterministic local verification gates candidate review and publication
+### Requirement: Deterministic local verification precedes immutable commit
 
 **Priority:** P0
 
-MCP Lab MUST establish required local verification evidence for the exact candidate revision before independent review or remote publication.
+MCP Lab MUST establish required local verification evidence for the exact candidate tree before the host creates an immutable commit.
 
 #### Scenario: Run the approved local verification plan
 
 - **WHEN** implementation reaches local verification
-- **THEN** MCP Lab runs the approved deterministic checks against the exact candidate revision
-- **AND** records check identity, command/profile, exit result and tested revision
+- **THEN** MCP Lab runs the approved deterministic checks against the exact candidate tree
+- **AND** records check identity, command/profile, exit result and tested tree identity
 
 #### Scenario: A required local check fails
 
 - **WHEN** a required local check fails
-- **THEN** the candidate is not eligible for independent review or remote publication
+- **THEN** the candidate is not eligible for commit or independent review
 - **AND** the operator sees the failed check, evidence and next action
 - **AND** any retry remains bounded by the approved policy
 
@@ -351,23 +369,29 @@ MCP Lab MUST establish required local verification evidence for the exact candid
 - **THEN** MCP Lab keeps the candidate unverified
 - **AND** does not advance it to independent review or PR handoff
 
-### Requirement: Fresh independent review gates Draft PR creation
+### Requirement: Fresh independent review gates remote publication
 
 **Priority:** P0
 
-MCP Lab MUST obtain a fresh independent review of the actual candidate revision, diff and acceptance criteria before remote push and Draft PR creation. The review receipt MUST identify the exact candidate revision.
+MCP Lab MUST obtain a fresh independent read-only review of the actual diff and acceptance criteria against the immutable commit SHA before remote push and Draft PR creation. The review receipt MUST identify that exact commit SHA.
 
-#### Scenario: Review a locally verified candidate
+#### Scenario: Review an immutable committed candidate
 
-- **WHEN** all required local checks pass for the exact candidate revision
-- **THEN** MCP Lab obtains a review independent of the implementation executor
-- **AND** records the reviewed revision, outcome and findings
+- **WHEN** all required local checks pass and the host has created an immutable commit for the inspected candidate tree
+- **THEN** MCP Lab obtains a fresh independent read-only review of that exact commit SHA, its diff and the acceptance criteria
+- **AND** records the reviewed commit SHA, reviewer outcome and findings
 
 #### Scenario: Review requests changes
 
 - **WHEN** the reviewer identifies a blocking issue or unmet acceptance criterion
 - **THEN** the candidate returns to a bounded correction and local-verification cycle or is escalated
 - **AND** is not pushed or presented as review-ready
+
+#### Scenario: A new commit invalidates the prior review
+
+- **WHEN** rework changes the candidate and produces a new commit SHA
+- **THEN** MCP Lab invalidates the prior review receipt
+- **AND** requires local verification and a fresh independent review for the new commit before remote publication
 
 #### Scenario: Independent review is unavailable
 
@@ -379,12 +403,13 @@ MCP Lab MUST obtain a fresh independent review of the actual candidate revision,
 
 **Priority:** P0
 
-MCP Lab MUST create a Draft PR only after local verification and independent review pass for the same exact candidate revision, then qualify the exact PR head with executed GitHub Actions evidence before calling the change ready for human review.
+MCP Lab MUST push and create a Draft PR only after local verification and independent review pass for the same immutable commit SHA; each remote write requires its own action grant. Exact-head GitHub Actions evidence is required before calling the change ready for human review.
 
 #### Scenario: Create a Draft PR after local gates pass
 
 - **WHEN** the exact candidate revision passes required local checks and fresh independent review
-- **THEN** MCP Lab creates exactly one Draft PR linked to the GitHub Task ID and OpenSpec change, with its head matching the reviewed candidate revision
+- **THEN** MCP Lab obtains separate host-broker grants for push and Draft PR creation
+- **AND** creates exactly one Draft PR linked to the GitHub Task ID and OpenSpec change, with its head matching the reviewed commit SHA
 - **AND** the PR records exact base/head SHAs, scope, acceptance criteria, checks actually executed, review outcome, limitations and risks
 - **AND** the run reports that the Draft PR is open with remote CI pending, not yet technically accepted
 

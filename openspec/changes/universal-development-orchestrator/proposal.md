@@ -13,6 +13,8 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - **SQLite stores execution state only.** It may store request/plan/run/attempt identifiers, TaskRef references, execution phase, leases, session handles/cursors, approvals and verification receipts. It must not become a second task tracker or a writable mirror of GitHub Issue fields.
 - **Git owns source history; GitHub owns remote collaboration and Actions evidence.**
 - **Executors are replaceable.** The workflow must not privilege a model, vendor, agent CLI, prompt syntax, transcript format or transport protocol.
+- **Plan approval is pre-binding.** A side-effect-free ephemeral PlanPreview is approved before any TaskRef/RunId exists. RequestId/PlanId are correlation only; there is no local plan/task table. After approval, OpenSpec artifacts and linked GitHub Issues represent the plan. Each RunId is created for exactly one bound TaskRef; one PlanId may correlate multiple RunIds.
+- **Plan consent is not an action grant.** Each remote Issue create/update, push and Draft PR creation requires its own separate, one-time host-broker action approval; plan approval alone authorizes no remote write.
 - **BMad Loop is research-only.** Its useful control-loop patterns may inform the design; MCP Lab does not adopt BMad Loop, its BMAD work source, ticket tree, plugin framework or runtime dependency.
 
 ## What Changes
@@ -26,7 +28,7 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 - Require an approved exact base revision, isolated task workspace and explicit operator approval.
 - Keep planning/inspection available when the write-enabled execution security boundary is not qualified; do not fall back to unconfined writes.
 - Define pause, resume, cancel, recovery, honest progress reporting, deterministic verification and fresh independent review.
-- Define the delivery gates: local verification and fresh independent review must both pass for the same exact candidate revision before remote push and Draft PR creation; exact-head GitHub Actions verification follows PR creation. The commit, review receipt, PR head and CI evidence must bind to that revision. A Draft PR with CI pending is not yet review-ready. Commit-versus-review ordering remains an architecture decision.
+- Define the delivery gates: local verification precedes an immutable commit; a fresh independent read-only review then binds to that exact commit SHA; only after review passes may separately approved host-side push and Draft PR creation occur. Exact-head GitHub Actions verification follows PR creation. Any rework/new commit invalidates the prior review receipt. A Draft PR with CI pending is not yet review-ready.
 - Provide the MVP operator workflow through the existing CLI and canonical MCP surface; a web GUI is not required.
 
 ## Capabilities
@@ -77,11 +79,13 @@ ORCH-001 adds a provider-neutral deterministic control loop. This change defines
 
 1. The operator approves a bounded plan before task creation or execution.
 2. An approved, unblocked task runs only against its approved workspace, exact base SHA and isolated task worktree.
-3. Required local verification and fresh independent review must both pass for the same exact candidate revision before remote push and Draft PR creation. The commit, review receipt, PR head and exact-head CI evidence must all bind to that revision; commit-versus-review ordering is an architecture decision.
-4. The Draft PR links the GitHub Task ID and OpenSpec change and records exact base/head SHAs, scope, acceptance criteria, checks actually executed, review outcome, limitations and risks.
-5. After the Draft PR is opened, MCP Lab collects GitHub Actions evidence for that exact head SHA. A job with no runner or no executed steps is unverified/blocked, not a pass and not a code-test failure.
-6. Only after required exact-head CI checks actually execute and pass may the run be described as technically accepted or ready for human review. The PR remains Draft until a human decides otherwise.
-7. Merge, issue closure, release and deployment remain separate human-authorized actions.
+3. Each bound TaskRef has its own RunId; a PlanId may correlate multiple independent TaskRefs/RunIds and is not a local task hierarchy.
+4. Required deterministic local verification passes for the exact candidate tree before the host creates an immutable commit and verifies the resulting commit/tree identity.
+5. A fresh independent read-only reviewer reviews that immutable commit SHA. Any rework/new commit invalidates the previous review receipt and requires fresh local verification and review.
+6. Only after the review receipt passes may the host perform separately approved push and Draft PR creation. The Draft PR head must equal the reviewed commit SHA and link the GitHub Task ID/OpenSpec change.
+7. After the Draft PR is opened, MCP Lab collects GitHub Actions evidence for that exact head SHA. A job with no runner or no executed steps is unverified/blocked, not a pass and not a code-test failure.
+8. Only after required exact-head CI checks actually execute and pass may the run be described as technically accepted or ready for human review. The PR remains Draft until a human decides otherwise.
+9. Merge, issue closure, release and deployment remain separate human-authorized actions.
 
 ## Impact
 
