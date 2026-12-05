@@ -131,32 +131,45 @@ def create_server() -> MCPServer:
         coverage_paths: list[str] | None = None,
     ) -> dict[str, object]:
         """Check Codebase Memory receipt, Git revision, installed binary and requested coverage."""
-        from mcp_lab.codebase_proxy import codebase_status as get_codebase_status
+        from mcp_lab.codebase import index_status
 
-        return get_codebase_status(
-            _current_project_root(), workspace_id, coverage_paths=coverage_paths or ()
+        result = index_status(
+            _current_project_root(),
+            workspace_id,
+            coverage_paths=tuple(coverage_paths or ()),
         )
+        receipt = result.get("receipt") or {}
+        return {
+            "status": result["status"],
+            "fresh": result["fresh"],
+            "reasons": result["reasons"],
+            "git_head_sha": receipt.get("git_head_sha"),
+            "indexed_at": receipt.get("indexed_at"),
+            "index_mode": receipt.get("index_mode"),
+            "recorded_coverage_paths": sorted((receipt.get("coverage") or {}).keys()),
+            "verified_coverage_paths": list(coverage_paths or ()) if result["fresh"] else [],
+        }
 
     @server.tool()
-    async def codebase_search(
+    def codebase_search_graph(
         workspace_id: str,
         query: str,
         coverage_paths: list[str],
         limit: int = 5,
     ) -> dict[str, object]:
-        """Search the fresh Codebase Memory graph for explicitly verified workspace paths."""
-        from mcp_lab.codebase_proxy import search_graph
+        """Search a registered workspace's Codebase Memory graph after freshness verification."""
+        from mcp_lab.codebase import search_graph
 
-        return await search_graph(
+        return search_graph(
             _current_project_root(),
             workspace_id,
-            query=query,
-            coverage_paths=coverage_paths,
+            query,
+            coverage_paths=tuple(coverage_paths),
             limit=limit,
         )
 
     @server.tool()
-    async def codebase_trace(
+    def codebase_trace_path(
         workspace_id: str,
         function_name: str,
         coverage_paths: list[str],
@@ -164,14 +177,14 @@ def create_server() -> MCPServer:
         depth: int = 3,
         limit: int = 20,
     ) -> dict[str, object]:
-        """Trace inbound or outbound code relationships after verifying index freshness."""
-        from mcp_lab.codebase_proxy import trace_path
+        """Trace graph relationships for a registered workspace with a fresh index receipt."""
+        from mcp_lab.codebase import trace_path
 
-        return await trace_path(
+        return trace_path(
             _current_project_root(),
             workspace_id,
-            function_name=function_name,
-            coverage_paths=coverage_paths,
+            function_name,
+            coverage_paths=tuple(coverage_paths),
             direction=direction,
             depth=depth,
             limit=limit,
