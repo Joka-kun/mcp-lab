@@ -13,6 +13,7 @@
 - Make the internal binary verifier return the verified binary and parsed receipt together. A frozen, slotted `ComponentInstallEvidence` exposes only the verified path, version and digests.
 - Keep `component_install_status` as a compatibility wrapper returning only the path.
 - Have Codebase Memory consume `ComponentInstallEvidence` directly; do not duplicate receipt parsing or weaken full binary digest verification.
+- Keep the routine CLI/MCP status summary on the non-hashing inventory path and disclose `component_integrity_status=not_checked`; the MCP developer-component rows disclose `integrity_verified=false`. The operator `components list` command and Codebase Memory evidence remain fully verified.
 
 ## Security invariants
 
