@@ -128,7 +128,7 @@ flowchart TD
     route -->|"Larger or riskier change"| full["Research → design → plan"]
     quick --> build["Implement in an isolated workspace"]
     full --> build
-    build --> verify["Tests and review"]
+    build --> verify["Tests and a separate review"]
     verify -->|"Rework within limits"| build
     verify -->|"Blocked or retry limit reached"| handoff["Pause for the operator"]
     verify -->|"Verified"| result["Local patch or commit + evidence"]
@@ -147,6 +147,6 @@ flowchart TD
 - [BMad Method](https://docs.bmad-method.org/) informs the workflow templates: scale planning to the change, clarify requirements before large changes, and use specialist review where it adds evidence.
 - [BMad Loop](https://github.com/bmad-code-org/bmad-loop/blob/main/docs/FEATURES.md) informs the execution model: deterministic transitions, bounded attempts, independent verification and operator handoff. MCP Lab owns its state transitions and retains one task authority and one specification system per project.
 
-The implemented local path stores the request and its attempts in owner-only state. Each attempt uses a detached local clone. Failed and interrupted attempts remain inspectable, and a new process can resume a saved candidate within three attempts. A successful check must leave the staged Git tree and its tracked files unchanged. The clone provides checkout isolation; the selected executor and check are trusted local programs.
+The implemented local path stores the request and its attempts in owner-only state. Each attempt uses a detached local clone. Failed and interrupted attempts remain inspectable, and a new process can resume a saved candidate within three attempts. A successful check must leave the staged Git tree and its tracked files unchanged. An explicitly selected reviewer runs in a fresh clone of the verified tree. Its approval is scoped to that tree. These clones provide checkout isolation; the executor, checks and reviewer are trusted local programs.
 
-The diagram also shows planned capabilities. Automatic route selection, provider-specific model adapters, separate reviewer dispatch and remote delivery are pending.
+The optional GitHub adapter requires explicit confirmation, a verified and approved tree, and a destination whose base revision still matches. It persists one branch and commit per run, refuses a conflicting remote branch, and uses the existing draft PR on retry. Automatic route selection and built-in model adapters remain planned.

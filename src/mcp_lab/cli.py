@@ -127,6 +127,16 @@ def _parser() -> argparse.ArgumentParser:
     candidate.add_argument("--patch", type=Path)
     candidate.add_argument("--executor", help="absolute executable that emits a Git patch")
     workflow_resume.set_defaults(handler="workflow_resume")
+    workflow_review = workflow_commands.add_parser("review", help="review a verified candidate in a fresh checkout")
+    workflow_review.add_argument("run_id")
+    workflow_review.add_argument("--reviewer", required=True, help="absolute executable that emits a JSON verdict")
+    workflow_review.set_defaults(handler="workflow_review")
+    workflow_publish = workflow_commands.add_parser("publish", help="push an approved candidate and create a draft GitHub PR")
+    workflow_publish.add_argument("run_id")
+    workflow_publish.add_argument("--repo", required=True, help="GitHub repository in owner/name form")
+    workflow_publish.add_argument("--base", required=True, help="target GitHub branch")
+    workflow_publish.add_argument("--confirm", action="store_true")
+    workflow_publish.set_defaults(handler="workflow_publish")
 
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
@@ -158,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.command == "workflow":
-            from mcp_lab.orchestrator import get_run, resume_run, start_run
+            from mcp_lab.orchestrator import get_run, resume_run, review_run, start_run
 
             if args.handler == "workflow_start":
                 run = start_run(args.workspace_id, args.request, args.check)
@@ -166,6 +176,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     run = resume_run(run["id"], args.patch, args.executor)
             elif args.handler == "workflow_resume":
                 run = resume_run(args.run_id, args.patch, args.executor)
+            elif args.handler == "workflow_review":
+                run = review_run(args.run_id, args.reviewer)
+                _print_json(run)
+                return 0 if run["review"]["decision"] == "approved" else 1
+            elif args.handler == "workflow_publish":
+                from mcp_lab.delivery import publish_run
+
+                run = publish_run(args.run_id, args.repo, args.base, args.confirm)
             else:
                 run = get_run(args.run_id)
             _print_json(run)

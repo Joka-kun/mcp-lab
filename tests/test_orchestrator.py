@@ -9,9 +9,11 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from mcp_lab.cli import main
+from mcp_lab.orchestrator import _git
 from mcp_lab.state import register_workspace
 
 
@@ -61,6 +63,27 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(result["base_commit"], self.base)
         return result["id"]
 
+    def verified(self):
+        run_id = self.start("print('checked')")
+        code, result = self.call("resume", run_id, "--patch", str(self.patch))
+        self.assertEqual(code, 0, result)
+        return run_id, result
+
+    def reviewer(self, decision):
+        executable = self.root / "reviewer"
+        executable.write_text(
+            f"#!{sys.executable}\n"
+            "from pathlib import Path\n"
+            "import json, os\n"
+            "assert 'GH_TOKEN' not in os.environ\n"
+            "assert Path('value.txt').read_text().strip() == 'after'\n"
+            "assert Path(os.environ['MCP_LAB_REQUEST_FILE']).read_text().strip() == 'Update the value'\n"
+            "assert Path(os.environ['MCP_LAB_PATCH_FILE']).is_file()\n"
+            f"print(json.dumps({{'decision': {decision!r}, 'summary': 'Reviewed the tested change'}}))\n"
+        )
+        executable.chmod(0o700)
+        return str(executable)
+
     def test_patch_is_verified_on_recorded_base_without_changing_original_worktree(self):
         run_id = self.start("from pathlib import Path; assert Path('value.txt').read_text().strip() == 'after'; print('checked')")
         (self.repo / "value.txt").write_text("operator edit\n")
@@ -107,7 +130,7 @@ class LocalWorkflowTests(unittest.TestCase):
         run_id = self.start("from pathlib import Path; Path('value.txt').write_text('unexpected')")
         code, run = self.call("resume", run_id, "--patch", str(self.patch))
         self.assertEqual(code, 1)
-        self.assertIn("verification changed", run["attempts"][0]["error"])
+        self.assertIn("candidate checkout changed", run["attempts"][0]["error"])
         self.assertNotIn("result_patch", run)
 
     def test_explicit_executor_can_read_request_and_emit_patch(self):
@@ -127,3 +150,99 @@ class LocalWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, run)
         self.assertEqual(Path(run["result_patch"]).read_text(), _PATCH)
+
+    def test_independent_review_is_bound_to_the_tree_and_revision_requires_fresh_review(self):
+        run_id, initial = self.verified()
+        with patch.dict(os.environ, {"GH_TOKEN": "fixture"}):
+            code, rejected = self.call("review", run_id, "--reviewer", self.reviewer("changes_requested"))
+        self.assertEqual(code, 1)
+        self.assertEqual(rejected["review"]["decision"], "changes_requested")
+        self.assertEqual(rejected["review"]["verified_tree"], initial["attempts"][0]["verified_tree"])
+        self.assertNotEqual(
+            Path(rejected["review"]["directory"]) / "checkout",
+            Path(initial["attempts"][0]["directory"]) / "checkout",
+        )
+        self.patch.write_text(_PATCH.replace("+after", "+revised"))
+        code, revised = self.call("resume", run_id, "--patch", str(self.patch))
+        self.assertEqual(code, 0, revised)
+        self.assertNotIn("review", revised)
+        self.assertNotEqual(revised["attempts"][-1]["verified_tree"], initial["attempts"][0]["verified_tree"])
+
+    def test_publish_requires_confirmation_and_review_before_using_github(self):
+        run_id, _ = self.verified()
+        with patch("mcp_lab.delivery._github") as github, redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(main(["workflow", "publish", run_id, "--repo", "Owner/Project", "--base", "main"]), 1)
+            self.assertIn("pass --confirm", stderr.getvalue())
+            self.assertEqual(main(["workflow", "publish", run_id, "--repo", "Owner/Project", "--base", "main", "--confirm"]), 1)
+            self.assertIn("approved independent review", stderr.getvalue())
+        github.assert_not_called()
+
+    def test_publish_retries_without_replacing_branch_or_duplicating_draft(self):
+        run_id, _ = self.verified()
+        code, reviewed = self.call("review", run_id, "--reviewer", self.reviewer("approved"))
+        self.assertEqual(code, 0, reviewed)
+        remote = self.root / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git("push", str(remote), "HEAD:refs/heads/main")
+        branch = f"mcp-lab/run-{run_id}"
+        pushes = []
+        requests = []
+        created = []
+
+        def git_proxy(cwd, home, *args, environment=None):
+            if args[0] in {"push", "ls-remote"}:
+                args = tuple(str(remote) if argument == "https://github.com/owner/project.git" else argument for argument in args)
+                if args[0] == "push":
+                    pushes.append(args)
+                return _git(cwd, home, *args)
+            return _git(cwd, home, *args, environment=environment)
+
+        def github(gh, home, environment, *args):
+            if args[1] == "GET":
+                return created
+            requests.append(json.loads(Path(args[-1]).read_text()))
+            head = subprocess.check_output(["git", "-C", str(remote), "rev-parse", branch], text=True).strip()
+            created.append({
+                "draft": True, "html_url": "https://github.com/Owner/Project/pull/42",
+                "head": {"ref": branch, "sha": head, "repo": {"full_name": "Owner/Project"}},
+            })
+            raise RuntimeError("connection interrupted after creating the draft")
+
+        with (
+            patch("mcp_lab.delivery.shutil", SimpleNamespace(which=lambda name: sys.executable)),
+            patch("mcp_lab.delivery._git", side_effect=git_proxy),
+            patch("mcp_lab.delivery._github", side_effect=github),
+        ):
+            arguments = ["workflow", "publish", run_id, "--repo", "Owner/Project", "--base", "main", "--confirm"]
+            with redirect_stderr(StringIO()):
+                self.assertEqual(main(arguments), 1)
+            code, published = self.call(*arguments[1:])
+        self.assertEqual(code, 0)
+        self.assertEqual(published["delivery"]["pull_request"], "https://github.com/Owner/Project/pull/42")
+        self.assertEqual(len(pushes), 1)
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(requests[0]["draft"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
+
+    def test_publish_refuses_a_moved_base_or_a_conflicting_branch(self):
+        for conflict in ("base", "head"):
+            with self.subTest(conflict=conflict):
+                run_id, _ = self.verified()
+                code, reviewed = self.call("review", run_id, "--reviewer", self.reviewer("approved"))
+                self.assertEqual(code, 0, reviewed)
+                branch = f"refs/heads/mcp-lab/run-{run_id}"
+                other = "a" * 40
+                remote = {"refs/heads/main": other} if conflict == "base" else {
+                    "refs/heads/main": self.base, branch: other,
+                }
+                with (
+                    patch("mcp_lab.delivery.shutil", SimpleNamespace(which=lambda name: sys.executable)),
+                    patch("mcp_lab.delivery._git", side_effect=_git) as git,
+                    patch("mcp_lab.delivery._github", return_value=[]) as github,
+                    patch("mcp_lab.delivery._remote_heads", return_value=remote),
+                    redirect_stderr(StringIO()) as stderr,
+                ):
+                    self.assertEqual(main(["workflow", "publish", run_id, "--repo", "Owner/Project", "--base", "main", "--confirm"]), 1)
+                self.assertIn("base branch moved" if conflict == "base" else "different commit", stderr.getvalue())
+                self.assertTrue(all(call.args[2] != "push" for call in git.call_args_list))
+                self.assertTrue(all("POST" not in call.args for call in github.call_args_list))

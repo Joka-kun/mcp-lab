@@ -9,8 +9,9 @@ import shutil
 import stat
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from mcp_lab._process import ProcessResult, run_bounded_process
 from mcp_lab.state import private_state_dir, resolve_workspace
@@ -87,14 +88,14 @@ def _environment(home: Path) -> dict[str, str]:
     }
 
 
-def _git(cwd: Path, home: Path, *args: str) -> str:
+def _git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None = None) -> str:
     executable = shutil.which("git", path=os.defpath)
     if executable is None:
         raise ValueError("Git is required for local development runs")
     result = run_bounded_process(
         [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],
         cwd=cwd,
-        environment=_environment(home),
+        environment=_environment(home) | (environment or {}),
         timeout_seconds=120,
         max_total_output_bytes=65536,
     )
@@ -152,7 +153,8 @@ def _launch(argv: list[str], workspace: Path, home: Path, **variables: str) -> P
     )
 
 
-def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[str, Any]:
+@contextmanager
+def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
     directory = _directory(run_id)
     _read(directory)
     descriptor = os.open(
@@ -162,10 +164,16 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[st
         try:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("an attempt is already running") from exc
-        run = _read(directory)
+            raise ValueError("a workflow operation is already running") from exc
+        yield directory, _read(directory)
+
+
+def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[str, Any]:
+    with _locked_run(run_id) as (directory, run):
         if run["status"] == "verified":
-            return run
+            revising = run.get("review", {}).get("decision") == "changes_requested"
+            if not revising or (patch is None and executor is None):
+                return run
         attempts = run["attempts"]
         if len(attempts) >= _MAX_ATTEMPTS:
             raise ValueError("attempt limit reached; retained evidence is available through status")
@@ -187,6 +195,8 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[st
         attempt_dir.mkdir(mode=0o700, exist_ok=True)
         attempt = {"status": "running", "directory": str(attempt_dir)}
         attempts.append(attempt)
+        run.pop("review", None)
+        run.pop("result_patch", None)
         run["status"] = "running"
         if candidate is not None:
             _write(directory / "candidate.patch", candidate)
@@ -200,17 +210,88 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None) -> dict[st
         return run
 
 
+def _checkout(root: Path, directory: Path, base: str) -> tuple[Path, Path]:
+    home = directory / "home"
+    home.mkdir(mode=0o700)
+    checkout = directory / "checkout"
+    # Local clone copies object files without preserving hooks or remote settings.
+    _git(directory, home, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(root), str(checkout))
+    _git(checkout, home, "remote", "remove", "origin")
+    _git(checkout, home, "checkout", "--detach", base)
+    return checkout, home
+
+
+def _require_checkout(checkout: Path, home: Path, tree: str, base: str) -> None:
+    if (
+        _git(checkout, home, "write-tree") != tree
+        or _git(checkout, home, "diff", "--name-only", "--")
+        or _git(checkout, home, "rev-parse", "HEAD") != base
+    ):
+        raise ValueError("the candidate checkout changed")
+
+
+def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, Path, Path, str]:
+    if run["status"] != "verified":
+        raise ValueError("the workflow must pass verification first")
+    _, root = resolve_workspace(run["workspace_id"])
+    if str(root) != run["workspace_path"] or stage.is_relative_to(root):
+        raise ValueError("registered workspace path changed after the run started")
+    tree = run["attempts"][-1]["verified_tree"]
+    checkout, home = _checkout(root, stage, run["base_commit"])
+    patch = stage / "verified.patch"
+    _write(patch, _read_patch(directory / "result.patch"))
+    _git(checkout, home, "apply", "--index", "--", str(patch))
+    _require_checkout(checkout, home, tree, run["base_commit"])
+    return checkout, home, patch, tree
+
+
+def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
+    reviewer = _executable(reviewer)
+    with _locked_run(run_id) as (directory, run):
+        if run.get("delivery"):
+            raise ValueError("review is locked after publication starts")
+        if run["status"] != "verified":
+            raise ValueError("the workflow must pass verification first")
+        stage = Path(tempfile.mkdtemp(prefix="review-", dir=directory))
+        review = {"decision": "running", "directory": str(stage)}
+        run["review"] = review
+        _save(directory, run)
+        try:
+            checkout, home, patch, tree = _snapshot(directory, stage, run)
+            verified_patch = _read_patch(patch)
+            result = _launch(
+                [reviewer], checkout, home,
+                MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
+                MCP_LAB_PATCH_FILE=str(patch),
+            )
+            _write(stage / "review.stdout.txt", result.stdout.encode())
+            _write(stage / "review.stderr.txt", result.stderr.encode())
+            if result.returncode:
+                raise ValueError(f"reviewer exited with status {result.returncode}")
+            verdict = json.loads(result.stdout)
+            if (
+                not isinstance(verdict, dict)
+                or verdict.get("decision") not in ("approved", "changes_requested")
+                or not isinstance(verdict.get("summary"), str)
+                or not verdict["summary"].strip()
+                or len(verdict["summary"]) > 8000
+            ):
+                raise ValueError("reviewer must return a decision and a non-empty summary")
+            if _read_patch(patch) != verified_patch:
+                raise ValueError("reviewer changed the verified patch file")
+            _require_checkout(checkout, home, tree, run["base_commit"])
+            review.update(decision=verdict["decision"], summary=verdict["summary"], verified_tree=tree)
+        except (OSError, RuntimeError, ValueError) as exc:
+            review.update(decision="failed", error=str(exc))
+        _save(directory, run)
+        return run
+
+
 def _verify(
     root: Path, directory: Path, attempt_dir: Path, run: dict[str, Any],
     attempt: dict[str, Any], candidate: bytes | None, executor: str | None,
 ) -> None:
-    home = attempt_dir / "home"
-    home.mkdir(mode=0o700)
-    checkout = attempt_dir / "checkout"
-    # Local clone copies object files without preserving hooks or remote settings.
-    _git(attempt_dir, home, "clone", "--local", "--no-hardlinks", "--no-checkout", "--", str(root), str(checkout))
-    _git(checkout, home, "remote", "remove", "origin")
-    _git(checkout, home, "checkout", "--detach", run["base_commit"])
+    checkout, home = _checkout(root, attempt_dir, run["base_commit"])
     if executor is not None:
         generated = _launch([executor], checkout, home, MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
@@ -237,12 +318,7 @@ def _verify(
     attempt["check_exit_code"] = result.returncode
     if result.returncode:
         raise RuntimeError(f"verification exited with status {result.returncode}")
-    if (
-        _git(checkout, home, "write-tree") != expected_tree
-        or _git(checkout, home, "diff", "--name-only", "--")
-        or _git(checkout, home, "rev-parse", "HEAD") != run["base_commit"]
-    ):
-        raise ValueError("verification changed the candidate checkout")
+    _require_checkout(checkout, home, expected_tree, run["base_commit"])
     _write(directory / "result.patch", candidate)
     attempt.update(status="verified", verified_tree=expected_tree)
     run["result_patch"] = str(directory / "result.patch")

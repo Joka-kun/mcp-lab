@@ -26,7 +26,7 @@ MCP Lab includes:
 
 The MCP tools are lab_status, developer_components, workspace_list, workspace_register, codebase_search and codebase_trace. GitHub Issues tracks MCP Lab development.
 
-The [development workflow](docs/architecture.md#12-development-workflow) can verify a local patch without a GitHub account. The broader workflow, including planning and optional GitHub integrations, is tracked under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150).
+The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. The wider workflow is tracked under [ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150).
 
 Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
@@ -64,6 +64,17 @@ mcp-lab workflow status <run-id>
 Put `--check` last and use a trusted, absolute executable path. The run records the committed Git revision and verifies a candidate in a separate clone. A passing run shows the local result patch and the attempt directory containing the check output. Use `resume` without a patch to repeat the last saved candidate, or pass a replacement patch after a failure. The run allows three attempts.
 
 To supply a candidate from a local agent, pass `--executor /path/to/trusted-adapter` to `start` (before `--check`) or `resume`. The adapter reads the request from `MCP_LAB_REQUEST_FILE`, writes a Git patch to stdout and leaves the checkout untouched. The clone isolates Git state. An executable and its tests still run with the operator's OS permissions.
+
+### Review and optionally open a draft PR
+
+~~~sh
+mcp-lab workflow review <run-id> --reviewer /path/to/trusted-reviewer
+mcp-lab workflow publish <run-id> --repo owner/project --base main --confirm
+~~~
+
+The reviewer works in a fresh checkout of the tested patch and receives `MCP_LAB_REQUEST_FILE` and `MCP_LAB_PATCH_FILE`. It returns JSON with `decision` set to `approved` or `changes_requested`, plus a non-empty `summary`. If changes are requested, submit a new patch through `resume` and run review again after it passes checks.
+
+Publishing requires an authenticated `gh` CLI and write access to the selected GitHub repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes an independent branch and a draft PR. A retry reuses matching remote changes. Request text and reviewer logs stay in local state.
 
 ## Install and run
 

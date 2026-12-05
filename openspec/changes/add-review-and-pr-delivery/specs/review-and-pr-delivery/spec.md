@@ -1,0 +1,22 @@
+## ADDED Requirements
+
+### Requirement: Review and deliver a tested local candidate
+
+MCP Lab SHALL bind review and optional PR publication to the verified tree.
+
+#### Scenario: An independent reviewer checks a tested patch
+
+- **WHEN** a verified run is submitted to a separately selected local reviewer executable
+- **THEN** the reviewer receives the request and verified patch in a fresh checkout without implementation logs
+- **AND** its verdict is stored for that exact tree
+
+#### Scenario: The reviewer requests changes
+
+- **WHEN** the reviewer returns a request for changes
+- **THEN** the operator can supply a replacement candidate for verification and fresh review within the run's attempt limit
+
+#### Scenario: The operator approves GitHub delivery
+
+- **WHEN** a verified and reviewer-approved run is published with explicit confirmation
+- **THEN** MCP Lab checks the destination's base revision, pushes a run-specific branch, and creates a draft PR
+- **AND** retrying publication reuses matching remote changes and refuses to replace a different commit

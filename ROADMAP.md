@@ -15,7 +15,7 @@ The 2026-12-05 mini-PC release verified 165 tests, the wheel, Compose isolation 
 
 ## Development workflow
 
-[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the [local-first workflow](docs/architecture.md#12-development-workflow). The first CLI increment records a request and base revision, verifies a patch from a file or trusted local executable, and retains bounded attempts and evidence. Automatic planning, provider-specific adapters, independent reviewer dispatch and GitHub delivery are pending.
+[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the [local-first workflow](docs/architecture.md#12-development-workflow). The CLI verifies a patch against a recorded Git base, binds separate reviewer approval to the tested tree, and offers confirmed draft PR delivery. Automatic planning and built-in model adapters remain pending.
 
 ## Standalone acceptance
 
