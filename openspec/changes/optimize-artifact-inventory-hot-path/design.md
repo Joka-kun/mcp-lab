@@ -6,6 +6,7 @@
 2. `load_manifest` calls the cached, validating loader and returns a detached copy; artifact callers then call `validate_manifest` again on that already validated copy.
 3. Codebase Memory calls `component_install_status`, which verifies the install receipt and binary digest, then opens and parses the same receipt again to recover version and digests.
 4. Existing inventory directory traversal separately asks whether each state path is a symlink, exists and is a directory, causing redundant metadata lookups for the same path.
+5. The common `.state/components/` prefix is traversed again for every executable component during one inventory request.
 
 ## Design
 
@@ -16,6 +17,7 @@
 - Have Codebase Memory consume `ComponentInstallEvidence` directly; do not duplicate receipt parsing or weaken full binary digest verification.
 - Use one no-follow `lstat` result per existing state-directory segment to distinguish missing paths, symlinks and non-directories without repeated path metadata calls.
 - Share one bounded 1 MiB I/O chunk constant across download, extraction and digest streaming.
+- Resolve the common `.state/components/` root once per inventory request, then inspect each component/version suffix separately. Do not cache filesystem identity across requests.
 
 ## Security invariants
 
