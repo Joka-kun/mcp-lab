@@ -31,10 +31,11 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 - Pull-request CI run 47448720104 and secret-scan run 47448719953 passed on workspace-registry commit 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70; all 68 tests passed in 1.019s.
 - Workspace-registry documentation follow-up passed CI run 47449876289 and secret scan 47449876372.
+- Roadmap/README evidence refresh commit d4eb7acb8deaf555ff291694d4e09481d53bbf17671fb698053fba61c81702e8 passed CI run 47451374184 and secret scan 47451374217; no runtime changes.
 - Bootstrap-hardening PR #24 passed CI run 47448754347 and secret scan 47448754316; all 56 tests passed in 1.019s, including redirect and archive-expansion rejection.
 - Post-bootstrap MCP smoke PR #25 passed CI run 47450554818 and secret scan 47450554887; the required Codebase Memory scout project_id argument is now supplied.
 - Performance baseline PR #28 passed CI run 47450904538 and secret scan 47450904508; all 71 tests passed in 1.181s. Hosted-runner medians: CLI status 834.9 ms, components list 1,178.6 ms and MCP lab_status 8.30 ms.
-- Lazy-import optimization PR #29 passed CI run 47451002058 and secret scan 47451002072; all 72 tests passed in 1.070s. Latest hosted-runner medians: CLI status 78.9 ms (-90.6%) and components list 427.7 ms (-63.7%) versus PR #28. Documentation-only follow-up 28ca6ac8f973978103c847450d51b75a277c0dfea07aa44c692f952202584c3b is awaiting CI.
+- Lazy-import optimization PR #29 passed CI run 47451002058 and secret scan 47451002072; all 72 tests passed in 1.070s. Latest hosted-runner medians: CLI status 78.9 ms (-90.6%) and components list 427.7 ms (-63.7%) versus PR #28. Documentation-only follow-up 28ca6ac8f973978103c847450d51b75a277c0dfea07aa44c692f952202584c3b passed CI run 47451263411 and secret scan 47451263363; all 72 tests passed in 1.113s.
 - OpenSpec 2.3.0 official standalone artifact checksum/version verification and strict greenfield-platform validation passed.
 - Beads 1.3.4 official amd64 artifact digest/version verification and isolated task/dependency/ready-work/Dolt backup/restore lifecycle passed.
 - The Beads fixture disabled anonymous telemetry and verified that an existing AGENTS.md is not overwritten.
