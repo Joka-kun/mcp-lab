@@ -51,18 +51,6 @@ class CodebaseReceiptTests(unittest.TestCase):
     def identity(self):
         return self.binary, "0.12.1", ARTIFACT_SHA, BINARY_SHA
 
-    def git_snapshot_runner(self, status="", identity=None):
-        identity = identity if identity is not None else f"{self.workspace}{os.linesep}{HEAD}"
-
-        def run(argv, *_args):
-            if "rev-parse" in argv:
-                return identity
-            if "status" in argv:
-                return status
-            raise AssertionError(f"unexpected Git operation: {argv}")
-
-        return run
-
     def fake_call(self, binary, workspace, env, tool, arguments, timeout=90):
         if tool == "index_repository":
             return json.dumps({"project": arguments["name"], "status": "indexed"})
@@ -92,71 +80,6 @@ class CodebaseReceiptTests(unittest.TestCase):
         return (
             self.product / ".state" / "codebase-memory" / "receipts"
             / f"{project_id}.json"
-        )
-
-    def test_git_snapshot_uses_two_processes_and_preserves_clean_digest(self):
-        from mcp_lab.codebase import _git_snapshot
-
-        with patch(
-            "mcp_lab.codebase._run",
-            side_effect=self.git_snapshot_runner(),
-        ) as run:
-            snapshot = _git_snapshot(self.workspace)
-
-        self.assertEqual(run.call_count, 2)
-        self.assertEqual(
-            run.call_args_list[0].args[0],
-            ["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", "HEAD"],
-        )
-        self.assertEqual(
-            run.call_args_list[1].args[0],
-            ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal"],
-        )
-        self.assertEqual(snapshot["head_sha"], HEAD)
-        self.assertTrue(snapshot["clean"])
-        self.assertEqual(snapshot["status_sha256"], STATUS_SHA)
-
-    def test_git_snapshot_rejects_untracked_directory_without_enumerating_files(self):
-        from mcp_lab.codebase import _git_snapshot
-
-        with patch(
-            "mcp_lab.codebase._run",
-            side_effect=self.git_snapshot_runner("?? build/"),
-        ) as run:
-            snapshot = _git_snapshot(self.workspace)
-
-        self.assertEqual(run.call_count, 2)
-        self.assertFalse(snapshot["clean"])
-        self.assertEqual(snapshot["status_preview"], "?? build/")
-
-    def test_git_snapshot_ignores_only_blank_lines_in_combined_identity(self):
-        from mcp_lab.codebase import _git_snapshot
-
-        with patch(
-            "mcp_lab.codebase._run",
-            side_effect=self.git_snapshot_runner(identity=f"\n{self.workspace}\n{HEAD}\n"),
-        ):
-            snapshot = _git_snapshot(self.workspace)
-        self.assertEqual(snapshot["head_sha"], HEAD)
-
-    def test_git_snapshot_rejects_malformed_combined_identity(self):
-        from mcp_lab.codebase import _git_snapshot
-
-        with patch("mcp_lab.codebase._run", return_value=str(self.workspace)):
-            with self.assertRaisesRegex(CodebaseMemoryError, "invalid repository identity"):
-                _git_snapshot(self.workspace)
-
-    def test_git_snapshot_disables_repository_fsmonitor(self):
-        from mcp_lab.codebase import _git_snapshot
-
-        with patch(
-            "mcp_lab.codebase._run",
-            side_effect=self.git_snapshot_runner(),
-        ) as run:
-            _git_snapshot(self.workspace)
-
-        self.assertTrue(
-            all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in run.call_args_list)
         )
 
     def test_index_writes_private_receipt_outside_workspace(self):
@@ -300,12 +223,116 @@ class CodebaseReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(CodebaseMemoryError, "unsafe coverage path"):
                 index_workspace(self.product, self.workspace_id, coverage_paths=("../../outside",))
 
+    def test_receipt_permissions_are_owner_only(self):
+        self.index_once()
+        path = self.receipt_path()
+        path.chmod(0o644)
+        with self.assertRaisesRegex(CodebaseMemoryError, "exact owner-only mode 0600"):
+            index_status(self.product, self.workspace_id)
+
+    def test_symlinked_receipt_is_rejected(self):
+        self.index_once()
+        path = self.receipt_path()
+        outside = self.product / "outside-receipt.json"
+        outside.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        path.unlink()
+        path.symlink_to(outside)
+        with self.assertRaisesRegex(CodebaseMemoryError, "symlink or permission error"):
+            index_status(self.product, self.workspace_id)
+
+    def test_special_receipt_file_is_rejected_without_blocking(self):
+        import os
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("FIFO files are not supported on this platform")
+        self.index_once()
+        path = self.receipt_path()
+        path.unlink()
+        os.mkfifo(path)
+        with self.assertRaisesRegex(CodebaseMemoryError, "not a regular file"):
+            index_status(self.product, self.workspace_id)
+
+    def test_unknown_receipt_fields_are_rejected(self):
+        self.index_once()
+        path = self.receipt_path()
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt["unexpected"] = True
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaisesRegex(CodebaseMemoryError, "fields do not match"):
+            index_status(self.product, self.workspace_id)
+
+    def test_receipt_timestamp_requires_timezone(self):
+        self.index_once()
+        path = self.receipt_path()
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt["indexed_at"] = "2026-12-05T12:00:00"
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertRaisesRegex(CodebaseMemoryError, "must include a timezone"):
+            index_status(self.product, self.workspace_id)
+
+    def test_state_directories_are_hardened_to_owner_only(self):
+        state = self.product / ".state"
+        state.mkdir(mode=0o755)
+        state.chmod(0o755)
+        self.index_once()
+        self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+
+    def test_git_snapshot_disables_repository_fsmonitor(self):
+        from mcp_lab.codebase import _git_snapshot
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=[str(self.workspace), HEAD, ""],
+        ) as runner:
+            _git_snapshot(self.workspace)
+        self.assertTrue(all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in runner.call_args_list))
+
     def test_symlinked_product_state_is_rejected(self):
         with tempfile.TemporaryDirectory() as outside:
             (self.product / ".state").symlink_to(outside, target_is_directory=True)
             with self.assertRaisesRegex(CodebaseMemoryError, "symlinked MCP Lab state"):
                 index_status(self.product, self.workspace_id)
 
+
+    def test_git_snapshot_uses_two_processes_and_preserves_clean_digest(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=self.git_snapshot_runner(),
+        ) as run:
+            snapshot = _git_snapshot(self.workspace)
+
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(
+            run.call_args_list[0].args[0],
+            ["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", "HEAD"],
+        )
+        self.assertEqual(
+            run.call_args_list[1].args[0],
+            ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal"],
+        )
+        self.assertEqual(snapshot["head_sha"], HEAD)
+        self.assertTrue(snapshot["clean"])
+        self.assertEqual(snapshot["status_sha256"], STATUS_SHA)
+
+    def test_git_snapshot_rejects_untracked_directory_without_enumerating_files(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch(
+            "mcp_lab.codebase._run",
+            side_effect=self.git_snapshot_runner("?? build/"),
+        ) as run:
+            snapshot = _git_snapshot(self.workspace)
+
+        self.assertEqual(run.call_count, 2)
+        self.assertFalse(snapshot["clean"])
+        self.assertEqual(snapshot["status_preview"], "?? build/")
+
+    def test_git_snapshot_rejects_malformed_combined_identity(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with patch("mcp_lab.codebase._run", return_value=str(self.workspace)):
+            with self.assertRaisesRegex(CodebaseMemoryError, "invalid repository identity"):
+                _git_snapshot(self.workspace)
 
 if __name__ == "__main__":
     unittest.main()

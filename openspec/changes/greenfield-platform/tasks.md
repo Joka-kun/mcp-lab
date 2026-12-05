@@ -21,6 +21,7 @@
 - [x] 2.6 Verify the Codebase Memory 0.12.1 amd64 artifact/version; match the exact workflow Git SHA around a clean synchronous fast index; verify root/head context, metadata_match coverage, graph search, inbound trace_path and native STDIO scout-profile tests in CI.
 - [ ] 2.7 Verify the signed checksum bundle and arm64 artifact; add incremental reindex and rebuild/recovery tests.
 - [x] 2.10 Implement an MCP Lab-owned atomic Codebase Memory receipt bound to an explicit workspace root, exact Git SHA, clean-tree state, installed binary identity and requested metadata_match coverage; add CLI status/fail-closed behavior and a real upstream CI smoke test.
+- [ ] 2.10.1 Harden receipt, lock and state-directory reads with no-follow descriptors, current-user ownership and exact 0700/0600 modes; validate the complete schema, timestamp, digest and coverage paths; disable repository fsmonitor during Git snapshot capture.
 - [ ] 2.8 Install Superpowers 7.0.2 in a supported agent harness and verify skill discovery.
 - [ ] 2.9 Exercise one end-to-end engineering change using all four components.
 

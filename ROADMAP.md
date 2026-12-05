@@ -3,9 +3,9 @@
 **Updated:** 2026-12-05  
 **Product direction:** Standalone self-hosted AI developer + infrastructure platform  
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
-**Latest verified implementation commit:** 317c854e67f259d022ca94ba6fc1f8aa423a3da59b9390dab2306430f89f7c70  
-**Current working branch:** feat/standalone-workspace-registry  
-**Draft PR:** #23 — MCP Lab-owned workspace registry
+**Latest verified implementation commit:** 06cf7e1224ee5e516e4bc57ef9b7a7cbd4df925b0f39007a1f813fa630c96d83  
+**Current working branch:** fix/codebase-receipt-hardening  
+**Draft PR:** #36 — harden Codebase Memory receipt and state boundaries (stacked on PR #31)
 
 This is a milestone/status view, not a duplicate task tracker. Beads will own task dependencies after MCP Lab bootstraps its own verified local workspace.
 
@@ -66,10 +66,19 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 
 ## Parallel review branches
 
-- PR #23 — workspace registry: current Core base; CI and secret scan pass, 68 tests pass.
-- PR #24 — bootstrap hardening: separate branch; CI and secret scan pass, 56 tests pass.
+- PR #23 — workspace registry and managed Codebase Memory lifecycle: CI and secret scan pass on commit 317c854; 68 tests pass.
+- PR #24 — bootstrap hardening: CI and secret scan pass, 56 tests pass.
+- PR #25 — canonical MCP STDIO smoke after bootstrap: CI and secret scan pass.
+- PR #26 — AST architecture-boundary guard: CI and secret scan pass.
+- PR #27 — cached manifest hot-path optimization: CI and secret scan pass.
 - PR #28 — performance baseline: benchmark harness and CI smoke run pass; 55 tests pass, no latency thresholds asserted.
 - PR #29 — lazy MCP server imports: implementation CI and secret scan pass, 56 tests; CLI status improves 88.2% and components list 56.7%; documentation-only follow-up CI is pending.
+- PR #31 — reduce Git snapshot process overhead: currently blocked by a workspace-ID API regression after retargeting; do not merge until the native Codebase Memory smoke passes.
+- PR #32 — pass project identity to the Codebase Memory scout smoke: CI and secret scan pass.
+- PR #33 — install pinned Superpowers through Codex Marketplace: CI and secret scan pass; real supported-harness skill discovery remains pending.
+- PR #34 — require managed Codebase Memory operations to use registered workspaces: CI and secret scan pass.
+- PR #35 — pass project identity to the Codebase Memory scout verifier: CI and secret scan pass.
+- PR #36 — harden Codebase Memory receipt/state metadata and Git snapshot execution: CI run 47452549101 and secret scan 47452549053 pass; awaiting review/merge, stacked on PR #31.
 
 ## P0 — Reliable CI and security signal
 
@@ -97,7 +106,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - [x] Verify OpenSpec 2.3.0 release digest and strict validation of this change in CI.
 - [ ] Exercise OpenSpec create/validate/archive lifecycle in an isolated project copy.
 - [x] Verify Codebase Memory 0.12.1 amd64 artifact digest/version, exact workflow Git SHA, clean synchronous indexing, metadata_match, graph search, inbound trace and restricted scout MCP profile in CI.
-- [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit workspaces.
+- [x] Implement the MCP Lab-owned atomic Codebase Memory index receipt and fail-closed CLI freshness status for explicit registered workspaces.
+- [ ] Harden receipt reads/writes, lock files and state directories with no-follow descriptors, strict owner/mode checks and schema validation (PR #36; CI and secret scan pass, awaiting merge).
 - [ ] Verify signed checksum and ARM64; implement incremental reindex/rebuild/recovery and enforce the freshness gate on every agent-facing graph call through the Core-level adapter/proxy.
 - [ ] Install Superpowers 7.0.2 through the supported agent skills path and verify discovery.
 - [ ] Exercise one end-to-end engineering change using all four Developer Ecosystem components.

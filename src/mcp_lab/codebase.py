@@ -8,6 +8,7 @@ import os
 import re
 import selectors
 import subprocess
+import stat
 import tempfile
 import time
 from contextlib import contextmanager
@@ -23,7 +24,7 @@ _SCHEMA = 1
 _MAX_RECEIPT = 64 * 1024
 _MAX_OUTPUT = 2 * 1024 * 1024
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_GIT_SHA = re.compile(r"^[0-9a-f]{40,64}$")
+_GIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _MODES = {"fast", "moderate", "full"}
 
 
@@ -34,8 +35,8 @@ class CodebaseMemoryError(RuntimeError):
 def _root(path: Path) -> Path:
     try:
         root = path.expanduser().resolve(strict=True)
-    except OSError as exc:
-        raise CodebaseMemoryError("selected root does not exist") from exc
+    except (OSError, RuntimeError) as exc:
+        raise CodebaseMemoryError("selected root does not exist or cannot be resolved safely") from exc
     if not root.is_dir():
         raise CodebaseMemoryError("selected root is not a directory")
     return root
@@ -60,21 +61,49 @@ def _registered_workspace(workspace_id: str) -> tuple[Workspace, Path]:
     return workspace, resolved
 
 
+def _ensure_private_directory(path: Path, *, create: bool) -> None:
+    if path.is_symlink():
+        raise CodebaseMemoryError(f"refusing symlinked MCP Lab state path: {path}")
+    if create:
+        try:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as exc:
+            raise CodebaseMemoryError(f"cannot create MCP Lab state directory: {path.name}") from exc
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        if create:
+            raise CodebaseMemoryError(f"MCP Lab state directory was not created: {path.name}")
+        return
+    except OSError as exc:
+        raise CodebaseMemoryError(f"MCP Lab state directory is unsafe: {path.name}") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISDIR(info.st_mode):
+            raise CodebaseMemoryError(f"MCP Lab state path is not a directory: {path.name}")
+        getuid = getattr(os, "getuid", None)
+        if getuid is not None and info.st_uid != getuid():
+            raise CodebaseMemoryError(f"MCP Lab state directory is not owned by the current user: {path.name}")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            if not create:
+                raise CodebaseMemoryError(f"MCP Lab state directory must have exact owner-only mode 0700: {path.name}")
+            os.fchmod(descriptor, 0o700)
+            info = os.fstat(descriptor)
+            if stat.S_IMODE(info.st_mode) != 0o700:
+                raise CodebaseMemoryError(f"could not secure MCP Lab state directory: {path.name}")
+    finally:
+        os.close(descriptor)
+
+
 def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path, Path]:
     state = product / ".state" / "codebase-memory"
     receipts = state / "receipts"
     dirs = (product / ".state", state, state / "home", state / "cache", state / "runtime", receipts)
     for directory in dirs:
-        if directory.is_symlink():
-            raise CodebaseMemoryError(f"refusing symlinked MCP Lab state path: {directory}")
-        if create:
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            directory.chmod(0o700)
-        elif directory.exists() and not directory.is_dir():
-            raise CodebaseMemoryError(f"MCP Lab state path is not a directory: {directory}")
+        _ensure_private_directory(directory, create=create)
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
     return state, receipts / f"{project_id}.json", receipts / f"{project_id}.lock"
-
 
 def _run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int, label: str) -> str:
     """Run fixed argv with a deadline and memory-bounded stdout/stderr."""
@@ -153,22 +182,14 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
         "GIT_CONFIG_GLOBAL": os.devnull, "GIT_OPTIONAL_LOCKS": "0",
         "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
     }
-    # Resolve root and HEAD together. Explicitly disable repository fsmonitor
-    # helpers so status checks never execute project-configured commands.
-    identity = _run(
-        ["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", "HEAD"],
-        workspace, env, 10, "Git repository identity",
-    )
-    identity_lines = [line.strip() for line in identity.splitlines() if line.strip()]
-    if len(identity_lines) != 2:
-        raise CodebaseMemoryError("Git returned an invalid repository identity")
-    top, head = identity_lines
+    top = _run(["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"], workspace, env, 10, "Git root")
     try:
         git_root = Path(top).resolve(strict=True)
     except (OSError, RuntimeError) as exc:
         raise CodebaseMemoryError("Git repository root cannot be resolved safely") from exc
     if git_root != workspace:
         raise CodebaseMemoryError("select the Git repository root, not a nested directory")
+    head = _run(["git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], workspace, env, 10, "Git revision")
     if not _GIT_SHA.fullmatch(head):
         raise CodebaseMemoryError("Git returned an invalid HEAD revision")
     status = _run(
@@ -180,6 +201,7 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
         "status_sha256": hashlib.sha256(status.encode()).hexdigest(),
         "status_preview": status[:2000],
     }
+
 
 def _installed_binary(product: Path) -> tuple[Path, str, str, str]:
     manifest_path = product / "versions" / "components.lock.json"
@@ -267,48 +289,113 @@ def _coverage_path(workspace: Path, value: str) -> str:
     try:
         if not current.resolve(strict=True).is_relative_to(workspace):
             raise CodebaseMemoryError(f"coverage path escapes workspace: {value}")
-    except OSError as exc:
-        raise CodebaseMemoryError(f"coverage path does not exist: {value}") from exc
+    except (OSError, RuntimeError) as exc:
+        raise CodebaseMemoryError(f"coverage path does not exist or cannot resolve safely: {value}") from exc
     return relative.as_posix()
 
 
-def _read_receipt(path: Path) -> dict[str, Any] | None:
-    if path.is_symlink():
-        raise CodebaseMemoryError("refusing symlinked Codebase Memory receipt")
-    if not path.exists():
-        return None
-    if not path.is_file() or path.stat().st_size > _MAX_RECEIPT:
-        raise CodebaseMemoryError("Codebase Memory receipt is not a bounded regular file")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise CodebaseMemoryError("Codebase Memory receipt is malformed") from exc
-    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != _SCHEMA:
+def _validate_receipt(data: object) -> dict[str, Any]:
+    required_fields = {
+        "schema_version", "project_id", "canonical_root", "git_head_sha",
+        "working_tree_clean", "working_tree_status_sha256", "codebase_memory_version",
+        "codebase_memory_artifact_sha256", "codebase_memory_binary_sha256",
+        "index_mode", "indexed_at", "coverage",
+    }
+    if not isinstance(data, dict) or set(data) != required_fields:
+        raise CodebaseMemoryError("Codebase Memory receipt fields do not match schema version 1")
+    if type(data.get("schema_version")) is not int or data["schema_version"] != _SCHEMA:
         raise CodebaseMemoryError("Codebase Memory receipt has an unsupported schema")
-    for key, pattern in (
-        ("git_head_sha", _GIT_SHA),
-        ("working_tree_status_sha256", _SHA256),
-        ("codebase_memory_artifact_sha256", _SHA256),
-        ("codebase_memory_binary_sha256", _SHA256),
-    ):
-        if not isinstance(data.get(key), str) or not pattern.fullmatch(data[key]):
+    project_id = data.get("project_id")
+    if not isinstance(project_id, str) or not re.fullmatch(r"mcp-lab-[0-9a-f]{16}", project_id):
+        raise CodebaseMemoryError("Codebase Memory receipt has an invalid project identity")
+    canonical_root = data.get("canonical_root")
+    if not isinstance(canonical_root, str) or not Path(canonical_root).is_absolute():
+        raise CodebaseMemoryError("Codebase Memory receipt has an invalid canonical root")
+    if not isinstance(data.get("git_head_sha"), str) or not _GIT_SHA.fullmatch(data["git_head_sha"]):
+        raise CodebaseMemoryError("Codebase Memory receipt has an invalid Git HEAD")
+    if data.get("working_tree_clean") is not True:
+        raise CodebaseMemoryError("Codebase Memory receipt does not describe a clean working tree")
+    if data.get("working_tree_status_sha256") != hashlib.sha256(b"").hexdigest():
+        raise CodebaseMemoryError("clean Codebase Memory receipt has an invalid working-tree digest")
+    for key in ("codebase_memory_artifact_sha256", "codebase_memory_binary_sha256"):
+        if not isinstance(data.get(key), str) or not _SHA256.fullmatch(data[key]):
             raise CodebaseMemoryError(f"Codebase Memory receipt has an invalid {key}")
-    if (
-        not isinstance(data.get("canonical_root"), str)
-        or not isinstance(data.get("project_id"), str)
-        or not isinstance(data.get("codebase_memory_version"), str)
-        or data.get("working_tree_clean") is not True
-        or data.get("index_mode") not in _MODES
-        or not isinstance(data.get("indexed_at"), str)
-        or not isinstance(data.get("coverage"), dict)
-    ):
-        raise CodebaseMemoryError("Codebase Memory receipt is incomplete")
+    version = data.get("codebase_memory_version")
+    if not isinstance(version, str) or not version.strip() or len(version) > 64:
+        raise CodebaseMemoryError("Codebase Memory receipt has an invalid component version")
+    mode = data.get("index_mode")
+    if not isinstance(mode, str) or mode not in _MODES:
+        raise CodebaseMemoryError("Codebase Memory receipt has an invalid index mode")
+    indexed_at = data.get("indexed_at")
+    if not isinstance(indexed_at, str):
+        raise CodebaseMemoryError("Codebase Memory receipt has an invalid index timestamp")
+    try:
+        timestamp = datetime.fromisoformat(indexed_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise CodebaseMemoryError("Codebase Memory receipt timestamp is malformed") from exc
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise CodebaseMemoryError("Codebase Memory receipt timestamp must include a timezone")
+    coverage = data.get("coverage")
+    if not isinstance(coverage, dict) or not coverage:
+        raise CodebaseMemoryError("Codebase Memory receipt must contain verified coverage")
+    for path, result in coverage.items():
+        if (
+            not isinstance(path, str) or not path or "\x00" in path or "\\" in path
+            or path.startswith("-") or result != "metadata_match"
+        ):
+            raise CodebaseMemoryError("Codebase Memory receipt contains unsafe or unverified coverage")
+        relative = PurePosixPath(path)
+        if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != path:
+            raise CodebaseMemoryError("Codebase Memory receipt contains unsafe coverage path")
     return data
 
 
+def _read_receipt(path: Path) -> dict[str, Any] | None:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise CodebaseMemoryError("Codebase Memory receipt cannot be safely opened (symlink or permission error)") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise CodebaseMemoryError("Codebase Memory receipt is not a regular file")
+        getuid = getattr(os, "getuid", None)
+        if getuid is not None and info.st_uid != getuid():
+            raise CodebaseMemoryError("Codebase Memory receipt is not owned by the current user")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise CodebaseMemoryError("Codebase Memory receipt must have exact owner-only mode 0600")
+        if info.st_size > _MAX_RECEIPT:
+            raise CodebaseMemoryError("Codebase Memory receipt exceeds its size limit")
+        raw = os.read(descriptor, _MAX_RECEIPT + 1)
+    finally:
+        os.close(descriptor)
+    if len(raw) > _MAX_RECEIPT:
+        raise CodebaseMemoryError("Codebase Memory receipt exceeds its size limit")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CodebaseMemoryError("Codebase Memory receipt is malformed UTF-8 JSON") from exc
+    return _validate_receipt(data)
+
 def _write_receipt(path: Path, data: dict[str, Any]) -> None:
-    if path.is_symlink():
-        raise CodebaseMemoryError("refusing to replace symlinked Codebase Memory receipt")
+    _validate_receipt(data)
+    try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    except OSError as exc:
+        raise CodebaseMemoryError("cannot inspect existing Codebase Memory receipt") from exc
+    if existing is not None:
+        if not stat.S_ISREG(existing.st_mode):
+            raise CodebaseMemoryError("existing Codebase Memory receipt must be a regular file")
+        getuid = getattr(os, "getuid", None)
+        if getuid is not None and existing.st_uid != getuid():
+            raise CodebaseMemoryError("existing Codebase Memory receipt is not owned by the current user")
+        if stat.S_IMODE(existing.st_mode) != 0o600:
+            raise CodebaseMemoryError("existing Codebase Memory receipt must have exact owner-only mode 0600")
     encoded = (json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
     if len(encoded) > _MAX_RECEIPT:
         raise CodebaseMemoryError("Codebase Memory receipt exceeds its size limit")
@@ -321,7 +408,7 @@ def _write_receipt(path: Path, data: dict[str, Any]) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
         try:
             os.fsync(directory_fd)
         finally:
@@ -334,20 +421,29 @@ def _write_receipt(path: Path, data: dict[str, Any]) -> None:
         temp.unlink(missing_ok=True)
         raise
 
-
 @contextmanager
 def _lock(path: Path) -> Iterator[None]:
-    if path.is_symlink():
-        raise CodebaseMemoryError("refusing symlinked Codebase Memory index lock")
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise CodebaseMemoryError("cannot safely open Codebase Memory index lock") from exc
+    locked = False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise CodebaseMemoryError("Codebase Memory index lock is not a regular file")
+        getuid = getattr(os, "getuid", None)
+        if getuid is not None and info.st_uid != getuid():
+            raise CodebaseMemoryError("Codebase Memory index lock is not owned by the current user")
         os.fchmod(fd, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
+        locked = True
         yield
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        if locked:
+            fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
-
 
 def index_workspace(
     product_root: Path,
@@ -357,7 +453,7 @@ def index_workspace(
     coverage_paths: tuple[str, ...],
 ) -> dict[str, Any]:
     """Index one explicitly selected clean Git workspace and publish its receipt."""
-    if mode not in _MODES:
+    if not isinstance(mode, str) or mode not in _MODES:
         raise CodebaseMemoryError(f"unsupported index mode: {mode}")
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
