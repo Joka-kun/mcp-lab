@@ -96,12 +96,13 @@ Plan intake occurs before any RunId, TaskRef or AttemptId exists. It is an appli
 
 Plan preview is side-effect-free: it creates no Issue, Run, worktree or executor session. Plan rejection or revision creates no Issue and dispatches no work.
 
-Plan approval and action approval are different:
+Plan consent and action grants are three distinct decisions:
 
-- **Plan consent** confirms the requested outcome, work-item decomposition, owners, dependencies, scope and acceptance criteria.
-- **Action grant** is a separate one-time host-broker authorization for a privileged side effect, including GitHub Issue create/update, branch push and Draft PR creation. Plan consent never substitutes for an action grant.
+- **PLAN consent** confirms the requested outcome, work-item decomposition, owners, dependencies, scope and acceptance criteria. It is bound to the exact PlanId and canonical plan/scope digest; it creates no Issue and is not an action grant.
+- **PLAN_ITEM_ACTION** is a separate one-time host-broker grant for pre-Run GitHub Issue creation, before TaskRef/RunId exist. It binds RequestId + PlanId + approval_id + canonical repository identity + plan_item_key + canonical item/action digest + effect identity/idempotency key + action=issue.create + risk/policy version + approver UID + nonce + expiry. TaskRef/RunId are absent by design; the resulting TaskRef/Issue number is recorded in the provider effect receipt.
+- **ACTION** is a separate one-time host-broker grant for post-binding Issue update, branch push or Draft PR creation. It binds TaskRef + RunId + workspace/worktree + repository/branch/revision + exact action/target/argument digest + lease/fencing token + approver/risk/policy/nonce/expiry.
 
-CLI syntax is owned by CHAT 06. The semantic operations are separate even if the CLI uses a common approve/reject verb.
+Plan consent never substitutes for PLAN_ITEM_ACTION or ACTION. CLI syntax is owned by CHAT 06; the semantic approval targets are separate even if a common approve/reject verb is used.
 
 ### 4.2 Duplicate detection
 
@@ -145,6 +146,10 @@ A pre-Run Issue-create grant uses PLAN_ITEM_ACTION scope and binds:
 - risk/policy version, approver UID, nonce and expiry.
 
 TaskRef/RunId are absent because they do not yet exist; this is a typed pre-binding scope, not a wildcard. The provider receipt records the resulting TaskRef/Issue number. Issue.update requires an existing TaskRef. Post-binding actions require TaskRef, RunId, workspace/worktree, repository/branch/revision, exact action/target/argument digest and current lease/fencing token.
+
+The approval surface has three distinct targets: PLAN consent by PlanId + plan/scope digest; pre-Run PLAN_ITEM_ACTION by RequestId + PlanId + approval_id + repository + plan_item_key + item/action digest + effect identity; post-binding ACTION by RunId + approval_id and the exact TaskRef/workspace/revision/action digest. All broker grants require state-owner UID, SO_PEERCRED peer verification, interactive local TTY and typed action + digest-prefix confirmation. Reject pipes, --yes, non-interactive, MCP and executor approval. If the PLAN_ITEM_ACTION grant is absent, Issue creation remains blocked.
+
+The host persists a PLAN-scope effect intent before Issue.create. On a lost response, reconcile the same stable effect marker: exactly one matching Issue is recorded as success; proven absence may retry only under the same effect identity and a valid/re-authorized grant; ambiguous or multiple results become UNKNOWN + ESCALATED and are never blindly replayed.
 
 ## 5. Deployment and component architecture
 
@@ -483,11 +488,11 @@ Effective authority is the intersection of operator-approved plan scope, adapter
 
 The engine may request approval but cannot authenticate an operator or manufacture a grant.
 
-The host-owned broker issues single-use, expiring grants bound to TaskRef/RunId when present, workspace/worktree, repository, branch, base/head SHA, action enum, canonical argument digest, risk, policy version, authenticated approver UID, nonce and expiry. The broker revalidates run/lease/policy and atomically consumes immediately before the side effect. Replay, changed arguments, stale SHA, cross-run/resource reuse, expiry and stale fencing fail closed.
+The host-owned broker issues single-use, expiring grants. Post-binding ACTION grants bind TaskRef/RunId when present, workspace/worktree, repository, branch, base/head SHA, action enum, canonical argument digest, risk, policy version, authenticated approver UID, nonce and expiry. Pre-Run PLAN_ITEM_ACTION grants instead bind RequestId, PlanId, repository, deterministic plan_item_key, canonical item/action digest and effect identity; TaskRef/RunId are absent by design. The broker revalidates policy and current target/effect state and atomically consumes immediately before the side effect. Replay, changed arguments, stale SHA, cross-run/resource reuse, expiry and stale fencing fail closed.
 
 The broker socket is in the state-owner runtime directory, mode 0700; socket mode 0600. It verifies SO_PEERCRED peer UID equals the configured state-owner UID. Never mount or forward the socket to the worker.
 
-The approval CLI runs as the state-owner UID, requires isatty(stdin) and isatty(stdout), rejects pipes, --yes, non-interactive, remote/MCP and executor approval. It displays exact TaskRef/RunId/repository/workspace/worktree/branch/base/head/action/target/risk/digest and requires typed action + digest-prefix confirmation.
+The approval CLI runs as the state-owner UID, requires isatty(stdin) and isatty(stdout), rejects pipes, --yes, non-interactive, remote/MCP and executor approval. It displays the exact target and action digest. Semantic targets are PLAN consent (PlanId + plan digest), PLAN_ITEM_ACTION (RequestId + PlanId + approval_id + repository + plan_item_key + item/action digest + effect identity), and ACTION (RunId + approval_id + TaskRef/workspace/branch/revision/action digest). Action grants require typed action + digest-prefix confirmation. Plan consent is not a substitute for either action grant.
 
 Credentials remain host-side. Worker receives no GitHub token, SSH key, long-lived provider secret or inherited credential. Provider credentials are scoped to host adapters and approved endpoints. A child executor never receives them.
 
