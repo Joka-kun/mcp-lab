@@ -5,7 +5,7 @@
 **Canonical task tracker:** Beads (MCP Lab workspace bootstrap pending)  
 **Latest verified baseline:** PR #44 (93 tests), PR #49 (93 tests) and PR #53 (92 tests) passed CI and Secret Scan.
 **Integration anchor:** `fix/codebase-process-group-cleanup` (PR #56; targeted CI/Secret Scan reruns still produced zero workflow steps).  
-**Current working branch:** `refactor/registered-workspace-resolver-20261205` (PR #92, stacked on PR #75).  
+**Current working branch:** `feat/openspec-registered-workspace-20261205` (PR #93, stacked on PR #92).  
 **Parallel work:** PR #29 (CLI lazy imports), #37 (OpenSpec lifecycle), #48 → #57 (installer hardening), #55 (documentation reconciliation), #62 (generated-artifact ignore rules).  
 **Unverified heads:** PRs #55, #56, #57 and #62; latest CI/Secret Scan attempts and targeted job reruns ended before the first workflow step. No tests or secret scanning ran on those exact heads.  
 **Draft PR:** #75 — shared bounded native process supervision (stacked on PR #29; current head verification blocked before workflow steps).
@@ -199,5 +199,17 @@ After every project-changing request/session, update the exact branch baseline, 
 - PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_registered_workspace`.
 - Codebase Memory now delegates to the shared resolver and maps its typed error into CodebaseMemoryError; no duplicate path-resolution policy remains in that adapter.
 - The resolver reads only one registered ID, never scans or auto-registers directories, and rejects missing, non-canonical and symlink-replaced roots.
-- This is the prerequisite boundary for the OpenSpec CLI: its current path-based draft is being replaced with required `--workspace-id` arguments.
-- Exact-head state/Codebase tests and hosted CI/Secret Scan remain pending; do not mark this refactor qualified until they execute.
+- PR #93 consumes the shared resolver for every OpenSpec operation; no raw workspace path is accepted.
+- The OpenSpec adapter also validates archive, source delta and destination spec targets, including symlink/hard-link rejection and post-binary-lookup revalidation.
+- Exact-head state/Codebase/OpenSpec tests and hosted CI/Secret Scan remain pending; do not mark either PR qualified until they execute.
+
+## Current engineering cycle — registered-workspace OpenSpec lifecycle
+
+- PR #92 centralizes canonical workspace-ID resolution in `mcp_lab.state.resolve_registered_workspace`; Codebase Memory delegates to it.
+- PR #93 uses the same resolver and the shared `mcp_lab._process` runner. It does not introduce another workspace-root resolver, process supervisor or OpenSpec engine.
+- Every OpenSpec operation requires a registered `workspace_id`; archive also requires `--confirm`. Native OpenSpec retains validation and owns schema/delta/archive semantics.
+- Archive checks the active change, source delta tree, archive directory and destination spec merge targets; symlinked and hard-linked source/destination files are rejected. Targets are checked again after pinned-binary lookup immediately before process launch.
+- CI registers the repository and a disposable archive copy in a temporary state directory. It verifies the native archive merged requirement headings into the expected main spec files and did not move the repository's active change.
+- The full unit suite, strict OpenSpec validation, scratch archive smoke and Secret Scan remain unverified on this exact branch. Prior hosted runs have failed before runner allocation or been cancelled before steps.
+- ADR 0022 records the OpenSpec lifecycle boundary; ADR 0019 is left for the parallel dependency-lock decision.
+- No files were deleted: no additional tracked files have been proven unused.
