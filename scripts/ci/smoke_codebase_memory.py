@@ -379,24 +379,16 @@ def main() -> int:
     if "0.12.1" not in version:
         raise RuntimeError(f"portable binary version does not match pinned 0.12.1: {version}")
 
+    from mcp_lab.codebase import _env
+
     state = repo / ".state" / "codebase-memory"
-    home = state / "home"
-    cache = state / "cache"
-    runtime = state / "runtime"
-    for directory in (home, cache, runtime):
-        directory.mkdir(parents=True, exist_ok=True)
-        directory.chmod(0o700)
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(repo))).hexdigest()[:16]
 
     env = os.environ.copy()
+    env.update(_env(repo, repo))
+    env["PATH"] = os.environ.get("PATH", os.defpath)
     env.update(
         {
-            "HOME": str(home),
-            "CBM_CACHE_DIR": str(cache),
-            "CBM_RUNTIME_DIR": str(runtime),
-            "CBM_ALLOWED_ROOT": str(repo),
-            "TMPDIR": str(runtime),
-            "CBM_LOG_LEVEL": "warn",
             "MCP_LAB_STATE_DIR": str(state / "registry"),
             "MCP_LAB_ROOT": str(repo),
         }

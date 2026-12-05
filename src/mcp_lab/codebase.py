@@ -85,7 +85,7 @@ def _ensure_private_directory(path: Path, *, create: bool) -> None:
 def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path, Path]:
     state = product / ".state" / "codebase-memory"
     receipts = state / "receipts"
-    dirs = (product / ".state", state, state / "home", state / "cache", state / "runtime", receipts)
+    dirs = (product / ".state", state, state / "home", state / "cache", receipts)
     for directory in dirs:
         _ensure_private_directory(directory, create=create)
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
@@ -165,10 +165,16 @@ def _installed_binary(product: Path) -> tuple[Path, str, str, str]:
 
 def _env(product: Path, workspace: Path) -> dict[str, str]:
     state, _, _ = _state(product, workspace, create=True)
+    runtime = state / "runtime"
+    # Leave room for the upstream coordination socket name in Linux's sockaddr_un.
+    if len(os.fsencode(runtime)) > 48:
+        identity = hashlib.sha256(os.fsencode(str(product))).hexdigest()[:16]
+        runtime = Path("/tmp") / f"mcp-lab-cbm-{os.getuid()}-{identity}"
+    _ensure_private_directory(runtime, create=True)
     return {
         "PATH": os.defpath, "HOME": str(state / "home"),
-        "TMPDIR": str(state / "runtime"), "CBM_CACHE_DIR": str(state / "cache"),
-        "CBM_RUNTIME_DIR": str(state / "runtime"), "CBM_ALLOWED_ROOT": str(workspace),
+        "TMPDIR": str(runtime), "CBM_CACHE_DIR": str(state / "cache"),
+        "CBM_RUNTIME_DIR": str(runtime), "CBM_ALLOWED_ROOT": str(workspace),
         "CBM_LOG_LEVEL": "warn",
     }
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab.artifacts import ComponentInstallEvidence
-from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _root, _run, index_status, index_workspace, query_graph
+from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _env, _root, _run, index_status, index_workspace, query_graph
 from mcp_lab.state import WorkspaceResolutionError, register_workspace, resolve_workspace
 
 HEAD = "a" * 40
@@ -52,6 +53,19 @@ class CodebaseReceiptTests(unittest.TestCase):
 
     def identity(self):
         return self.binary, "0.12.1", ARTIFACT_SHA, BINARY_SHA
+
+    def test_long_product_path_uses_private_short_runtime_without_relocating_cache(self):
+        product = self.product / ("nested-" * 12)
+        product.mkdir()
+        env = _env(product, self.workspace)
+        runtime = Path(env["CBM_RUNTIME_DIR"])
+        self.addCleanup(shutil.rmtree, runtime)
+        self.assertEqual(runtime.parent, Path("/tmp"))
+        self.assertLess(len(os.fsencode(runtime)), 48)
+        self.assertEqual(runtime.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(env["TMPDIR"], str(runtime))
+        self.assertEqual(env["CBM_CACHE_DIR"], str(product / ".state" / "codebase-memory" / "cache"))
+        self.assertEqual(_env(product, self.workspace)["CBM_RUNTIME_DIR"], str(runtime))
 
 
     def git_snapshot_runner(self, status="", identity=None):
