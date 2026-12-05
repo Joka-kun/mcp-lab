@@ -18,7 +18,8 @@ Archive is destructive: it merges delta specs into live specifications and moves
 5. Use a 30-second default deadline, a 120-second archive deadline and a 1 MB combined output cap. Process-group cleanup sends SIGTERM, allows a bounded grace period, then SIGKILLs survivors.
 6. Require `--confirm` before archive. Invoke native `openspec archive <name> --yes` only after local target checks; keep native validation enabled and never pass `--no-validate`.
 7. For every operation, validate and fingerprint the registered workspace, `openspec/`, `openspec/changes/` and optional `openspec/specs/` roots before and after binary lookup; reject symlink redirection and detect replacement by another real directory. Before archive, additionally reject non-directory workspace/change/archive/spec paths, symlinked delta entries, hard-linked source delta files and symlinked/hard-linked destination spec files. Compare all merge-target filesystem identities again before process creation.
-8. Keep OpenSpec's native schema, validation, delta merge and archive semantics authoritative. Do not expose shell passthrough, arbitrary argument forwarding, init/update or automatic change generation.
+8. Stream the delta-spec tree walk and cap it at 4,096 entries and 32 directory levels. Reject oversized trees before binary lookup or native archive; sort the bounded filesystem-identity set so repeated fingerprints are deterministic.
+9. Keep OpenSpec's native schema, validation, delta merge and archive semantics authoritative. Do not expose shell passthrough, arbitrary argument forwarding, init/update or automatic change generation.
 
 ## Consequences
 
