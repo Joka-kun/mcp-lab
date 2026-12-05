@@ -15,7 +15,8 @@ from pathlib import Path
 from mcp_lab import run_store
 from mcp_lab._process import run_bounded_process
 from mcp_lab.state import (
-    _assert_owned_private, default_state_dir, maintenance_lock, private_state_dir, resolve_workspace,
+    WORKFLOW_SCRATCH, _assert_owned_private, default_state_dir, maintenance_lock,
+    private_state_dir, remove_workflow_scratch, resolve_workspace,
 )
 
 
@@ -155,6 +156,7 @@ def create_backup(
         ):
             original.backup(snapshot)
         _check_database(target_db)
+        remove_workflow_scratch(source / WORKFLOW_SCRATCH)
         runs = source / "runs"
         if runs.exists() or runs.is_symlink():
             _copy_runs(runs, content / "runs", target_db)

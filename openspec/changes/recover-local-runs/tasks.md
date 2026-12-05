@@ -25,3 +25,9 @@ Submission process-death evidence (base d5bb8d58): SIGKILL before and after
 queue commit leaves two pending markers. Backup removes only the abandoned
 staging, preserves the committed candidate and a legacy receipt, and a
 submission retry returns the original run ID.
+
+
+Interrupted review evidence (base 1ec64898): SIGKILL after the reviewer writes
+output leaves a temporary Git checkout and a durable log. Backup and review
+retry both remove the checkout while preserving that log and the verified
+patch receipt. Retry can record an approved verdict.

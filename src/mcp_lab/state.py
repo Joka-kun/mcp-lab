@@ -4,9 +4,10 @@ The registry stores metadata only. It never scans directories or reads project f
 """
 from __future__ import annotations
 
-import os
 import fcntl
 import functools
+import os
+import shutil
 import sqlite3
 import stat
 import unicodedata
@@ -21,6 +22,7 @@ _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
 _SCHEMA_VERSION = 4
 _MAX_WORKSPACE_NAME = 80
+WORKFLOW_SCRATCH = "workflow-scratch"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,12 @@ def private_state_dir() -> Path:
     _assert_owned_private(state_dir, directory=True)
     return state_dir
 
+
+
+def remove_workflow_scratch(path: Path) -> None:
+    if path.exists() or path.is_symlink():
+        _assert_owned_private(path, directory=True)
+        shutil.rmtree(path)
 
 
 @contextmanager

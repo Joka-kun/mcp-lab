@@ -9,7 +9,9 @@ artifacts under the maintenance lock. An active operation can make backup
 report that the state is busy. Run `mcp-lab backup verify /absolute/new-bundle`
 to check file checksums and SQLite integrity. Backup maintenance also removes
 marked submission files with no committed SQLite run. Recorded runs and
-legacy receipts remain in the snapshot.
+legacy receipts remain in the snapshot. Disposable checkout files left by
+review or delivery are removed under the maintenance lock. Review logs
+remain available.
 
 Before restoring, stop MCP Lab and move the current state directory aside for
 rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run

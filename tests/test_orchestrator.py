@@ -699,6 +699,56 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         self.assertEqual(code, 0, run)
         self.assertEqual(Path(run["result_patch"]).read_text(), _PATCH)
 
+    def test_crashed_review_keeps_logs_and_discards_checkout(self):
+        from mcp_lab.backup import create_backup, verify_backup
+        from mcp_lab.state import WORKFLOW_SCRATCH
+
+        run_id, verified = self.verified()
+        reviewer = self.reviewer("approved")
+        script = """
+import os
+import signal
+import sys
+from unittest.mock import patch
+from mcp_lab import orchestrator
+
+write = orchestrator._write
+def crash_after_output(path, content):
+    write(path, content)
+    if path.name == "review.stdout.txt":
+        os.kill(os.getpid(), signal.SIGKILL)
+
+with patch.object(orchestrator, "_write", side_effect=crash_after_output):
+    orchestrator.review_run(sys.argv[1], sys.argv[2])
+"""
+        state = self.root / "state"
+        scratch = state / WORKFLOW_SCRATCH / run_id
+        for recovery in ("backup", "retry"):
+            with self.subTest(recovery=recovery):
+                result = subprocess.run(
+                    [sys.executable, "-c", script, run_id, reviewer], check=False, timeout=15,
+                )
+                self.assertEqual(result.returncode, -9)
+                interrupted = self.call("status", run_id)[1]
+                self.assertEqual(interrupted["review"]["decision"], "running")
+                self.assertEqual(interrupted["result_sha256"], verified["result_sha256"])
+                output = Path(interrupted["review"]["directory"]) / "review.stdout.txt"
+                self.assertTrue(output.is_file())
+                self.assertTrue((scratch / "checkout" / ".git").is_dir())
+                (scratch / "abandoned").touch()
+
+                if recovery == "backup":
+                    bundle = create_backup(self.root / "backup")
+                    files = verify_backup(bundle)["files"]
+                    self.assertIn(output.relative_to(state).as_posix(), files)
+                    self.assertFalse(any("checkout" in name for name in files))
+                else:
+                    code, reviewed = self.call("review", run_id, "--reviewer", reviewer)
+                    self.assertEqual(code, 0)
+                    self.assertEqual(reviewed["review"]["decision"], "approved")
+                self.assertFalse(scratch.exists())
+                self.assertTrue(output.is_file())
+
     def test_independent_review_is_bound_to_the_tree_and_revision_requires_fresh_review(self):
         run_id, initial = self.verified()
         with patch.dict(os.environ, {"GH_TOKEN": "fixture"}):

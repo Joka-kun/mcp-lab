@@ -17,7 +17,10 @@ from typing import Any, Callable, Iterator
 
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, run_bounded_process
-from mcp_lab.state import guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
+from mcp_lab.state import (
+    WORKFLOW_SCRATCH, _assert_owned_private, guarded_operation, maintenance_lock,
+    private_state_dir, remove_workflow_scratch, resolve_workspace,
+)
 
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _MAX_PATCH = 2 * 1024 * 1024
@@ -274,9 +277,25 @@ def _exclusive_operation(path: Path, message: str) -> Iterator[None]:
 def _locked_run(run_id: str) -> Iterator[tuple[Path, dict[str, Any]]]:
     with maintenance_lock():
         directory = _directory(run_id)
-        _read(directory)
+        if not directory.is_dir():
+            raise ValueError("unknown local run")
         with _exclusive_operation(directory / "lock", "a workflow operation is already running"):
             yield directory, _read(directory)
+
+
+@contextmanager
+def _workflow_scratch(directory: Path) -> Iterator[Path]:
+    """Reuse the run's disposable staging path while the caller owns its lock."""
+    root = private_state_dir() / WORKFLOW_SCRATCH
+    root.mkdir(mode=0o700, exist_ok=True)
+    _assert_owned_private(root, directory=True)
+    stage = root / directory.name
+    remove_workflow_scratch(stage)
+    stage.mkdir(mode=0o700)
+    try:
+        yield stage
+    finally:
+        remove_workflow_scratch(stage)
 
 
 def cancel_run(run_id: str) -> dict[str, Any]:
@@ -490,8 +509,8 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
         run["review"] = review
         _save(directory, run)
         try:
-            with tempfile.TemporaryDirectory(prefix="checkout-", dir=stage) as scratch:
-                checkout, home, patch, tree = _snapshot(directory, Path(scratch), run)
+            with _workflow_scratch(directory) as scratch:
+                checkout, home, patch, tree = _snapshot(directory, scratch, run)
                 verified_patch = _read_patch(patch)
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),

@@ -7,12 +7,11 @@ import os
 import re
 import shlex
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from mcp_lab.github import _github, _github_environment, repository_name
-from mcp_lab.orchestrator import _git, _locked_run, _save, _snapshot, _write
+from mcp_lab.orchestrator import _git, _locked_run, _save, _snapshot, _workflow_scratch, _write
 
 def _remote_heads(checkout: Path, home: Path, environment: dict[str, str], url: str, base: str, branch: str) -> dict[str, str]:
     output = _git(
@@ -75,8 +74,8 @@ def reconcile_run(run_id: str) -> dict[str, Any]:
         if delivery.get("pull_request"):
             return run
         gh = _github_cli()
-        with tempfile.TemporaryDirectory(prefix="reconcile-", dir=directory) as temporary:
-            existing = _find_pr(gh, Path(temporary), _github_environment(gh), delivery)
+        with _workflow_scratch(directory) as temporary:
+            existing = _find_pr(gh, temporary, _github_environment(gh), delivery)
         if existing is not None:
             _record_pr(directory, run, existing)
         return run
@@ -103,8 +102,7 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
                 raise ValueError("the run's attached project does not match the GitHub delivery destination")
 
         gh = _github_cli()
-        with tempfile.TemporaryDirectory(prefix="publish-", dir=directory) as temporary:
-            stage = Path(temporary)
+        with _workflow_scratch(directory) as stage:
             checkout, home, _, tree = _snapshot(directory, stage, run)
             if tree != review.get("verified_tree"):
                 raise ValueError("the reviewer did not approve this exact tree")

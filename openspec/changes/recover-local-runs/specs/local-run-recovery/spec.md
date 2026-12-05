@@ -28,6 +28,12 @@ MCP Lab SHALL persist execution transitions atomically and accept a result only 
 - **THEN** MCP Lab removes marked submission staging that has no committed run
 - **AND** it preserves committed inputs and legacy run records
 
+#### Scenario: Review stops before storing its verdict
+
+- **WHEN** a process stops after preparing a review checkout
+- **THEN** backup and review retry discard that temporary checkout
+- **AND** review logs and any committed receipts remain available
+
 #### Scenario: Another local queue worker is active
 
 - **WHEN** a second queue worker starts with the same state directory

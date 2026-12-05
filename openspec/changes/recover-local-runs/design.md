@@ -41,3 +41,10 @@ exclusive maintenance barrier to resolve surviving markers. It removes
 uncommitted staging before copying workflow artifacts and preserves recorded
 runs, legacy receipts and directories from versions without markers. Queue
 polling does not walk the filesystem for cleanup.
+
+
+Review and delivery staging (base 1ec64898) shares a single disposable path
+per run outside the retained artifact tree. The run lock serializes reuse and
+the exclusive maintenance lock permits backup to remove abandoned staging.
+Review logs and durable delivery intents stay in the existing recovery
+boundary. Workflow operations load the receipt once, under their run lock.
