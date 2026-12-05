@@ -53,7 +53,8 @@ MCP Lab is the standalone replacement control plane. The installed Home Lab is n
 - PR #75 is the shared bounded native-process foundation; PR #107 adds prompt cleanup when a CLI leader exits while descendants retain inherited stdout/stderr pipes.
 - The runner keeps concurrent output draining, finite deadlines, total/per-stream output budgets, a one-second SIGTERM grace period, SIGKILL fallback and original-child reaping.
 - PR #92 centralizes registered workspace resolution; PR #95 provides the bounded OpenSpec lifecycle on that resolver.
-- PR #111 is the current OpenSpec archive-preflight hardening line; PR #115 is the latest exact Scout coverage child on that line. Keep the older duplicate variants closed/superseded.
+- OpenSpec archive-scan bounds and exact Scout coverage are separate follow-on reviews; consolidate them onto the latest PR #95 head before merge and keep one canonical branch per feature.
+- PR #106 is the canonical artifact-inventory/evidence optimization on the exact-coverage stack; duplicate variants #102, #103 and #105 are closed.
 - PR #97 carries root-scoped generated-artifact ignore rules. The tracked-file inventory found no committed caches, databases, logs, downloaded binaries or build outputs; no source files were deleted without reference evidence.
 - Hosted CI and Secret Scan still fail before runner assignment (zero steps/no logs). The local focused process-group reproduction is not a substitute for the full repository suite or hosted verification.
 
