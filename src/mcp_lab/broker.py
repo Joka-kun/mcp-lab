@@ -1,0 +1,670 @@
+"""Host Execution Broker.
+
+A separate, bounded execution service between the hardened MCP Lab Core and
+Docker. The broker runs as its own non-root process, listens on a local Unix
+Domain Socket, and is the single execution path for Docker-backed workers.
+
+For every request it authorizes (OS-level socket access and peer identity,
+plus a registered workspace, an allowlisted image, argv-only execution, paths
+confined to the execution root, and bounded limits), launches and supervises
+one isolated container per task through a fixed argv template, enforces
+resource limits, audits every operation, supports cancellation, and recovers
+in-flight work after a crash. The broker is scoped to the execution root and
+never runs an arbitrary host command: its only host-side execution surface is
+the fixed ``docker`` argv template assembled from validated parts.
+
+The hardened container flags themselves live in :mod:`mcp_lab.docker_worker`,
+which this module calls as its execution backend rather than re-implementing.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import struct
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from mcp_lab._process import run_bounded_process
+from mcp_lab.resources import RUN_CPUS, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT
+
+_IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}\Z")
+_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
+_MAX_ARGV = 64
+_MAX_ARG_LEN = 4096
+_MAX_INPUTS = 32
+_MAX_LINE = 1 << 20  # 1 MiB per request/response line
+_MAX_RESULT_BYTES = 2 * 1024 * 1024
+_OPERATIONS = frozenset({"worker.start", "worker.status", "worker.cancel", "worker.result", "health"})
+_TERMINAL_STATES = frozenset({"done", "failed", "cancelled", "interrupted"})
+
+
+class BrokerError(ValueError):
+    """A broker request was refused; the refusal is typed and audited."""
+
+    def __init__(self, message: str, *, code: str = "denied"):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class BrokerConfig:
+    """Where the broker listens, what it may run, and its bounds."""
+
+    socket_path: Path
+    execution_root: Path
+    data_dir: Path
+    docker_endpoint: str = "unix:///var/run/docker.sock"
+    image_allowlist: tuple[str, ...] = ()
+    max_memory_bytes: int = 8 * 1024 * 1024 * 1024
+    max_cpus: float = 8.0
+    max_timeout_seconds: int = 3600
+    max_pids_limit: int = 256
+    allowed_peer_uids: tuple[int, ...] = ()  # empty = any peer that can reach the socket
+
+
+@dataclass
+class _Worker:
+    """One in-flight (or recently finished) worker, tracked for cancel/recover."""
+
+    worker_id: str
+    idempotency_key: str
+    request_digest: str
+    container: str
+    workspace_id: str | None
+    image: str
+    state: str = "running"
+    exit_code: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+    started_at: float = field(default_factory=time.time)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def _bounded_text(value: Any, *, name: str, limit: int) -> str:
+    if not isinstance(value, str) or not value or len(value) > limit:
+        raise BrokerError(f"{name} must be a non-empty string of at most {limit} characters")
+    return value
+
+
+def _confine(path_value: Any, root: Path, *, name: str) -> Path:
+    """Resolve *path_value* and require it to stay inside the execution root.
+
+    Symlinks are resolved, so a link that points out of the root is refused;
+    ``..`` traversal is normalized away. The staged work areas are written by
+    the trusted Core, so this is defence in depth rather than the only gate.
+    """
+    if not isinstance(path_value, str) or not path_value:
+        raise BrokerError(f"{name} must be a non-empty path string")
+    candidate = Path(path_value)
+    if not candidate.is_absolute():
+        raise BrokerError(f"{name} must be an absolute path inside the execution root")
+    try:
+        resolved = candidate.resolve()
+    except OSError as exc:
+        raise BrokerError(f"{name} could not be resolved: {exc}") from exc
+    root_resolved = root.resolve()
+    if resolved != root_resolved and root_resolved not in resolved.parents:
+        raise BrokerError(f"{name} escapes the execution root")
+    if not resolved.exists():
+        raise BrokerError(f"{name} does not exist")
+    return resolved
+
+
+def _validate_argv(argv: Any) -> list[str]:
+    if not isinstance(argv, list) or not argv:
+        raise BrokerError("argv must be a non-empty list of strings")
+    if len(argv) > _MAX_ARGV:
+        raise BrokerError(f"argv may hold at most {_MAX_ARGV} elements")
+    for element in argv:
+        if (
+            not isinstance(element, str)
+            or not element
+            or "\x00" in element
+            or len(element) > _MAX_ARG_LEN
+        ):
+            raise BrokerError("argv elements must be non-empty strings without NUL")
+    return list(argv)
+
+
+def _validate_image(image: Any, allowlist: tuple[str, ...]) -> str:
+    if not isinstance(image, str) or not _IMAGE.fullmatch(image):
+        raise BrokerError("invalid Docker worker image reference")
+    if allowlist and image not in allowlist:
+        raise BrokerError(f"image is not allowlisted: {image}")
+    return image
+
+
+def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
+    if limits is None:
+        limits = {}
+    if not isinstance(limits, dict):
+        raise BrokerError("limits must be an object")
+    memory = limits.get("memory_bytes", RUN_MEMORY_BYTES)
+    cpus = limits.get("cpus", RUN_CPUS)
+    timeout = limits.get("timeout_seconds", 180)
+    pids = limits.get("pids_limit", RUN_PIDS_LIMIT)
+    for name, value, upper in (
+        ("memory_bytes", memory, config.max_memory_bytes),
+        ("cpus", cpus, config.max_cpus),
+        ("timeout_seconds", timeout, config.max_timeout_seconds),
+        ("pids_limit", pids, config.max_pids_limit),
+    ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or value > upper:
+            raise BrokerError(f"{name} must be positive and at most {upper}")
+    if not isinstance(memory, int):
+        raise BrokerError("memory_bytes must be an integer")
+    if not isinstance(timeout, int):
+        raise BrokerError("timeout_seconds must be an integer")
+    if not isinstance(pids, int):
+        raise BrokerError("pids_limit must be an integer")
+    return {
+        "memory_bytes": memory,
+        "cpus": cpus,
+        "timeout_seconds": timeout,
+        "pids_limit": pids,
+    }
+
+
+
+def _validate_inputs(inputs: Any, root: Path) -> dict[str, Path]:
+    if inputs is None:
+        return {}
+    if not isinstance(inputs, dict):
+        raise BrokerError("inputs must be an object mapping names to paths")
+    if len(inputs) > _MAX_INPUTS:
+        raise BrokerError(f"inputs may hold at most {_MAX_INPUTS} entries")
+    cleaned: dict[str, Path] = {}
+    for name, path in inputs.items():
+        if not isinstance(name, str) or not _KEY.fullmatch(name):
+            raise BrokerError("input names must be simple identifiers")
+        cleaned[name] = _confine(path, root, name=f"input {name}")
+    return cleaned
+
+
+def _digest(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+class BrokerStore:
+    """SQLite persistence for in-flight worker intents and the audit trail."""
+
+    def __init__(self, data_dir: Path):
+        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._path = data_dir / "broker.sqlite3"
+        self._lock = threading.Lock()
+        with self._connect() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS broker_intents (
+                    worker_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    workspace_id TEXT,
+                    image TEXT,
+                    container TEXT,
+                    state TEXT NOT NULL,
+                    exit_code INTEGER,
+                    started_at REAL,
+                    finished_at REAL,
+                    result_stdout BLOB,
+                    result_stderr BLOB
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS broker_intents_key
+                    ON broker_intents (idempotency_key, request_digest);
+                CREATE TABLE IF NOT EXISTS broker_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    peer_uid INTEGER,
+                    peer_pid INTEGER,
+                    operation TEXT NOT NULL,
+                    request_digest TEXT,
+                    workspace_id TEXT,
+                    image TEXT,
+                    outcome TEXT NOT NULL,
+                    detail TEXT,
+                    duration_ms REAL
+                );
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self._path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        return connection
+
+    def find_intent(self, idempotency_key: str, digest: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM broker_intents WHERE idempotency_key = ? AND request_digest = ?",
+                (idempotency_key, digest),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def record_intent(self, worker: _Worker) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """INSERT OR REPLACE INTO broker_intents
+                   (worker_id, idempotency_key, request_digest, workspace_id, image,
+                    container, state, exit_code, started_at, finished_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    worker.worker_id, worker.idempotency_key, worker.request_digest,
+                    worker.workspace_id, worker.image, worker.container, worker.state,
+                    worker.exit_code, worker.started_at, None,
+                ),
+            )
+
+    def finish_intent(self, worker: _Worker) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """UPDATE broker_intents
+                   SET state = ?, exit_code = ?, finished_at = ?,
+                       result_stdout = ?, result_stderr = ?
+                   WHERE worker_id = ?""",
+                (
+                    worker.state, worker.exit_code, time.time(),
+                    worker.stdout[:_MAX_RESULT_BYTES], worker.stderr[:_MAX_RESULT_BYTES],
+                    worker.worker_id,
+                ),
+            )
+
+    def running_intents(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM broker_intents WHERE state = 'running'"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_interrupted(self, worker_id: str) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                "UPDATE broker_intents SET state = 'interrupted', finished_at = ? WHERE worker_id = ?",
+                (time.time(), worker_id),
+            )
+
+    def audit(
+        self, *, peer_uid: int | None, peer_pid: int | None, operation: str,
+        digest: str | None, workspace_id: str | None, image: str | None,
+        outcome: str, detail: str | None = None, duration_ms: float | None = None,
+    ) -> None:
+        with self._lock, self._connect() as connection:
+            connection.execute(
+                """INSERT INTO broker_audit
+                   (ts, peer_uid, peer_pid, operation, request_digest, workspace_id,
+                    image, outcome, detail, duration_ms)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    time.time(), peer_uid, peer_pid, operation, digest, workspace_id,
+                    image, outcome, detail, duration_ms,
+                ),
+            )
+
+
+class BrokerService:
+    """Authorization, execution, audit, cancellation and recovery for workers."""
+
+    def __init__(self, config: BrokerConfig, *, home: Path | None = None):
+        self.config = config
+        config.execution_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._store = BrokerStore(config.data_dir)
+        self._home = home
+        self._owns_home = home is None
+        if self._home is None:
+            self._home = Path(tempfile.mkdtemp(prefix="mcp-lab-broker-"))
+        self._workers: dict[str, _Worker] = {}
+        self._lock = threading.Lock()
+        self.reconcile()
+
+    def close(self) -> None:
+        if self._owns_home:
+            import shutil
+
+            shutil.rmtree(self._home, ignore_errors=True)
+
+    # -- recovery ---------------------------------------------------------
+    def reconcile(self) -> int:
+        """Remove orphaned containers from a previous life and mark them interrupted."""
+        recovered = 0
+        for intent in self._store.running_intents():
+            container = intent.get("container")
+            if container:
+                try:
+                    self._remove_container(str(container))
+                except (BrokerError, OSError):
+                    # The container could not be removed (for example the
+                    # Docker CLI is briefly unavailable); the intent is still
+                    # marked interrupted and reconciliation is best-effort.
+                    pass
+            self._store.mark_interrupted(str(intent["worker_id"]))
+            recovered += 1
+        return recovered
+
+    def _remove_container(self, container: str) -> None:
+        docker = self._docker_cli()
+        run_bounded_process(
+            [docker, "--host", self.config.docker_endpoint, "rm", "-f", container],
+            cwd=self._home, environment=self._environment(), timeout_seconds=15,
+            max_total_output_bytes=4096,
+        )
+
+    def _docker_cli(self) -> str:
+        import shutil
+
+        docker = shutil.which("docker", path=os.defpath)
+        if docker is None:
+            raise BrokerError("Docker CLI is required for isolated execution", code="unavailable")
+        return docker
+
+    def _environment(self) -> dict[str, str]:
+        return {"PATH": os.defpath, "HOME": str(self._home), "DOCKER_CONFIG": str(self._home)}
+
+    # -- authorization ----------------------------------------------------
+    def _authorize_peer(self, peer_uid: int | None, peer_pid: int | None) -> None:
+        allowed = self.config.allowed_peer_uids
+        if allowed and peer_uid not in allowed:
+            raise BrokerError(f"peer uid {peer_uid} is not allowed", code="forbidden")
+
+    def _require_workspace(self, workspace_id: Any) -> str:
+        from mcp_lab.state import resolve_workspace
+
+        if not isinstance(workspace_id, str) or not workspace_id:
+            raise BrokerError("workspace_id is required")
+        try:
+            resolved, _ = resolve_workspace(workspace_id)
+        except Exception as exc:  # WorkspaceResolutionError and friends
+            raise BrokerError(f"workspace is not registered: {workspace_id}", code="forbidden") from exc
+        return str(resolved)
+
+    # -- operations -------------------------------------------------------
+    def handle(self, request: dict[str, Any], *, peer_uid: int | None, peer_pid: int | None) -> dict[str, Any]:
+        operation = request.get("operation")
+        if not isinstance(operation, str) or operation not in _OPERATIONS:
+            raise BrokerError("unknown or missing operation")
+        digest = _digest(request)
+        workspace_id = request.get("workspace_id") if isinstance(request.get("workspace_id"), str) else None
+        image = request.get("image") if isinstance(request.get("image"), str) else None
+        started = time.monotonic()
+        outcome = "ok"
+        detail: str | None = None
+        try:
+            self._authorize_peer(peer_uid, peer_pid)
+            result = self._dispatch(operation, request)
+        except BrokerError as exc:
+            outcome, detail = "denied", str(exc)
+            raise
+        except Exception as exc:  # noqa: BLE001 - audited as an error, re-raised typed
+            outcome, detail = "error", f"{type(exc).__name__}: {exc}"
+            raise BrokerError(f"broker failure: {exc}", code="error") from exc
+        finally:
+            duration_ms = (time.monotonic() - started) * 1000
+            try:
+                self._store.audit(
+                    peer_uid=peer_uid, peer_pid=peer_pid, operation=str(operation),
+                    digest=digest, workspace_id=workspace_id, image=image,
+                    outcome=outcome, detail=detail, duration_ms=duration_ms,
+                )
+            except Exception:  # noqa: BLE001 - audit failure on a read is non-fatal
+                pass
+        return result
+
+    def _dispatch(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
+        if operation == "health":
+            return {"status": "ok"}
+        if operation == "worker.start":
+            return self._start_worker(request)
+        if operation in {"worker.status", "worker.result", "worker.cancel"}:
+            worker = self._locate(request)
+            if operation == "worker.cancel":
+                return self._cancel_worker(worker)
+            if operation == "worker.status":
+                return {"worker_id": worker.worker_id, "state": worker.state, "exit_code": worker.exit_code}
+            return self._result_payload(worker)
+        raise BrokerError("unknown operation")
+
+    def _locate(self, request: dict[str, Any]) -> _Worker:
+        worker_id = request.get("worker_id")
+        key = request.get("idempotency_key")
+        with self._lock:
+            if isinstance(worker_id, str) and worker_id in self._workers:
+                return self._workers[worker_id]
+            if isinstance(key, str):
+                for worker in self._workers.values():
+                    if worker.idempotency_key == key:
+                        return worker
+        raise BrokerError("no such worker", code="not_found")
+
+    def _result_payload(self, worker: _Worker) -> dict[str, Any]:
+        with worker.lock:
+            state, exit_code = worker.state, worker.exit_code
+        return {
+            "worker_id": worker.worker_id,
+            "state": state,
+            "exit_code": exit_code,
+            "stdout": worker.stdout[:_MAX_RESULT_BYTES],
+            "stderr": worker.stderr[:_MAX_RESULT_BYTES],
+        }
+
+    def _cancel_worker(self, worker: _Worker) -> dict[str, Any]:
+        with worker.lock:
+            if worker.state in _TERMINAL_STATES:
+                return {"worker_id": worker.worker_id, "state": worker.state, "cancelled": False}
+            worker.state = "cancelled"
+        self._remove_container(worker.container)
+        return {"worker_id": worker.worker_id, "state": "cancelled", "cancelled": True}
+
+    def _start_worker(self, request: dict[str, Any]) -> dict[str, Any]:
+        from mcp_lab import docker_worker
+
+        key = _bounded_text(request.get("idempotency_key"), name="idempotency_key", limit=128)
+        argv = _validate_argv(request.get("argv"))
+        image = _validate_image(request.get("image"), self.config.image_allowlist)
+        limits = _validate_limits(request.get("limits"), self.config)
+        workspace_id = self._require_workspace(request.get("workspace_id"))
+        checkout = _confine(request.get("checkout"), self.config.execution_root, name="checkout")
+        inputs = _validate_inputs(request.get("inputs"), self.config.execution_root)
+        digest = _digest(request)
+
+        # The idempotency check, intent recording and worker registration are
+        # atomic under the service lock, so two concurrent starts sharing a key
+        # can never both launch: the loser observes the registered running or
+        # completed worker instead of creating a second container.
+        with self._lock:
+            existing = self._store.find_intent(key, digest)
+            if existing is not None:
+                state = existing["state"]
+                if state == "running":
+                    return {"worker_id": existing["worker_id"], "state": "running", "duplicate": True}
+                if state == "done":
+                    return {
+                        "worker_id": existing["worker_id"], "state": "done", "duplicate": True,
+                        "exit_code": existing["exit_code"],
+                        "stdout": existing["result_stdout"] or "",
+                        "stderr": existing["result_stderr"] or "",
+                    }
+                # A terminal non-done intent with the same key is an explicit
+                # retry: re-launch sequentially below.
+            worker = _Worker(
+                worker_id=secrets.token_hex(16), idempotency_key=key, request_digest=digest,
+                container=f"mcp-lab-broker-{secrets.token_hex(8)}", workspace_id=workspace_id,
+                image=image,
+            )
+            # Fail closed: the intent is persisted before the container is
+            # created, so a crash mid-launch is recoverable and a duplicate
+            # start is visible.
+            self._store.record_intent(worker)
+            self._workers[worker.worker_id] = worker
+
+        variables = {name: str(path) for name, path in inputs.items()}
+        try:
+            result = docker_worker.launch(
+                image, argv, checkout, self._home, variables,
+                memory_bytes=limits["memory_bytes"], cpus=limits["cpus"],
+                timeout_seconds=limits["timeout_seconds"],
+                docker_host=self.config.docker_endpoint, container=worker.container,
+            )
+        except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
+            with worker.lock:
+                worker.state = "failed"
+                worker.exit_code = None
+                worker.stderr = f"{type(exc).__name__}: {exc}"
+            self._store.finish_intent(worker)
+            raise BrokerError(f"worker launch failed: {exc}", code="launch") from exc
+
+        with worker.lock:
+            if worker.state != "cancelled":
+                worker.state = "done" if result.returncode == 0 else "failed"
+            worker.exit_code = result.returncode
+            worker.stdout = result.stdout
+            worker.stderr = result.stderr
+        self._store.finish_intent(worker)
+        return self._result_payload(worker)
+
+
+class BrokerServer:
+    """Threaded Unix Domain Socket server: one connection per client."""
+
+    def __init__(self, service: BrokerService, config: BrokerConfig):
+        self._service = service
+        self._config = config
+        self._socket: socket.socket | None = None
+        self._threads: list[threading.Thread] = []
+        self._running = threading.Event()
+
+    def start(self) -> None:
+        path = self._config.socket_path
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.exists() or path.is_symlink():
+            path.unlink()
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(path))
+        # Owner read/write only: access is gated at the OS level before any
+        # request is read, and SO_PEERCRED identifies the client inside.
+        os.chmod(path, 0o600)
+        listener.listen(16)
+        self._socket = listener
+        self._running.set()
+        thread = threading.Thread(target=self._accept_loop, name="mcp-lab-broker", daemon=True)
+        thread.start()
+        self._threads.append(thread)
+
+    def _accept_loop(self) -> None:
+        while self._running.is_set():
+            try:
+                connection, _ = self._socket.accept()
+            except OSError:
+                break
+            handler = threading.Thread(
+                target=self._handle_connection, args=(connection,),
+                name="mcp-lab-broker-conn", daemon=True,
+            )
+            handler.start()
+            self._threads.append(handler)
+
+    def _peer_identity(self, connection: socket.socket) -> tuple[int | None, int | None]:
+        try:
+            packed = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            pid, uid, _gid = struct.unpack("3i", packed)
+            return uid, pid
+        except OSError:
+            return None, None
+
+    def _handle_connection(self, connection: socket.socket) -> None:
+        uid, pid = self._peer_identity(connection)
+        buffer = b""
+        try:
+            with connection:
+                while self._running.is_set():
+                    chunk = connection.recv(65536)
+                    if not chunk:
+                        break
+                    buffer += chunk
+                    while b"\n" in buffer:
+                        line, buffer = buffer.split(b"\n", 1)
+                        if not line.strip():
+                            continue
+                        if len(line) > _MAX_LINE:
+                            self._respond(connection, {"ok": False, "error": {"code": "denied", "message": "request too large"}})
+                            continue
+                        self._respond(connection, self._process_line(line, uid, pid))
+        except OSError:
+            pass
+
+    def _process_line(self, line: bytes, uid: int | None, pid: int | None) -> dict[str, Any]:
+        try:
+            request = json.loads(line)
+        except ValueError:
+            return {"ok": False, "error": {"code": "invalid", "message": "request is not valid JSON"}}
+        if not isinstance(request, dict):
+            return {"ok": False, "error": {"code": "invalid", "message": "request must be a JSON object"}}
+        try:
+            return {"ok": True, "result": self._service.handle(request, peer_uid=uid, peer_pid=pid)}
+        except BrokerError as exc:
+            return {"ok": False, "error": {"code": exc.code, "message": str(exc)}}
+
+    def _respond(self, connection: socket.socket, payload: dict[str, Any]) -> None:
+        try:
+            connection.sendall((json.dumps(payload, separators=(",", ":")) + "\n").encode())
+        except OSError:
+            pass
+
+    def stop(self) -> None:
+        self._running.clear()
+        if self._socket is not None:
+            try:
+                self._socket.close()
+            except OSError:
+                pass
+            try:
+                self._config.socket_path.unlink()
+            except OSError:
+                pass
+
+
+class BrokerClient:
+    """Synchronous client used by the Core over the broker socket."""
+
+    def __init__(self, socket_path: Path, *, timeout: float | None = None):
+        self._path = str(socket_path)
+        self._timeout = timeout
+
+    def call(self, request: dict[str, Any]) -> dict[str, Any]:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            if self._timeout is not None:
+                connection.settimeout(self._timeout)
+            connection.connect(self._path)
+            connection.sendall((json.dumps(request, separators=(",", ":")) + "\n").encode())
+            buffer = b""
+            while b"\n" not in buffer:
+                chunk = connection.recv(65536)
+                if not chunk:
+                    break
+                buffer += chunk
+            if len(buffer) > _MAX_LINE:
+                raise BrokerError("broker response too large", code="error")
+        finally:
+            connection.close()
+        if not buffer.strip():
+            raise BrokerError("broker closed the connection without a response", code="error")
+        payload = json.loads(buffer)
+        if payload.get("ok"):
+            return payload.get("result") or {}
+        error = payload.get("error") or {}
+        raise BrokerError(str(error.get("message", "broker error")), code=str(error.get("code", "error")))
+
+
+def broker_socket_from_environment() -> Path | None:
+    """The broker endpoint the Core connects to, when one is configured."""
+    value = os.environ.get("MCP_LAB_BROKER_SOCKET")
+    return Path(value) if value else None

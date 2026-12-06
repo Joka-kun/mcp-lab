@@ -63,6 +63,8 @@ def launch(
     image: str, argv: list[str], workspace: Path, home: Path,
     variables: dict[str, str], *, memory_bytes: int | None = None,
     cpus: float | None = None, timeout_seconds: int | None = None,
+    docker_host: str = "unix:///var/run/docker.sock",
+    container: str | None = None,
 ) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
@@ -80,8 +82,8 @@ def launch(
         raise ValueError("Docker CLI is required for isolated execution on the coordinator host")
     if os.getuid() == 0:
         raise ValueError("run the Docker coordinator as a non-root user")
-    container = f"mcp-lab-worker-{uuid.uuid4().hex}"
-    command = [docker, "--host", "unix:///var/run/docker.sock"]
+    container = container or f"mcp-lab-worker-{uuid.uuid4().hex}"
+    command = [docker, "--host", docker_host]
     environment = {"PATH": os.defpath, "HOME": str(home), "DOCKER_CONFIG": str(home)}
     with tempfile.TemporaryDirectory(prefix="worker-inputs-", dir=home) as temporary:
         inputs = Path(temporary)

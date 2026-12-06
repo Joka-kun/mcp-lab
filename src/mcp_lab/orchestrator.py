@@ -265,9 +265,19 @@ def _workflow_executable(value: str, image: str | None) -> str:
 def _launch(
     argv: list[str], workspace: Path, home: Path, *, image: str | None = None,
     memory_bytes: int | None = None, cpus: float | None = None,
-    timeout_seconds: int | None = None, **variables: str,
+    timeout_seconds: int | None = None, workspace_id: str | None = None,
+    idempotency_key: str | None = None, **variables: str,
 ) -> ProcessResult:
     if image is not None:
+        from mcp_lab.broker import broker_socket_from_environment
+
+        broker_socket = broker_socket_from_environment()
+        if broker_socket is not None:
+            return _launch_via_broker(
+                broker_socket, image, argv, workspace, variables,
+                memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
+                workspace_id=workspace_id, idempotency_key=idempotency_key,
+            )
         from mcp_lab.docker_worker import launch
 
         return launch(
@@ -279,6 +289,44 @@ def _launch(
         timeout_seconds=180 if timeout_seconds is None else timeout_seconds,
         max_total_output_bytes=_MAX_PATCH,
     )
+
+
+def _launch_via_broker(
+    socket_path: Path, image: str, argv: list[str], workspace: Path,
+    variables: dict[str, str], *, memory_bytes: int | None, cpus: float | None,
+    timeout_seconds: int | None, workspace_id: str | None, idempotency_key: str | None,
+) -> ProcessResult:
+    """Run one Docker worker through the Host Execution Broker.
+
+    The broker is the configured execution path when a socket is present: the
+    hardened Core has no Docker access of its own, so every worker goes through
+    the broker's authorized, audited and bounded surface. The call is
+    synchronous — it returns once the worker has finished.
+    """
+    from mcp_lab.broker import BrokerClient
+
+    if not workspace_id or not idempotency_key:
+        raise ValueError("broker execution requires a workspace id and an idempotency key")
+    limits: dict[str, object] = {}
+    if memory_bytes is not None:
+        limits["memory_bytes"] = memory_bytes
+    if cpus is not None:
+        limits["cpus"] = cpus
+    if timeout_seconds is not None:
+        limits["timeout_seconds"] = timeout_seconds
+    result = BrokerClient(socket_path).call({
+        "operation": "worker.start",
+        "idempotency_key": idempotency_key,
+        "workspace_id": workspace_id,
+        "image": image,
+        "argv": argv,
+        "checkout": str(workspace),
+        "inputs": {name: str(path) for name, path in variables.items()},
+        "limits": limits,
+    })
+    exit_code = result.get("exit_code")
+    returncode = exit_code if isinstance(exit_code, int) else 1
+    return ProcessResult(returncode, result.get("stdout", ""), result.get("stderr", ""))
 
 
 class RunBusyError(ValueError):
@@ -645,6 +693,8 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),
                     memory_bytes=run.get("resource_memory_bytes"),
+                    workspace_id=run["workspace_id"],
+                    idempotency_key=f"{run['id']}:review",
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),
                 )
@@ -683,6 +733,8 @@ def _verify(
             memory_bytes=run.get("resource_memory_bytes"),
             cpus=run.get("resource_cpus"),
             timeout_seconds=run.get("resource_timeout_seconds"),
+            workspace_id=run["workspace_id"],
+            idempotency_key=f"{run['id']}:{attempt['id']}:executor",
             MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
         )
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
@@ -706,6 +758,8 @@ def _verify(
         memory_bytes=run.get("resource_memory_bytes"),
         cpus=run.get("resource_cpus"),
         timeout_seconds=run.get("resource_timeout_seconds"),
+        workspace_id=run["workspace_id"],
+        idempotency_key=f"{run['id']}:{attempt['id']}:check",
     )
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())
