@@ -140,6 +140,48 @@ assert issue["assignee"] == sys.argv[1], issue
   "$BEADS_BIN" --actor "$new_owner" heartbeat "$contended" --json > /dev/null
   "$BEADS_BIN" --actor "$new_owner" close "$contended" --reason "Native claim qualification fixture complete"
 
+  # Ownership sweep at the mission's executor scales: each round creates
+  # a fresh task and races N independent actors for it. Exactly one actor
+  # may obtain ownership; a non-owner cannot refresh an owned task.
+  for actors in 2 8 16 32; do
+    swept="$("$BEADS_BIN" create "Native claim sweep ${actors}x" -p 1 --silent)"
+    pids=()
+    for ((index = 1; index <= actors; index++)); do
+      (
+        if "$BEADS_BIN" --actor "mcp-sweep-${actors}-${index}" update "$swept" --claim --json \
+          > "$root/sweep-${actors}-${index}.out" 2> "$root/sweep-${actors}-${index}.err"; then
+          printf '%s\n' "mcp-sweep-${actors}-${index}" > "$root/sweep-${actors}-${index}.winner"
+        fi
+      ) &
+      pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do
+      wait "$pid"
+    done
+    shopt -s nullglob
+    winners=("$root"/sweep-"${actors}"-*.winner)
+    shopt -u nullglob
+    if (( ${#winners[@]} != 1 )); then
+      printf 'Expected exactly one winner in the %sx sweep; found %s\n' "$actors" "${#winners[@]}" >&2
+      cat "$root"/sweep-"${actors}"-*.err >&2 || true
+      exit 1
+    fi
+    sweep_winner="$(cat "${winners[0]}")"
+    "$BEADS_BIN" show "$swept" --json | python -c '
+import json, sys
+payload = json.load(sys.stdin)
+issue = payload[0] if isinstance(payload, list) else payload
+assert issue["status"] == "in_progress", issue
+assert issue["assignee"] == sys.argv[1], issue
+' "$sweep_winner"
+    if "$BEADS_BIN" --actor "mcp-sweep-probe-${actors}" heartbeat "$swept" --json > /dev/null 2>&1; then
+      echo "sweep ${actors}x: a non-owner refreshed the owned task" >&2
+      exit 1
+    fi
+    "$BEADS_BIN" --actor "$sweep_winner" close "$swept" --reason "Native claim sweep ${actors}x complete"
+    echo "sweep ${actors}x: exactly one owner among ${actors} concurrent claimants"
+  done
+
   # Optional real-time expiry check. The pinned upstream default is five minutes.
   # Never accelerate this by editing the database or the host clock.
   if [[ "${MCP_LAB_TEST_NATIVE_LEASE_EXPIRY:-0}" == 1 ]]; then
@@ -229,4 +271,4 @@ git clone -q "$sync_remote" "$sync_reader"
   grep -Eiq 'closed|done' <<< "$updated"
 )
 
-echo "Beads v1.3.4 task/dependency lifecycle, native claim/heartbeat contention, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
+echo "Beads v1.3.4 task/dependency lifecycle, native claim/heartbeat contention (4 actors), 2x/8x/16x/32x ownership sweeps, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
