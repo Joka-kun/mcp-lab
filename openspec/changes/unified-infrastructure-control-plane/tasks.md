@@ -14,7 +14,7 @@
 
 ## 3. Restricted local and remote execution
 
-- [ ] 3.1 Implement the versioned bounded JSON executor protocol and local adapter using fixed argv and the existing process runner; verify limits, error mapping and hostile input rejection.
+- [x] 3.1 Implement the versioned bounded JSON executor protocol and local adapter using fixed argv and the existing process runner; verify limits, error mapping and hostile input rejection. `infrastructure_executor.py` defines version 1 of the strict request/response schema (unknown fields, wrong types, null bytes, oversized payloads, bad JSON and unregistered operations rejected before any process starts) plus `run_request`, which maps timeout/output-limit/non-zero-exit to typed error codes through the shared bounded runner. `infrastructure_local.py` adds `LocalProcessAdapter`, which round-trips each request through the wire protocol, resolves a fixed executable and runs catalogue argv with the operation's deadline and output budget. Twenty-six new tests cover protocol validation, boundary mapping, hostile-argument rejection and an end-to-end plan execution; the full 319-test suite passed on the mini-PC with strict OpenSpec validation passing.
 - [ ] 3.2 Implement per-target OpenSSH transport with strict pinned host keys, identity-file references, no PTY/forwarding and forced-command host helper; verify key mismatch, unknown protocol, extra command text and transport interruption.
 - [ ] 3.3 Add installation/provisioning and rotation documentation for the non-resident host helper; verify the instructions on a disposable SSH host.
 
