@@ -644,18 +644,6 @@ def index_status(
     return result
 
 
-def require_fresh_index(
-    product_root: Path,
-    workspace_id: str,
-    *,
-    coverage_paths: tuple[str, ...],
-) -> dict[str, Any]:
-    result = index_status(product_root, workspace_id, coverage_paths=coverage_paths)
-    if not result["fresh"]:
-        raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(result["reasons"]))
-    return result["receipt"]
-
-
 def query_graph(
     product_root: Path,
     workspace_id: str,
