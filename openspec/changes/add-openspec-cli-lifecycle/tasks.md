@@ -11,3 +11,4 @@
 - [x] Fingerprint `openspec/changes/` and optional `openspec/specs/` for read operations too; reject symlinked roots and detect replacement across binary lookup.
 - [x] Add a CI smoke script that uses temporary registered workspaces, verifies the native delta merge and archives only a disposable copy.
 - [ ] Run strict OpenSpec validation, the complete unit suite, hosted CI and Secret Scan successfully on the final rebased head.
+  - Status: strict OpenSpec validation and the complete unit suite (274 passed plus 71 subtests) passed on the mini-PC at head `5d903ad0`; hosted CI and Secret Scan remain outstanding (account payment/spending-limit check).
