@@ -92,6 +92,8 @@ trap recover_on_error ERR INT TERM
 
 docker tag "$baseline_id" "$rollback_ref"
 baseline_tagged=true
+# Stamp the candidate image with the checkout revision it is built from.
+export MCP_LAB_GIT_SHA="$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
 "${compose[@]}" build mcp
 candidate_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
 if [[ "$candidate_id" == "$baseline_id" ]]; then

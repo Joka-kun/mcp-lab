@@ -18,7 +18,7 @@
 
 ## 4. Immutable build identity
 
-- [ ] 4.1 Stamp the build identity (Git SHA build argument, product version, MCP contract version, schema version, image identity when reliably available) into the distribution; `lab_status` reports it without a Git subprocess; `doctor` compares a checkout SHA against the stamp and reports drift. Acceptance: status/doctor tests; the image build stamps the SHA; no per-status Git call.
+- [x] 4.1 Stamp the build identity (Git SHA build argument, product version, MCP contract version, schema version, image identity when reliably available) into the distribution; `lab_status` reports it without a Git subprocess; `doctor` compares a checkout SHA against the stamp and reports drift. Acceptance: status/doctor tests; the image build stamps the SHA; no per-status Git call.
 
 ## 5. MCP connection qualification
 

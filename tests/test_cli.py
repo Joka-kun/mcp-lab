@@ -52,7 +52,11 @@ class CLITests(unittest.TestCase):
         self.assertIsNone(payload["state_free_bytes"])
 
     def test_doctor_reports_build_identity(self):
-        identity = {"git_sha": "f" * 40, "schema_version": 8, "mcp_interface_version": 1}
+        identity = {
+            "product_version": "0.1.0", "mcp_interface_version": 1, "schema_version": 8,
+            "git_sha": "f" * 40, "image_id": None,
+            "checkout_git_sha": "e" * 40, "git_sha_drift": True,
+        }
         with (
             patch("mcp_lab.diagnostics.host_snapshot", return_value={"os": "Linux"}),
             patch("mcp_lab.diagnostics.build_identity", return_value=dict(identity)),
@@ -62,8 +66,41 @@ class CLITests(unittest.TestCase):
                 self.assertEqual(main(["doctor"]), 0)
         payload = json.loads(output.getvalue())
         self.assertEqual(payload["git_sha"], "f" * 40)
+        self.assertEqual(payload["checkout_git_sha"], "e" * 40)
+        self.assertTrue(payload["git_sha_drift"])
         self.assertEqual(payload["schema_version"], 8)
         self.assertEqual(payload["mcp_interface_version"], 1)
+
+    def test_build_identity_compares_the_stamp_with_the_checkout(self):
+        from mcp_lab.diagnostics import build_identity
+
+        stamped = {
+            "product_version": "0.1.0", "mcp_interface_version": 1, "schema_version": 8,
+            "git_sha": "f" * 40, "image_id": None,
+        }
+        with (
+            patch("mcp_lab.build.stamp", return_value=dict(stamped)),
+            patch("mcp_lab.git.run_git", return_value="e" * 40 + "\n"),
+        ):
+            identity = build_identity()
+        self.assertEqual(identity["git_sha"], "f" * 40)
+        self.assertEqual(identity["checkout_git_sha"], "e" * 40)
+        self.assertTrue(identity["git_sha_drift"])
+
+        with (
+            patch("mcp_lab.build.stamp", return_value={**stamped, "git_sha": "unknown"}),
+            patch("mcp_lab.git.run_git", return_value="e" * 40 + "\n"),
+        ):
+            identity = build_identity()
+        self.assertFalse(identity["git_sha_drift"])
+
+        with (
+            patch("mcp_lab.build.stamp", return_value=dict(stamped)),
+            patch("mcp_lab.git.run_git", side_effect=OSError("no git")),
+        ):
+            identity = build_identity()
+        self.assertEqual(identity["checkout_git_sha"], "unknown")
+        self.assertFalse(identity["git_sha_drift"])
 
     def test_infrastructure_status_uses_read_only_snapshot(self):
         expected = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}

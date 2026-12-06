@@ -50,24 +50,28 @@ def host_snapshot() -> dict[str, Any]:
 
 
 def build_identity() -> dict[str, Any]:
-    """Report the build Git SHA, state schema version and MCP interface version.
+    """Compare the stamped build identity with the live checkout.
 
-    This is the operator diagnostic path: it resolves the checkout revision
-    with one bounded Git call. The lightweight MCP status snapshot never
-    spawns a subprocess for these fields.
+    The stamped fields (product, MCP contract and schema versions, build
+    Git SHA) come from the immutable build record without a Git call. The
+    checkout revision is resolved with one bounded Git call so an operator
+    sees drift between a deployed stamp and a live checkout.
     """
-    from mcp_lab.status import MCP_INTERFACE_VERSION, current_project_root
-    from mcp_lab.state import _SCHEMA_VERSION
+    from mcp_lab.build import stamp
 
-    git_sha = "unknown"
+    identity = stamp()
+    checkout_sha = "unknown"
     try:
         from mcp_lab.git import run_git
+        from mcp_lab.status import current_project_root
 
-        git_sha = run_git(current_project_root(), Path.home(), "rev-parse", "HEAD").strip() or "unknown"
+        checkout_sha = run_git(current_project_root(), Path.home(), "rev-parse", "HEAD").strip() or "unknown"
     except (OSError, ValueError, RuntimeError):
         pass
-    return {
-        "git_sha": git_sha,
-        "schema_version": _SCHEMA_VERSION,
-        "mcp_interface_version": MCP_INTERFACE_VERSION,
-    }
+    identity["checkout_git_sha"] = checkout_sha
+    identity["git_sha_drift"] = (
+        identity["git_sha"] != "unknown"
+        and checkout_sha != "unknown"
+        and identity["git_sha"] != checkout_sha
+    )
+    return identity

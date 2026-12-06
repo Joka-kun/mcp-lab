@@ -40,9 +40,11 @@ def lab_status_snapshot() -> dict[str, Any]:
     import sqlite3
 
     from mcp_lab.artifacts import component_inventory
+    from mcp_lab.build import stamp
     from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
     from mcp_lab.state import _SCHEMA_VERSION, count_workspaces, count_workflow_runs, default_state_dir
 
+    identity = stamp()
     components = component_inventory(current_project_root(), verify_integrity=False)
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
@@ -76,6 +78,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "registered_workspace_count": workspace_count,
         "schema_version": _SCHEMA_VERSION,
         "mcp_interface_version": MCP_INTERFACE_VERSION,
+        "build_git_sha": identity["git_sha"],
         "workflow_queued_runs": queued,
         "workflow_running_runs": running,
         "worker_capacity": worker_capacity,

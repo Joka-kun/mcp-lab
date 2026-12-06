@@ -106,6 +106,9 @@ PY
 SH
 
 FROM ${PYTHON_BASE_IMAGE} AS runtime
+# Immutable build identity: the Git SHA build argument is stamped into the
+# distribution; mcp_lab.build reports it without a Git subprocess.
+ARG MCP_LAB_GIT_SHA=unknown
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/* \
@@ -115,6 +118,7 @@ RUN apt-get update \
 COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
 COPY --from=docker-cli /docker-bin/docker /usr/local/bin/docker
+RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
 ENV PATH="/opt/mcp-lab/.venv/bin:${PATH}" \
     HOME=/tmp \
     PYTHONUNBUFFERED=1 \

@@ -203,6 +203,8 @@ The build reuses binaries with matching manifest pins and integrity receipts.
 Missing or version-mismatched binaries are fetched from the pinned release.
 A binary that fails its receipt's checksum or size check stops the build.
 
+Every image build stamps its Git SHA into `/opt/mcp-lab/build.json` via the `MCP_LAB_GIT_SHA` build argument (`docker build --build-arg MCP_LAB_GIT_SHA=$(git rev-parse HEAD) .`; Compose reads the same variable from the environment, and `scripts/compose-update.sh` sets it from the checkout). `lab_status` reports `build_git_sha` from that stamp without a Git subprocess; `mcp-lab doctor` compares the stamp with the live checkout and reports `git_sha_drift`. An unstamped build honestly reports `unknown`.
+
 
 `docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. The Beads database belongs to the project checkout and uses the repository bootstrap when first initialized. Superpowers is loaded by the operator's agent harness.
 

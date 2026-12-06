@@ -3,7 +3,9 @@ services:
     image: ${MCP_LAB_IMAGE:-mcp-lab:local}
     build:
       context: .
-    init: true
+      args:
+        # The build identity stamp; operators pass the checkout SHA.
+        MCP_LAB_GIT_SHA: ${MCP_LAB_GIT_SHA:-unknown}
     stdin_open: true
     tty: false
     read_only: true

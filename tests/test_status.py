@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.status import MCP_INTERFACE_VERSION, lab_status_snapshot
+from mcp_lab.build import stamp
 from mcp_lab.state import _SCHEMA_VERSION
-from mcp_lab.status import MCP_INTERFACE_VERSION, _developer_profile_status, lab_status_snapshot
-from mcp_lab.state import _SCHEMA_VERSION
+from mcp_lab.status import (
+    MCP_INTERFACE_VERSION,
+    _developer_profile_status,
+    lab_status_snapshot,
+)
+
+
 def component(*, installed: bool, qualification: str) -> dict[str, object]:
     return {"installed": installed, "qualification": qualification}
 
@@ -87,6 +93,43 @@ class StatusSnapshotTests(unittest.TestCase):
         self.assertIsNone(snapshot["workflow_queued_runs"])
         self.assertIsNone(snapshot["workflow_running_runs"])
 
+
+class BuildStampTests(unittest.TestCase):
+    def _snapshot(self, temporary: str) -> dict:
+        with (
+            patch.dict(os.environ, {
+                "MCP_LAB_STATE_DIR": str(Path(temporary) / "state"),
+                "MCP_LAB_BUILD_STAMP": str(Path(temporary) / "build.json"),
+            }),
+            patch("mcp_lab.resources.budget_slots", return_value=1),
+        ):
+            return lab_status_snapshot()
+
+    def test_snapshot_reports_the_stamped_build_sha(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            (Path(temporary) / "build.json").write_text(json.dumps({
+                "git_sha": "a" * 40, "image_id": "sha256:" + "b" * 64,
+            }))
+            snapshot = self._snapshot(temporary)
+        self.assertEqual(snapshot["build_git_sha"], "a" * 40)
+
+    def test_snapshot_reports_unknown_build_sha_without_a_stamp(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            snapshot = self._snapshot(temporary)
+        self.assertEqual(snapshot["build_git_sha"], "unknown")
+
+    def test_invalid_stamp_fields_are_ignored(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            (Path(temporary) / "build.json").write_text(json.dumps({
+                "git_sha": "not-a-sha", "image_id": "nope",
+            }))
+            identity = None
+            with patch.dict(os.environ, {"MCP_LAB_BUILD_STAMP": str(Path(temporary) / "build.json")}):
+                identity = stamp()
+        self.assertEqual(identity["git_sha"], "unknown")
+        self.assertIsNone(identity["image_id"])
+        self.assertEqual(identity["schema_version"], _SCHEMA_VERSION)
+        self.assertEqual(identity["mcp_interface_version"], MCP_INTERFACE_VERSION)
 
 if __name__ == "__main__":
     unittest.main()
