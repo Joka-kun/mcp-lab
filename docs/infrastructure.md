@@ -104,3 +104,28 @@ must be planned again.
 
 Secret bytes never enter SQLite, logs or tool results; only references,
 fingerprints and bounded operation evidence are stored.
+
+## Docker adapter fields and limits
+
+The Docker provider adapter (`mcp_lab.infrastructure_docker`) runs the pinned
+Docker operation catalogue through a base executor and returns bounded typed
+records. No labels, secrets or environment values are ever returned. Every list
+is capped and every field is length- and control-character-checked; a response
+with an unexpected column count or an over-long field fails closed.
+
+| Operation | Returned fields | Cap |
+| --- | --- | --- |
+| `docker.inventory` | `containers[]` of `{id (12), image, name, state, status, ports}`, `container_count` | 512 containers |
+| `docker.images.list` | `images[]` of `{id (12), repository, tag, size}`, `image_count` | 256 images |
+| `docker.networks.list` | `networks[]` of `{id (12), name, driver, scope, ipv6}`, `network_count` | 256 networks |
+| `docker.volumes.list` | `volumes[]` of `{name, driver, scope}`, `volume_count` | 256 volumes |
+| `docker.container.inspect` | `inspect` of `{id, image, name, state, restart_count}` | single record |
+| `docker.container.stats` | `stats` of `{id (12), cpu_percent, mem_usage, mem_percent, net_io, block_io}` | single record |
+| `docker.container.logs` | `logs` text | 64 KiB |
+| lifecycle (start/stop/restart/pause/unpause/remove, image pull/rm, network/volume rm) | `{operation_id, ok}` | — |
+
+Field limits: identifiers 128 characters (containers, images, networks and
+stats are shortened to a 12-character id), names/images/status/ports up to 256,
+ports up to 512, state/driver up to 64, scope up to 32, ipv6 up to 8. The
+adapter is registered as the `docker` provider adapter and resolves a local
+fixed-argv executor or a remote OpenSSH executor per target.
