@@ -47,3 +47,27 @@ def host_snapshot() -> dict[str, Any]:
         "docker_cli": shutil.which("docker", path=os.defpath) is not None,
         "docker_socket": _docker_socket(),
     }
+
+
+def build_identity() -> dict[str, Any]:
+    """Report the build Git SHA, state schema version and MCP interface version.
+
+    This is the operator diagnostic path: it resolves the checkout revision
+    with one bounded Git call. The lightweight MCP status snapshot never
+    spawns a subprocess for these fields.
+    """
+    from mcp_lab.status import MCP_INTERFACE_VERSION, current_project_root
+    from mcp_lab.state import _SCHEMA_VERSION
+
+    git_sha = "unknown"
+    try:
+        from mcp_lab.git import run_git
+
+        git_sha = run_git(current_project_root(), Path.home(), "rev-parse", "HEAD").strip() or "unknown"
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return {
+        "git_sha": git_sha,
+        "schema_version": _SCHEMA_VERSION,
+        "mcp_interface_version": MCP_INTERFACE_VERSION,
+    }

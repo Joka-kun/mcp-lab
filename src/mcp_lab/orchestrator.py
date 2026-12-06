@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterator
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.git import run_git as _git
+from mcp_lab.resources import MAX_SLOTS, detected_capacity
 from mcp_lab.state import (
     WORKFLOW_SCRATCH, _assert_owned_private, guarded_operation, maintenance_lock,
     private_state_dir, remove_workflow_scratch, resolve_workspace,
@@ -568,17 +569,58 @@ def enqueue_next_beads(
     )
 
 
+def _validate_slot_count(jobs: int) -> int:
+    """Resolve the operator slot setting; 0 selects automatic capacity."""
+    if isinstance(jobs, bool) or not isinstance(jobs, int):
+        raise ValueError("workflow worker slot count must be an integer")
+    if jobs == 0:
+        return 0
+    if not 1 <= jobs <= MAX_SLOTS:
+        raise ValueError(
+            f"workflow worker slot count must be between 1 and {MAX_SLOTS}, or 0 for automatic"
+        )
+    return jobs
+
+
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
-    jobs: int = 1,
+    jobs: int = 0, capacity: Callable[[], int] | None = None,
 ) -> int:
-    """Process isolated runs under one coordinator with at most two local slots."""
+    """Process isolated runs under one coordinator.
+
+    ``jobs`` is the operator slot setting: 0 (the default) derives the
+    concurrency from the detected resource capacity; any positive integer
+    requests that many slots (an explicit operator override). Freed slots
+    refill dynamically from the paged queue scan. Automatic mode re-probes
+    capacity before every dispatch and refill, so shrinking resources apply
+    backpressure — runs stay queued instead of failing or being lost.
+    SIGINT/SIGTERM stop new dispatch, let in-flight runs finish and release
+    the worker lock.
+    """
+    import signal
     import sys
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
     from itertools import chain, islice
 
-    if jobs not in (1, 2):
-        raise ValueError("workflow worker supports one or two local slots")
+    slots = _validate_slot_count(jobs)
+    probe = capacity if capacity is not None else (
+        lambda: detected_capacity(private_state_dir())
+    )
+    if slots == 0:
+        slots = max(1, probe())
+
+    stopping = False
+
+    def request_stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    previous_handlers: dict[Any, Any] = {}
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[sig] = signal.signal(sig, request_stop)
+    except ValueError:
+        previous_handlers = {}
 
     def execute(run_id: str) -> bool:
         try:
@@ -593,37 +635,48 @@ def work_queue(
             return True
         return False
 
-    with (
-        _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"),
-        ThreadPoolExecutor(max_workers=jobs) as pool,
-    ):
-        next_admission = 0.0
-        while True:
-            failed = False
-            remaining = iter(run_store.recoverable_ids())
-            first = next(remaining, None)
-            if first is None and admit is not None and time.monotonic() >= next_admission:
-                try:
-                    admitted = admit()
-                    if admitted is not None:
-                        first = admitted["id"]
-                except (OSError, ValueError, RuntimeError) as exc:
-                    failed = True
-                    print(f"Beads intake: {exc}", file=sys.stderr)
-                if first is None:
-                    next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
-            ready = chain((first,), remaining) if first is not None else ()
-            if jobs == 1:
-                for run_id in ready:
-                    failed |= execute(run_id)
-            else:
-                remaining = iter(ready)
-                active = {pool.submit(execute, run_id) for run_id in islice(remaining, jobs)}
+    try:
+        with (
+            _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"),
+            ThreadPoolExecutor(max_workers=slots) as pool,
+        ):
+            next_admission = 0.0
+            while True:
+                failed = False
+                remaining = iter(run_store.recoverable_ids())
+                first = next(remaining, None)
+                if first is None and admit is not None and time.monotonic() >= next_admission:
+                    try:
+                        admitted = admit()
+                        if admitted is not None:
+                            first = admitted["id"]
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        failed = True
+                        print(f"Beads intake: {exc}", file=sys.stderr)
+                    if first is None:
+                        next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
+                ready = chain((first,), remaining) if first is not None else ()
+                if stopping:
+                    ready = ()
+                initial_room = slots if jobs > 0 else min(slots, max(0, probe()))
+                active = {pool.submit(execute, run_id) for run_id in islice(ready, initial_room)}
                 while active:
                     completed, active = wait(active, return_when=FIRST_COMPLETED)
                     for future in completed:
                         failed |= future.result()
-                    active.update(pool.submit(execute, run_id) for run_id in islice(remaining, len(completed)))
-            if once:
-                return int(failed)
-            time.sleep(1)
+                    if stopping:
+                        continue  # drain in-flight runs without refilling
+                    room = (
+                        len(completed)
+                        if jobs > 0
+                        else min(len(completed), max(0, probe() - len(active)))
+                    )
+                    active.update(pool.submit(execute, run_id) for run_id in islice(remaining, room))
+                if once:
+                    return int(failed)
+                if stopping:
+                    return int(failed)
+                time.sleep(1)
+    finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)

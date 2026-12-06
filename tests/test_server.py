@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -236,6 +237,38 @@ if eager:
                     self.assertEqual(status["component_integrity_status"], "not_checked")
                     self.assertEqual(status["agent_side_developer_component_count"], 1)
                     self.assertEqual(status["registered_workspace_count"], 0)
+
+    async def test_sixteen_concurrent_clients_share_one_state_directory(self):
+        # Independent clients never contend with each other: every session
+        # initializes and lists its own tool surface, and the shared execution
+        # state stays consistent and empty across all of them.
+        with tempfile.TemporaryDirectory() as state_dir:
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(ROOT / "src")
+            env["MCP_LAB_ROOT"] = str(ROOT)
+            env["MCP_LAB_STATE_DIR"] = state_dir
+            params = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "mcp_lab.cli", "server", "run"],
+                env=env,
+            )
+
+            async def session_summary(index: int):
+                async with stdio_client(params) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        listed = await session.list_tools()
+                        result = await session.call_tool("lab_status", arguments={})
+                        return index, len(listed.tools), unwrap_result(result)
+
+            summaries = await asyncio.gather(*(session_summary(i) for i in range(16)))
+        self.assertEqual(len(summaries), 16)
+        for index, tool_count, status in summaries:
+            self.assertEqual(tool_count, len(FULL_TOOL_SET), index)
+            self.assertEqual(status["core_status"], "ready", index)
+            self.assertEqual(status["registered_workspace_count"], 0, index)
+            self.assertEqual(status["workflow_queued_runs"], 0, index)
+            self.assertEqual(status["workflow_running_runs"], 0, index)
 
     async def test_read_only_stdio_excludes_workspace_registration(self):
         params = StdioServerParameters(

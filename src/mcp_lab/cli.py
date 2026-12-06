@@ -259,7 +259,7 @@ def _parser() -> argparse.ArgumentParser:
     workflow_worker.add_argument("--worker-image", help="prebuilt image used for pulled tasks")
     workflow_worker.add_argument("--executor", help="absolute executable inside the worker image")
     workflow_worker.add_argument("--check", nargs=argparse.REMAINDER, help="verification command for pulled tasks; place last")
-    workflow_worker.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="parallel local Docker slots")
+    workflow_worker.add_argument("--jobs", type=int, default=0, help="parallel local Docker slots: 0 = automatic resource-derived, or an explicit 1-256")
     workflow_worker.set_defaults(handler="workflow_worker")
     workflow_review = workflow_commands.add_parser("review", help="review a verified candidate in a fresh checkout")
     workflow_review.add_argument("run_id")
@@ -458,9 +458,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json(run)
             return 1 if args.handler != "workflow_status" and run["status"] == "failed" else 0
         if args.handler == "doctor":
-            from mcp_lab.diagnostics import host_snapshot
+            from mcp_lab.diagnostics import build_identity, host_snapshot
 
-            _print_json(host_snapshot())
+            snapshot = host_snapshot()
+            snapshot.update(build_identity())
+            _print_json(snapshot)
             return 0
         if args.handler == "infra_status":
             from mcp_lab.infrastructure import host_network_snapshot

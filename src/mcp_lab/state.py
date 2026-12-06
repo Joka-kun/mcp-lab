@@ -462,6 +462,18 @@ def count_workspaces() -> int:
         return connection.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0]
 
 
+def count_workflow_runs() -> tuple[int, int]:
+    """Count queued and running workflow runs without reading artifacts."""
+    with _database() as connection:
+        queued = connection.execute(
+            "SELECT COUNT(*) FROM workflow_runs WHERE status = 'queued'"
+        ).fetchone()[0]
+        running = connection.execute(
+            "SELECT COUNT(*) FROM workflow_runs WHERE status = 'running'"
+        ).fetchone()[0]
+        return queued, running
+
+
 def list_workspaces() -> list[Workspace]:
     """List only explicitly registered workspaces; never discover or scan projects."""
     with _database() as connection:

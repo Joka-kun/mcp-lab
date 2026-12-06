@@ -668,6 +668,126 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             self.assertEqual(work_queue(once=True, jobs=2), 0)
         self.assertEqual(len(submitted), 3)
 
+    def test_slot_count_validation_rejects_out_of_range_values(self):
+        from mcp_lab.orchestrator import _validate_slot_count
+        from mcp_lab.resources import MAX_SLOTS
+
+        self.assertEqual(_validate_slot_count(0), 0)
+        self.assertEqual(_validate_slot_count(MAX_SLOTS), MAX_SLOTS)
+        for bad in (257, -1, 2.5, True, "2"):
+            with self.assertRaises(ValueError):
+                _validate_slot_count(bad)
+
+    def test_automatic_capacity_limits_concurrency_without_losing_runs(self):
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+
+        state = {"active": 0, "peak": 0, "executed": []}
+
+        def resume(run_id, *_args, **_kwargs):
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.02)
+            state["active"] -= 1
+            state["executed"].append(run_id)
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: 2), 0)
+        self.assertLessEqual(state["peak"], 2)
+        self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(6)])
+
+    def test_explicit_slot_count_overrides_detected_capacity(self):
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+
+        state = {"active": 0, "peak": 0}
+
+        def resume(run_id, *_args, **_kwargs):
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.02)
+            state["active"] -= 1
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["a", "b"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            self.assertEqual(work_queue(once=True, jobs=2, capacity=lambda: 1), 0)
+        self.assertEqual(state["peak"], 2)
+
+    def test_capacity_backpressure_keeps_runs_queued_and_loses_none(self):
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+
+        calls = [0]
+
+        def probe():
+            calls[0] += 1
+            # Capacity shrinks from two slots to one after startup.
+            return 2 if calls[0] <= 1 else 1
+
+        state = {"active": 0, "peak": 0, "executed": []}
+
+        def resume(run_id, *_args, **_kwargs):
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.02)
+            state["active"] -= 1
+            state["executed"].append(run_id)
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=probe), 0)
+        self.assertEqual(state["peak"], 1)
+        self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])
+
+    def test_shutdown_signal_stops_dispatch_and_drains_in_flight(self):
+        import signal as signals
+
+        from mcp_lab.orchestrator import work_queue
+
+        executed = []
+
+        def resume(run_id, *_args, **_kwargs):
+            executed.append(run_id)
+            if run_id == "run-a":
+                # The signal lands while the first run is still in flight and
+                # queued runs remain: dispatch must stop after this batch.
+                os.kill(os.getpid(), signals.SIGTERM)
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b", "run-c"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            self.assertEqual(work_queue(capacity=lambda: 1), 0)
+        self.assertEqual(executed, ["run-a"])
+
+    def test_shutdown_signal_also_stops_the_idle_loop(self):
+        import signal as signals
+
+        from mcp_lab.orchestrator import work_queue
+
+        def terminate_on_sleep(_seconds):
+            os.kill(os.getpid(), signals.SIGTERM)
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[]),
+            patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
+        ):
+            self.assertEqual(work_queue(capacity=lambda: 1), 0)
+
     def test_worker_once_returns_failure_for_a_failed_queued_check(self):
         _, queued = self.call(
             "start", "--workspace-id", self.workspace, "--request", "Update the value",

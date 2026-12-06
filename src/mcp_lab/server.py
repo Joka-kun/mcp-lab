@@ -25,6 +25,11 @@ class LabStatus(BaseModel):
     agent_side_developer_component_count: int
     qualified_developer_component_count: int
     registered_workspace_count: int
+    schema_version: int
+    mcp_interface_version: int
+    workflow_queued_runs: int | None
+    workflow_running_runs: int | None
+    worker_capacity: int
 
 
 class DeveloperComponent(BaseModel):

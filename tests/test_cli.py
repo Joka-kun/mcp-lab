@@ -51,6 +51,20 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["state_directory"], "missing")
         self.assertIsNone(payload["state_free_bytes"])
 
+    def test_doctor_reports_build_identity(self):
+        identity = {"git_sha": "f" * 40, "schema_version": 8, "mcp_interface_version": 1}
+        with (
+            patch("mcp_lab.diagnostics.host_snapshot", return_value={"os": "Linux"}),
+            patch("mcp_lab.diagnostics.build_identity", return_value=dict(identity)),
+        ):
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(["doctor"]), 0)
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["git_sha"], "f" * 40)
+        self.assertEqual(payload["schema_version"], 8)
+        self.assertEqual(payload["mcp_interface_version"], 1)
+
     def test_infrastructure_status_uses_read_only_snapshot(self):
         expected = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
         with patch("mcp_lab.infrastructure.host_network_snapshot", return_value=expected):

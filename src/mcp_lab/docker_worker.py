@@ -10,6 +10,12 @@ from contextlib import suppress
 from pathlib import Path
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
+from mcp_lab.resources import (
+    RUN_CPUS,
+    RUN_MEMORY_BYTES,
+    RUN_PIDS_LIMIT,
+    RUN_TMPFS_BYTES,
+)
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
 _BOOT = """
@@ -73,9 +79,10 @@ def launch(image: str, argv: list[str], workspace: Path, home: Path, variables: 
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
-            "--memory=512m", "--cpus=1", "--pids-limit=64",
+            f"--memory={RUN_MEMORY_BYTES // (1024 * 1024)}m", f"--cpus={RUN_CPUS}",
+            f"--pids-limit={RUN_PIDS_LIMIT}",
             "--user", f"{os.getuid()}:{os.getgid()}",
-            "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=256m",
+            "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",
             "--mount", f"type=bind,source={inputs},target=/inputs,readonly",
             "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", "--env", "GIT_CONFIG_GLOBAL=/dev/null",
