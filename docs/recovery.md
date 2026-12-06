@@ -98,3 +98,34 @@ remain available for operator-directed recovery.
 
 The command changes the local Compose service and therefore requires the
 explicit `--confirm` flag. It builds from the selected checkout.
+
+## Infrastructure operation recovery
+
+Infrastructure operations follow a durable intent journal in SQLite
+(`infrastructure_plans`, `infrastructure_runs`, `infrastructure_leases` and the
+append-only `infrastructure_events` table). The intent, the argument digest and
+the resource lease are committed before any side effect, so a crash can never
+lose the record of an operation that started.
+
+Recovery semantics:
+
+- **Idempotent intents.** Each plan is keyed by an idempotency key bound to one
+  exact operation and argument digest. Re-sending the same key returns the same
+  plan; a different operation under the same key is rejected.
+- **Single-use confirmations.** Destructive and critical plans consume a
+  one-time confirmation token bound to that exact plan. Replayed, stale or
+  modified confirmations are rejected, and pending confirmations are cancelled
+  when target identity, permissions or rootful acceptance change.
+- **Lease serialization.** One lease per target and resource key serializes
+  concurrent operations on the same resource. A second operation on a leased
+  resource fails while the lease is live.
+- **Restart reconciliation.** A run left marked running whose lease has expired
+  or gone belongs to a dead process. Run `reconcile_interrupted_runs` (or the
+  CLI equivalent) after a restart: each orphan is observed through the provider
+  adapter's reconcile call. An observed effect completes the plan; otherwise the
+  plan is marked interrupted and must be planned again. Destructive and critical
+  work is never replayed automatically, and there is no exactly-once promise for
+  non-idempotent operations.
+- **Fail-closed audit.** If audit persistence fails, state-changing operations
+  fail closed; completed results are stored with their digest, and failures are
+  recorded with their error code.

@@ -14,6 +14,7 @@ from mcp_lab.infrastructure_control import (
     evaluate_operation,
     execute_operation_plan,
     prepare_operation,
+    reconcile_interrupted_runs,
     record_plan_recovery,
     register_provider_adapter,
 )
@@ -449,5 +450,131 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
         self.assertEqual(result.status, "completed")
         self.assertEqual(len(self.adapter.calls), 1)
 
+
+class InfrastructureReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target("docker host", "docker", "local", privilege_level="rootless")
+        self.target = set_target_permissions(
+            self.target.id,
+            ["docker.inventory", "docker.container.stop", "docker.container.remove", "docker.volume.remove"],
+        )
+        self.adapter = _RecordingAdapter()
+        previous = register_provider_adapter(self.adapter)
+
+        def restore():
+            import mcp_lab.infrastructure_control as control
+
+            if previous is None:
+                control._ADAPTERS.pop("docker", None)
+            else:
+                control._ADAPTERS["docker"] = previous
+
+        self.addCleanup(restore)
+
+    def database(self):
+        return sqlite3.connect(self.state / "state.sqlite3")
+
+    def _simulate_crash(self, plan, resource_key, *, lease_expires="2020-01-01T00:00:00+00:00"):
+        with self.database() as connection:
+            connection.execute(
+                """INSERT INTO infrastructure_runs (id, plan_id, attempt, status, started_at)
+                   VALUES ('crash-run', ?, 1, 'running', '2026-01-01T00:00:00+00:00')""",
+                (plan.id,),
+            )
+            connection.execute(
+                """INSERT INTO infrastructure_leases (target_id, resource_key, run_id, expires_at)
+                   VALUES (?, ?, 'crash-run', ?)""",
+                (self.target.id, resource_key, lease_expires),
+            )
+            connection.execute(
+                "UPDATE infrastructure_plans SET status = 'running' WHERE id = ?", (plan.id,)
+            )
+
+    def test_interrupted_destructive_plan_requires_a_new_plan(self):
+        plan = prepare_operation(
+            self.target.id, "docker.container.remove", {"container_id": "a" * 64}, "crash-req-001"
+        )
+        confirm_operation_plan(plan.id, plan.confirmation_token)
+        self._simulate_crash(plan, f"container/{'a' * 64}")
+        records = reconcile_interrupted_runs()
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record.run_status, "interrupted")
+        self.assertEqual(record.plan_status, "interrupted")
+        self.assertIsNone(record.effect_observed)
+        with self.assertRaisesRegex(InfrastructureOperationError, "interrupted"):
+            execute_operation_plan(plan.id)
+        self.assertEqual(self.adapter.calls, [])
+        with self.database() as connection:
+            leases = connection.execute("SELECT COUNT(*) FROM infrastructure_leases").fetchone()[0]
+            events = connection.execute(
+                "SELECT details_json FROM infrastructure_events WHERE plan_id = ? AND event_type = 'reconciled'",
+                (plan.id,),
+            ).fetchall()
+        self.assertEqual(leases, 0)
+        self.assertEqual(len(events), 1)
+        details = json.loads(events[0][0])
+        self.assertIsNone(details["effect_observed"])
+        self.assertIn("observation_error", details)
+
+    def test_observed_effect_completes_the_interrupted_plan(self):
+        self.adapter.reconcile = lambda target, operation_id, arguments: {"effect_observed": True}
+        plan = prepare_operation(
+            self.target.id, "docker.container.remove", {"container_id": "b" * 64}, "crash-req-002"
+        )
+        confirm_operation_plan(plan.id, plan.confirmation_token)
+        self._simulate_crash(plan, f"container/{'b' * 64}")
+        records = reconcile_interrupted_runs()
+        self.assertEqual(len(records), 1)
+        self.assertTrue(records[0].effect_observed)
+        self.assertEqual(records[0].run_status, "reconciled")
+        self.assertEqual(records[0].plan_status, "completed")
+        with self.database() as connection:
+            run = connection.execute(
+                "SELECT status, result_json FROM infrastructure_runs WHERE id = 'crash-run'"
+            ).fetchone()
+            plan_row = connection.execute(
+                "SELECT status FROM infrastructure_plans WHERE id = ?", (plan.id,)
+            ).fetchone()
+        self.assertEqual(run[0], "reconciled")
+        self.assertEqual(json.loads(run[1]), {"effect_observed": True})
+        self.assertEqual(plan_row[0], "completed")
+
+    def test_run_with_live_lease_is_left_alone(self):
+        plan = prepare_operation(
+            self.target.id, "docker.container.stop", {"container_id": "c" * 64}, "crash-req-003"
+        )
+        self._simulate_crash(plan, f"container/{'c' * 64}", lease_expires="2999-01-01T00:00:00+00:00")
+        self.assertEqual(reconcile_interrupted_runs(), ())
+        with self.database() as connection:
+            run = connection.execute("SELECT status FROM infrastructure_runs WHERE id = 'crash-run'").fetchone()
+            leases = connection.execute("SELECT COUNT(*) FROM infrastructure_leases").fetchone()[0]
+        self.assertEqual(run[0], "running")
+        self.assertEqual(leases, 1)
+
+    def test_reconcile_without_adapter_or_target_marks_interrupted(self):
+        import mcp_lab.infrastructure_control as control
+
+        control._ADAPTERS.pop("docker", None)
+        plan = prepare_operation(
+            self.target.id, "docker.inventory", {}, "crash-req-004"
+        )
+        self._simulate_crash(plan, "inventory")
+        records = reconcile_interrupted_runs()
+        self.assertEqual(len(records), 1)
+        self.assertIsNone(records[0].effect_observed)
+        self.assertEqual(records[0].plan_status, "interrupted")
+        with self.database() as connection:
+            run = connection.execute(
+                "SELECT status, result_json FROM infrastructure_runs WHERE id = 'crash-run'"
+            ).fetchone()
+        self.assertEqual(run[0], "interrupted")
+        self.assertIsNone(run[1])
 if __name__ == "__main__":
     unittest.main()

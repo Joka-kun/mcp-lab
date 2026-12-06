@@ -650,3 +650,116 @@ def execute_operation_plan(plan_id: str, *, channel: str = "mcp") -> ExecutionRe
         result=outcome,
         error_code=error_code,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ReconciliationRecord:
+    plan_id: str
+    run_id: str
+    attempt: int
+    operation_id: str
+    risk: str
+    effect_observed: bool | None
+    run_status: str
+    plan_status: str
+
+
+def reconcile_interrupted_runs(*, channel: str = "mcp") -> tuple[ReconciliationRecord, ...]:
+    """Reconcile runs orphaned by a restart; never blindly replay ambiguous work.
+
+    A run counts as orphaned when it is still marked running but its lease has
+    expired or is gone, which only happens when the owning process died. Each
+    orphan is observed through the provider adapter's reconcile call when one is
+    registered: an observed effect completes the plan, otherwise the plan stays
+    interrupted and a new plan is required. Read-only plans are not replayed
+    automatically either; the operator decides.
+    """
+    channel = _validate_channel(channel)
+    now = _timestamp(_now())
+    records: list[ReconciliationRecord] = []
+    with _database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        orphans = connection.execute(
+            """SELECT r.id AS run_id, r.plan_id, r.attempt,
+                      p.target_id, p.operation_id, p.risk, p.resource_key, p.arguments_json
+               FROM infrastructure_runs r
+               JOIN infrastructure_plans p ON p.id = r.plan_id
+               LEFT JOIN infrastructure_leases l ON l.run_id = r.id
+               WHERE r.status = 'running' AND (l.run_id IS NULL OR l.expires_at <= ?)""",
+            (now,),
+        ).fetchall()
+        for orphan in orphans:
+            effect_observed: bool | None = None
+            observation_error: str | None = None
+            definition = None
+            try:
+                definition = operation_definition(orphan["operation_id"])
+            except InfrastructureOperationError:
+                definition = None
+            adapter = _ADAPTERS.get(definition.provider) if definition is not None else None
+            target_row = connection.execute(
+                "SELECT * FROM infrastructure_targets WHERE id = ?", (orphan["target_id"],)
+            ).fetchone()
+            if adapter is not None and target_row is not None and definition is not None:
+                try:
+                    observation = adapter.reconcile(
+                        _target(target_row), definition.id, json.loads(orphan["arguments_json"])
+                    )
+                    if isinstance(observation, dict) and isinstance(
+                        observation.get("effect_observed"), bool
+                    ):
+                        effect_observed = observation["effect_observed"]
+                    else:
+                        observation_error = "adapter reconcile returned no effect_observed flag"
+                except Exception as exc:
+                    observation_error = f"{exc.__class__.__name__}: {str(exc)[:256]}"
+            observed = effect_observed is True
+            run_status = "reconciled" if observed else "interrupted"
+            plan_status = "completed" if observed else "interrupted"
+            connection.execute(
+                "UPDATE infrastructure_runs SET status = ?, completed_at = ?, result_json = ? WHERE id = ?",
+                (
+                    run_status,
+                    now,
+                    json.dumps({"effect_observed": effect_observed}) if effect_observed is not None else None,
+                    orphan["run_id"],
+                ),
+            )
+            connection.execute(
+                "UPDATE infrastructure_plans SET status = ?, updated_at = ? WHERE id = ?",
+                (plan_status, now, orphan["plan_id"]),
+            )
+            connection.execute(
+                "DELETE FROM infrastructure_leases WHERE run_id = ? AND expires_at <= ?",
+                (orphan["run_id"], now),
+            )
+            details: dict[str, Any] = {
+                "operation_id": orphan["operation_id"],
+                "risk": orphan["risk"],
+                "attempt": orphan["attempt"],
+                "effect_observed": effect_observed,
+            }
+            if observation_error is not None:
+                details["observation_error"] = observation_error
+            _event(
+                connection,
+                plan_id=orphan["plan_id"],
+                run_id=orphan["run_id"],
+                channel=channel,
+                event_type="reconciled",
+                details=details,
+            )
+            records.append(
+                ReconciliationRecord(
+                    plan_id=orphan["plan_id"],
+                    run_id=orphan["run_id"],
+                    attempt=int(orphan["attempt"]),
+                    operation_id=orphan["operation_id"],
+                    risk=orphan["risk"],
+                    effect_observed=effect_observed,
+                    run_status=run_status,
+                    plan_status=plan_status,
+                )
+            )
+        connection.commit()
+    return tuple(records)

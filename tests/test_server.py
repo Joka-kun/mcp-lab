@@ -15,6 +15,26 @@ from mcp_lab.server import create_server, lab_status_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 
+_INFRA_READ_TOOLS = {"infrastructure_targets", "infrastructure_policy"}
+_INFRA_WRITE_TOOLS = {
+    "infrastructure_plan",
+    "infrastructure_confirm",
+    "infrastructure_recovery",
+    "infrastructure_execute",
+    "infrastructure_reconcile",
+}
+_BASE_TOOLS = {
+    "lab_status",
+    "developer_components",
+    "workspace_list",
+    "host_diagnostics",
+    "docker_inventory",
+    "codebase_search",
+    "codebase_trace",
+}
+FULL_TOOL_SET = _BASE_TOOLS | {"workspace_register"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
+READ_ONLY_TOOL_SET = _BASE_TOOLS | _INFRA_READ_TOOLS
+
 
 def unwrap_result(result):
     data = result.structured_content or {}
@@ -30,7 +50,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "host_diagnostics", "docker_inventory", "codebase_search", "codebase_trace"},
+                        FULL_TOOL_SET,
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -205,7 +225,7 @@ if eager:
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "host_diagnostics", "docker_inventory", "codebase_search", "codebase_trace"},
+                        FULL_TOOL_SET,
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)
@@ -229,7 +249,7 @@ if eager:
                 tools = await session.list_tools()
                 self.assertEqual(
                     {tool.name for tool in tools.tools},
-                    {"lab_status", "developer_components", "workspace_list", "host_diagnostics", "docker_inventory", "codebase_search", "codebase_trace"},
+                    READ_ONLY_TOOL_SET,
                 )
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
@@ -248,6 +268,45 @@ if eager:
                 docker_result = await client.call_tool("docker_inventory", {})
         self.assertEqual(unwrap_result(host_result), host)
         self.assertEqual(unwrap_result(docker_result), docker)
+
+    async def test_infrastructure_tools_register_evaluate_and_plan_typed_calls(self):
+        from mcp_lab.infrastructure_state import register_target, set_target_permissions
+
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": state_dir}, clear=False):
+                target = register_target("docker host", "docker", "local", privilege_level="rootless")
+                set_target_permissions(target.id, ["docker.inventory", "docker.container.stop"])
+                async with Client(create_server()) as client:
+                    targets = unwrap_result(await client.call_tool("infrastructure_targets", {}))
+                    self.assertEqual(len(targets), 1)
+                    self.assertEqual(targets[0]["id"], target.id)
+                    self.assertEqual(targets[0]["provider"], "docker")
+
+                    policy = unwrap_result(
+                        await client.call_tool(
+                            "infrastructure_policy",
+                            {"target_id": target.id, "operation_id": "docker.inventory", "arguments": {}},
+                        )
+                    )
+                    self.assertTrue(policy["allowed"])
+                    self.assertFalse(policy["requires_confirmation"])
+
+                    plan = unwrap_result(
+                        await client.call_tool(
+                            "infrastructure_plan",
+                            {
+                                "target_id": target.id,
+                                "operation_id": "docker.inventory",
+                                "idempotency_key": "server-plan-0001",
+                                "arguments": {},
+                            },
+                        )
+                    )
+                    self.assertEqual(plan["status"], "confirmed")
+                    self.assertFalse(plan["requires_confirmation"])
+
+                    reconciled = unwrap_result(await client.call_tool("infrastructure_reconcile", {}))
+                    self.assertEqual(reconciled, [])
 
 if __name__ == "__main__":
     unittest.main()

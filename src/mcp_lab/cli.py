@@ -27,6 +27,18 @@ def _emit_native_result(result: Any) -> int:
     return result.returncode
 
 
+def _parse_json_arguments(raw: str | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("--arguments must be valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("--arguments must be a JSON object")
+    return parsed
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-lab",
@@ -52,6 +64,34 @@ def _parser() -> argparse.ArgumentParser:
     infra_status.set_defaults(handler="infra_status")
     infra_docker = infra_commands.add_parser("docker", help="list containers through the configured SSH context")
     infra_docker.set_defaults(handler="infra_docker")
+    infra_targets = infra_commands.add_parser("targets", help="list registered infrastructure targets and grants")
+    infra_targets.add_argument("--include-disabled", action="store_true")
+    infra_targets.set_defaults(handler="infra_targets")
+    infra_policy = infra_commands.add_parser("policy", help="evaluate one target/operation policy without executing")
+    infra_policy.add_argument("target_id")
+    infra_policy.add_argument("operation_id")
+    infra_policy.add_argument("--arguments", help="JSON object of normalized arguments")
+    infra_policy.set_defaults(handler="infra_policy")
+    infra_plan = infra_commands.add_parser("plan", help="authorize and persist one exact operation intent")
+    infra_plan.add_argument("target_id")
+    infra_plan.add_argument("operation_id")
+    infra_plan.add_argument("--arguments", help="JSON object of normalized arguments")
+    infra_plan.add_argument("--key", required=True, help="idempotency key, 8-128 safe characters")
+    infra_plan.add_argument("--ttl", type=int, default=300, help="plan lifetime in seconds (30-900)")
+    infra_plan.set_defaults(handler="infra_plan")
+    infra_confirm = infra_commands.add_parser("confirm", help="consume the one-time token for a destructive/critical plan")
+    infra_confirm.add_argument("plan_id")
+    infra_confirm.add_argument("--token", required=True, help="64-hex confirmation token")
+    infra_confirm.set_defaults(handler="infra_confirm")
+    infra_recover = infra_commands.add_parser("recover", help="record the reviewed recovery path for a critical plan")
+    infra_recover.add_argument("plan_id")
+    infra_recover.add_argument("--recovery", required=True, help="JSON object describing the recovery path")
+    infra_recover.set_defaults(handler="infra_recover")
+    infra_execute = infra_commands.add_parser("execute", help="execute one confirmed plan through its adapter")
+    infra_execute.add_argument("plan_id")
+    infra_execute.set_defaults(handler="infra_execute")
+    infra_reconcile = infra_commands.add_parser("reconcile", help="reconcile runs orphaned by a restart")
+    infra_reconcile.set_defaults(handler="infra_reconcile")
 
     backup = commands.add_parser("backup", help="create, verify or restore MCP Lab state")
     backup_commands = backup.add_subparsers(dest="backup_action", required=True)
@@ -433,6 +473,53 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = docker_inventory()
             _print_json(result)
             return 0 if result["status"] == "available" else 1
+        if args.handler == "infra_targets":
+            from mcp_lab.infrastructure_state import list_targets
+
+            _print_json([asdict(item) for item in list_targets(include_disabled=args.include_disabled)])
+            return 0
+        if args.handler == "infra_policy":
+            from mcp_lab.infrastructure_control import evaluate_operation
+
+            decision = evaluate_operation(
+                args.target_id, args.operation_id, _parse_json_arguments(args.arguments)
+            )
+            _print_json(asdict(decision))
+            return 0 if decision.allowed else 1
+        if args.handler == "infra_plan":
+            from mcp_lab.infrastructure_control import prepare_operation
+
+            plan = prepare_operation(
+                args.target_id,
+                args.operation_id,
+                _parse_json_arguments(args.arguments),
+                args.key,
+                channel="cli",
+                ttl_seconds=args.ttl,
+            )
+            _print_json(asdict(plan))
+            return 0
+        if args.handler == "infra_confirm":
+            from mcp_lab.infrastructure_control import confirm_operation_plan
+
+            _print_json(asdict(confirm_operation_plan(args.plan_id, args.token, channel="cli")))
+            return 0
+        if args.handler == "infra_recover":
+            from mcp_lab.infrastructure_control import record_plan_recovery
+
+            _print_json(asdict(record_plan_recovery(args.plan_id, _parse_json_arguments(args.recovery), channel="cli")))
+            return 0
+        if args.handler == "infra_execute":
+            from mcp_lab.infrastructure_control import execute_operation_plan
+
+            result = execute_operation_plan(args.plan_id, channel="cli")
+            _print_json(asdict(result))
+            return 0 if result.status == "completed" else 1
+        if args.handler == "infra_reconcile":
+            from mcp_lab.infrastructure_control import reconcile_interrupted_runs
+
+            _print_json([asdict(record) for record in reconcile_interrupted_runs(channel="cli")])
+            return 0
         if args.handler == "status":
             from mcp_lab.status import lab_status_snapshot
 

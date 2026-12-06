@@ -47,12 +47,140 @@ class WorkspaceInfo(BaseModel):
     created_at: str
 
 
+class TargetInfo(BaseModel):
+    id: str
+    name: str
+    provider: str
+    endpoint: str
+    host_key_sha256: str | None
+    privilege_level: str
+    enabled: bool
+    capabilities: list[str]
+    allowed_operations: list[str]
+    rootful_accepted: bool
+    created_at: str
+    updated_at: str
+
+
+class PolicyInfo(BaseModel):
+    target_id: str | None
+    operation_id: str
+    provider: str | None
+    risk: str | None
+    allowed: bool
+    requires_confirmation: bool
+    reasons: list[str]
+
+
+class PlanInfo(BaseModel):
+    id: str
+    target_id: str
+    operation_id: str
+    risk: str
+    status: str
+    resource_key: str
+    expires_at: str
+    reused: bool
+    requires_confirmation: bool
+    confirmation_token: str | None = None
+
+
+class ExecutionInfo(BaseModel):
+    plan_id: str
+    run_id: str | None
+    attempt: int
+    status: str
+    reused: bool
+    result: dict[str, Any] | None = None
+    error_code: str | None = None
+
+
+class ReconciliationInfo(BaseModel):
+    plan_id: str
+    run_id: str
+    attempt: int
+    operation_id: str
+    risk: str
+    effect_observed: bool | None
+    run_status: str
+    plan_status: str
+
+
 def _workspace_info(workspace: Workspace) -> WorkspaceInfo:
     return WorkspaceInfo(
         id=workspace.id,
         name=workspace.name,
         path=workspace.path,
         created_at=workspace.created_at,
+    )
+
+
+def _target_info(target: Any) -> TargetInfo:
+    return TargetInfo(
+        id=target.id,
+        name=target.name,
+        provider=target.provider,
+        endpoint=target.endpoint,
+        host_key_sha256=target.host_key_sha256,
+        privilege_level=target.privilege_level,
+        enabled=target.enabled,
+        capabilities=list(target.capabilities),
+        allowed_operations=list(target.allowed_operations),
+        rootful_accepted=target.rootful_accepted,
+        created_at=target.created_at,
+        updated_at=target.updated_at,
+    )
+
+
+def _policy_info(decision: Any) -> PolicyInfo:
+    return PolicyInfo(
+        target_id=decision.target_id,
+        operation_id=decision.operation_id,
+        provider=decision.provider,
+        risk=decision.risk,
+        allowed=decision.allowed,
+        requires_confirmation=decision.requires_confirmation,
+        reasons=list(decision.reasons),
+    )
+
+
+def _plan_info(plan: Any) -> PlanInfo:
+    return PlanInfo(
+        id=plan.id,
+        target_id=plan.target_id,
+        operation_id=plan.operation_id,
+        risk=plan.risk,
+        status=plan.status,
+        resource_key=plan.resource_key,
+        expires_at=plan.expires_at,
+        reused=plan.reused,
+        requires_confirmation=plan.requires_confirmation,
+        confirmation_token=plan.confirmation_token,
+    )
+
+
+def _execution_info(result: Any) -> ExecutionInfo:
+    return ExecutionInfo(
+        plan_id=result.plan_id,
+        run_id=result.run_id,
+        attempt=result.attempt,
+        status=result.status,
+        reused=result.reused,
+        result=result.result,
+        error_code=result.error_code,
+    )
+
+
+def _reconciliation_info(record: Any) -> ReconciliationInfo:
+    return ReconciliationInfo(
+        plan_id=record.plan_id,
+        run_id=record.run_id,
+        attempt=record.attempt,
+        operation_id=record.operation_id,
+        risk=record.risk,
+        effect_observed=record.effect_observed,
+        run_status=record.run_status,
+        plan_status=record.plan_status,
     )
 
 
@@ -74,8 +202,10 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             "coverage. Trace output is navigation-only; resolve source paths with codebase_search "
             "before citing. Infrastructure diagnostics are read-only and describe only the current "
             "runtime namespace. Docker inventory requires an explicitly configured SSH context and "
-            "never falls back to a local socket. A component marked candidate or pending is not "
-            "installed or qualified."
+            "never falls back to a local socket. Registered infrastructure targets and operations "
+            "are exposed through one shared service: evaluate with infrastructure_policy, then "
+            "plan, confirm and execute; destructive and critical plans consume a one-time "
+            "confirmation. A component marked candidate or pending is not installed or qualified."
         ),
     )
 
@@ -107,6 +237,64 @@ def create_server(*, read_only: bool = False) -> MCPServer:
         from mcp_lab.infrastructure import docker_inventory as read_docker_inventory
 
         return read_docker_inventory()
+
+    @server.tool()
+    def infrastructure_targets(include_disabled: bool = False) -> list[TargetInfo]:
+        """List registered infrastructure targets with their typed grants."""
+        from mcp_lab.infrastructure_state import list_targets
+
+        return [_target_info(item) for item in list_targets(include_disabled=include_disabled)]
+
+    @server.tool()
+    def infrastructure_policy(
+        target_id: str, operation_id: str, arguments: dict[str, Any] | None = None
+    ) -> PolicyInfo:
+        """Evaluate the shared policy for one target/operation pair; never executes."""
+        from mcp_lab.infrastructure_control import evaluate_operation
+
+        return _policy_info(evaluate_operation(target_id, operation_id, arguments))
+
+    if not read_only:
+        @server.tool()
+        def infrastructure_plan(
+            target_id: str,
+            operation_id: str,
+            idempotency_key: str,
+            arguments: dict[str, Any] | None = None,
+            ttl_seconds: int = 300,
+        ) -> PlanInfo:
+            """Authorize and persist one exact operation intent; never executes it."""
+            from mcp_lab.infrastructure_control import prepare_operation
+
+            return _plan_info(prepare_operation(target_id, operation_id, arguments, idempotency_key, ttl_seconds=ttl_seconds))
+
+        @server.tool()
+        def infrastructure_confirm(plan_id: str, confirmation_token: str) -> PlanInfo:
+            """Consume the one-time confirmation token for a destructive or critical plan."""
+            from mcp_lab.infrastructure_control import confirm_operation_plan
+
+            return _plan_info(confirm_operation_plan(plan_id, confirmation_token))
+
+        @server.tool()
+        def infrastructure_recovery(plan_id: str, recovery: dict[str, Any]) -> PlanInfo:
+            """Attach the reviewed recovery path a critical plan must carry before execution."""
+            from mcp_lab.infrastructure_control import record_plan_recovery
+
+            return _plan_info(record_plan_recovery(plan_id, recovery))
+
+        @server.tool()
+        def infrastructure_execute(plan_id: str) -> ExecutionInfo:
+            """Execute one confirmed plan through its registered provider adapter."""
+            from mcp_lab.infrastructure_control import execute_operation_plan
+
+            return _execution_info(execute_operation_plan(plan_id))
+
+        @server.tool()
+        def infrastructure_reconcile() -> list[ReconciliationInfo]:
+            """Reconcile runs orphaned by a restart; never blindly replays destructive work."""
+            from mcp_lab.infrastructure_control import reconcile_interrupted_runs
+
+            return [_reconciliation_info(item) for item in reconcile_interrupted_runs()]
 
     @server.tool()
     def workspace_list() -> list[WorkspaceInfo]:

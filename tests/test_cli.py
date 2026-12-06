@@ -325,5 +325,107 @@ class CLITests(unittest.TestCase):
                 self.assertFalse((root / ".state").exists())
 
 
+
+class _StubAdapter:
+    provider = "docker"
+
+    def execute(self, target, operation_id, arguments):
+        return {"ok": True, "operation_id": operation_id}
+
+    def reconcile(self, target, operation_id, arguments):
+        return {"effect_observed": True}
+
+
+class InfraControlPlaneCLITests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = str(Path(self.temporary.name) / "state")
+        environment = patch.dict(
+            os.environ,
+            {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": self.state},
+            clear=False,
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        import mcp_lab.infrastructure_control as control
+
+        self._previous = control._ADAPTERS.get("docker")
+        control._ADAPTERS["docker"] = _StubAdapter()
+        self.addCleanup(lambda: control._ADAPTERS.__setitem__("docker", self._previous) if self._previous else control._ADAPTERS.pop("docker", None))
+
+    def run_cli(self, arguments):
+        output = StringIO()
+        with patch.dict(
+            os.environ,
+            {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": self.state},
+            clear=False,
+        ), redirect_stdout(output):
+            code = main(arguments)
+        return code, output.getvalue()
+
+    def _register_target(self):
+        from mcp_lab.infrastructure_state import register_target, set_target_permissions
+
+        target = register_target("docker host", "docker", "local", privilege_level="rootless")
+        return set_target_permissions(
+            target.id, ["docker.inventory", "docker.container.stop", "docker.container.remove"]
+        )
+
+    def test_targets_lists_registered_targets(self):
+        target = self._register_target()
+        code, output = self.run_cli(["infra", "targets"])
+        payload = json.loads(output)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["id"], target.id)
+
+    def test_policy_evaluates_without_executing(self):
+        target = self._register_target()
+        code, output = self.run_cli(
+            ["infra", "policy", target.id, "docker.inventory", "--arguments", "{}"]
+        )
+        payload = json.loads(output)
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["allowed"])
+
+    def test_plan_confirm_execute_flow_uses_shared_service(self):
+        target = self._register_target()
+        _, plan_out = self.run_cli(
+            ["infra", "plan", target.id, "docker.container.stop", "--arguments",
+             json.dumps({"container_id": "a" * 64}), "--key", "cli-flow-0001"]
+        )
+        plan = json.loads(plan_out)
+        self.assertEqual(plan["status"], "confirmed")
+        self.assertIsNone(plan["confirmation_token"])
+
+        _, exec_out = self.run_cli(["infra", "execute", plan["id"]])
+        result = json.loads(exec_out)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["result"]["operation_id"], "docker.container.stop")
+
+    def test_destructive_plan_requires_confirm_then_executes(self):
+        target = self._register_target()
+        _, plan_out = self.run_cli(
+            ["infra", "plan", target.id, "docker.container.remove", "--arguments",
+             json.dumps({"container_id": "b" * 64}), "--key", "cli-confirm-0001"]
+        )
+        plan = json.loads(plan_out)
+        self.assertEqual(plan["status"], "planned")
+        self.assertTrue(plan["requires_confirmation"])
+        token = plan["confirmation_token"]
+
+        _, confirm_out = self.run_cli(["infra", "confirm", plan["id"], "--token", token])
+        self.assertEqual(json.loads(confirm_out)["status"], "confirmed")
+
+        _, exec_out = self.run_cli(["infra", "execute", plan["id"]])
+        self.assertEqual(json.loads(exec_out)["status"], "completed")
+
+    def test_reconcile_reports_no_orphans_on_fresh_state(self):
+        self._register_target()
+        code, output = self.run_cli(["infra", "reconcile"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), [])
+
 if __name__ == "__main__":
     unittest.main()

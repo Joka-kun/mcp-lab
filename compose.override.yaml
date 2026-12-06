@@ -1,0 +1,8 @@
+name: mcp-lab-live
+services:
+  mcp:
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ./.state
+        target: /var/lib/mcp-lab/.state
