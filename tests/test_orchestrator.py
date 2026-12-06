@@ -753,7 +753,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 state["peak"] = max(state["peak"], state["active"])
                 if run_id != "run-0":
                     state["wave2_peak"] = max(state["wave2_peak"], state["active"])
-            _time.sleep(0.08)
+            _time.sleep(0.25)
             with lock:
                 state["active"] -= 1
                 state["executed"].append(run_id)
@@ -799,7 +799,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         with (
             patch("mcp_lab.run_store.recoverable_ids", side_effect=lambda: list(pending)),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._memory_budget_for", side_effect=lambda run_id: budget),
+            patch("mcp_lab.orchestrator._budgets_for", side_effect=lambda run_id: (budget, 1.0)),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
         ):
             self.assertEqual(work_queue(capacity=lambda: capacity), 0)
@@ -822,8 +822,10 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         with (
             patch("mcp_lab.run_store.recoverable_ids", return_value=["big-a", "small-1", "small-2"]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._memory_budget_for",
-                  side_effect=lambda run_id: 3 * 1024**3 if run_id == "big-a" else 1024**3),
+            patch("mcp_lab.orchestrator._budgets_for",
+                  side_effect=lambda run_id: (
+                      3 * 1024**3 if run_id == "big-a" else 1024**3, 1.0,
+                  )),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
         # The large run that does not fit no longer blocks the queue behind it.
@@ -850,8 +852,10 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         with (
             patch("mcp_lab.run_store.recoverable_ids", return_value=["small-1", "small-2", "big-a"]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._memory_budget_for",
-                  side_effect=lambda run_id: 3 * 1024**3 if run_id == "big-a" else 1024**3),
+            patch("mcp_lab.orchestrator._budgets_for",
+                  side_effect=lambda run_id: (
+                      3 * 1024**3 if run_id == "big-a" else 1024**3, 1.0,
+                  )),
         ):
             self.assertEqual(work_queue(capacity=lambda: wide if state["wide"] else narrow), 0)
         # big-a never fit the narrow capacity and was skipped without blocking
@@ -898,7 +902,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         with (
             patch("mcp_lab.run_store.recoverable_ids", side_effect=recover),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._memory_budget_for", return_value=1024**3),
+            patch("mcp_lab.orchestrator._budgets_for", return_value=(1024**3, 1.0)),
             patch("mcp_lab.orchestrator.time.monotonic", side_effect=lambda: clock["now"]),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
         ):
@@ -911,7 +915,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
     def test_per_run_cpu_budget_gates_admission(self):
         from mcp_lab.orchestrator import work_queue
-        from mcp_lab.resources import ResourceReport
+        from mcp_lab.resources import RUN_MEMORY_BYTES, ResourceReport
 
         capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         executed = []
@@ -923,8 +927,10 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         with (
             patch("mcp_lab.run_store.recoverable_ids", return_value=["wide-a", "narrow-1", "narrow-2"]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._cpu_budget_for",
-                  side_effect=lambda run_id: 3.0 if run_id == "wide-a" else 1.0),
+            patch("mcp_lab.orchestrator._budgets_for",
+                  side_effect=lambda run_id: (
+                      RUN_MEMORY_BYTES, 3.0 if run_id == "wide-a" else 1.0,
+                  )),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
         # wide-a needs three of the two available slots and is skipped without
@@ -1045,9 +1051,9 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 request_key="budget-0002", resource_memory_bytes=0,
             )
         # The declared budget survives into the dispatcher's admission reads.
-        from mcp_lab.orchestrator import _memory_budget_for
+        from mcp_lab.orchestrator import _budgets_for
 
-        self.assertEqual(_memory_budget_for(run["id"]), 1024 * 1024)
+        self.assertEqual(_budgets_for(run["id"])[0], 1024 * 1024)
 
     def test_workflow_start_cli_passes_the_resource_memory_budget(self):
         code, queued = self.call(

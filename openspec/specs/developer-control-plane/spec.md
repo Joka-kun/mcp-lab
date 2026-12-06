@@ -39,10 +39,10 @@ returned contexts.
 MCP Lab SHALL let any number of independent AI clients claim and execute
 engineering tasks without manual coordination, with task ownership held by
 the native Beads primitives: claims carry a server-observed session principal
-and a server-generated attempt token, an abandoned ownership expires with the
-native lease and can be reclaimed by another session on the same run, agent
-activity heartbeats the lease, and stale workers are fenced by the attempt
-token.
+and a mandatory attempt token, an abandoned ownership expires with the native
+lease and can be reclaimed by another session on the same run, agent activity
+heartbeats the lease through an explicit authorized operation, and stale
+workers are fenced by the attempt token.
 
 #### Scenario: Several agents compete for one Beads task
 
@@ -51,7 +51,8 @@ token.
 - **THEN** exactly one run exists for the task and the claim result
   identifies the winning principal
 - **AND** losing clients receive the recorded run and the current owner
-  instead of a duplicate
+  instead of a duplicate, and they neither create nor mutate the execution
+  record nor observe the owner's attempt token
 
 #### Scenario: An abandoned claim expires
 
@@ -81,6 +82,22 @@ token.
 - **THEN** every ownership period carries a distinct attempt token
 - **AND** results from the earlier period of the same session are rejected
 
+#### Scenario: A missing token is never an implicit bypass
+
+- **WHEN** an agent state change arrives without the current attempt token
+- **THEN** MCP Lab rejects it explicitly instead of treating the absence as
+  authorization
+- **AND** the separately authorized operator path remains the only route
+  that does not carry the token
+
+#### Scenario: A claim without inputs awaits an external candidate
+
+- **WHEN** a session claims a task without a patch or an executor
+- **THEN** MCP Lab creates a run that waits in `awaiting_candidate` for the
+  agent's submission instead of failing the claim
+- **AND** the coordinator never dispatches that run before a candidate
+  arrives
+
 ### Requirement: Beads and SQLite ownership reconciliation
 
 MCP Lab SHALL keep one authority per responsibility — Beads owns engineering
@@ -103,3 +120,44 @@ claim and its run record without an additional service.
 - **THEN** the attempt token fences the superseded ownership
 - **AND** exactly one result is recorded and the task is closed once with a
   CAS-verified receipt
+
+#### Scenario: A transfer during completion fails the CAS close
+
+- **WHEN** a run's task ownership is transferred between the verification
+  check and the completion write
+- **THEN** the guarded update finds its precondition no longer holds, writes
+  nothing, and reports the transferred ownership
+- **AND** the new owner closes the task with the receipt, and the closed
+  task carries exactly one receipt
+
+### Requirement: Read and authority boundary
+
+MCP Lab SHALL enforce the read/authority boundary on its MCP surface: the
+state-changing developer tools exist only in the full mode, the pure reads
+are available in both modes, a pure read never refreshes the ownership lease
+and never discloses the attempt token, and lease renewal is an explicit
+authorized operation bound to the current owner and token.
+
+#### Scenario: Read-only mode excludes state changes
+
+- **WHEN** a read-only MCP client lists the tool surface
+- **THEN** the state-changing developer tools (claim, submit, heartbeat,
+  resume, complete) are absent
+- **AND** the pure developer reads and the infrastructure reads remain
+  available
+
+#### Scenario: A read never renews or discloses ownership
+
+- **WHEN** an agent reads the context or the results of a run
+- **THEN** the native ownership lease is not refreshed by the read
+- **AND** the attempt token is not disclosed by the read
+
+#### Scenario: The lease is renewed explicitly
+
+- **WHEN** the authorized owner renews the lease with the current attempt
+  token
+- **THEN** the native Beads heartbeat refreshes the lease and reports the
+  ownership as current
+- **AND** a foreign principal, a missing token or a superseded token is
+  refused, and a transferred ownership is reported instead of silently
+  renewed

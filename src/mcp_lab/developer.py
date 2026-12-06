@@ -2,11 +2,12 @@
 
 These functions are the single application layer behind the ``dev_*`` MCP
 tools; the CLI reaches the same underlying services (beads, orchestrator,
-run store, delivery) directly. Nothing here re-implements business logic —
-it adds typed, bounded contracts over the native Beads ownership primitives:
-the ownership principal is bound to the server process identity, every
-claim mints a server-side attempt token that fences stale workers, and agent
-activity refreshes the native lease through Beads heartbeats.
+run store, delivery) directly and remains the explicitly authorized
+operator path. Nothing here re-implements business logic — it adds typed,
+bounded contracts over the native Beads ownership primitives: the ownership
+principal is bound to the server process identity, every claim mints a
+server-side attempt token that is mandatory for agent state changes, and
+the token is verified under the same lock as the mutation it authorises.
 """
 from __future__ import annotations
 
@@ -91,7 +92,8 @@ def server_principal() -> str:
     tunnel child process per connection), so the process identity is the
     honest bound: the client never chooses it, every call of the process
     shares it, and a restart changes it — ownership then survives only
-    within the native lease window.
+    within the native lease window. Clients multiplexed through one channel
+    share this identity; it authenticates the channel, not each end user.
     """
     return _PROCESS_PRINCIPAL
 
@@ -104,39 +106,34 @@ def list_ready_tasks(workspace_id: str) -> list[dict[str, Any]]:
 
 
 def _ownership_view(run: dict[str, Any], principal: str | None) -> dict[str, Any] | None:
-    """Bounded view of the run's native Beads ownership."""
+    """Bounded ownership view; the attempt token is never disclosed here."""
     owner = run.get("beads_principal")
     if not isinstance(owner, str):
         return None
     return {
         "agent_id": owner,
         "label": run.get("beads_label"),
-        "attempt_id": run.get("beads_attempt"),
         "current": principal is not None and principal == owner,
     }
 
 
-def _heartbeat(run: dict[str, Any], principal: str | None) -> bool | None:
-    """Refresh the native lease for the owning session; None when not applicable."""
-    owner = run.get("beads_principal")
-    task_id = run.get("beads_task")
-    if principal is None or not isinstance(owner, str) or not isinstance(task_id, str):
-        return None
-    if principal != owner:
-        return None
-    return beads_service.heartbeat(
-        _project_root(), str(run.get("workspace_id")), task_id, principal,
-        manifest_path=_manifest_path(),
-    )
+def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str | None) -> str:
+    """The current attempt token is mandatory for agent state changes.
 
-
-def _fence_attempt(run: dict[str, Any], attempt_id: str | None) -> None:
-    """Reject a submission whose attempt token is no longer current."""
-    if attempt_id is None:
-        return
+    A missing or superseded token is an explicit failure, never an implicit
+    bypass: the operator CLI path remains the separately authorized route.
+    """
     current = run.get("beads_attempt")
-    if isinstance(current, str) and current != attempt_id:
+    if not isinstance(current, str) or not current:
+        raise ValueError("the run carries no ownership token; claim its task first")
+    if not isinstance(attempt_id, str) or not attempt_id:
+        raise ValueError("the current attempt token is required for this operation")
+    if attempt_id != current:
         raise ValueError("the attempt is no longer current; re-claim the task")
+    owner = run.get("beads_principal")
+    if principal is not None and isinstance(owner, str) and principal != owner:
+        raise ValueError("the task ownership belongs to another session")
+    return current
 
 
 def claim_task(
@@ -150,9 +147,13 @@ def claim_task(
     Ownership is held by the native Beads claim: concurrent claimants
     converge on one owner, an abandoned ownership expires with the native
     lease and is reclaimed on the next attempt, and the SQLite run is the
-    idempotent execution record — never a second ownership authority. Each
-    successful claim mints a fresh attempt token that fences stale workers,
-    including the same session reclaiming the same task.
+    idempotent execution record — never a second ownership authority. A
+    losing claimant neither creates nor mutates the execution record; it
+    receives the recorded run (when one exists) and the current owner.
+
+    A claim with a patch or executor queues the run for the coordinator.
+    A claim without inputs supports an external agent: the run waits in
+    ``awaiting_candidate`` until the agent submits its result.
     """
     if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
         raise ValueError("use a valid Beads task ID")
@@ -167,12 +168,26 @@ def claim_task(
     ownership = beads_service.claim(
         project_root, workspace_id, task_id, principal, manifest_path=_manifest_path()
     )
+    if ownership["status"] == "claimed_by_agent":
+        # The loser neither creates nor mutates the execution record, and
+        # the owner's token is not disclosed to it.
+        record = run_store.find_submission(workspace_id, f"beads:{task_id}")
+        return {
+            "status": "claimed_by_agent",
+            "run_id": record["id"] if record else None,
+            "task_id": task_id,
+            "agent_id": ownership["owner"],
+            "attempt_id": None,
+            "run_status": record["status"] if record else None,
+            "workspace_id": workspace_id,
+        }
     request = beads_service.owned_request(
         project_root, workspace_id, task_id, manifest_path=_manifest_path()
     )
+    queued = patch_path is not None or executor is not None
     run = start_run(
         workspace_id, request, check, project_id=project_id, worker_image=worker_image,
-        queue=True, patch=Path(patch_path) if patch_path else None, executor=executor,
+        queue=queued, patch=Path(patch_path) if patch_path else None, executor=executor,
         beads_task=task_id, spec_change=spec_change,
         beads_root=project_root, beads_manifest=_manifest_path(),
     )
@@ -247,15 +262,17 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
 
 
 def run_context(
-    target: str, *, principal: str | None = None, agent_id: str | None = None,
-    workspace_id: str | None = None,
+    target: str, *, principal: str | None = None, workspace_id: str | None = None,
 ) -> dict[str, Any]:
-    """Requirements and bounded context for a run or a Beads task."""
+    """Requirements and bounded context for a run or a Beads task.
+
+    A pure read: it never refreshes the ownership lease.
+    """
     _validate_principal(principal)
     if isinstance(target, str) and RUN_ID.fullmatch(target):
         run_id = _validate_run(target)
         run = get_run(run_id)
-        ownership_current = _heartbeat(run, principal)
+        request = str(run.get("request") or "")
         return {
             "kind": "run",
             "run_id": run_id,
@@ -265,14 +282,13 @@ def run_context(
             "workspace_path": run.get("workspace_path"),
             "base_commit": run.get("base_commit"),
             "spec_change": run.get("spec_change"),
-            "request_excerpt": str(run.get("request") or "")[:MAX_CONTEXT_CHARS],
-            "request_truncated": len(str(run.get("request") or "")) > MAX_CONTEXT_CHARS,
+            "request_excerpt": request[:MAX_CONTEXT_CHARS],
+            "request_truncated": len(request) > MAX_CONTEXT_CHARS,
             "attempts": [_bounded_attempt(item) for item in (run.get("attempts") or [])[-5:]],
             "review": run.get("review"),
             "pull_request": (run.get("delivery") or {}).get("pull_request"),
             "beads_outcome": run.get("beads_outcome"),
             "ownership": _ownership_view(run, principal),
-            "ownership_current": ownership_current,
             "check_excerpt": _check_excerpt(run_id, run),
         }
     if isinstance(target, str) and TASK_ID.fullmatch(target):
@@ -293,22 +309,18 @@ def submit_result(
 ) -> dict[str, Any]:
     """Submit an implementation result and run the verification check.
 
-    A superseded attempt token is rejected rather than merged, and a session
-    that no longer holds the native ownership cannot submit.
+    The current attempt token is mandatory and is verified under the same
+    lock as the mutation, so a superseded worker cannot merge its result.
     """
     _validate_run(run_id)
     _validate_principal(principal)
     if (patch_path is None) == (executor is None):
         raise ValueError("exactly one of patch_path or executor is required")
     run = get_run(run_id)
-    _fence_attempt(run, attempt_id)
-    owner = run.get("beads_principal")
-    if isinstance(owner, str) and principal is not None and principal != owner:
-        raise ValueError("the task ownership belongs to another session")
-    if _heartbeat(run, principal) is False:
-        raise ValueError("the task ownership was transferred; re-claim it")
+    token = _require_attempt(run, attempt_id, principal)
     result = resume_run(
-        run_id, Path(patch_path) if patch_path else None, executor
+        run_id, Path(patch_path) if patch_path else None, executor,
+        require_beads_attempt=token,
     )
     attempts = result.get("attempts") or []
     return {
@@ -320,15 +332,16 @@ def submit_result(
 
 
 def run_results(
-    run_id: str, *, principal: str | None = None, agent_id: str | None = None,
-    attempt_id: str | None = None,
+    run_id: str, *, principal: str | None = None,
 ) -> dict[str, Any]:
-    """Execution and review results for one run."""
+    """Execution and review results for one run.
+
+    A pure read: it never refreshes the ownership lease and never discloses
+    the attempt token.
+    """
     _validate_run(run_id)
     _validate_principal(principal)
     run = get_run(run_id)
-    _fence_attempt(run, attempt_id)
-    ownership_current = _heartbeat(run, principal)
     attempts = run.get("attempts") or []
     review = run.get("review") or {}
     delivery = run.get("delivery") or {}
@@ -342,7 +355,6 @@ def run_results(
         "pull_request": delivery.get("pull_request"),
         "beads_outcome": run.get("beads_outcome"),
         "ownership": _ownership_view(run, principal),
-        "ownership_current": ownership_current,
         "check_excerpt": _check_excerpt(run_id, run),
     }
 
@@ -368,51 +380,71 @@ def queue_view() -> dict[str, Any]:
     }
 
 
-def resume_work(
-    run_id: str, *, principal: str | None = None, agent_id: str | None = None,
-    attempt_id: str | None = None,
+def heartbeat_work(
+    run_id: str, *, principal: str | None = None, attempt_id: str | None = None,
 ) -> dict[str, Any]:
-    """Resume interrupted work: retry a failed run or recover an in-flight one."""
+    """Explicitly renew the native ownership lease for long agent work.
+
+    The authorized owner only: a missing or superseded token is refused
+    rather than bypassed, and a transferred ownership is reported instead
+    of silently renewed.
+    """
     _validate_run(run_id)
     _validate_principal(principal)
     run = get_run(run_id)
-    _fence_attempt(run, attempt_id)
-    owner = run.get("beads_principal")
-    if isinstance(owner, str) and principal is not None and principal != owner:
-        raise ValueError("the task ownership belongs to another session")
-    if _heartbeat(run, principal) is False:
+    token = _require_attempt(run, attempt_id, principal)
+    task_id = run.get("beads_task")
+    if not isinstance(task_id, str):
+        raise ValueError("the run has no Beads task to renew")
+    refreshed = beads_service.heartbeat(
+        _project_root(), str(run.get("workspace_id")), task_id,
+        principal if principal is not None else str(run.get("beads_principal")),
+        manifest_path=_manifest_path(),
+    )
+    if not refreshed:
         raise ValueError("the task ownership was transferred; re-claim it")
+    return {"run_id": run_id, "ownership_current": True, "attempt_id": token}
+
+
+def resume_work(
+    run_id: str, *, principal: str | None = None, attempt_id: str | None = None,
+) -> dict[str, Any]:
+    """Resume interrupted work: retry a failed run or recover an in-flight one.
+
+    The current attempt token is mandatory and verified under the same lock
+    as the mutation.
+    """
+    _validate_run(run_id)
+    _validate_principal(principal)
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, principal)
     status = run.get("status")
     if status == "failed":
-        result = retry_run(run_id)
+        result = retry_run(run_id, require_beads_attempt=token)
     elif status in {"awaiting_candidate", "queued", "interrupted", "running"}:
-        result = resume_run(run_id, None, None, recover=True)
+        result = resume_run(
+            run_id, None, None, recover=True, require_beads_attempt=token,
+        )
     else:
         raise ValueError("this run has nothing to resume")
     return {"run_id": run_id, "status": result.get("status")}
 
 
-def complete_work(run_id: str, *, principal: str | None = None) -> dict[str, Any]:
+def complete_work(
+    run_id: str, *, principal: str | None = None, attempt_id: str | None = None,
+) -> dict[str, Any]:
     """Close the originating Beads task with the verified run receipt.
 
-    Completion is refused for a session that no longer holds the native
-    ownership of the task, so exactly one owner ever records the outcome.
+    The current attempt token is mandatory; the native close is a CAS
+    update guarded by the ownership principal, so a handoff between the
+    check and the write can never be overwritten and exactly one owner
+    ever records the outcome.
     """
     _validate_run(run_id)
     _validate_principal(principal)
     run = get_run(run_id)
-    owner = run.get("beads_principal")
-    task_id = run.get("beads_task")
-    if isinstance(owner, str) and isinstance(task_id, str):
-        if principal is not None and principal != owner:
-            raise ValueError("the task ownership belongs to another session")
-        current = beads_service.owner_of(
-            _project_root(), str(run.get("workspace_id")), task_id,
-            manifest_path=_manifest_path(),
-        )
-        if current is not None and current != owner:
-            raise ValueError("the task ownership was transferred; the current owner completes it")
-    result = beads_service.complete_run(run_id)
+    token = _require_attempt(run, attempt_id, principal)
+    result = beads_service.complete_run(run_id, require_beads_attempt=token)
     return {
         "run_id": run_id,
         "status": result.get("status"),

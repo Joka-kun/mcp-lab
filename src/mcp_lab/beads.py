@@ -50,12 +50,25 @@ def _reader(
 
 
 
-def complete_run(run_id: str) -> dict[str, Any]:
-    """Close the originating task with a retry-safe reviewed run receipt."""
+def complete_run(
+    run_id: str, *, require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
+    """Close the originating task with a retry-safe reviewed run receipt.
+
+    The close is a native CAS update guarded by the run's ownership
+    principal (Beads exits 13 when the precondition no longer holds and
+    writes nothing), so a handoff between the check and the write can
+    never be overwritten. The receipt is stored in the task notes and in
+    the Beads audit trail under the owner's actor identity.
+    """
     from mcp_lab.artifacts import component_install_status
     from mcp_lab.orchestrator import _locked_run, _save
 
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None:
+            current = run.get("beads_attempt")
+            if not isinstance(current, str) or current != require_beads_attempt:
+                raise ValueError("the attempt is no longer current; re-claim the task")
         admission = run.get("beads_admission")
         task_id = run.get("beads_task")
         review = run.get("review") or {}
@@ -86,6 +99,8 @@ def complete_run(run_id: str) -> dict[str, Any]:
         executable = component_install_status(project_root, "beads", manifest_path=manifest)
         if executable is None:
             raise ValueError("pinned Beads is not installed; run components install beads")
+        principal = run.get("beads_principal")
+        guarded = isinstance(principal, str)
 
         with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
             environment = {
@@ -106,14 +121,34 @@ def complete_run(run_id: str) -> dict[str, Any]:
 
             task = _exact_task(command, task_id)
             if task.get("status") == "closed":
-                if task.get("close_reason") != reason:
+                if task.get("close_reason") != reason and task.get("notes") != reason:
                     raise ValueError("Beads task was closed with a different outcome")
             else:
                 if previous is not None:
                     raise ValueError("the Beads task was reopened after the recorded outcome")
-                command("close", task_id, "--reason", reason)
+                if guarded:
+                    result = run_bounded_process(
+                        [
+                            str(executable), "--sandbox", "--actor", principal,
+                            "update", task_id,
+                            "--if-assignee", principal, "--if-status", "in_progress",
+                            "--status", "closed", "--notes", reason, "--json",
+                        ],
+                        cwd=workspace, environment=environment, timeout_seconds=30,
+                        max_total_output_bytes=1024 * 1024,
+                    )
+                    if result.returncode == 13:
+                        raise OwnershipError(
+                            "the task ownership was transferred before completion"
+                        )
+                    if result.returncode:
+                        raise ValueError(f"Beads update failed (exit {result.returncode})")
+                else:
+                    command("close", task_id, "--reason", reason)
                 task = _exact_task(command, task_id)
-                if task.get("status") != "closed" or task.get("close_reason") != reason:
+                if task.get("status") != "closed" or (
+                    task.get("close_reason") != reason and task.get("notes") != reason
+                ):
                     raise RuntimeError("Beads did not confirm the requested outcome")
         if previous is None:
             run["beads_outcome"] = receipt

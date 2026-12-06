@@ -33,20 +33,26 @@ _BASE_TOOLS = {
     "codebase_search",
     "codebase_trace",
 }
-_DEV_TOOLS = {
+# The read/authority boundary: the state-changing developer tools are
+# behind the read-only flag, the pure reads stay available in both modes.
+_DEV_READ_TOOLS = {
     "dev_tasks",
-    "dev_claim",
     "dev_context",
-    "dev_submit",
     "dev_results",
     "dev_queue",
+}
+_DEV_WRITE_TOOLS = {
+    "dev_claim",
+    "dev_submit",
+    "dev_heartbeat",
     "dev_resume",
     "dev_complete",
 }
 FULL_TOOL_SET = (
-    _BASE_TOOLS | _DEV_TOOLS | {"workspace_register"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
+    _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
+    | {"workspace_register"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
-READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_TOOLS | _INFRA_READ_TOOLS
+READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_READ_TOOLS | _INFRA_READ_TOOLS
 
 
 def unwrap_result(result):
@@ -119,6 +125,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
                         patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
                         patch("mcp_lab.developer.submit_result", return_value={"status": "verified"}) as submit,
+                        patch("mcp_lab.developer.heartbeat_work", return_value={"ownership_current": True}) as heartbeat,
                         patch("mcp_lab.developer.run_results", return_value={"status": "verified"}) as results,
                         patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
                         patch("mcp_lab.developer.resume_work", return_value={"status": "queued"}) as resume,
@@ -143,12 +150,13 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                             spec_change="my-change", project_id="proj",
                         )
 
+                        # Pure reads: no agent_id, no attempt token.
                         viewed = await client.call_tool(
-                            "dev_context", {"target": "t1", "agent_id": "agent-a", "workspace_id": "w1"},
+                            "dev_context", {"target": "t1", "workspace_id": "w1"},
                         )
                         self.assertEqual(unwrap_result(viewed), {"kind": "run"})
                         context.assert_called_once_with(
-                            "t1", principal=principal, agent_id="agent-a", workspace_id="w1",
+                            "t1", principal=principal, workspace_id="w1",
                         )
 
                         submitted = await client.call_tool(
@@ -162,12 +170,20 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                             principal=principal, agent_id="agent-a", attempt_id="tok",
                         )
 
+                        renewed = await client.call_tool(
+                            "dev_heartbeat", {"run_id": "r1", "attempt_id": "tok"},
+                        )
+                        self.assertEqual(unwrap_result(renewed), {"ownership_current": True})
+                        heartbeat.assert_called_once_with(
+                            "r1", principal=principal, attempt_id="tok",
+                        )
+
                         outcome = await client.call_tool(
-                            "dev_results", {"run_id": "r1", "agent_id": "agent-a", "attempt_id": "tok"},
+                            "dev_results", {"run_id": "r1"},
                         )
                         self.assertEqual(unwrap_result(outcome), {"status": "verified"})
                         results.assert_called_once_with(
-                            "r1", principal=principal, agent_id="agent-a", attempt_id="tok",
+                            "r1", principal=principal,
                         )
 
                         depth = await client.call_tool("dev_queue", {})
@@ -175,16 +191,20 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         queue.assert_called_once_with()
 
                         resumed = await client.call_tool(
-                            "dev_resume", {"run_id": "r1", "agent_id": "agent-a"},
+                            "dev_resume", {"run_id": "r1", "attempt_id": "tok"},
                         )
                         self.assertEqual(unwrap_result(resumed), {"status": "queued"})
                         resume.assert_called_once_with(
-                            "r1", principal=principal, agent_id="agent-a", attempt_id=None,
+                            "r1", principal=principal, attempt_id="tok",
                         )
 
-                        closed = await client.call_tool("dev_complete", {"run_id": "r1"})
+                        closed = await client.call_tool(
+                            "dev_complete", {"run_id": "r1", "attempt_id": "tok"},
+                        )
                         self.assertEqual(unwrap_result(closed), {"status": "verified"})
-                        complete.assert_called_once_with("r1", principal=principal)
+                        complete.assert_called_once_with(
+                            "r1", principal=principal, attempt_id="tok",
+                        )
 
     async def test_codebase_tools_require_registered_workspace_and_delegate_to_scout(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
