@@ -225,6 +225,8 @@ def _parser() -> argparse.ArgumentParser:
     workflow_start.add_argument("--beads-task", help="existing Beads task ID for queued execution")
     workflow_start.add_argument("--spec-change", help="OpenSpec change associated with the run")
     workflow_start.add_argument("--resource-memory-mb", type=int, help="individual worker memory limit for this run in MiB; default is the shared budget")
+    workflow_start.add_argument("--resource-cpus", type=float, help="individual worker CPU limit for this run; default is the shared budget")
+    workflow_start.add_argument("--resource-timeout-seconds", type=int, help="individual worker timeout for this run in seconds; default is the shared budget")
     workflow_start.add_argument("--check", nargs=argparse.REMAINDER, required=True, help="absolute executable followed by arguments; place last")
     workflow_start.set_defaults(handler="workflow_start")
     workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
@@ -404,6 +406,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     beads_root=project_root if args.from_beads else None,
                     beads_manifest=manifest_path,
                     resource_memory_bytes=args.resource_memory_mb * 1024 * 1024 if args.resource_memory_mb else None,
+                    resource_cpus=args.resource_cpus,
+                    resource_timeout_seconds=args.resource_timeout_seconds,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)

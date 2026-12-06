@@ -787,7 +787,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         def resume(run_id, *_args, **_kwargs):
             state["active"] += 1
             state["peak"] = max(state["peak"], state["active"])
-            pending.remove(run_id)
+            if run_id in pending:  # a stale deferred entry may re-enter a completed run
+                pending.remove(run_id)
             state["executed"].append(run_id)
             state["active"] -= 1
             return {"status": "verified"}
@@ -806,6 +807,156 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         # though eight CPU slots are available.
         self.assertEqual(state["peak"], 1)
         self.assertEqual(sorted(state["executed"]), ["big-a", "big-b"])
+
+    def test_skip_and_continue_dispatches_small_runs_past_a_large_one(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        capacity = ResourceReport(cpu_slots=8, memory_bytes=2 * 1024**3, disk_bytes=8 * 1024**3)
+        executed = []
+
+        def resume(run_id, *_args, **_kwargs):
+            executed.append(run_id)
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["big-a", "small-1", "small-2"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._memory_budget_for",
+                  side_effect=lambda run_id: 3 * 1024**3 if run_id == "big-a" else 1024**3),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
+        # The large run that does not fit no longer blocks the queue behind it.
+        self.assertEqual(sorted(executed), ["small-1", "small-2"])
+
+    def test_repeated_skips_still_dispatch_the_large_run(self):
+        import signal as signals
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        narrow = ResourceReport(cpu_slots=4, memory_bytes=2 * 1024**3, disk_bytes=8 * 1024**3)
+        wide = ResourceReport(cpu_slots=4, memory_bytes=4 * 1024**3, disk_bytes=8 * 1024**3)
+        state = {"wide": False, "executed": []}
+
+        def resume(run_id, *_args, **_kwargs):
+            state["executed"].append(run_id)
+            if run_id == "small-2":
+                state["wide"] = True
+            if run_id == "big-a":
+                os.kill(os.getpid(), signals.SIGTERM)
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["small-1", "small-2", "big-a"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._memory_budget_for",
+                  side_effect=lambda run_id: 3 * 1024**3 if run_id == "big-a" else 1024**3),
+        ):
+            self.assertEqual(work_queue(capacity=lambda: wide if state["wide"] else narrow), 0)
+        # big-a never fit the narrow capacity and was skipped without blocking
+        # the queue; the deferred priority dispatched it once the wider report
+        # allowed it, even though new small runs kept flowing.
+        self.assertEqual(state["executed"][:2], ["small-1", "small-2"])
+        self.assertIn("big-a", state["executed"])
+
+    def test_reservation_expires_after_the_report_lag(self):
+        import signal as signals
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        capacity = ResourceReport(cpu_slots=2, memory_bytes=1500 * 1024**2, disk_bytes=8 * 1024**3)
+        clock = {"now": 0.0}
+        state = {"active": 0, "peak": 0, "executed": [], "release": None}
+        state["release"] = Event()
+
+        def resume(run_id, *_args, **_kwargs):
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            state["executed"].append(run_id)
+            if run_id == "run-1":
+                # The report cannot yet reflect this container; jump the clock
+                # past the bounded report lag while the run is still in flight.
+                clock["now"] = 10.0
+                state["release"].wait(timeout=5)
+            if run_id == "run-2":
+                state["release"].set()
+            state["active"] -= 1
+            return {"status": "verified"}
+
+        def terminate_on_sleep(_seconds):
+            os.kill(os.getpid(), signals.SIGTERM)
+
+        scans = [["run-1", "run-2"], []]
+        calls = {"n": 0}
+
+        def recover():
+            calls["n"] += 1
+            return list(scans[min(calls["n"] - 1, len(scans) - 1)])
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", side_effect=recover),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._memory_budget_for", return_value=1024**3),
+            patch("mcp_lab.orchestrator.time.monotonic", side_effect=lambda: clock["now"]),
+            patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
+        ):
+            self.assertEqual(work_queue(capacity=lambda: capacity), 0)
+        # While run-1's reservation is fresh it is subtracted once; after the
+        # bounded report lag the stale report is authoritative and run-2 is
+        # admitted while run-1 is still in flight.
+        self.assertGreaterEqual(state["peak"], 2)
+        self.assertEqual(sorted(state["executed"]), ["run-1", "run-2"])
+
+    def test_per_run_cpu_budget_gates_admission(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        executed = []
+
+        def resume(run_id, *_args, **_kwargs):
+            executed.append(run_id)
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["wide-a", "narrow-1", "narrow-2"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._cpu_budget_for",
+                  side_effect=lambda run_id: 3.0 if run_id == "wide-a" else 1.0),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
+        # wide-a needs three of the two available slots and is skipped without
+        # blocking the single-CPU runs behind it.
+        self.assertEqual(sorted(executed), ["narrow-1", "narrow-2"])
+
+    def test_worker_lock_releases_when_a_run_interrupts(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        interruption = KeyboardInterrupt("worker interrupted")
+        calls = {"n": 0}
+
+        def resume(run_id, *_args, **_kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise interruption
+            return {"status": "verified"}
+
+        # One slot: run-b stays queued while run-a interrupts the first
+        # coordinator.
+        capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                work_queue(once=True, capacity=capacity)
+            # The worker lock released on the exception path: a new
+            # coordinator acquires it and recovers the interrupted work.
+            self.assertEqual(work_queue(once=True, capacity=capacity), 0)
+        self.assertEqual(calls["n"], 3)
 
     def test_slot_count_validation_rejects_invalid_values(self):
         from mcp_lab.orchestrator import _validate_slot_count

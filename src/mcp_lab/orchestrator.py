@@ -19,6 +19,7 @@ from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.git import run_git as _git
 from mcp_lab.resources import (
+    RUN_CPUS,
     RUN_DISK_BYTES,
     RUN_MEMORY_BYTES,
     ResourceReport,
@@ -33,6 +34,9 @@ _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _MAX_PATCH = 2 * 1024 * 1024
 _MAX_ATTEMPTS = 3
 _BEADS_RECHECK_SECONDS = 30
+# Bounded window during which a freshly dispatched run's reservation is
+# subtracted from a resource report that cannot yet reflect its container.
+_REPORT_LAG_SECONDS = 5.0
 _SHELLS = {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 
 
@@ -104,6 +108,8 @@ def start_run(
     request_key: str | None = None, beads_task: str | None = None, spec_change: str | None = None,
     beads_root: Path | None = None, beads_manifest: Path | None = None,
     resource_memory_bytes: int | None = None,
+    resource_cpus: float | None = None,
+    resource_timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
@@ -135,6 +141,18 @@ def start_run(
         or resource_memory_bytes <= 0
     ):
         raise ValueError("resource_memory_bytes must be a positive integer")
+    if resource_cpus is not None and (
+        isinstance(resource_cpus, bool)
+        or not isinstance(resource_cpus, (int, float))
+        or resource_cpus <= 0
+    ):
+        raise ValueError("resource_cpus must be a positive number")
+    if resource_timeout_seconds is not None and (
+        not isinstance(resource_timeout_seconds, int)
+        or isinstance(resource_timeout_seconds, bool)
+        or resource_timeout_seconds <= 0
+    ):
+        raise ValueError("resource_timeout_seconds must be a positive integer")
     candidate = _read_patch(patch) if queue and patch is not None else None
     selected_executor = _workflow_executable(executor, worker_image) if queue and executor is not None else None
     _, root = resolve_workspace(workspace_id)
@@ -144,7 +162,7 @@ def start_run(
     if request_key is not None:
         identity = [
             project_id, request, check, worker_image, selected_executor,
-            resource_memory_bytes,
+            resource_memory_bytes, resource_cpus, resource_timeout_seconds,
             hashlib.sha256(candidate).hexdigest() if candidate is not None else None,
         ]
         if spec_change is not None:
@@ -184,6 +202,10 @@ def start_run(
         run["worker_image"] = worker_image
     if resource_memory_bytes is not None:
         run["resource_memory_bytes"] = resource_memory_bytes
+    if resource_cpus is not None:
+        run["resource_cpus"] = resource_cpus
+    if resource_timeout_seconds is not None:
+        run["resource_timeout_seconds"] = resource_timeout_seconds
     _write(directory / "request.txt", (request + "\n").encode())
     if queue:
         run["status"] = "queued"
@@ -237,15 +259,20 @@ def _workflow_executable(value: str, image: str | None) -> str:
 
 def _launch(
     argv: list[str], workspace: Path, home: Path, *, image: str | None = None,
-    memory_bytes: int | None = None, **variables: str,
+    memory_bytes: int | None = None, cpus: float | None = None,
+    timeout_seconds: int | None = None, **variables: str,
 ) -> ProcessResult:
     if image is not None:
         from mcp_lab.docker_worker import launch
 
-        return launch(image, argv, workspace, home, variables, memory_bytes=memory_bytes)
+        return launch(
+            image, argv, workspace, home, variables,
+            memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
+        )
     return run_bounded_process(
         argv, cwd=workspace, environment=git_environment(home) | variables,
-        timeout_seconds=180, max_total_output_bytes=_MAX_PATCH,
+        timeout_seconds=180 if timeout_seconds is None else timeout_seconds,
+        max_total_output_bytes=_MAX_PATCH,
     )
 
 
@@ -539,7 +566,13 @@ def _verify(
     checkout, home = _checkout(root, scratch, run["base_commit"])
     patch_path = attempt_dir / "candidate.patch"
     if executor is not None:
-        generated = _launch([executor], checkout, home, image=run.get("worker_image"), memory_bytes=run.get("resource_memory_bytes"), MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
+        generated = _launch(
+            [executor], checkout, home, image=run.get("worker_image"),
+            memory_bytes=run.get("resource_memory_bytes"),
+            cpus=run.get("resource_cpus"),
+            timeout_seconds=run.get("resource_timeout_seconds"),
+            MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
+        )
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
         if generated.returncode:
             raise RuntimeError(f"local executor exited with status {generated.returncode}")
@@ -556,7 +589,12 @@ def _verify(
     expected_tree = _git(checkout, home, "write-tree")
     if expected_tree == _git(checkout, home, "rev-parse", "HEAD^{tree}"):
         raise ValueError("candidate does not change the recorded Git tree")
-    result = _launch(run["check"], checkout, home, image=run.get("worker_image"), memory_bytes=run.get("resource_memory_bytes"))
+    result = _launch(
+        run["check"], checkout, home, image=run.get("worker_image"),
+        memory_bytes=run.get("resource_memory_bytes"),
+        cpus=run.get("resource_cpus"),
+        timeout_seconds=run.get("resource_timeout_seconds"),
+    )
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())
     attempt["check_exit_code"] = result.returncode
@@ -607,6 +645,22 @@ def _memory_budget_for(run_id: str) -> int:
     return RUN_MEMORY_BYTES
 
 
+
+def _cpu_budget_for(run_id: str) -> float:
+    """The run's declared CPU requirement, or the shared default budget."""
+    try:
+        run = run_store.load(Path("runs") / run_id)
+        declared = run.get("resource_cpus")
+        if (
+            isinstance(declared, (int, float))
+            and not isinstance(declared, bool)
+            and declared > 0
+        ):
+            return float(declared)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return float(RUN_CPUS)
+
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
     jobs: int = 0, capacity: Callable[[], ResourceReport] | None = None,
@@ -619,12 +673,15 @@ def work_queue(
     executing run gets one OS thread — queued runs get none — and the
     effective concurrency is recomputed from a resource report every
     dispatch cycle, so capacity grows and shrinks without restarting the
-    coordinator. The coordinator keeps a reservation ledger of running and
-    starting runs, so consumption is counted exactly once; when resources
-    are exhausted nothing is dispatched and runs stay queued. A run may
-    declare an individual memory requirement, admitted against the ledger
-    and passed to its worker container. SIGINT/SIGTERM stop new dispatch,
-    let in-flight runs finish and release the worker lock.
+    coordinator. A run that does not fit is skipped without blocking the
+    queue behind it and regains deferred priority on the next cycles, so
+    large runs are neither blocked nor starved. The coordinator keeps a
+    reservation ledger of running and starting runs: a reservation is
+    subtracted only while the fresh report cannot yet reflect its container
+    (bounded report lag), so consumption is counted exactly once. A run may
+    declare individual CPU, memory and timeout budgets, admitted against the
+    ledger and passed to its worker container. SIGINT/SIGTERM stop new
+    dispatch, let in-flight runs finish and release the worker lock.
     """
     import queue as _queue
     import signal
@@ -662,7 +719,7 @@ def work_queue(
         return False
 
     completions: "_queue.SimpleQueue" = _queue.SimpleQueue()
-    active: dict[str, int] = {}  # run_id -> reserved memory budget
+    active: dict[str, tuple[int, float, float]] = {}  # run_id -> (memory, CPUs, reservation expiry)
     threads: set[threading.Thread] = set()
 
     def worker(run_id: str) -> None:
@@ -677,7 +734,7 @@ def work_queue(
     failed = 0
     scan: Iterator[str] | None = None
     scan_done = False
-    held: str | None = None
+    deferred: list[str] = []  # skipped runs regain priority next cycle
     next_admission = 0.0
     try:
         with _exclusive_operation(
@@ -691,6 +748,9 @@ def work_queue(
                     except _queue.Empty:
                         break
                     active.pop(run_id, None)
+                    if run_id in deferred:
+                        # A completed run must not re-enter from the deferred list.
+                        deferred.remove(run_id)
                     if isinstance(outcome, BaseException):
                         raise outcome
                     failed |= outcome
@@ -711,8 +771,9 @@ def work_queue(
                             next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
                     scan = chain((first,), remaining) if first is not None else iter(())
 
-                # Dispatch as far as the available resources allow.
-                if not stopping and scan is not None:
+                # Dispatch as far as the available resources allow; deferred
+                # runs are reconsidered even when the queue scan is exhausted.
+                if not stopping and (scan is not None or deferred):
                     current = probe()
                     cpu = 1 if current.cpu_slots is None else max(0, current.cpu_slots)
                     memory = (
@@ -723,26 +784,44 @@ def work_queue(
                         RUN_DISK_BYTES if current.disk_bytes is None
                         else max(0, current.disk_bytes)
                     )
-                    # Subtract the reservations of running and starting runs.
-                    cpu -= len(active)
-                    memory -= sum(active.values())
-                    disk -= len(active) * RUN_DISK_BYTES
+                    # Subtract the reservations of runs whose containers the
+                    # fresh report cannot yet reflect (bounded report lag);
+                    # afterwards the report's real usage is authoritative and
+                    # the budget is never subtracted twice.
+                    if active:
+                        now = time.monotonic()
+                        for budget, cpus, expiry in active.values():
+                            if now < expiry:
+                                cpu -= cpus
+                                memory -= budget
+                                disk -= RUN_DISK_BYTES
+                    # A run that does not fit is set aside and retried on the
+                    # next cycle with deferred priority; it never blocks the
+                    # runs behind it within a cycle.
+                    skipped: list[str] = []
                     while not stopping:
                         if desired and len(active) >= desired:
                             break
-                        if held is not None:
-                            run_id, held = held, None
-                        else:
+                        if deferred:
+                            # Skipped runs regain priority before new ones,
+                            # so large runs are not starved by small ones.
+                            run_id = deferred.pop(0)
+                        elif scan is not None:
                             try:
                                 run_id = next(scan)
                             except StopIteration:
                                 scan = None
                                 scan_done = True
                                 break
+                        else:
+                            break
                         budget = _memory_budget_for(run_id)
-                        if cpu >= 1 and memory >= budget and disk >= RUN_DISK_BYTES:
-                            active[run_id] = budget
-                            cpu -= 1
+                        cpus = _cpu_budget_for(run_id)
+                        if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES:
+                            active[run_id] = (
+                                budget, cpus, time.monotonic() + _REPORT_LAG_SECONDS,
+                            )
+                            cpu -= cpus
                             memory -= budget
                             disk -= RUN_DISK_BYTES
                             thread = threading.Thread(
@@ -752,11 +831,12 @@ def work_queue(
                             threads.add(thread)
                             thread.start()
                         else:
-                            held = run_id
-                            break
+                            # Skip without blocking the queue behind it.
+                            skipped.append(run_id)
+                    deferred = deferred + skipped
 
                 # Exit decisions.
-                if once and not active and (scan is None or held is not None):
+                if once and not active and (scan is None or deferred):
                     return int(failed)
                 if stopping and not active:
                     return int(failed)
@@ -766,6 +846,9 @@ def work_queue(
                     except _queue.Empty:
                         continue
                     active.pop(run_id, None)
+                    if run_id in deferred:
+                        # A completed run must not re-enter from the deferred list.
+                        deferred.remove(run_id)
                     if isinstance(outcome, BaseException):
                         raise outcome
                     failed |= outcome

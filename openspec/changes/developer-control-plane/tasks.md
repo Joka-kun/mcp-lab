@@ -10,11 +10,11 @@
 
 ## 3. Resource controller corrections
 
-- [ ] 3.1 Skip-and-continue dispatch with deferred priority: a run that does not fit no longer blocks the queue behind it and large runs are not starved. Acceptance: a test where a large run behind small runs is dispatched while small runs keep flowing, and a test where repeated skips still lead to dispatch.
-- [ ] 3.2 Ledger correctness: subtract a running task's budget only while the fresh report cannot yet reflect its container (bounded report lag); combine the cgroup headroom with Docker-host availability (min), never double-subtract. Acceptance: unit tests for the lag window and the min-combination; a real-cgroup test on the verification host.
-- [ ] 3.3 Unify CPU quota, affinity and cpuset into one effective count; resolve cgroup limits through the coordinator's real group path (`/proc/self/cgroup`). Acceptance: parsing tests for quota/affinity/cpuset combinations and nested group paths.
-- [ ] 3.4 Per-run CPU, memory and timeout budgets: `start_run` accepts individual budgets, admission uses them, and the worker container is launched with them. Acceptance: submission, admission and container-flag tests.
-- [ ] 3.5 The worker lock releases on every exception path and coordinator exit leaves no uncontrolled active operations. Acceptance: an exception-injection test proving the lock releases and in-flight runs are accounted.
+- [x] 3.1 Skip-and-continue dispatch with deferred priority: a run that does not fit no longer blocks the queue behind it and large runs are not starved. Acceptance: a test where a large run behind small runs is dispatched while small runs keep flowing, and a test where repeated skips still lead to dispatch.
+- [x] 3.2 Ledger correctness: subtract a running task's budget only while the fresh report cannot yet reflect its container (bounded report lag); combine the cgroup headroom with Docker-host availability (min), never double-subtract. Acceptance: unit tests for the lag window and the min-combination; a real-cgroup test on the verification host.
+- [x] 3.3 Unify CPU quota, affinity and cpuset into one effective count; resolve cgroup limits through the coordinator's real group path (`/proc/self/cgroup`). Acceptance: parsing tests for quota/affinity/cpuset combinations and nested group paths.
+- [x] 3.4 Per-run CPU, memory and timeout budgets: `start_run` accepts individual budgets, admission uses them, and the worker container is launched with them. Acceptance: submission, admission and container-flag tests.
+- [x] 3.5 The worker lock releases on every exception path and coordinator exit leaves no uncontrolled active operations. Acceptance: an exception-injection test proving the lock releases and in-flight runs are accounted.
 
 ## 4. Immutable build identity
 

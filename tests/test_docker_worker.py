@@ -31,21 +31,35 @@ class DockerWorkerLaunchTests(unittest.TestCase):
                 "fixture:latest", ["/usr/bin/true"], self.home, self.home, {}, **kwargs
             )
         self.assertEqual(result.returncode, 0)
-        return captured["argv"]
+        return captured
 
     def test_default_memory_flag_comes_from_the_shared_budget(self):
-        argv = self._launch()
+        argv = self._launch()["argv"]
         self.assertIn("--memory=512m", argv)
         self.assertIn("--cpus=1", argv)
         self.assertIn("--pids-limit=64", argv)
 
     def test_individual_memory_budget_reaches_the_container_flags(self):
-        argv = self._launch(memory_bytes=1024 * 1024 * 1024)
+        argv = self._launch(memory_bytes=1024 * 1024 * 1024)["argv"]
         self.assertIn("--memory=1024m", argv)
 
     def test_memory_below_one_mebibyte_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "at least 1 MiB"):
             self._launch(memory_bytes=512 * 1024)
+
+    def test_individual_cpu_and_timeout_budgets_reach_the_container(self):
+        captured = self._launch(cpus=2.5, timeout_seconds=60)
+        argv = captured["argv"]
+        self.assertIn("--cpus=2.5", argv)
+        index = argv.index("/usr/bin/timeout")
+        self.assertEqual(argv[index + 3], "45")
+        self.assertEqual(captured["run_kwargs"]["timeout_seconds"], 60)
+
+    def test_nonpositive_cpu_and_timeout_budgets_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "positive number"):
+            self._launch(cpus=0)
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            self._launch(timeout_seconds=0)
 
 
 if __name__ == "__main__":

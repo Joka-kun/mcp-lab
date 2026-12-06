@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,8 +23,8 @@ GIB = 1024 ** 3
 
 def _fake_path(files: dict[str, str]):
     class FakePath:
-        def __init__(self, raw):
-            self._raw = str(raw)
+        def __init__(self, *parts):
+            self._raw = "/".join(str(part) for part in parts) if len(parts) > 1 else str(parts[0])
 
         def read_text(self, encoding="ascii"):
             if self._raw in files:
@@ -85,9 +86,10 @@ class CgroupParsingTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
-    def _report(self, *, quota, cores, limit, current, available, free):
+    def _report(self, *, quota, cores, cpuset=None, limit, current, available, free):
         with (
             patch.object(resources, "cpu_quota_cpus", return_value=quota),
+            patch.object(resources, "cpuset_count", return_value=cpuset),
             patch.object(resources, "effective_cpu_count", return_value=cores),
             patch.object(resources, "memory_limit_bytes", return_value=limit),
             patch.object(resources, "memory_current_bytes", return_value=current),
@@ -95,7 +97,6 @@ class ReportTests(unittest.TestCase):
             patch.object(resources, "disk_free_bytes", return_value=free),
         ):
             return report(Path("/tmp/state"))
-
     def test_cgroup_limit_minus_current_minus_reserve(self):
         result = self._report(
             quota=None, cores=8, limit=4 * GIB, current=GIB, available=99 * GIB, free=99 * GIB,
@@ -109,6 +110,13 @@ class ReportTests(unittest.TestCase):
             quota=None, cores=8, limit=None, current=None, available=2 * GIB, free=99 * GIB,
         )
         self.assertEqual(result.memory_bytes, 2 * GIB - HOST_RESERVE_BYTES)
+
+    def test_memory_takes_the_minimum_of_cgroup_headroom_and_host(self):
+        result = self._report(
+            quota=None, cores=8, limit=8 * GIB, current=GIB, available=3 * GIB, free=99 * GIB,
+        )
+        # min(8-1, 3) GiB = 3 GiB, and the reserve is subtracted exactly once.
+        self.assertEqual(result.memory_bytes, 3 * GIB - HOST_RESERVE_BYTES)
 
     def test_exhaustion_is_zero_not_unknown(self):
         exhausted = self._report(
@@ -155,6 +163,75 @@ class BudgetSlotsTests(unittest.TestCase):
         self.assertEqual(
             budget_slots(ResourceReport(8, 8 * GIB, RUN_DISK_BYTES + 1), RUN_MEMORY_BYTES), 1,
         )
+
+
+class RealCgroupTests(unittest.TestCase):
+    """The controller must agree with the real cgroup sources of its host."""
+
+    @unittest.skipUnless(Path("/sys/fs/cgroup").is_dir(), "no cgroup hierarchy")
+    def test_real_sources_produce_a_coherent_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result = report(Path(temporary))
+        for value in (result.cpu_slots, result.memory_bytes, result.disk_bytes):
+            self.assertTrue(value is None or value >= 0)
+        # Affinity is readable on every Linux host, so slots are always known.
+        self.assertIsNotNone(result.cpu_slots)
+        counts = [
+            value
+            for value in (cpu_quota_cpus(), resources.cpuset_count(), effective_cpu_count())
+            if value is not None
+        ]
+        self.assertEqual(result.cpu_slots, int(min(counts) // resources.RUN_CPUS))
+
+
+
+class CgroupGroupPathTests(unittest.TestCase):
+    def test_nested_v2_group_paths_are_resolved(self):
+        with _fake_path({
+            "/proc/self/cgroup": "0::/kubepods/besteffort/pod-abc\n",
+            "/sys/fs/cgroup/kubepods/besteffort/pod-abc/cpu.max": "400000 100000\n",
+            "/sys/fs/cgroup/kubepods/besteffort/pod-abc/memory.max": "2147483648\n",
+        }):
+            self.assertEqual(cpu_quota_cpus(), 4.0)
+            self.assertEqual(memory_limit_bytes(), 2147483648)
+
+    def test_v1_controller_paths_are_resolved(self):
+        with _fake_path({
+            "/proc/self/cgroup": "11:memory:/docker/abc\n3:cpu,cpuacct:/docker/abc\n",
+            "/sys/fs/cgroup/cpu/docker/abc/cpu.cfs_quota_us": "300000\n",
+            "/sys/fs/cgroup/cpu/docker/abc/cpu.cfs_period_us": "100000\n",
+            "/sys/fs/cgroup/memory/docker/abc/memory.limit_in_bytes": "1073741824\n",
+        }):
+            self.assertEqual(cpu_quota_cpus(), 3.0)
+            self.assertEqual(memory_limit_bytes(), 1073741824)
+
+    def test_cpuset_lists_are_counted(self):
+        with _fake_path({
+            "/proc/self/cgroup": "0::/\n",
+            "/sys/fs/cgroup/cpuset.cpus.effective": "0-3,8\n",
+        }):
+            self.assertEqual(resources.cpuset_count(), 5)
+        with _fake_path({
+            "/proc/self/cgroup": "0::/\n",
+            "/sys/fs/cgroup/cpuset.cpus.effective": "max\n",
+        }):
+            self.assertIsNone(resources.cpuset_count())
+        with _fake_path({
+            "/proc/self/cgroup": "0::/\n",
+            "/sys/fs/cgroup/cpuset.cpus.effective": "3-6\n",
+        }):
+            self.assertEqual(resources.cpuset_count(), 4)
+
+    def test_cpu_slots_unify_quota_cpuset_and_affinity(self):
+        with _fake_path({
+            "/proc/self/cgroup": "0::/\n",
+            "/sys/fs/cgroup/cpu.max": "800000 100000\n",
+            "/sys/fs/cgroup/cpuset.cpus.effective": "0-5\n",
+        }):
+            with patch.object(resources.os, "sched_getaffinity", return_value=set(range(16))):
+                result = report(Path("/tmp/state"))
+        # min(quota 8, cpuset 6, affinity 16) = 6 slots.
+        self.assertEqual(result.cpu_slots, 6)
 
 
 if __name__ == "__main__":

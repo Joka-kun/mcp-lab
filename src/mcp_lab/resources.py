@@ -1,10 +1,13 @@
 """Compact resource controller for coordinator concurrency.
 
 Reports the resources available to the workflow coordinator — CPU slots,
-memory bytes and disk bytes — from primary sources only: cgroup v2/v1
-limits minus current usage (never re-subtracting what MemAvailable already
-nets out), CPU affinity, host memory and state-directory disk space, minus
-a documented headroom reserve for MCP Lab itself and other host processes.
+memory bytes and disk bytes — from primary sources only: this process's
+cgroup limits resolved through /proc/self/cgroup minus current usage, one
+unified CPU count (cgroup quota, cpuset and affinity), host available
+memory and state-directory disk space, minus a documented headroom reserve
+for MCP Lab itself and other host processes. Memory combines the cgroup
+headroom with host availability as their minimum, so a container
+coordinator is bounded by its own cgroup and never oversubscribes the host.
 
 Every quantity may be ``None`` (unknown) or zero (exhausted); the two are
 never conflated. The coordinator admits a run only when its memory budget
@@ -55,18 +58,99 @@ def _read_int(path: Path) -> int | None:
         return None
 
 
-def cpu_quota_cpus() -> float | None:
-    """CPU quota in whole CPUs from cgroup v2 or v1; None when unlimited."""
+def _group_paths() -> dict[str, str]:
+    """This process's cgroup membership, resolved from /proc/self/cgroup.
+
+    Keys: ``v2`` for the unified hierarchy and ``cpu``/``memory``/``cpuset``
+    for the legacy controllers. An unreadable file yields no paths and the
+    callers fall back to the cgroupfs root, which is correct inside a
+    cgroup-namespaced container.
+    """
     try:
-        fields = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="ascii").split()
+        lines = Path("/proc/self/cgroup").read_text(encoding="ascii").splitlines()
+    except (OSError, ValueError):
+        return {}
+    paths: dict[str, str] = {}
+    for line in lines:
+        fields = line.split(":", 2)
+        if len(fields) != 3:
+            continue
+        identifiers, controllers, path = fields
+        if identifiers == "0" and not controllers:
+            paths.setdefault("v2", path)
+            continue
+        for controller in controllers.split(","):
+            if controller in {"cpu", "memory", "cpuset"}:
+                paths.setdefault(controller, path)
+    return paths
+
+
+def _cgroup_path(*parts: str) -> Path:
+    """A cgroup file path with the process's group path folded in."""
+    joined = "/".join(part.strip("/") for part in parts if part.strip("/"))
+    return Path("/sys/fs/cgroup", joined) if joined else Path("/sys/fs/cgroup")
+
+
+def _read_cpu_list(text: str | None) -> int | None:
+    """Count the CPUs of a cpuset list such as ``0-3,8``; None when unknown."""
+    if text is None:
+        return None
+    text = text.strip()
+    if not text or text == "max":
+        return None
+    total = 0
+    for entry in text.split(","):
+        bounds = entry.split("-")
+        if len(bounds) == 1:
+            if not bounds[0].isdigit():
+                return None
+            total += 1
+        elif len(bounds) == 2 and bounds[0].isdigit() and bounds[1].isdigit():
+            low, high = int(bounds[0]), int(bounds[1])
+            if high < low:
+                return None
+            total += high - low + 1
+        else:
+            return None
+    return total
+
+
+def cpuset_count() -> int | None:
+    """The CPU count pinned by the cpuset controller; None when unrestricted."""
+    group = _group_paths()
+    if "v2" in group:
+        candidates = [
+            _cgroup_path(group["v2"], "cpuset.cpus.effective"),
+            _cgroup_path(group["v2"], "cpuset.cpus"),
+        ]
+    else:
+        candidates = [
+            _cgroup_path("cpuset", group.get("cpuset", ""), "cpuset.effective_cpus"),
+            _cgroup_path("cpuset", group.get("cpuset", ""), "cpuset.cpus"),
+        ]
+    for path in candidates:
+        try:
+            count = _read_cpu_list(path.read_text(encoding="ascii"))
+        except (OSError, ValueError):
+            continue
+        if count is not None:
+            return count
+    return None
+
+
+def cpu_quota_cpus() -> float | None:
+    """CPU quota in whole CPUs from this process's cgroup (v2 or v1)."""
+    group = _group_paths()
+    try:
+        fields = _cgroup_path(group.get("v2", ""), "cpu.max").read_text(encoding="ascii").split()
         if len(fields) == 2 and fields[0] != "max":
             quota, period = int(fields[0]), int(fields[1])
             if period > 0:
                 return quota / period
     except (OSError, ValueError):
         pass
-    quota = _read_int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"))
-    period = _read_int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us"))
+    quota = _read_int(_cgroup_path("cpu", group.get("cpu", ""), "cpu.cfs_quota_us"))
+    period = _read_int(_cgroup_path("cpu", group.get("cpu", ""), "cpu.cfs_period_us"))
     if quota is not None and quota > 0 and period:
         return quota / period
     return None
@@ -84,22 +168,28 @@ def effective_cpu_count() -> int | None:
 
 
 def memory_limit_bytes() -> int | None:
-    """The effective cgroup memory limit, or None when unlimited/unknown."""
-    limit = _read_int(Path("/sys/fs/cgroup/memory.max"))
+    """The effective cgroup memory limit of this process, or None if unlimited."""
+    group = _group_paths()
+    limit = _read_int(_cgroup_path(group.get("v2", ""), "memory.max"))
     if limit is not None:
         return None if limit >= _V1_NO_LIMIT else limit
-    limit = _read_int(Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"))
+    limit = _read_int(
+        _cgroup_path("memory", group.get("memory", ""), "memory.limit_in_bytes")
+    )
     if limit is not None and limit < _V1_NO_LIMIT:
         return limit
     return None
 
 
 def memory_current_bytes() -> int | None:
-    """Current cgroup memory usage, or None when unknown."""
-    current = _read_int(Path("/sys/fs/cgroup/memory.current"))
+    """Current cgroup memory usage of this process's group, or None."""
+    group = _group_paths()
+    current = _read_int(_cgroup_path(group.get("v2", ""), "memory.current"))
     if current is not None:
         return current
-    return _read_int(Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"))
+    return _read_int(
+        _cgroup_path("memory", group.get("memory", ""), "memory.usage_in_bytes")
+    )
 
 
 def memory_available_bytes() -> int | None:
@@ -122,20 +212,30 @@ def disk_free_bytes(path: Path) -> int | None:
 
 def report(state_dir: Path) -> ResourceReport:
     """Available resources for new runs, after the host headroom reserve."""
-    quota = cpu_quota_cpus()
-    if quota is not None:
-        cpu_slots = int(quota // RUN_CPUS)
-    else:
-        cores = effective_cpu_count()
-        cpu_slots = None if not cores else int(cores // RUN_CPUS)
+    # One effective CPU count: the minimum of the known cgroup quota,
+    # cpuset and affinity constraints; all unknown degrades to None.
+    counts = [
+        value
+        for value in (cpu_quota_cpus(), cpuset_count(), effective_cpu_count())
+        if value is not None
+    ]
+    cpu_slots = int(min(counts) // RUN_CPUS) if counts else None
 
+    # Memory combines the cgroup headroom with Docker-host availability (the
+    # minimum of the known values), so a container coordinator is bounded by
+    # its own cgroup and never oversubscribes the host. The reserve is
+    # subtracted exactly once and current usage is never re-subtracted from
+    # what MemAvailable already nets out.
+    headroom: int | None = None
     limit = memory_limit_bytes()
     if limit is not None:
         current = memory_current_bytes()
-        memory_bytes = None if current is None else max(0, limit - current - HOST_RESERVE_BYTES)
-    else:
-        available = memory_available_bytes()
-        memory_bytes = None if available is None else max(0, available - HOST_RESERVE_BYTES)
+        if current is not None:
+            headroom = limit - current
+    available = memory_available_bytes()
+    if available is not None:
+        headroom = available if headroom is None else min(headroom, available)
+    memory_bytes = None if headroom is None else max(0, headroom - HOST_RESERVE_BYTES)
 
     free = disk_free_bytes(state_dir)
     disk_bytes = None if free is None else max(0, free - HOST_RESERVE_BYTES)
