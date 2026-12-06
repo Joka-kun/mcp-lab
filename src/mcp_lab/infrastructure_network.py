@@ -23,20 +23,12 @@ from mcp_lab.infrastructure_operations import (
     normalize_operation,
     operation_definition,
 )
+from mcp_lab.infrastructure_runtime import bounded_field, host_environment
 from mcp_lab.infrastructure_state import InfrastructureTarget
 
 
 class NetworkOperationError(InfrastructureOperationError):
     """A network observation or change failed or returned output past its bounds."""
-
-
-def _field(value: str, limit: int) -> str:
-    cleaned = value.strip()
-    if len(cleaned) > limit:
-        cleaned = cleaned[:limit]
-    if any(ord(char) < 32 for char in cleaned):
-        cleaned = "".join(char for char in cleaned if ord(char) >= 32)
-    return cleaned
 
 
 def _parse_interfaces(stdout: str, limit: int) -> dict[str, Any]:
@@ -51,10 +43,10 @@ def _parse_interfaces(stdout: str, limit: int) -> dict[str, Any]:
         address = fields[3]
         interfaces.append(
             {
-                "index": _field(index, 16),
-                "name": _field(name, 64),
-                "family": _field(family, 16),
-                "address": _field(address, 128),
+                "index": bounded_field(index, 16),
+                "name": bounded_field(name, 64),
+                "family": bounded_field(family, 16),
+                "address": bounded_field(address, 128),
             }
         )
         if len(interfaces) >= limit:
@@ -68,12 +60,12 @@ def _parse_routes(stdout: str, limit: int) -> dict[str, Any]:
         fields = line.split()
         if not fields:
             continue
-        route = {"destination": _field(fields[0], 128), "via": "", "device": ""}
+        route = {"destination": bounded_field(fields[0], 128), "via": "", "device": ""}
         for position, token in enumerate(fields[1:], start=1):
             if token == "via" and position + 1 < len(fields):
-                route["via"] = _field(fields[position + 1], 128)
+                route["via"] = bounded_field(fields[position + 1], 128)
             elif token == "dev" and position + 1 < len(fields):
-                route["device"] = _field(fields[position + 1], 64)
+                route["device"] = bounded_field(fields[position + 1], 64)
         routes.append(route)
         if len(routes) >= limit:
             break
@@ -88,9 +80,9 @@ def _parse_dns(stdout: str, limit: int) -> dict[str, Any]:
         if stripped.startswith("nameserver"):
             parts = stripped.split()
             if len(parts) >= 2:
-                nameservers.append(_field(parts[1], 128))
+                nameservers.append(bounded_field(parts[1], 128))
         elif stripped.startswith("search"):
-            search_domains.extend(_field(part, 128) for part in stripped.split()[1:])
+            search_domains.extend(bounded_field(part, 128) for part in stripped.split()[1:])
     return {
         "nameservers": nameservers[:limit],
         "search_domains": search_domains[:limit],
@@ -104,15 +96,6 @@ _NETWORK_PARSERS: dict[str, Any] = {
     "network.route.show": _parse_routes,
     "network.dns": _parse_dns,
 }
-
-
-def _network_environment() -> dict[str, str]:
-    return {
-        "PATH": "/usr/bin:/bin:/usr/local/bin:/sbin:/usr/sbin",
-        "HOME": str(Path.home()),
-        "LC_ALL": "C.UTF-8",
-        "LANG": "C.UTF-8",
-    }
 
 
 class NetworkAdapter:
@@ -134,7 +117,7 @@ class NetworkAdapter:
             return self._runner(
                 argv,
                 cwd=Path.home(),
-                environment=_network_environment(),
+                environment=host_environment(),
                 timeout_seconds=timeout_seconds,
                 max_total_output_bytes=max_output_bytes,
             )

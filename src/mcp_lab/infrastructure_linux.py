@@ -24,6 +24,7 @@ from mcp_lab.infrastructure_operations import (
     normalize_operation,
     operation_definition,
 )
+from mcp_lab.infrastructure_runtime import bounded_field, host_environment
 from mcp_lab.infrastructure_state import InfrastructureTarget
 
 
@@ -31,17 +32,8 @@ class LinuxOperationError(InfrastructureOperationError):
     """A Linux observation or service change failed or violated its bounds."""
 
 
-def _field(value: str, limit: int) -> str:
-    cleaned = value.strip()
-    if len(cleaned) > limit:
-        cleaned = cleaned[:limit]
-    if any(ord(char) < 32 for char in cleaned):
-        cleaned = "".join(char for char in cleaned if ord(char) >= 32)
-    return cleaned
-
-
 def _parse_host(stdout: str, limit: int) -> dict[str, Any]:
-    return {"host": {"uname": _field(stdout.strip(), 512)}}
+    return {"host": {"uname": bounded_field(stdout.strip(), 512)}}
 
 
 def _parse_processes(stdout: str, limit: int) -> dict[str, Any]:
@@ -55,13 +47,13 @@ def _parse_processes(stdout: str, limit: int) -> dict[str, Any]:
         pid, ppid, user, cpu, mem, elapsed, command = fields
         processes.append(
             {
-                "pid": _field(pid, 16),
-                "ppid": _field(ppid, 16),
-                "user": _field(user, 64),
-                "cpu_percent": _field(cpu, 16),
-                "mem_percent": _field(mem, 16),
-                "elapsed": _field(elapsed, 32),
-                "command": _field(command, 256),
+                "pid": bounded_field(pid, 16),
+                "ppid": bounded_field(ppid, 16),
+                "user": bounded_field(user, 64),
+                "cpu_percent": bounded_field(cpu, 16),
+                "mem_percent": bounded_field(mem, 16),
+                "elapsed": bounded_field(elapsed, 32),
+                "command": bounded_field(command, 256),
             }
         )
         if len(processes) >= limit:
@@ -82,11 +74,11 @@ def _parse_services(stdout: str, limit: int) -> dict[str, Any]:
         description = fields[4] if len(fields) > 4 else ""
         services.append(
             {
-                "unit": _field(unit, 256),
-                "load": _field(load, 32),
-                "active": _field(active, 32),
-                "sub_state": _field(sub, 32),
-                "description": _field(description, 256),
+                "unit": bounded_field(unit, 256),
+                "load": bounded_field(load, 32),
+                "active": bounded_field(active, 32),
+                "sub_state": bounded_field(sub, 32),
+                "description": bounded_field(description, 256),
             }
         )
         if len(services) >= limit:
@@ -95,7 +87,7 @@ def _parse_services(stdout: str, limit: int) -> dict[str, Any]:
 
 
 def _parse_journal(stdout: str, limit: int) -> dict[str, Any]:
-    lines = [_field(line, 512) for line in stdout.splitlines() if line.strip()]
+    lines = [bounded_field(line, 512) for line in stdout.splitlines() if line.strip()]
     return {"journal": lines[:limit], "entry_count": min(len(lines), limit)}
 
 
@@ -108,12 +100,12 @@ def _parse_filesystem(stdout: str, limit: int) -> dict[str, Any]:
         device, size, used, available, use_percent, mount = fields
         filesystems.append(
             {
-                "device": _field(device, 256),
-                "size": _field(size, 32),
-                "used": _field(used, 32),
-                "available": _field(available, 32),
-                "use_percent": _field(use_percent, 16),
-                "mount": _field(mount, 256),
+                "device": bounded_field(device, 256),
+                "size": bounded_field(size, 32),
+                "used": bounded_field(used, 32),
+                "available": bounded_field(available, 32),
+                "use_percent": bounded_field(use_percent, 16),
+                "mount": bounded_field(mount, 256),
             }
         )
     return {"filesystems": filesystems, "filesystem_count": len(filesystems)}
@@ -128,7 +120,7 @@ def parse_service_status(stdout: str) -> dict[str, str]:
     for line in stdout.splitlines():
         key, separator, value = line.strip().partition("=")
         if separator and key in _STATUS_PROPERTIES:
-            values[key.lower()] = _field(value, 64)
+            values[key.lower()] = bounded_field(value, 64)
     return {
         "active_state": values.get("activestate", ""),
         "sub_state": values.get("substate", ""),
@@ -165,15 +157,6 @@ _LINUX_PARSERS: dict[str, Any] = {
 }
 
 
-def _linux_environment() -> dict[str, str]:
-    return {
-        "PATH": "/usr/bin:/bin:/usr/local/bin:/sbin:/usr/sbin",
-        "HOME": str(Path.home()),
-        "LC_ALL": "C.UTF-8",
-        "LANG": "C.UTF-8",
-    }
-
-
 class LinuxAdapter:
     """Provider adapter that runs bounded Linux observations and service changes.
 
@@ -205,7 +188,7 @@ class LinuxAdapter:
             result = self._runner(
                 argv,
                 cwd=Path.home(),
-                environment=_linux_environment(),
+                environment=host_environment(),
                 timeout_seconds=timeout_seconds,
                 max_total_output_bytes=max_output_bytes,
             )
