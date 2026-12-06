@@ -24,6 +24,40 @@
 
 - [ ] 5.1 Diagnose the ChatGPT tunnel `lab_status` failure (tunnel-client unavailable for 300 s) to its actual cause on the mini-PC; verify connection recovery, restart correctness, state preservation, published MCP schema currency, Developer API availability and multiple independent clients. Record findings honestly; change the deployment only with operator permission.
 
+  Findings (2026-12-06, read-only diagnosis on the mini-PC):
+  - Actual cause: no tunnel-client process is running. The persistent
+    `home-lab-mcp-tunnel.service` unit was removed after the 2026-11-26
+    hosted test (which itself failed with `listen tcp 127.0.0.1:8080:
+    bind: address already in use`); the 2026-12-05 qualification used
+    transient systemd user services (`mcplab-cloud-proof-*`,
+    `mcplab-v22-proof-*`) that were stopped and removed after the proof.
+    Nothing maintains the hosted tunnel connection, so the ChatGPT-side
+    call fails with "tunnel-client unavailable for 300 s". A restart
+    would not fix it; a persistent deployment is required.
+  - The only tunnel-client binary on the host is `~/.local/bin/
+    tunnel-client` 0.0.20; the qualified pin 0.0.22 lived in the removed
+    transient proof directory. `CONTROL_PLANE_API_KEY` is not in any
+    persistent environment file.
+  - `~/.config/tunnel-client/mcp-lab.yaml` (2026-12-05) targets
+    `tunnel_6b11370a…` and the MCP compose at
+    `/olympus/hermes-data/projects/Home_Lab`; health port 8080 is now free.
+  - The 2026-12-05 journal shows control-plane 503 "Tunnel routing
+    placement is unavailable" with correct client-side exponential
+    backoff — hosted-side instability was observed and handled.
+  - The live MCP server `mcp-lab-live-mcp-1` is healthy (doctor passes,
+    state ready) but its image predates the current tool surface: no
+    schema/build stamp in status and 15 tools instead of 23, so the
+    Developer API is not yet published through the tunnel.
+  - Deployment restored with operator permission (2026-12-06): pinned
+    tunnel-client 0.0.22 installed (checksum-verified, 0.0.20 retained as
+    backup), `CONTROL_PLANE_API_KEY` stored in a 600-mode EnvironmentFile,
+    persistent `home-lab-mcp-tunnel.service` created, enabled and lingered.
+    The live MCP image was rebuilt from the current checkout with the build
+    SHA stamp; the recreated server exposes 23 tools (17 read-only) with the
+    eight `dev_*` Developer tools, and `lab_status` reports the stamped
+    build SHA. Restart and SIGKILL auto-restart verified (ready again);
+    state is preserved on the bind-mounted volume.
+
 ## 6. Closure
 
 - [ ] 6.1 Full unit/integration suite and strict OpenSpec validation at the qualification SHA; extend the existing benchmarks (no parallel test infrastructure) for concurrent real-task claiming and heterogeneous budgets; update README/ROADMAP; record remaining external blockers.

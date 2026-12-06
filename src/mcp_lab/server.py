@@ -27,6 +27,7 @@ class LabStatus(BaseModel):
     registered_workspace_count: int
     schema_version: int
     mcp_interface_version: int
+    build_git_sha: str
     workflow_queued_runs: int | None
     workflow_running_runs: int | None
     worker_capacity: int

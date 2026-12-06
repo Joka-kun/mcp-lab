@@ -75,6 +75,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     # Superpowers is the one manifest component verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 1)
                     self.assertEqual(status_data["registered_workspace_count"], 0)
+                    self.assertEqual(status_data["build_git_sha"], "unknown")
 
                     components = await client.call_tool("developer_components", {})
                     self.assertIsNotNone(components.structured_content)
