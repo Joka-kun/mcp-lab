@@ -123,8 +123,9 @@ def _read_proc_stat() -> dict[str, float] | None:
                     break
             else:
                 return None
-        busy = sum(fields[:4]) + fields[7] if len(fields) > 7 else sum(fields[:4])
-        idle = fields[4] if len(fields) > 4 else 0
+        # user nice system idle iowait irq softirq steal
+        busy = sum(fields[:3]) + sum(fields[5:8]) if len(fields) > 7 else sum(fields[:3])
+        idle = (fields[3] + fields[4]) if len(fields) > 4 else 0
         return {"busy": float(busy), "idle": float(idle), "mem_available_mb": mem_available_mb}
     except (OSError, ValueError, IndexError):
         return None
@@ -172,7 +173,7 @@ def measure_adaptive(runs: int, image: str, root: Path) -> dict:
         return ResourceReport(cpu_slots=slots, memory_bytes=budget, disk_bytes=budget)
 
     workspace, patch = make_workspace(root, "repo-adaptive")
-    durations = [1, 2, 4]
+    durations = [2, 4, 8]
     for index in range(runs):
         start_run(
             workspace, f"Adaptive run {index}", check_argv(durations[index % 3]),
@@ -181,11 +182,11 @@ def measure_adaptive(runs: int, image: str, root: Path) -> dict:
         )
 
     phases = [
-        ("baseline-2", 2, 8.0),
-        ("grow-8", 8, 8.0),
-        ("shrink-1", 1, 6.0),
-        ("exhaust-0", 0, 5.0),
-        ("recover-4", 4, 60.0),
+        ("baseline-2", 2, 10.0),
+        ("grow-8", 8, 10.0),
+        ("shrink-1", 1, 10.0),
+        ("exhaust-0", 0, 8.0),
+        ("recover-4", 4, 90.0),
     ]
     sampler = ResourceSampler()
     sampler.start()
@@ -425,7 +426,7 @@ def main(argv=None) -> int:
     parser.add_argument("--runs", type=int, default=8, help="queued runs per fixed-slot level")
     parser.add_argument("--jobs", nargs="*", type=int, default=[1, 2, 4, 8],
                         help="desired-maximum slot counts for the baseline scenario")
-    parser.add_argument("--adaptive-runs", type=int, default=16, help="runs for the adaptive scenario")
+    parser.add_argument("--adaptive-runs", type=int, default=32, help="runs for the adaptive scenario")
     parser.add_argument("--client-counts", nargs="*", type=int, default=[1, 2, 4, 8, 16, 32],
                         help="concurrent MCP session counts")
     parser.add_argument("--skip-clients", action="store_true", help="skip the client-session scenario")
