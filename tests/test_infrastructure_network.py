@@ -188,6 +188,66 @@ class NetworkAdapterUnitTests(unittest.TestCase):
         with self.assertRaises(NetworkOperationError):
             absent.reconcile(self.target, "network.route.add", {"destination": "not a cidr"})
 
+    def test_reconcile_ignores_covering_routes(self):
+        # A real routing table may hold a covering default route while the
+        # exact destination is absent; only an exact destination counts as
+        # this change's effect.
+        adapter = NetworkAdapter(
+            runner=_FakeRunner(lambda argv: ProcessResult(0, "default via 192.168.1.1 dev eth0\n", ""))
+        )
+        observation = adapter.reconcile(
+            self.target, "network.route.add", {"destination": "192.0.2.0/24"}
+        )
+        self.assertFalse(observation["effect_observed"])
+
+    def test_route_add_snapshot_failure_does_not_delete(self):
+        state = {"show_calls": 0}
+
+        def responder(argv):
+            if argv[:3] == ["ip", "-o", "route"] or argv[:4] == ["ip", "route", "show"]:
+                state["show_calls"] += 1
+                if state["show_calls"] == 1:
+                    # The pre-change snapshot is untrustworthy.
+                    return ProcessResult(1, "", "snapshot failed")
+                return ProcessResult(0, "192.0.2.0/24 via 192.168.1.1 dev eth0\n", "")
+            if argv[:3] == ["ip", "route", "add"]:
+                return ProcessResult(1, "", "Network is unreachable")
+            if argv[:3] == ["ip", "route", "del"]:
+                return ProcessResult(0, "", "")
+            return ProcessResult(0, "", "")
+
+        runner = _FakeRunner(responder)
+        adapter = NetworkAdapter(runner=runner)
+        result = adapter.execute(
+            self.target, "network.route.add",
+            {"destination": "192.0.2.0/24", "gateway": "192.168.1.1"},
+        )
+        self.assertFalse(result["ok"])
+        # Without a trustworthy snapshot the rollback fails closed: nothing
+        # is deleted, even though a route is now observable.
+        self.assertFalse(result["rolled_back"])
+        del_calls = [call for call in runner.calls if call[:3] == ["ip", "route", "del"]]
+        self.assertEqual(del_calls, [])
+
+    def test_address_and_cidr_range_validation(self):
+        for bad in ("999.999.999.999/99", "192.0.2.0/33", "256.1.1.0/24"):
+            with self.assertRaises(InfrastructureOperationError):
+                normalize_operation(
+                    "network.route.add", "network", {"destination": bad, "gateway": "192.168.1.1"}
+                )
+        for bad in ("::::", "192.0.2.999"):
+            with self.assertRaises(InfrastructureOperationError):
+                normalize_operation("network.connectivity", "network", {"address": bad})
+        # Valid values still pass, hostnames included.
+        _definition, normalized, _scope = normalize_operation(
+            "network.connectivity", "network", {"address": "2001:db8::1"}
+        )
+        self.assertEqual(normalized["address"], "2001:db8::1")
+        _definition, normalized, _scope = normalize_operation(
+            "network.connectivity", "network", {"address": "router.local"}
+        )
+        self.assertEqual(normalized["address"], "router.local")
+
     def test_remote_target_uses_ssh_transport(self):
         remote = register_target(
             "ntr", "network", "ssh://operator@host", host_key_sha256="a" * 64, credential_ref="k"

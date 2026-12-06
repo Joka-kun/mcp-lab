@@ -1,6 +1,7 @@
 """Typed infrastructure operation catalogue and fixed Docker argv builders."""
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
@@ -329,12 +330,30 @@ def _network_address(arguments: dict[str, Any], key: str) -> str:
         raise InfrastructureOperationError(
             f"{key} must be one literal IPv4/IPv6 address or hostname; ranges and lists are rejected"
         )
+    if ":" in value:
+        try:
+            ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise InfrastructureOperationError(
+                f"{key} must be one literal IPv4/IPv6 address or hostname"
+            ) from exc
+    elif value.count(".") == 3 and value.replace(".", "").isdigit():
+        if any(int(part) > 255 for part in value.split(".")):
+            raise InfrastructureOperationError(
+                f"{key} must be one literal IPv4/IPv6 address or hostname"
+            )
     return value
 
 
 def _network_cidr(arguments: dict[str, Any], key: str) -> str:
     value = arguments.get(key)
     if not isinstance(value, str) or not _NETWORK_CIDR.fullmatch(value):
+        raise InfrastructureOperationError(f"{key} must be an IPv4 CIDR prefix")
+    try:
+        network = ipaddress.ip_network(value, strict=False)
+    except ValueError as exc:
+        raise InfrastructureOperationError(f"{key} must be an IPv4 CIDR prefix") from exc
+    if network.prefixlen > 32:
         raise InfrastructureOperationError(f"{key} must be an IPv4 CIDR prefix")
     return value
 

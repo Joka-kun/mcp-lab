@@ -30,16 +30,19 @@ _LINUX_OPERATIONS = [
     "linux.service.disable",
 ]
 
-
 class _FakeRunner:
     def __init__(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
         self.stdout = stdout
         self.returncode = returncode
         self.stderr = stderr
         self.calls: list[list[str]] = []
+        self.kwargs: list[dict] = []
 
     def __call__(self, argv, *, cwd, environment, timeout_seconds, max_total_output_bytes):
         self.calls.append(list(argv))
+        self.kwargs.append(
+            {"timeout_seconds": timeout_seconds, "max_total_output_bytes": max_total_output_bytes}
+        )
         return ProcessResult(returncode=self.returncode, stdout=self.stdout, stderr=self.stderr)
 
 
@@ -198,6 +201,25 @@ class LinuxAdapterUnitTests(unittest.TestCase):
         adapter = LinuxAdapter(runner=runner, service_prefix=("sudo", "-n"))
         adapter.execute(self.target, "linux.service.stop", {"unit": "demo.service"})
         self.assertEqual(runner.calls[0], ["sudo", "-n", "systemctl", "stop", "demo.service"])
+
+    def test_catalog_deadlines_and_output_budgets_reach_the_runner(self):
+        for operation_id, arguments in (
+            ("linux.host", {}),
+            ("linux.processes", {"limit": 5}),
+            ("linux.service.status", {"unit": "demo.service"}),
+        ):
+            runner = _FakeRunner(stdout="")
+            adapter = LinuxAdapter(runner=runner)
+            adapter.execute(self.target, operation_id, arguments)
+            definition = operation_definition(operation_id)
+            self.assertEqual(
+                runner.kwargs[0]["timeout_seconds"], definition.timeout_seconds, operation_id
+            )
+            self.assertEqual(
+                runner.kwargs[0]["max_total_output_bytes"],
+                definition.max_output_bytes,
+                operation_id,
+            )
 
 
 @unittest.skipUnless(shutil.which("uname") and shutil.which("ps"), "linux tools unavailable")

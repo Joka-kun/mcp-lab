@@ -27,7 +27,7 @@ _REMOTE_OPERATIONS = {
         "docker.volumes.list",
         "docker.privilege",
     ],
-    "compose": ["compose.inventory", "compose.config"],
+    "compose": ["compose.ps", "compose.config"],
     "linux": [
         "linux.host",
         "linux.processes",

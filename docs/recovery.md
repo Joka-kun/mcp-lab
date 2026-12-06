@@ -115,7 +115,10 @@ Recovery semantics:
 - **Single-use confirmations.** Destructive and critical plans consume a
   one-time confirmation token bound to that exact plan. Replayed, stale or
   modified confirmations are rejected, and pending confirmations are cancelled
-  when target identity, permissions or rootful acceptance change.
+  when target identity, permissions or rootful acceptance change. The token is
+  returned once at plan creation and only its digest is stored, so a caller
+  that loses the token before confirming must let the plan expire or re-plan
+  under a new idempotency key.
 - **Lease serialization.** One lease per target and resource key serializes
   concurrent operations on the same resource. A second operation on a leased
   resource fails while the lease is live.

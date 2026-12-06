@@ -34,7 +34,7 @@ _MAX_ERROR_TEXT = 512
 
 def _host_environment() -> dict[str, str]:
     return {
-        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "PATH": "/usr/bin:/bin:/usr/local/bin:/sbin:/usr/sbin",
         "HOME": os.environ.get("HOME") or "/",
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",

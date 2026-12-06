@@ -164,6 +164,15 @@ class NetworkAdapter:
     def _route_show(self, target: InfrastructureTarget, destination: str) -> str:
         return self._run_for_stdout(target, "network.route.show", {"destination": destination})
 
+    def _exact_route_present(self, stdout: str, destination: str) -> bool:
+        """Whether the output contains a route whose destination is exactly the prefix.
+
+        The comparison does not rely on iproute2 selector semantics: a covering
+        or more-specific route alone never counts as this change's effect.
+        """
+        parsed = _parse_routes(stdout, 1000)
+        return any(route["destination"] == destination for route in parsed["routes"])
+
     def _connectivity(
         self, target: InfrastructureTarget, normalized: dict[str, Any]
     ) -> dict[str, Any]:
@@ -187,33 +196,45 @@ class NetworkAdapter:
             payload = self._remote().execute(target, "network.connectivity", normalized)
             reachable = payload.get("returncode", 1) == 0
         return {"reachable": reachable, "address": address, "operation_id": "network.connectivity"}
+
     def _route_add(
         self,
         target: InfrastructureTarget,
         normalized: dict[str, Any],
     ) -> dict[str, Any]:
         destination = normalized["destination"]
+        snapshot_ok = True
         try:
-            before = self._route_show(target, destination)
+            before_present = self._exact_route_present(
+                self._route_show(target, destination), destination
+            )
         except NetworkOperationError:
-            before = ""
+            # Without a trustworthy snapshot the rollback must not delete
+            # anything: fail closed instead of guessing.
+            snapshot_ok = False
+            before_present = False
         try:
             self._run_for_stdout(target, "network.route.add", normalized)
         except NetworkOperationError as exc:
             # The change failed (possibly after a partial application, e.g. a
             # connection loss). Observe the routing table and remove a route
-            # that appeared only because of this attempt, then report honestly.
-            try:
-                after = self._route_show(target, destination)
-            except NetworkOperationError:
-                after = ""
+            # that landed only because of this attempt, then report honestly.
             rolled_back = False
-            if after.strip() and not before.strip():
+            if snapshot_ok:
                 try:
-                    self._run_for_stdout(target, "network.route.del", {"destination": destination})
-                    rolled_back = True
+                    after_present = self._exact_route_present(
+                        self._route_show(target, destination), destination
+                    )
                 except NetworkOperationError:
-                    rolled_back = False
+                    after_present = False
+                if after_present and not before_present:
+                    try:
+                        self._run_for_stdout(
+                            target, "network.route.del", {"destination": destination}
+                        )
+                        rolled_back = True
+                    except NetworkOperationError:
+                        rolled_back = False
             return {
                 "ok": False,
                 "rolled_back": rolled_back,
@@ -251,7 +272,9 @@ class NetworkAdapter:
         if not isinstance(destination, str) or not _NETWORK_CIDR.fullmatch(destination):
             raise NetworkOperationError("reconcile requires an IPv4 CIDR destination")
         try:
-            present = bool(self._route_show(target, destination).strip())
+            present = self._exact_route_present(
+                self._route_show(target, destination), destination
+            )
         except NetworkOperationError:
             present = False
         return {
