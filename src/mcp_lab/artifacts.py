@@ -52,10 +52,15 @@ _MAX_ARCHIVE_EXPANSION_BYTES = 1024 * 1024 * 1024
 _MAX_BINARY_BYTES = 512 * 1024 * 1024
 _MAX_RECEIPT_BYTES = 64 * 1024
 _IO_CHUNK_BYTES = 1024 * 1024
+_DOWNLOAD_ATTEMPTS = 3
 
 
 class ArtifactError(RuntimeError):
     """A pinned artifact could not be installed safely."""
+
+
+class _ArtifactPolicyError(ArtifactError):
+    """A deterministic download policy violation that retrying cannot fix."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,35 +215,57 @@ def _download_verified(
             "User-Agent": "MCP-Lab-artifact-installer/0.1",
         },
     )
-    digest = hashlib.sha256()
-    received = 0
-    try:
-        with urlopen(request, timeout=60) as response:
-            final_host = urlsplit(response.geturl()).hostname
-            if final_host not in _ALLOWED_REDIRECT_HOSTS:
-                raise ArtifactError(f"release redirected to an untrusted host: {final_host}")
-            with destination.open("xb") as output:
-                while True:
-                    chunk = response.read(_IO_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    received += len(chunk)
-                    if received > expected_size or received > _MAX_ARCHIVE_BYTES:
-                        raise ArtifactError("download exceeded the pinned archive size")
-                    digest.update(chunk)
-                    output.write(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-    except ArtifactError:
-        raise
-    except Exception as exc:
-        raise ArtifactError(f"could not download pinned artifact: {type(exc).__name__}") from exc
-    if received != expected_size:
-        raise ArtifactError(
-            f"artifact size mismatch: expected {expected_size}, received {received}"
-        )
-    if digest.hexdigest() != expected_sha256:
-        raise ArtifactError("artifact SHA-256 does not match the pinned digest")
+    last_error: ArtifactError | None = None
+    last_cause: BaseException | None = None
+    for _attempt in range(_DOWNLOAD_ATTEMPTS):
+        if destination.exists():
+            destination.unlink()
+        digest = hashlib.sha256()
+        received = 0
+        try:
+            with urlopen(request, timeout=60) as response:
+                final_host = urlsplit(response.geturl()).hostname
+                if final_host not in _ALLOWED_REDIRECT_HOSTS:
+                    raise _ArtifactPolicyError(
+                        f"release redirected to an untrusted host: {final_host}"
+                    )
+                with destination.open("xb") as output:
+                    while True:
+                        chunk = response.read(_IO_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        received += len(chunk)
+                        if received > expected_size or received > _MAX_ARCHIVE_BYTES:
+                            raise _ArtifactPolicyError(
+                                "download exceeded the pinned archive size"
+                            )
+                        digest.update(chunk)
+                        output.write(chunk)
+                    output.flush()
+                    os.fsync(output.fileno())
+            if received != expected_size:
+                raise ArtifactError(
+                    f"artifact size mismatch: expected {expected_size}, received {received}"
+                )
+            if digest.hexdigest() != expected_sha256:
+                raise ArtifactError("artifact SHA-256 does not match the pinned digest")
+            return
+        except _ArtifactPolicyError:
+            # Deterministic policy violations never retry.
+            raise
+        except ArtifactError as exc:
+            # A truncated or mismatched download retries against the same
+            # pinned URL; the manifest remains the only trust source.
+            last_error = exc
+            last_cause = exc
+        except Exception as exc:
+            last_error = ArtifactError(
+                f"could not download pinned artifact: {type(exc).__name__}"
+            )
+            last_cause = exc
+    raise ArtifactError(
+        f"could not download pinned artifact after {_DOWNLOAD_ATTEMPTS} attempts: {last_error}"
+    ) from last_cause
 
 
 def _copy_bounded(source: Any, destination: Path, maximum: int, expected_size: int) -> None:

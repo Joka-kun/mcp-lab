@@ -132,6 +132,39 @@ assert not unexpected, sorted(unexpected)
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
 
+    def test_truncated_download_retries_then_verifies(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch(
+                    "urllib.request.urlopen",
+                    side_effect=[FakeResponse(archive[: len(archive) // 2]), FakeResponse(archive)],
+                ) as opener,
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+                self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho bd 1.3.4\n")
+                self.assertEqual(opener.call_count, 2)
+
+    def test_repeatedly_truncated_download_fails_closed_after_bounded_attempts(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            truncated = FakeResponse(archive[: len(archive) // 2])
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch(
+                    "urllib.request.urlopen",
+                    side_effect=[truncated, truncated, truncated],
+                ) as opener,
+            ):
+                with self.assertRaisesRegex(ArtifactError, "after 3 attempts"):
+                    install_component(root, "beads", system="Linux", machine="x86_64")
+                self.assertEqual(opener.call_count, 3)
+
     def test_catalogued_rollback_version_can_be_staged_but_unknown_version_is_refused(self):
         archive = make_archive(content=b"#!/bin/sh\necho bd 1.3.3\n")
         manifest = load_manifest(ROOT / "versions" / "components.lock.json")
@@ -495,7 +528,10 @@ assert not unexpected, sorted(unexpected)
             root = Path(temporary)
             with (
                 patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+                patch(
+                    "urllib.request.urlopen",
+                    side_effect=[FakeResponse(archive) for _ in range(3)],
+                ),
             ):
                 with self.assertRaisesRegex(ArtifactError, "SHA-256"):
                     install_component(root, "beads", system="Linux", machine="x86_64")
