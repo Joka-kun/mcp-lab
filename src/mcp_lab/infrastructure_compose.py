@@ -10,6 +10,8 @@ the Compose adapter slice.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -17,6 +19,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from mcp_lab._process import ProcessRunnerError, run_bounded_process
+from mcp_lab.infrastructure_operations import InfrastructureOperationError, operation_definition
+from mcp_lab.infrastructure_state import InfrastructureTarget
 from mcp_lab.state import _database, _validate_name
 
 _MAX_FILES = 64
@@ -228,3 +233,141 @@ def resolve_compose_path(path: str | Path) -> ComposeProject:
         if canonical.is_relative_to(root):
             return project
     raise ComposeProjectError("path does not belong to a registered compose project")
+
+
+def _compose_environment() -> dict[str, str]:
+    environment = {
+        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "HOME": str(Path.home()),
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
+    docker_config = os.environ.get("DOCKER_CONFIG")
+    if docker_config and Path(docker_config).is_absolute():
+        environment["DOCKER_CONFIG"] = docker_config
+    return environment
+
+
+def _parse_compose_config(stdout: str) -> dict[str, Any]:
+    return {"config": stdout}
+
+
+def _compose_record_fields(record: dict[str, Any]) -> dict[str, str]:
+    def pick(*names: str) -> str:
+        for name in names:
+            value = record.get(name)
+            if isinstance(value, str):
+                return value[:256]
+        return ""
+
+    return {
+        "service": pick("Service", "service"),
+        "name": pick("Name", "name"),
+        "state": pick("State", "state", "Status"),
+        "health": pick("Health", "health"),
+    }
+
+
+def _parse_compose_ps(stdout: str) -> dict[str, Any]:
+    text = stdout.strip()
+    services: list[dict[str, str]] = []
+    if text:
+        records: list[Any] = []
+        try:
+            parsed = json.loads(text)
+            records = parsed if isinstance(parsed, list) else [parsed]
+        except ValueError:
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    records.append(json.loads(line))
+                except ValueError:
+                    continue
+        for record in records:
+            if isinstance(record, dict):
+                services.append(_compose_record_fields(record))
+    return {"services": services, "service_count": len(services)}
+
+
+_COMPOSE_PARSERS: dict[str, Any] = {
+    "compose.config": _parse_compose_config,
+    "compose.ps": _parse_compose_ps,
+}
+
+
+class ComposeAdapter:
+    """Provider adapter that runs registered Compose projects through Docker.
+
+    The adapter resolves the registered project, builds a fixed
+    ``docker compose -f <file> ...`` argv for the named lifecycle, config,
+    status or image-refresh operation and runs it under the shared bounded
+    process runner with the project root as the working directory. Caller
+    input never becomes a shell command.
+    """
+
+    provider = "compose"
+
+    def __init__(self, *, executable: str | None = None, runner: Any = None) -> None:
+        self._executable = executable
+        self._runner = runner if runner is not None else run_bounded_process
+
+    def _resolve_executable(self) -> str:
+        if self._executable:
+            return self._executable
+        resolved = shutil.which("docker")
+        if not resolved:
+            raise InfrastructureOperationError("docker executable is not available for compose")
+        return resolved
+
+    def _argv(self, project: ComposeProject, operation_id: str, arguments: dict[str, Any]) -> list[str]:
+        base = operation_definition(operation_id).build_argv(arguments)
+        argv = [base[0]]
+        for file in project.files:
+            argv += ["-f", file]
+        argv += base[1:]
+        return argv
+
+    def _run(self, project: ComposeProject, argv: list[str], operation_id: str) -> Any:
+        definition = operation_definition(operation_id)
+        try:
+            return self._runner(
+                [self._resolve_executable(), *argv],
+                cwd=Path(project.root),
+                environment=_compose_environment(),
+                timeout_seconds=definition.timeout_seconds,
+                max_total_output_bytes=definition.max_output_bytes,
+            )
+        except ProcessRunnerError as exc:
+            raise ComposeProjectError(f"{operation_id} failed ({exc.kind}): {exc}") from exc
+
+    def execute(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        project = get_compose_project(str(arguments.get("project", "")))
+        if project is None:
+            raise ComposeProjectError("compose project is not registered")
+        result = self._run(project, self._argv(project, operation_id, arguments), operation_id)
+        if result.returncode != 0:
+            raise ComposeProjectError(f"{operation_id} failed: {result.stderr.strip()[:256]}")
+        parser = _COMPOSE_PARSERS.get(operation_id)
+        parsed = parser(result.stdout) if parser is not None else {"ok": True}
+        parsed["operation_id"] = operation_id
+        return parsed
+
+    def reconcile(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        get_compose_project(str(arguments.get("project", "")))
+        return {"effect_observed": None, "operation_id": operation_id}
+
+    def snapshot(self, target: InfrastructureTarget, project_id: str) -> dict[str, Any]:
+        """Return the bounded effective configuration as a recovery artifact."""
+        project = get_compose_project(project_id)
+        if project is None:
+            raise ComposeProjectError("compose project is not registered")
+        argv = ["compose", "-f"]
+        for file in project.files:
+            argv += [file, "-f"]
+        argv = argv[:-1] + ["config"]
+        result = self._run(project, argv, "compose.config")
+        if result.returncode != 0:
+            raise ComposeProjectError(f"compose config snapshot failed: {result.stderr.strip()[:256]}")
+        return {"project": project_id, "config": result.stdout}

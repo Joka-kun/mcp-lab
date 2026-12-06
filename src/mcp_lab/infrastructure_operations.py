@@ -166,6 +166,60 @@ _add(OperationDefinition(
 ))
 
 
+_PROJECT_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
+
+
+def _project_ref(arguments: dict[str, Any]) -> str:
+    value = arguments.get("project")
+    if not isinstance(value, str) or not _PROJECT_REF.fullmatch(value):
+        raise InfrastructureOperationError("project must be a registered project reference")
+    return value
+
+
+def _compose_build(command: list[str]):
+    def build(args: dict[str, Any]) -> list[str]:
+        _project_ref(args)
+        return ["compose", *command]
+    return build
+
+
+_add(OperationDefinition(
+    id="compose.config", provider="compose", risk="read-only", argument_names=("project",),
+    resource_argument="project", timeout_seconds=20, max_output_bytes=256 * 1024,
+    cancellation_supported=True, build_argv=_compose_build(["config"]),
+))
+_add(OperationDefinition(
+    id="compose.ps", provider="compose", risk="read-only", argument_names=("project",),
+    resource_argument="project", timeout_seconds=15, max_output_bytes=64 * 1024,
+    cancellation_supported=True, build_argv=_compose_build(["ps", "--all", "--format", "json"]),
+))
+_add(OperationDefinition(
+    id="compose.up", provider="compose", risk="change", argument_names=("project",),
+    resource_argument="project", timeout_seconds=180, max_output_bytes=64 * 1024,
+    cancellation_supported=False, build_argv=_compose_build(["up", "-d"]),
+))
+_add(OperationDefinition(
+    id="compose.restart", provider="compose", risk="change", argument_names=("project",),
+    resource_argument="project", timeout_seconds=120, max_output_bytes=64 * 1024,
+    cancellation_supported=False, build_argv=_compose_build(["restart"]),
+))
+_add(OperationDefinition(
+    id="compose.stop", provider="compose", risk="change", argument_names=("project",),
+    resource_argument="project", timeout_seconds=60, max_output_bytes=32 * 1024,
+    cancellation_supported=False, build_argv=_compose_build(["stop"]),
+))
+_add(OperationDefinition(
+    id="compose.down", provider="compose", risk="destructive", argument_names=("project",),
+    resource_argument="project", timeout_seconds=90, max_output_bytes=64 * 1024,
+    cancellation_supported=False, build_argv=_compose_build(["down"]),
+))
+_add(OperationDefinition(
+    id="compose.pull", provider="compose", risk="change", argument_names=("project",),
+    resource_argument="project", timeout_seconds=300, max_output_bytes=64 * 1024,
+    cancellation_supported=False, build_argv=_compose_build(["pull"]),
+))
+
+
 def operation_definition(operation_id: str) -> OperationDefinition:
     if not isinstance(operation_id, str) or operation_id not in _DEFINITIONS:
         raise InfrastructureOperationError("infrastructure operation is not registered")

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_lab._process import ProcessResult
 from mcp_lab.infrastructure_compose import (
+    ComposeAdapter,
     ComposeProjectError,
     get_compose_project,
     list_compose_projects,
@@ -118,6 +121,141 @@ class ComposeProjectRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ComposeProjectError, "not registered"):
             resolve_compose_project("missing-id")
 
+
+class _FakeRunner:
+    """A bounded-runner stand-in that records argv and returns canned output."""
+
+    def __init__(self, stdout: str = "", returncode: int = 0, stderr: str = ""):
+        self.stdout = stdout
+        self.returncode = returncode
+        self.stderr = stderr
+        self.calls: list[dict] = []
+
+    def __call__(self, argv, *, cwd, environment, timeout_seconds, max_total_output_bytes):
+        self.calls.append({"argv": list(argv), "cwd": str(cwd)})
+        return ProcessResult(returncode=self.returncode, stdout=self.stdout, stderr=self.stderr)
+
+
+class ComposeAdapterUnitTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root_path = Path(self.temporary.name)
+        self.environment = patch.dict(
+            os.environ, {"MCP_LAB_STATE_DIR": str(self.root_path / "state")}
+        )
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.project_root = self.root_path / "webapp"
+        self.project_root.mkdir()
+        (self.project_root / "compose.yaml").write_text(
+            "services:\n  web:\n    image: alpine:latest\n    command: sleep 300\n",
+            encoding="utf-8",
+        )
+        self.project = register_compose_project("Web App", self.project_root, ["compose.yaml"])
+
+    def _adapter(self, runner):
+        return ComposeAdapter(executable="/usr/bin/docker", runner=runner)
+
+    def test_config_preview_builds_fixed_argv_and_returns_config(self):
+        runner = _FakeRunner(stdout="services:\n  web:\n    image: alpine:latest\n")
+        result = self._adapter(runner).execute(None, "compose.config", {"project": self.project.id})
+        self.assertIn("web", result["config"])
+        self.assertEqual(result["operation_id"], "compose.config")
+        call = runner.calls[0]
+        self.assertEqual(call["argv"], ["/usr/bin/docker", "compose", "-f", "compose.yaml", "config"])
+        self.assertEqual(call["cwd"], str(self.project_root.resolve()))
+
+    def test_ps_parses_service_records(self):
+        runner = _FakeRunner(
+            stdout='[{"Service":"web","Name":"webapp-web-1","State":"running","Health":""}]'
+        )
+        result = self._adapter(runner).execute(None, "compose.ps", {"project": self.project.id})
+        self.assertEqual(result["service_count"], 1)
+        self.assertEqual(result["services"][0]["service"], "web")
+        self.assertEqual(result["services"][0]["state"], "running")
+
+    def test_lifecycle_operation_returns_ok(self):
+        runner = _FakeRunner(stdout="")
+        result = self._adapter(runner).execute(None, "compose.up", {"project": self.project.id})
+        self.assertTrue(result["ok"])
+        self.assertIn("up", runner.calls[0]["argv"])
+
+    def test_nonzero_exit_raises(self):
+        runner = _FakeRunner(stdout="", returncode=1, stderr="boom")
+        with self.assertRaisesRegex(ComposeProjectError, "boom"):
+            self._adapter(runner).execute(None, "compose.up", {"project": self.project.id})
+
+    def test_unregistered_project_raises(self):
+        runner = _FakeRunner(stdout="")
+        with self.assertRaisesRegex(ComposeProjectError, "not registered"):
+            self._adapter(runner).execute(None, "compose.up", {"project": "missing"})
+
+    def test_multiple_files_appear_in_argv(self):
+        (self.project_root / "override.yaml").write_text("services: {}\n", encoding="utf-8")
+        project = register_compose_project("Multi", self.project_root, ["compose.yaml", "override.yaml"])
+        runner = _FakeRunner(stdout="")
+        self._adapter(runner).execute(None, "compose.up", {"project": project.id})
+        argv = runner.calls[0]["argv"]
+        self.assertEqual(argv.count("-f"), 2)
+        self.assertIn("compose.yaml", argv)
+        self.assertIn("override.yaml", argv)
+
+    def test_snapshot_returns_config_recovery_artifact(self):
+        runner = _FakeRunner(stdout="services:\n  web: {}\n")
+        snapshot = self._adapter(runner).snapshot(None, self.project.id)
+        self.assertEqual(snapshot["project"], self.project.id)
+        self.assertIn("services", snapshot["config"])
+
+
+@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+class ComposeAdapterIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root_path = Path(self.temporary.name)
+        self.environment = patch.dict(
+            os.environ, {"MCP_LAB_STATE_DIR": str(self.root_path / "state")}
+        )
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.project_root = self.root_path / "iso-project"
+        self.project_root.mkdir()
+        (self.project_root / "compose.yaml").write_text(
+            "services:\n  idle:\n    image: alpine:latest\n    command: sleep 300\n",
+            encoding="utf-8",
+        )
+        self.project = register_compose_project("Iso", self.project_root, ["compose.yaml"])
+        self.adapter = ComposeAdapter(executable=shutil.which("docker"))
+        self.cleaned_up = False
+
+    def tearDown(self):
+        if not self.cleaned_up:
+            import subprocess
+
+            subprocess.run(
+                [shutil.which("docker"), "compose", "-f", "compose.yaml", "down"],
+                cwd=self.project_root,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+    def test_config_up_ps_down_cycle_on_isolated_project(self):
+        config = self.adapter.execute(None, "compose.config", {"project": self.project.id})
+        self.assertIn("idle", config["config"])
+
+        up = self.adapter.execute(None, "compose.up", {"project": self.project.id})
+        self.assertTrue(up["ok"])
+
+        ps = self.adapter.execute(None, "compose.ps", {"project": self.project.id})
+        services = {item["service"]: item for item in ps["services"]}
+        self.assertIn("idle", services)
+        self.assertEqual(services["idle"]["state"], "running")
+
+        down = self.adapter.execute(None, "compose.down", {"project": self.project.id})
+        self.assertTrue(down["ok"])
+        self.cleaned_up = True
 
 if __name__ == "__main__":
     unittest.main()

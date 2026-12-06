@@ -164,3 +164,32 @@ acceptance asserts a ready Core, healthy bundled components and the canonical
 MCP tool surface over stdio. A clean offline start and the bundled `docker`
 and `ssh` clients were confirmed on linux/amd64; the final image measures about
 1.1 GiB including the Python environment and the three native components.
+
+## Compose adapter
+
+The Compose adapter operates on explicitly registered Compose projects. It
+builds a fixed `docker compose -f <file> ...` argv for the named operation and
+runs it under the shared bounded process runner with the project's canonical
+root as the working directory. Caller input never becomes a shell command, and
+the file set is always the validated one from registration; a multi-file
+project passes each registered file as its own `-f` flag in registration order.
+
+| Operation | Risk | Effect |
+| --- | --- | --- |
+| `compose.config` | read-only | bounded effective-configuration preview |
+| `compose.ps` | read-only | per-service state and health records |
+| `compose.up` | change | create and start the project (`up -d`) |
+| `compose.restart` | change | restart services |
+| `compose.stop` | change | stop services |
+| `compose.pull` | change | refresh images |
+| `compose.down` | destructive | stop and remove containers and networks |
+
+The destructive `compose.down` consumes the one-time confirmation bound to the
+exact target and arguments, like every destructive operation. Recoverable
+rollback: `ComposeAdapter.snapshot` captures the bounded effective configuration
+as a recovery artifact that can be recorded on a plan's recovery path, and a
+`compose.down` is recoverable by running `compose.up` again (named volumes
+survive `down` unless explicitly removed). The supported Compose feature set is
+the standard v2 command surface (config, ps, up, down, restart, stop, pull)
+over registered file sets; arbitrary Compose file paths are rejected because
+only registered projects resolve.
