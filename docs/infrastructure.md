@@ -1,0 +1,106 @@
+# Infrastructure targets and the host helper
+
+MCP Lab operates only on infrastructure targets an operator has explicitly
+registered. A target records its provider, canonical endpoint, a pinned SSH host
+key fingerprint and a non-secret credential reference; the secret key material
+lives in owner-only files under the state directory and is never copied to
+SQLite, logs or tool results. Read the target catalogue with `mcp-lab infra
+targets` or the `infrastructure_targets` MCP tool.
+
+## The non-resident host helper
+
+Remote Linux targets execute operations through a small bundled executable, the
+host helper (`mcp_lab.infrastructure_host_helper`). It is an ordinary program,
+not a resident service: OpenSSH runs it as the forced command for the target's
+dedicated key. For every operation the Core sends exactly one versioned JSON
+request over stdin; the helper validates the protocol version, the operation ID
+and the typed arguments, selects the fixed executable/argv for that operation,
+runs it under the shared bounded process runner and writes one versioned JSON
+response to stdout. It rejects a PTY, any forwarding and any extra command text
+(including `SSH_ORIGINAL_COMMAND`). The helper imports only the Python standard
+library plus the `mcp_lab` package, so a remote host needs `python3` and the
+package — nothing else.
+
+## Provisioning a remote target
+
+1. Generate a dedicated key pair for the target and keep the private key in the
+   owner-only credentials directory; never reuse an interactive login key.
+
+   ```sh
+   ssh-keygen -t ed25519 -N "" -f <credentials-dir>/<credential-ref>.key
+   ```
+
+2. Install the host helper on the remote host so the operator account can run
+   it. A wrapper that points at the packaged module is enough:
+
+   ```sh
+   #!/bin/sh
+   exec /usr/bin/python3 -m mcp_lab.infrastructure_host_helper
+   ```
+
+   with `PYTHONPATH` set to the directory that contains the `mcp_lab` package.
+
+3. Append a forced-command entry to the remote account's `authorized_keys`. The
+   options remove the PTY, disable forwarding and restrict the key:
+
+   ```
+   command="/path/to/mcp-lab-executor",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding,restrict ssh-ed25519 AAAA... <credential-ref>
+   ```
+
+4. Pin the server host key. Record the public key in an owner-only
+   `known_hosts` file next to the identity and store its SHA-256 fingerprint as
+   the target's `host_key_sha256`:
+
+   ```sh
+   ssh-keyscan -t ed25519 <host> >> <credentials-dir>/<credential-ref>.known_hosts
+   ssh-keygen -lf <credentials-dir>/<credential-ref>.known_hosts
+   ```
+
+5. Register the target in MCP Lab with its endpoint, fingerprint and credential
+   reference, then grant it the operations it may run:
+
+   ```sh
+   mcp-lab infra ... # register via the CLI or the infrastructure MCP tools
+   ```
+
+The transport then connects with `StrictHostKeyChecking=yes`, the pinned
+`UserKnownHostsFile`, `IdentitiesOnly=yes`, `-T` and `ClearAllForwardings=yes`.
+A server that presents a different key stops the connection before execution and
+is reported as a host identity error.
+
+## Verifying the installation
+
+From the Core host, confirm the restricted path end to end:
+
+```sh
+# A valid request returns one versioned JSON response.
+printf '{"protocol":1,"operation":"docker.inventory","arguments":{}}' |
+  ssh -T -i <credentials-dir>/<credential-ref>.key \
+      -o UserKnownHostsFile=<credentials-dir>/<credential-ref>.known_hosts \
+      -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes \
+      <user>@<host>
+
+# Extra command text is rejected; the helper reads stdin only.
+ssh -i <key> <user>@<host> 'rm -rf /'   # forced command ignores this text
+```
+
+A wrong or rotated server key must fail with a host identity error rather than
+falling back to interactive acceptance.
+
+## Rotating keys
+
+Rotate the target identity key by generating a replacement, installing its
+public key in the forced-command `authorized_keys` entry, replacing the
+owner-only private key file, and re-registering the target's credential
+reference if it changed. The old key can be removed from `authorized_keys` once
+the new one is confirmed.
+
+Rotate the pinned host key by re-running `ssh-keyscan` into a new
+`known_hosts` file, updating the target's `host_key_sha256` fingerprint and
+replacing the old file. Until the fingerprint is updated, a host key change
+stops execution, so update both together during a maintenance window. Pending
+plans that were confirmed against the old target identity are invalidated and
+must be planned again.
+
+Secret bytes never enter SQLite, logs or tool results; only references,
+fingerprints and bounded operation evidence are stored.
