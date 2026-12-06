@@ -408,6 +408,26 @@ class OpenSpecAdapterTests(unittest.TestCase):
             archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
         run_native.assert_not_called()
 
+    @patch("mcp_lab.openspec._run_native")
+    @patch("mcp_lab.openspec.component_install_status")
+    def test_archive_rejects_rewritten_regular_spec_target_after_binary_lookup(self, install_status, run_native):
+        # Filesystems may reuse the inode of a replaced file, so the fingerprint
+        # must also detect an in-place rewrite that keeps the same inode.
+        source = self.change / "specs" / "capability"
+        source.mkdir(parents=True)
+        (source / "spec.md").write_text("# Capability\\n", encoding="utf-8")
+        destination = self.workspace / "openspec" / "specs" / "capability"
+        destination.mkdir(parents=True)
+        target = destination / "spec.md"
+        target.write_text("# Existing\\n", encoding="utf-8")
+        def rewrite_target(*args, **kwargs):
+            target.write_text("# Rewritten in place\\n", encoding="utf-8")
+            return self.binary
+        install_status.side_effect = rewrite_target
+        with self.assertRaisesRegex(OpenSpecError, "changed during binary lookup"):
+            archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
+        run_native.assert_not_called()
+
     @patch("mcp_lab.openspec.run_bounded_process")
     def test_native_runner_returns_the_shared_process_result(self, run_process):
         expected = ProcessResult(0, "listed", "")

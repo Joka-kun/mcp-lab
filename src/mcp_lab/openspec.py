@@ -95,30 +95,35 @@ def _run_native(
         raise OpenSpecError(f"OpenSpec process failed: {exc}") from exc
 
 
-def _directory_identity(path: Path, label: str) -> tuple[str, int, int, int]:
+def _directory_identity(path: Path, label: str) -> tuple[str, int, int, int, int]:
     try:
         info = path.lstat()
     except OSError as exc:
         raise OpenSpecError(f"{label} is missing or unsafe") from exc
     if not stat.S_ISDIR(info.st_mode):
         raise OpenSpecError(f"{label} is missing or unsafe")
-    return str(path), info.st_dev, info.st_ino, info.st_nlink
+    return str(path), info.st_dev, info.st_ino, info.st_nlink, 0
 
 
-def _optional_directory_identity(path: Path, label: str) -> tuple[str, int, int, int]:
+def _optional_directory_identity(path: Path, label: str) -> tuple[str, int, int, int, int]:
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return str(path), 0, 0, 0
+        return str(path), 0, 0, 0, 0
     except OSError as exc:
         raise OpenSpecError(f"{label} is unsafe") from exc
     if not stat.S_ISDIR(info.st_mode):
         raise OpenSpecError(f"{label} is unsafe")
-    return str(path), info.st_dev, info.st_ino, info.st_nlink
+    return str(path), info.st_dev, info.st_ino, info.st_nlink, 0
 
 
-def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, int, int], ...]:
-    """Bound and fingerprint every path that native archive may merge or move."""
+def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, int, int, int], ...]:
+    """Bound and fingerprint every path that native archive may merge or move.
+
+    Regular-file identities carry ``st_ctime_ns`` because some filesystems
+    reuse the inode of a removed file for its replacement, which would make
+    a device/inode/nlink-only fingerprint compare equal.
+    """
     openspec_root = root / "openspec"
     changes_dir = openspec_root / "changes"
     change_dir = changes_dir / change
@@ -166,7 +171,7 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                                 f"the {_MAX_ARCHIVE_SCAN_DEPTH}-level depth limit"
                             )
                         identities.append(
-                            (str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink)
+                            (str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink, 0)
                         )
                         if target_info is not None:
                             if not stat.S_ISDIR(target_info.st_mode):
@@ -174,10 +179,10 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                                     "OpenSpec destination spec directory is not a real directory"
                                 )
                             identities.append(
-                                (str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink)
+                                (str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink, 0)
                             )
                         else:
-                            identities.append((str(target), 0, 0, 0))
+                            identities.append((str(target), 0, 0, 0, 0))
                         pending.append((source, target, depth + 1))
                     elif entry.is_file(follow_symlinks=False):
                         if source_info.st_nlink > 1:
@@ -185,7 +190,7 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                                 "active OpenSpec source spec file is hard-linked elsewhere"
                             )
                         identities.append(
-                            (str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink)
+                            (str(source), source_info.st_dev, source_info.st_ino, source_info.st_nlink, source_info.st_ctime_ns)
                         )
                         if target_info is not None and (
                             not stat.S_ISREG(target_info.st_mode) or target_info.st_nlink > 1
@@ -194,10 +199,10 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                                 "OpenSpec destination spec file is not a private regular file"
                             )
                         if target_info is None:
-                            identities.append((str(target), 0, 0, 0))
+                            identities.append((str(target), 0, 0, 0, 0))
                         else:
                             identities.append(
-                                (str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink)
+                                (str(target), target_info.st_dev, target_info.st_ino, target_info.st_nlink, target_info.st_ctime_ns)
                             )
                     else:
                         raise OpenSpecError(
@@ -212,7 +217,7 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
     return tuple(sorted(identities))
 
 
-def _workspace_identity(root: Path, *, required_change: str | None = None) -> tuple[tuple[str, int, int, int], ...]:
+def _workspace_identity(root: Path, *, required_change: str | None = None) -> tuple[tuple[str, int, int, int, int], ...]:
     openspec_root = root / "openspec"
     identities = [
         _directory_identity(root, "OpenSpec workspace"),
