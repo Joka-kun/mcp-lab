@@ -38,7 +38,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["component_integrity_status"], "not_checked")
         self.assertEqual(payload["registered_workspace_count"], 0)
         self.assertEqual(payload["developer_component_count"], 4)
-        self.assertEqual(payload["qualified_developer_component_count"], 0)
+        self.assertEqual(payload["qualified_developer_component_count"], 1)
 
     def test_doctor_does_not_initialize_missing_state(self):
         output = StringIO()
@@ -57,8 +57,56 @@ class CLITests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(payload), 4)
         self.assertEqual(len({item["id"] for item in payload}), 4)
-        self.assertTrue(all(item["qualification"] in {"pending", "partial"} for item in payload))
+        self.assertTrue(all(item["qualification"] in {"pending", "partial", "qualified"} for item in payload))
         self.assertTrue(all(item["installed"] is False for item in payload))
+
+    def test_components_health_checks_all_binaries_and_reports_failure(self):
+        with patch(
+            "mcp_lab.artifacts.component_health",
+            side_effect=[
+                {"component": "beads", "status": "healthy"},
+                {"component": "openspec", "status": "unhealthy", "reason": "timeout"},
+                {"component": "codebase-memory", "status": "healthy"},
+            ],
+        ) as health:
+            code, output = self.run_cli(["components", "health"])
+        self.assertEqual(code, 1)
+        self.assertEqual([item["status"] for item in json.loads(output)], [
+            "healthy", "unhealthy", "healthy",
+        ])
+        self.assertEqual(health.call_count, 3)
+
+    def test_components_health_accepts_one_named_component(self):
+        with patch(
+            "mcp_lab.artifacts.component_health",
+            return_value={"component": "beads", "status": "healthy"},
+        ) as health:
+            code, output = self.run_cli(["components", "health", "beads"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), [{"component": "beads", "status": "healthy"}])
+        health.assert_called_once()
+
+    def test_components_activate_requires_and_forwards_confirmation(self):
+        result = {"component": "beads", "expected_version": "1.3.4", "status": "healthy"}
+        with patch("mcp_lab.artifacts.activate_component", return_value=result) as activate:
+            code, output = self.run_cli([
+                "components", "activate", "beads", "1.3.4", "--confirm",
+            ])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), result)
+        activate.assert_called_once_with(
+            ROOT, "beads", "1.3.4", confirm=True, manifest_path=ROOT / "versions" / "components.lock.json"
+        )
+
+    def test_components_install_can_stage_a_catalogued_version(self):
+        binary = ROOT / ".state/components/beads/1.3.3/linux_amd64/bin/bd"
+        with patch("mcp_lab.artifacts.install_component", return_value=binary) as install:
+            code, output = self.run_cli(["components", "install", "beads", "--version", "1.3.3"])
+        self.assertEqual(code, 0)
+        self.assertIn("not activated", output)
+        install.assert_called_once_with(
+            ROOT, "beads", manifest_path=ROOT / "versions" / "components.lock.json", version="1.3.3"
+        )
 
     def test_workspace_add_and_list_use_mcp_lab_registry(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:

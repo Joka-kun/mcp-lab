@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -15,23 +17,34 @@ def unwrap(result: Any) -> Any:
 
 
 async def main() -> None:
-    root = Path(os.environ["MCP_LAB_ROOT"]).expanduser().resolve()
+    container_mode = os.environ.get("MCP_LAB_CONTAINER_MODE") == "1"
+    read_only = os.environ.get("MCP_LAB_READ_ONLY") == "1"
+    root = Path(os.environ.get("MCP_LAB_ROOT", ".")).expanduser().resolve()
     env = os.environ.copy()
+    command = os.environ.get("MCP_LAB_STDIO_COMMAND", "mcp-lab")
+    configured_args = os.environ.get("MCP_LAB_STDIO_ARGS")
+    args = json.loads(configured_args) if configured_args else [
+        "--root", str(root), "server", "run",
+    ]
+    if not isinstance(args, list) or any(not isinstance(item, str) for item in args):
+        raise RuntimeError("MCP_LAB_STDIO_ARGS must be a JSON string array")
     params = StdioServerParameters(
-        command="mcp-lab",
-        args=["--root", str(root), "server", "run"],
+        command=command,
+        args=args,
         env=env,
     )
 
-    async with stdio_client(params) as (read, write):
+    async with stdio_client(params, errlog=subprocess.DEVNULL) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
                 "lab_status", "developer_components", "workspace_list",
-                "workspace_register", "codebase_search", "codebase_trace",
+                "codebase_search", "codebase_trace",
             }
+            if not read_only:
+                expected_tools.add("workspace_register")
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")
 
@@ -67,13 +80,20 @@ async def main() -> None:
                 raise RuntimeError(f"installed component set mismatch: {installed}")
             for item in components:
                 if item["id"] in expected_installed:
-                    binary = Path(item["binary"]).resolve()
-                    if (
-                        not binary.is_relative_to(root)
-                        or not binary.is_file()
-                        or not os.access(binary, os.X_OK)
-                    ):
-                        raise RuntimeError(f"inventory returned an unsafe/non-executable binary: {binary}")
+                    binary = Path(item["binary"])
+                    if container_mode:
+                        if not binary.is_absolute() or not binary.is_relative_to(
+                            Path("/opt/mcp-lab/components")
+                        ):
+                            raise RuntimeError(f"inventory returned a non-bundled binary path: {binary}")
+                    else:
+                        binary = binary.resolve()
+                        if (
+                            not binary.is_relative_to(root)
+                            or not binary.is_file()
+                            or not os.access(binary, os.X_OK)
+                        ):
+                            raise RuntimeError(f"inventory returned an unsafe/non-executable binary: {binary}")
                 elif item["id"] == "superpowers":
                     if item["installation_model"] != "agent-side" or item["installed"]:
                         raise RuntimeError("Superpowers must remain an agent-side integration")
@@ -107,7 +127,11 @@ async def main() -> None:
             if not unknown_trace.is_error:
                 raise RuntimeError("codebase_trace accepted an unregistered workspace")
 
-    print("MCP Lab canonical STDIO: six tools, three installed candidates, one agent-side integration: PASS")
+    print(
+        "MCP Lab canonical STDIO: "
+        f"{5 if read_only else 6} tools, three installed candidates, "
+        "one agent-side integration: PASS"
+    )
 
 
 if __name__ == "__main__":

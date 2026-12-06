@@ -109,19 +109,18 @@ def validate_manifest(data: Any) -> None:
             if not isinstance(component.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", component["commit"]):
                 raise ValueError("superpowers must pin an exact Git commit")
             continue
-        if not isinstance(artifacts, dict) or set(artifacts) != _REQUIRED_LINUX_ARCHES:
-            raise ValueError(f"{component_id}: both Linux architectures must be pinned")
-        for architecture, artifact in artifacts.items():
-            if not isinstance(artifact, dict):
-                raise ValueError(f"{component_id}/{architecture}: artifact must be an object")
-            if not isinstance(artifact.get("name"), str) or not artifact["name"]:
-                raise ValueError(f"{component_id}/{architecture}: artifact name is required")
-            if type(artifact.get("size_bytes")) is not int or artifact["size_bytes"] <= 0:
-                raise ValueError(f"{component_id}/{architecture}: positive artifact size is required")
-            if not isinstance(artifact.get("sha256"), str) or not _SHA256.fullmatch(artifact["sha256"]):
-                raise ValueError(f"{component_id}/{architecture}: SHA-256 digest is required")
-            if not isinstance(artifact.get("url"), str) or not artifact["url"].startswith("https://"):
-                raise ValueError(f"{component_id}/{architecture}: HTTPS artifact URL is required")
+        _validate_artifact_map(component_id, artifacts)
+        catalog = component.get("version_catalog")
+        if not isinstance(catalog, dict) or not catalog:
+            raise ValueError(f"{component_id}: version catalog must be a non-empty object")
+        if component["version"] not in catalog:
+            raise ValueError(f"{component_id}: current version must be in version catalog")
+        if catalog[component["version"]] != artifacts:
+            raise ValueError(f"{component_id}: current artifacts must match the version catalog")
+        for version, catalog_artifacts in catalog.items():
+            if not isinstance(version, str) or not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}", version):
+                raise ValueError(f"{component_id}: version catalog contains an invalid version")
+            _validate_artifact_map(component_id, catalog_artifacts, version=version)
 
     platform = data.get("platform_components")
     if not isinstance(platform, list):
@@ -139,6 +138,34 @@ def validate_manifest(data: Any) -> None:
         component_id = component["id"]
         if component.get("status") != "candidate":
             raise ValueError(f"{component_id}: platform runtime must remain a candidate until qualified")
+
+
+def _validate_artifact_map(component_id: str, artifacts: Any, *, version: str | None = None) -> None:
+    label = f"{component_id}/{version}" if version else component_id
+    if not isinstance(artifacts, dict) or set(artifacts) != _REQUIRED_LINUX_ARCHES:
+        raise ValueError(f"{label}: both Linux architectures must be pinned")
+    for architecture, artifact in artifacts.items():
+        if not isinstance(artifact, dict):
+            raise ValueError(f"{label}/{architecture}: artifact must be an object")
+        if not isinstance(artifact.get("name"), str) or not artifact["name"]:
+            raise ValueError(f"{label}/{architecture}: artifact name is required")
+        if type(artifact.get("size_bytes")) is not int or artifact["size_bytes"] <= 0:
+            raise ValueError(f"{label}/{architecture}: positive artifact size is required")
+        if not isinstance(artifact.get("sha256"), str) or not _SHA256.fullmatch(artifact["sha256"]):
+            raise ValueError(f"{label}/{architecture}: SHA-256 digest is required")
+        if not isinstance(artifact.get("url"), str) or not artifact["url"].startswith("https://"):
+            raise ValueError(f"{label}/{architecture}: HTTPS artifact URL is required")
+
+
+def trusted_component_artifacts(component: dict[str, Any], version: str) -> dict[str, Any] | None:
+    """Return architecture pins only when this version is present in the trusted manifest."""
+    if not isinstance(version, str):
+        return None
+    catalog = component.get("version_catalog")
+    if not isinstance(catalog, dict):
+        return component.get("artifacts") if version == component.get("version") else None
+    artifacts = catalog.get(version)
+    return artifacts if isinstance(artifacts, dict) else None
 
 
 def component_summaries() -> list[dict[str, str]]:

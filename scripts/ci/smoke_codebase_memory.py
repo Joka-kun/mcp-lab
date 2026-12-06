@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -364,6 +365,163 @@ async def verify_mcp_lab_gateway(
             )
 
 
+def verify_incremental_rebuild_recovery(
+    binary: Path,
+    product_root: Path,
+    base_env: dict[str, str],
+) -> None:
+    """Exercise stale gating, failed-index recovery, incremental reindex and full rebuild."""
+    from mcp_lab.codebase import _env
+
+    with tempfile.TemporaryDirectory(prefix="mcp-lab-cbm-reindex-") as temporary:
+        workspace = Path(temporary) / "workspace"
+        (workspace / "src").mkdir(parents=True)
+        run(["git", "init", "-q", "-b", "main", str(workspace)], cwd=product_root, env=base_env)
+        run(["git", "config", "user.name", "MCP Lab Index Fixture"], cwd=workspace, env=base_env)
+        run(["git", "config", "user.email", "index@example.invalid"], cwd=workspace, env=base_env)
+        source = workspace / "src" / "probe.py"
+        source.write_text("def mcp_lab_original_probe():\n    return 'original'\n", encoding="utf-8")
+        run(["git", "add", "src/probe.py"], cwd=workspace, env=base_env)
+        run(["git", "commit", "-qm", "Initial index fixture"], cwd=workspace, env=base_env)
+
+        registered = json.loads(run(
+            ["mcp-lab", "--root", str(product_root), "workspace", "add", "cbm-reindex-fixture", str(workspace)],
+            cwd=product_root,
+            env=base_env,
+        ))
+        workspace_id = registered["id"]
+        project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace.resolve()))).hexdigest()[:16]
+        receipt_path = (
+            product_root / ".state" / "codebase-memory" / "receipts" / f"{project_id}.json"
+        )
+
+        def index(mode: str) -> dict[str, Any]:
+            payload = json.loads(run(
+                [
+                    "mcp-lab", "--root", str(product_root), "codebase", "index", workspace_id,
+                    "--mode", mode, "--coverage-path", "src/probe.py",
+                ],
+                cwd=product_root,
+                env=base_env,
+                timeout=900,
+            ))
+            receipt = payload.get("receipt")
+            if not isinstance(receipt, dict) or not receipt_path.is_file():
+                raise RuntimeError(f"managed {mode} index did not publish its receipt")
+            return receipt
+
+        def status() -> dict[str, Any]:
+            return json.loads(run(
+                [
+                    "mcp-lab", "--root", str(product_root), "codebase", "status", workspace_id,
+                    "--coverage-path", "src/probe.py",
+                ],
+                cwd=product_root,
+                env=base_env,
+            ))
+
+        def expect_index_rejected() -> str:
+            completed = subprocess.run(
+                [
+                    "mcp-lab", "--root", str(product_root), "codebase", "index", workspace_id,
+                    "--mode", "fast", "--coverage-path", "src/probe.py",
+                ],
+                cwd=product_root,
+                env=base_env,
+                text=True,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            if completed.returncode == 0:
+                raise RuntimeError("dirty-workspace reindex unexpectedly succeeded")
+            return completed.stderr
+
+        def verify_symbol(symbol: str) -> None:
+            fixture_env = dict(base_env)
+            fixture_env.update(_env(product_root, workspace))
+            search = cli_tool(
+                binary,
+                cwd=workspace,
+                env=fixture_env,
+                name="search_graph",
+                arguments={"project": project_id, "query": symbol, "limit": 5, "format": "json"},
+            )
+            if symbol not in result_text(search):
+                raise RuntimeError(f"Codebase Memory graph did not return updated symbol {symbol}")
+
+        first = index("fast")
+        first_receipt = receipt_path.read_bytes()
+        if first.get("index_mode") != "fast":
+            raise RuntimeError("initial managed index did not record fast mode")
+        verify_symbol("mcp_lab_original_probe")
+
+        source.write_text("def mcp_lab_uncommitted_probe():\n    return 'uncommitted'\n", encoding="utf-8")
+        failure = expect_index_rejected()
+        if "dirty Git working tree" not in failure:
+            raise RuntimeError(f"dirty-workspace index failed for an unexpected reason: {failure[-2000:]}")
+        if receipt_path.read_bytes() != first_receipt:
+            raise RuntimeError("rejected dirty-workspace index replaced the last good receipt")
+        stale = status()
+        if stale.get("fresh") is not False or "working_tree_dirty" not in stale.get("reasons", []):
+            raise RuntimeError(f"dirty workspace did not invalidate its index receipt: {stale}")
+
+        run(["git", "checkout", "--", "src/probe.py"], cwd=workspace, env=base_env)
+        recovered = index("full")
+        if (
+            recovered.get("index_mode") != "full"
+            or recovered.get("git_head_sha") != first.get("git_head_sha")
+            or status().get("fresh") is not True
+        ):
+            raise RuntimeError("full rebuild of the restored working tree did not recover fresh graph status")
+        verify_symbol("mcp_lab_original_probe")
+
+        source.write_text("def mcp_lab_incremental_probe():\n    return 'incremental'\n", encoding="utf-8")
+        run(["git", "add", "src/probe.py"], cwd=workspace, env=base_env)
+        run(["git", "commit", "-qm", "Change indexed symbol"], cwd=workspace, env=base_env)
+        stale = status()
+        if stale.get("fresh") is not False or "git_revision_mismatch" not in stale.get("reasons", []):
+            raise RuntimeError(f"new Git revision did not stale its prior index receipt: {stale}")
+
+        async def verify_stale_graph_is_blocked() -> None:
+            params = StdioServerParameters(
+                command="mcp-lab",
+                args=["--root", str(product_root), "server", "run"],
+                env=base_env,
+                cwd=str(product_root),
+            )
+            async with Client(params) as client:
+                result = await asyncio.wait_for(
+                    client.call_tool(
+                        "codebase_search",
+                        {
+                            "workspace_id": workspace_id,
+                            "query": "mcp_lab_incremental_probe",
+                            "coverage_paths": ["src/probe.py"],
+                            "limit": 5,
+                        },
+                    ),
+                    timeout=90,
+                )
+                if not result.is_error:
+                    raise RuntimeError("stale-revision graph search was not blocked")
+
+        asyncio.run(verify_stale_graph_is_blocked())
+        incremental = index("fast")
+        if incremental.get("index_mode") != "fast" or incremental.get("git_head_sha") != run(
+            ["git", "rev-parse", "HEAD"], cwd=workspace, env=base_env
+        ):
+            raise RuntimeError("incremental reindex did not record the changed Git revision")
+        if status().get("fresh") is not True:
+            raise RuntimeError("incremental reindex did not restore fresh status")
+        verify_symbol("mcp_lab_incremental_probe")
+
+        rebuilt = index("full")
+        if rebuilt.get("index_mode") != "full" or status().get("fresh") is not True:
+            raise RuntimeError("full rebuild did not preserve a fresh managed receipt")
+        verify_symbol("mcp_lab_incremental_probe")
+
+
 def main() -> int:
     binary_value = os.environ.get("CBM_BIN")
     workspace_value = os.environ.get("GITHUB_WORKSPACE")
@@ -490,6 +648,7 @@ def main() -> int:
 
         asyncio.run(verify_scout_mcp(binary, repo, env, git_head_before, project_id))
         asyncio.run(verify_mcp_lab_gateway(repo, env, workspace_id, git_head_before))
+        verify_incremental_rebuild_recovery(binary, repo, env)
 
         git_head_after = run(["git", "rev-parse", "HEAD"], cwd=repo, env=env)
         git_status_after = run(
@@ -511,6 +670,7 @@ def main() -> int:
             "Codebase Memory 0.12.1: MCP Lab-owned exact-revision receipt, clean Git workspace, "
             "fast index, graph search, trace, fresh coverage, Core Scout proxy and read-only scout MCP profile: PASS"
         )
+        print("Codebase Memory incremental reindex, full rebuild and stale-index recovery: PASS")
         print(f"Indexed project: {project_id}; Git SHA: {git_head_before}")
         return 0
     finally:

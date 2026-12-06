@@ -67,7 +67,20 @@ def _parser() -> argparse.ArgumentParser:
     component_list.set_defaults(handler="components_list")
     install = component_commands.add_parser("install", help="install one checksum-pinned candidate")
     install.add_argument("component", choices=_BOOTSTRAP_COMPONENTS)
+    install.add_argument("--version", help="stage another explicitly catalogued version")
     install.set_defaults(handler="components_install")
+    health = component_commands.add_parser("health", help="verify integrity and run a bounded version check")
+    health.add_argument("component", choices=_BOOTSTRAP_COMPONENTS, nargs="?")
+    health.set_defaults(handler="components_health")
+    activate = component_commands.add_parser("activate", help="activate an installed, healthy catalogued version")
+    activate.add_argument("component", choices=_BOOTSTRAP_COMPONENTS)
+    activate.add_argument("version")
+    activate.add_argument("--confirm", action="store_true", help="confirm switching the active component version")
+    activate.set_defaults(handler="components_activate")
+    rollback = component_commands.add_parser("rollback", help="restore the previous healthy component version")
+    rollback.add_argument("component", choices=_BOOTSTRAP_COMPONENTS)
+    rollback.add_argument("--confirm", action="store_true", help="confirm switching to the previous version")
+    rollback.set_defaults(handler="components_rollback")
 
     bootstrap = commands.add_parser(
         "bootstrap",
@@ -246,7 +259,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         checkout_manifest = project_root / "versions" / "components.lock.json"
         if checkout_manifest.is_file():
             manifest_path = checkout_manifest
-    if args.handler in {"components_install", "bootstrap"} and configured_root is None and manifest_path is None:
+    if args.handler in {"components_install", "components_activate", "components_rollback", "bootstrap"} and configured_root is None and manifest_path is None:
         print(
             "mcp-lab: component installation requires an MCP Lab checkout or an explicit --root",
             file=sys.stderr,
@@ -416,9 +429,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.handler == "components_install":
             from mcp_lab.artifacts import install_component
 
-            binary = install_component(project_root, args.component, manifest_path=manifest_path)
+            binary = install_component(project_root, args.component, manifest_path=manifest_path, version=args.version)
             print(f"Installed candidate: {args.component} -> {binary}")
             print("The candidate is not activated or qualified by installation alone.")
+            return 0
+        if args.handler == "components_health":
+            from mcp_lab.artifacts import component_health
+
+            component_ids = (args.component,) if args.component else _BOOTSTRAP_COMPONENTS
+            results = [
+                component_health(project_root, component_id, manifest_path=manifest_path)
+                for component_id in component_ids
+            ]
+            _print_json(results)
+            return 0 if all(result["status"] == "healthy" for result in results) else 1
+        if args.handler == "components_activate":
+            from mcp_lab.artifacts import activate_component
+
+            result = activate_component(
+                project_root, args.component, args.version, confirm=args.confirm, manifest_path=manifest_path
+            )
+            _print_json(result)
+            return 0
+        if args.handler == "components_rollback":
+            from mcp_lab.artifacts import rollback_component
+
+            result = rollback_component(
+                project_root, args.component, confirm=args.confirm, manifest_path=manifest_path
+            )
+            _print_json(result)
             return 0
         if args.handler == "bootstrap":
             from mcp_lab.artifacts import install_component

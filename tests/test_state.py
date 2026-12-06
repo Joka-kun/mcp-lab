@@ -15,6 +15,8 @@ from mcp_lab.state import (
     list_workspaces,
     register_workspace,
     resolve_workspace,
+    activate_component_version,
+    get_component_activation,
 )
 
 
@@ -245,6 +247,45 @@ with maintenance_lock(exclusive=True):
             results = list(pool.map(lambda item: register_workspace(item.name, item), workspaces))
         self.assertEqual(len({item.id for item in results}), 6)
         self.assertEqual(len(list_workspaces()), 6)
+
+    def test_component_activation_is_atomic_and_retains_previous_identity(self):
+        root = self.make_workspace("mcp-lab")
+        activate_component_version(root, "beads", "1.3.4", "a" * 64)
+        activate_component_version(root, "beads", "1.3.5", "b" * 64)
+        with self.assertRaisesRegex(RuntimeError, "changed concurrently"):
+            activate_component_version(
+                root, "beads", "1.3.6", "c" * 64, expected_active=("1.3.4", "a" * 64)
+            )
+        self.assertEqual(
+            get_component_activation(root, "beads"),
+            {
+                "active_version": "1.3.5",
+                "active_artifact_sha256": "b" * 64,
+                "previous_version": "1.3.4",
+                "previous_artifact_sha256": "a" * 64,
+            },
+        )
+
+    def test_schema_four_migrates_component_activation_table(self):
+        self.state_dir.mkdir(mode=0o700)
+        database = self.state_dir / "state.sqlite3"
+        connection = sqlite3.connect(database)
+        connection.execute("PRAGMA user_version = 4")
+        connection.commit()
+        connection.close()
+        database.chmod(0o600)
+        root = self.make_workspace("mcp-lab")
+        self.assertIsNone(get_component_activation(root, "beads"))
+        connection = sqlite3.connect(database)
+        try:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertTrue(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='component_activations'"
+                ).fetchone()
+            )
+        finally:
+            connection.close()
 
 
 if __name__ == "__main__":

@@ -77,3 +77,24 @@ baseline state, starts the candidate offline on the same volume, checks the
 existing receipt and validates a candidate backup. It then restores the
 baseline state and verifies that the installed image sees the original run
 without the candidate's new run. The temporary volume is removed on exit.
+
+## Managed Compose update
+
+From a clean checkout on the Docker host, run:
+
+```sh
+scripts/compose-update.sh --confirm
+```
+
+The script validates Compose configuration, records the currently running
+image ID, retains it as `mcp-lab:rollback`, builds and rehearses the candidate
+on disposable state, then stops the service and snapshots the persistent state
+volume. It starts the candidate and checks Core readiness and bundled
+component health. If either check fails, it restores the prior image and the
+snapshot before restarting the service. It never removes the persistent
+volume. Successful and rolled-back attempts are appended to the private
+`update-history.jsonl` in that volume. The backup bundle and prior image tag
+remain available for operator-directed recovery.
+
+The command changes the local Compose service and therefore requires the
+explicit `--confirm` flag. It builds from the selected checkout.

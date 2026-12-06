@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 : "${BEADS_BIN:?BEADS_BIN must point to the checksum-verified bd executable}"
 
@@ -96,4 +97,47 @@ init_workspace "$restore_workspace"
   "$BEADS_BIN" list --all --json --flat --limit 0 > /dev/null
 )
 
-echo "Beads v1.3.4 task/dependency lifecycle and Dolt backup/restore: PASS"
+sync_remote="$root/sync-origin.git"
+sync_writer="$root/sync-writer"
+sync_reader="$root/sync-reader"
+git init --bare -q --initial-branch=main "$sync_remote"
+git init -q -b main "$sync_writer"
+git -C "$sync_writer" config user.name "MCP Lab Sync Fixture"
+git -C "$sync_writer" config user.email "sync@example.invalid"
+printf 'sync fixture\n' > "$sync_writer/README.md"
+git -C "$sync_writer" add README.md
+git -C "$sync_writer" commit -qm "Initialize sync fixture"
+git -C "$sync_writer" remote add origin "$sync_remote"
+git -C "$sync_writer" push -q -u origin main
+
+(
+  cd "$sync_writer"
+  "$BEADS_BIN" init --skip-agents --skip-hooks --non-interactive --prefix sync
+  created="$($BEADS_BIN create "Dolt remote roundtrip" -p 1 --silent)"
+  test -n "$created"
+  printf '%s\n' "$created" > "$root/sync-id"
+  "$BEADS_BIN" dolt remote list | grep -Fq "$sync_remote"
+  "$BEADS_BIN" dolt push
+  git --git-dir="$sync_remote" show-ref --verify --quiet refs/dolt/data
+)
+
+created="$(cat "$root/sync-id")"
+git clone -q "$sync_remote" "$sync_reader"
+(
+  cd "$sync_reader"
+  "$BEADS_BIN" bootstrap
+  bootstrapped="$($BEADS_BIN show "$created")"
+  grep -Fq "Dolt remote roundtrip" <<< "$bootstrapped"
+
+  "$BEADS_BIN" close "$created" --reason "remote sync roundtrip verified"
+  "$BEADS_BIN" dolt push
+)
+
+(
+  cd "$sync_writer"
+  "$BEADS_BIN" dolt pull
+  updated="$($BEADS_BIN show "$created")"
+  grep -Eiq 'closed|done' <<< "$updated"
+)
+
+echo "Beads v1.3.4 task/dependency lifecycle, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"

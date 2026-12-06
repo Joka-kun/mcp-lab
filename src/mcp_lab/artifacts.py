@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
-from mcp_lab.components import load_manifest
+from mcp_lab.components import load_manifest, trusted_component_artifacts
 
 _ARCHITECTURES = {
     "x86_64": "linux/amd64",
@@ -34,6 +34,11 @@ _CANONICAL_EXECUTABLE = {
     "beads": "bd",
     "openspec": "openspec",
     "codebase-memory": "codebase-memory-mcp",
+}
+_HEALTH_ARGUMENTS = {
+    "beads": ("version",),
+    "openspec": ("--version",),
+    "codebase-memory": ("--version",),
 }
 _ALLOWED_REDIRECT_HOSTS = {
     "github.com",
@@ -130,11 +135,20 @@ def _component(manifest: dict[str, Any], component_id: str) -> dict[str, Any]:
     raise ArtifactError(f"unsupported Developer Ecosystem component: {component_id}")
 
 
-def _artifact_for(component: dict[str, Any], architecture: str) -> dict[str, Any]:
-    artifacts = component.get("artifacts")
+def _artifact_for(
+    component: dict[str, Any], architecture: str, version: str | None = None
+) -> dict[str, Any]:
+    selected_version = version or component.get("version")
+    artifacts = (
+        component.get("artifacts")
+        if selected_version == component.get("version")
+        else trusted_component_artifacts(component, selected_version)
+    )
     artifact = artifacts.get(architecture) if isinstance(artifacts, dict) else None
     if not isinstance(artifact, dict):
-        raise ArtifactError(f"{component['id']} has no pinned artifact for {architecture}")
+        raise ArtifactError(
+            f"{component['id']} version {selected_version} has no trusted artifact for {architecture}"
+        )
     if type(artifact.get("size_bytes")) is not int or artifact["size_bytes"] <= 0:
         raise ArtifactError(f"{component['id']} artifact has an invalid pinned size")
     if not isinstance(artifact.get("sha256"), str) or not _SHA256.fullmatch(artifact["sha256"]):
@@ -144,6 +158,23 @@ def _artifact_for(component: dict[str, Any], architecture: str) -> dict[str, Any
     if not isinstance(artifact.get("name"), str) or not artifact["name"].endswith(".tar.gz"):
         raise ArtifactError(f"{component['id']} must use a pinned .tar.gz release archive")
     return artifact
+
+
+def _active_version(root: Path, component: dict[str, Any], architecture: str) -> str:
+    """Resolve an activated version only when SQLite and the trusted catalog agree."""
+    from mcp_lab.state import default_state_dir, get_component_activation
+
+    database = default_state_dir() / "state.sqlite3"
+    if not database.is_file() or database.is_symlink():
+        return component["version"]
+    activation = get_component_activation(root, component["id"])
+    if activation is None:
+        return component["version"]
+    version = activation["active_version"]
+    artifact = _artifact_for(component, architecture, version)
+    if activation["active_artifact_sha256"] != artifact["sha256"]:
+        raise ArtifactError("active component identity does not match the trusted version catalog")
+    return version
 
 
 def _validate_release_url(url: str) -> None:
@@ -363,25 +394,27 @@ def component_install_evidence(
     manifest_path: Path | None = None,
     system: str | None = None,
     machine: str | None = None,
+    version: str | None = None,
 ) -> ComponentInstallEvidence | None:
     """Return validated executable identity and digests for one installed component."""
     manifest = load_manifest(manifest_path)
     component = _component(manifest, component_id)
     _safe_segment(component_id)
-    _safe_segment(component["version"])
-    architecture = linux_architecture(system, machine)
-    artifact = _artifact_for(component, architecture)
     root = _project_root(project_root)
-    installed = _find_installed(_bundled_components(), component_id, component["version"], architecture, artifact)
+    architecture = linux_architecture(system, machine)
+    selected_version = version or _active_version(root, component, architecture)
+    _safe_segment(selected_version)
+    artifact = _artifact_for(component, architecture, selected_version)
+    installed = _find_installed(_bundled_components(), component_id, selected_version, architecture, artifact)
     if installed is None:
         local = _existing_directory_chain(root, (".state", "components"))
-        installed = _find_installed(local, component_id, component["version"], architecture, artifact)
+        installed = _find_installed(local, component_id, selected_version, architecture, artifact)
     if installed is None:
         return None
     binary, receipt = installed
     return ComponentInstallEvidence(
         binary=binary,
-        version=component["version"],
+        version=selected_version,
         artifact_sha256=artifact["sha256"],
         binary_sha256=receipt["binary_sha256"],
     )
@@ -394,6 +427,7 @@ def component_install_status(
     manifest_path: Path | None = None,
     system: str | None = None,
     machine: str | None = None,
+    version: str | None = None,
 ) -> Path | None:
     """Return the installed executable path after full receipt and binary verification."""
     evidence = component_install_evidence(
@@ -402,8 +436,154 @@ def component_install_status(
         manifest_path=manifest_path,
         system=system,
         machine=machine,
+        version=version,
     )
     return evidence.binary if evidence is not None else None
+
+
+def component_health(
+    project_root: Path,
+    component_id: str,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+    version: str | None = None,
+) -> dict[str, Any]:
+    """Verify one installed component and run its fixed, bounded version probe."""
+    from mcp_lab._process import ProcessRunnerError, run_bounded_process
+
+    root = _project_root(project_root)
+    evidence = component_install_evidence(
+        root,
+        component_id,
+        manifest_path=manifest_path,
+        system=system,
+        machine=machine,
+        version=version,
+    )
+    if evidence is None:
+        return {
+            "component": component_id,
+            "expected_version": None,
+            "status": "not_installed",
+        }
+
+    arguments = _HEALTH_ARGUMENTS.get(component_id)
+    if arguments is None:
+        raise ArtifactError(f"component has no supported health probe: {component_id}")
+    environment = {"PATH": os.defpath, "LANG": "C", "LC_ALL": "C"}
+    try:
+        result = run_bounded_process(
+            (str(evidence.binary), *arguments),
+            cwd=root,
+            environment=environment,
+            timeout_seconds=15,
+            max_total_output_bytes=8192,
+            max_stream_output_bytes=8192,
+        )
+    except ProcessRunnerError as exc:
+        return {
+            "component": component_id,
+            "expected_version": evidence.version,
+            "status": "unhealthy",
+            "reason": exc.kind,
+        }
+
+    output = f"{result.stdout}\n{result.stderr}"
+    if result.returncode == 0 and evidence.version in output:
+        return {
+            "component": component_id,
+            "expected_version": evidence.version,
+            "status": "healthy",
+        }
+    return {
+        "component": component_id,
+        "expected_version": evidence.version,
+        "status": "unhealthy",
+        "reason": "version_mismatch" if result.returncode == 0 else "nonzero_exit",
+    }
+
+
+def activate_component(
+    project_root: Path,
+    component_id: str,
+    version: str,
+    *,
+    confirm: bool = False,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> dict[str, Any]:
+    """Activate a catalogued version only after its fixed health probe succeeds."""
+    if confirm is not True:
+        raise ArtifactError("component activation requires explicit confirmation")
+    manifest = load_manifest(manifest_path)
+    component = _component(manifest, component_id)
+    architecture = linux_architecture(system, machine)
+    artifact = _artifact_for(component, architecture, version)
+    root = _project_root(project_root)
+    from mcp_lab.state import activate_component_version, get_component_activation
+
+    prior = get_component_activation(root, component_id)
+    expected_active = (
+        (prior["active_version"], prior["active_artifact_sha256"])
+        if prior is not None
+        else None
+    )
+    evidence = component_install_evidence(
+        root, component_id, manifest_path=manifest_path, system=system, machine=machine, version=version
+    )
+    if evidence is None or evidence.artifact_sha256 != artifact["sha256"]:
+        raise ArtifactError("component candidate is not installed from the trusted catalog")
+    health = component_health(
+        root, component_id, manifest_path=manifest_path, system=system, machine=machine, version=version
+    )
+    if health["status"] != "healthy":
+        raise ArtifactError(f"component activation refused: health probe failed ({health.get('reason', health['status'])})")
+    activate_component_version(
+        root, component_id, version, artifact["sha256"], expected_active=expected_active
+    )
+    return health
+
+
+def rollback_component(
+    project_root: Path,
+    component_id: str,
+    *,
+    confirm: bool = False,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> dict[str, Any]:
+    """Restore the previous catalogued and healthy component version after confirmation."""
+    if confirm is not True:
+        raise ArtifactError("component rollback requires explicit confirmation")
+    from mcp_lab.state import get_component_activation
+
+    root = _project_root(project_root)
+    activation = get_component_activation(root, component_id)
+    if activation is None or activation["previous_version"] is None:
+        raise ArtifactError("component has no previous activation to roll back to")
+    previous_version = activation["previous_version"]
+    manifest = load_manifest(manifest_path)
+    component = _component(manifest, component_id)
+    architecture = linux_architecture(system, machine)
+    previous_artifact = _artifact_for(component, architecture, previous_version)
+    if activation["previous_artifact_sha256"] != previous_artifact["sha256"]:
+        raise ArtifactError("previous component identity does not match the trusted version catalog")
+    result = activate_component(
+        root,
+        component_id,
+        previous_version,
+        confirm=True,
+        manifest_path=manifest_path,
+        system=system,
+        machine=machine,
+    )
+    if result["expected_version"] != previous_version:
+        raise ArtifactError("component rollback identity changed during activation")
+    return result
 
 
 @contextmanager
@@ -450,6 +630,7 @@ def install_component(
     manifest_path: Path | None = None,
     system: str | None = None,
     machine: str | None = None,
+    version: str | None = None,
 ) -> Path:
     """Install one verified candidate without activating or qualifying it."""
     import shutil
@@ -458,22 +639,23 @@ def install_component(
     manifest = load_manifest(manifest_path)
     component = _component(manifest, component_id)
     _safe_segment(component_id)
-    _safe_segment(component["version"])
+    selected_version = version or component["version"]
+    _safe_segment(selected_version)
     architecture = linux_architecture(system, machine)
-    artifact = _artifact_for(component, architecture)
+    artifact = _artifact_for(component, architecture, selected_version)
     root = _project_root(project_root)
 
-    bundled = _find_installed(_bundled_components(), component_id, component["version"], architecture, artifact)
+    bundled = _find_installed(_bundled_components(), component_id, selected_version, architecture, artifact)
     if bundled is not None:
         return bundled[0]
 
     version_root = _safe_directory_chain(
         root,
-        (".state", "components", component_id, component["version"]),
+        (".state", "components", component_id, selected_version),
     )
     target = version_root / architecture.replace("/", "_")
     with _installation_lock(target):
-        existing = _installed_binary(target, component_id, component["version"], architecture, artifact)
+        existing = _installed_binary(target, component_id, selected_version, architecture, artifact)
         if existing is not None:
             return existing[0]
         if target.exists() or target.is_symlink():
@@ -499,7 +681,7 @@ def install_component(
             receipt = {
                 "schema_version": 2,
                 "component_id": component_id,
-                "version": component["version"],
+                "version": selected_version,
                 "platform": architecture,
                 "artifact_name": artifact["name"],
                 "artifact_sha256": artifact["sha256"],
@@ -518,7 +700,7 @@ def install_component(
         except Exception:
             shutil.rmtree(stage, ignore_errors=True)
             raise
-        installed = _installed_binary(target, component_id, component["version"], architecture, artifact)
+        installed = _installed_binary(target, component_id, selected_version, architecture, artifact)
         if installed is None:
             raise ArtifactError("installed candidate failed its post-install receipt check")
         return installed[0]
@@ -541,13 +723,14 @@ def component_inventory(
     for component in manifest["components"]:
         component_id = component["id"]
         _safe_segment(component_id)
-        _safe_segment(component["version"])
+        active_version = _active_version(root, component, architecture) if component_id in _EXECUTABLES else component["version"]
+        _safe_segment(active_version)
         binary = None
         if component_id in _EXECUTABLES:
-            artifact = _artifact_for(component, architecture)
+            artifact = _artifact_for(component, architecture, active_version)
             for location in (bundled, state_components_root):
                 installed = _find_installed(
-                    location, component_id, component["version"], architecture, artifact,
+                    location, component_id, active_version, architecture, artifact,
                     verify_integrity=verify_integrity,
                 )
                 if installed is not None:
@@ -556,7 +739,8 @@ def component_inventory(
         inventory.append({
             "id": component_id,
             "name": component["name"],
-            "version": component["version"],
+            "version": active_version,
+            "candidate_version": component["version"],
             "integration": component["integration"],
             "status": component["status"],
             "qualification": component["verification"]["status"],

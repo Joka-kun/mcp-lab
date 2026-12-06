@@ -114,11 +114,17 @@ uv sync --locked --no-dev
 mcp-lab --version
 mcp-lab status
 mcp-lab components list
+mcp-lab components health
 mcp-lab bootstrap --profile developer
+mcp-lab components install beads --version 1.3.3
+mcp-lab components activate beads 1.3.3 --confirm
+mcp-lab components rollback beads --confirm
 mcp-lab server run
 ~~~
 
 The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
+
+`mcp-lab components install <component> --version <version>` stages only an exact version from the checked-in catalog; it leaves the active executable unchanged. `components activate` requires `--confirm`, a valid trusted receipt and a successful fixed version probe before the SQLite active-version record changes. `components rollback` also requires `--confirm` and repeats the health check for the previous catalogued version. `components health [beads|openspec|codebase-memory]` checks the active version's receipt and binary digest, then runs its fixed version command through the shared process runner with a 15-second deadline and an 8 KiB output limit. Neither receipts nor SQLite can authorize a version absent from the trusted manifest.
 
 The server uses MCP stdio. Protocol messages go to stdout and diagnostics go to stderr.
 
@@ -168,7 +174,11 @@ If draft publication loses its response, `mcp-lab workflow list` shows pending p
 
 Use `mcp-lab doctor` on the operator host for CPU, disk, state directory and Docker availability indicators.
 
+To qualify a prebuilt image with fresh product state and no network, run `MCP_LAB_IMAGE=mcp-lab:local bash scripts/ci/accept_clean_room.sh` on a native Docker host. It checks the engine and image architectures match, boots with a disposable state volume, verifies the bundled component health, and checks the read-only MCP STDIO surface using the SDK inside the image. It does not build or download the image. Native ARM64 qualification requires an ARM64 Docker Engine.
+
 See [backup and recovery](docs/recovery.md) for a tested restore and rollback procedure.
+
+For a confirmed Compose update from a clean checkout, run `scripts/compose-update.sh --confirm`. It builds a candidate, rehearses the upgrade on a disposable volume, snapshots the active state, recreates the MCP service, and verifies Core and bundled component health. On a failed check it restores the prior image and snapshot. It retains the rollback image, state snapshot and a private update history in the persistent state volume.
 
 ### Self-contained image
 

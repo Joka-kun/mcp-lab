@@ -9,13 +9,20 @@ Provides a reproducible repository-local developer toolchain so fresh checkouts 
 
 ### Requirement: Reproducible engineering tracker bootstrap
 
-A clean MCP Lab Git checkout SHALL provide an explicit initial setup for its engineering Beads tracker using the repository policy and pinned native component.
+A designated MCP Lab Git checkout SHALL provide an explicit initial setup for its engineering Beads tracker using the repository policy and pinned native component.
 
 #### Scenario: An operator initializes a designated checkout
 
 - **WHEN** the pinned Beads executable is verified and the operator runs repository bootstrap
 - **THEN** the local store contains the versioned seed backlog with its stable IDs and dependencies
 - **AND** tracked repository files and commit history are preserved
+
+#### Scenario: Initialize with unrelated local edits
+
+- **WHEN** an operator initializes Beads while tracked edits exist outside `.beads`
+- **THEN** bootstrap preserves every tracked edit and the current Git commit
+- **AND** only ignored Beads task state and repository-local Git exclude metadata may be created
+- **AND** bootstrap refuses existing non-ignored changes inside `.beads`
 
 #### Scenario: An operator repeats setup
 

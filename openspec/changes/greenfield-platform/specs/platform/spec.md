@@ -64,6 +64,13 @@ MCP Lab MUST provide one coherent self-hosted product for AI-assisted software d
 - **AND** local-state readiness and registered workspace count are reported
 - **AND** uninstalled or unqualified upstream components are not reported as ready
 
+#### Scenario: Developer profile is partially qualified
+
+- **WHEN** an operator checks product status and at least one mandatory Developer component has installation or qualification evidence, but not every mandatory component is both installed and qualified
+- **THEN** the Developer profile status is `partial`
+- **AND** the Developer profile is `qualified` only when every mandatory component is installed and qualified
+- **AND** the Developer profile is `pending` when no mandatory component has installation or qualification evidence
+
 ### Requirement: Mandatory Developer Ecosystem
 
 The Developer profile MUST support Beads, OpenSpec, Codebase Memory and Superpowers as first-class upstream components. MCP Lab MUST NOT implement competing task, specification, code-graph or agent-methodology engines.
@@ -71,8 +78,10 @@ The Developer profile MUST support Beads, OpenSpec, Codebase Memory and Superpow
 #### Scenario: Task ownership for developing MCP Lab itself
 
 - **WHEN** a contributor records work or dependencies for the MCP Lab source repository
-- **THEN** the repository's GitHub Issues is the authoritative work-item store for developing MCP Lab
-- **AND** Beads qualification runs in disposable fixtures with separate state
+- **THEN** the repository-managed Beads registry is the authoritative work-item store for developing MCP Lab
+- **AND** its tracked seed provides stable task IDs while live task state remains local to the checkout
+- **AND** artifact qualification runs in disposable Beads fixtures without changing the live task store
+- **AND** MCP Lab SQLite records execution attempts and recovery state without duplicating Beads tasks
 
 #### Scenario: Developer profile readiness
 
@@ -128,6 +137,14 @@ Each upstream component MUST have an exact version pin, artifact verification, h
 - **WHEN** a candidate fails checksum, compatibility or health verification
 - **THEN** the active version remains unchanged
 - **AND** the previous verified version remains available for rollback
+
+#### Scenario: Operator checks component health
+
+- **WHEN** an operator requests a health check for an installed native component
+- **THEN** MCP Lab verifies the pinned installation receipt and binary digest
+- **AND** invokes only the component's fixed version probe through the shared bounded process runner
+- **AND** reports healthy only when the process exits successfully and returns the pinned version
+- **AND** leaves activation and component files unchanged
 
 
 ### Requirement: Core-level freshness-gated Scout graph access

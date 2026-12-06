@@ -1,5 +1,6 @@
 services:
   mcp:
+    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
     build:
       context: .
     init: true

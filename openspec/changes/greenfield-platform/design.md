@@ -27,6 +27,7 @@ The first product increment must establish a coherent Core without turning logic
 - Build one MCP Core with the official MCP Python SDK. The actual server implementation is the sole tool registry.
 - Keep a thin local CLI that delegates to the same status, artifact and state functions as the MCP server.
 - Verify upstream artifacts against exact pinned byte sizes and SHA-256 digests before installing allowlisted executables.
+- Treat the checked-in component manifest as the artifact trust root. A local installation receipt proves the installed bytes still match the original install; it MUST NOT authorize selecting an unpinned old version. The native component entries now carry current and previous exact per-architecture artifact pins. Staging uses only those entries. SQLite stores the active and previous identity, but activation requires explicit confirmation, a matching trusted artifact digest and a passing fixed health probe. Keep the prior verified version until the candidate passes that probe.
 - Package the canonical component manifest in the wheel so an installed CLI does not require a source checkout.
 - Keep workspace metadata in a small schema-versioned SQLite database using Python's standard library. Store it outside Git under the XDG state directory, with owner-only permissions; use short transactions and no database service.
 - Register only operator-selected absolute directories. Canonicalize paths, enforce unique names and paths, and never scan the host or read project contents during registration.
@@ -45,7 +46,7 @@ Native adapters must use explicit workspace cwd, environment allowlists, deadlin
 - A small Core and thin CLI limit early capabilities, but avoid premature distributed-system complexity and duplicate registries.
 - SQLite adds a tiny local metadata store but avoids a separate database service, network hop and third-party runtime dependency.
 - Native CLI adapters require careful process supervision; this is safer and simpler than reimplementing upstream semantics.
-- Portable binaries reduce host runtime dependencies but still require per-architecture artifact and rollback tests.
+- Portable binaries reduce host runtime dependencies but still require per-architecture artifact and rollback tests. The trusted catalog and atomic activation record are implemented; end-to-end live rollback qualification and native ARM64 host tests remain open. Product-image rollback remains the qualified deployment rollback path.
 - Codebase Memory is derived state and must be rebuilt or rejected when its indexed revision is stale.
 
 ## Migration Plan

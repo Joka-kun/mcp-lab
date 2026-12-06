@@ -14,12 +14,12 @@ MCP Lab is a standalone replacement platform, not a plugin or child service of a
 
 | Upstream | Responsibility | Native integration |
 |---|---|---|
-| Local work items (planned) | Tasks and dependencies in managed projects | Local provider by default; optional GitHub Issues provider |
+| Beads | Tasks, stable IDs, dependencies and readiness in local projects | Native CLI; repository seed plus project-local task data |
 | OpenSpec | Requirements, proposals, design, validation and archive | Standalone CLI and agent workflows |
 | Codebase Memory | Repository structure, symbols, relationships, impact and index coverage | Native CLI and MCP server |
 | Superpowers | Agent engineering methodology, TDD, debugging and review | Agent plugin/skills |
 
-The [development workflow](architecture.md#12-development-workflow) starts from a local workspace and can verify a patch. The planned extensions support broader orchestration and optional GitHub task tracking, PRs and CI. Beads remains a pinned compatibility candidate for disposable qualification.
+The [development workflow](architecture.md#12-development-workflow) starts from a local workspace and can verify a patch. Beads owns task state, while MCP Lab's SQLite journal owns execution state. GitHub is an optional remote for repository collaboration, PRs and CI; task ownership does not depend on GitHub Issues.
 
 ### Infrastructure
 
@@ -35,7 +35,8 @@ The infrastructure profile grows from safe read-only capabilities: host diagnost
 
 ## What upstream tools own
 
-- The roadmap and OpenSpec track development of the MCP Lab repository itself. A project managed by the product chooses its own task provider.
+- Beads owns engineering tasks and dependencies. The repository ships a seed backlog; each checkout keeps its live task state locally.
+- A managed project chooses one task provider. SQLite records MCP Lab execution state, not duplicate tasks.
 - OpenSpec owns specification artifacts and change lifecycle.
 - Codebase Memory owns its index and graph.
 - Superpowers owns its skills and agent methodology.

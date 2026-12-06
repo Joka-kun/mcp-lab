@@ -24,10 +24,13 @@ class ComponentManifestTests(unittest.TestCase):
         for component in data["components"]:
             with self.subTest(component=component["id"]):
                 self.assertEqual(component["status"], "candidate")
-                self.assertIn(component["verification"]["status"], {"pending", "partial"})
+                self.assertIn(component["verification"]["status"], {"pending", "partial", "qualified"})
                 if component["verification"]["status"] == "partial":
                     self.assertTrue(component["verification"]["evidence"])
                     self.assertTrue(component["verification"]["required"])
+                if component["verification"]["status"] == "qualified":
+                    self.assertTrue(component["verification"]["evidence"])
+                    self.assertEqual(component["verification"]["required"], [])
 
     def test_partial_qualification_without_evidence_is_rejected(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
@@ -100,6 +103,26 @@ class ComponentManifestTests(unittest.TestCase):
                 for artifact in component["artifacts"].values():
                     self.assertRegex(artifact["sha256"], r"^[0-9a-f]{64}$")
                     self.assertGreater(artifact["size_bytes"], 0)
+
+    def test_native_version_catalog_contains_current_pin_and_trusted_rollback(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        beads = next(item for item in data["components"] if item["id"] == "beads")
+        catalog = beads["version_catalog"]
+        self.assertIn(beads["version"], catalog)
+        self.assertIn("1.3.3", catalog)
+        self.assertEqual(catalog[beads["version"]], beads["artifacts"])
+
+    def test_version_catalog_rejects_bad_digest_and_unpinned_current_version(self):
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        beads = next(item for item in data["components"] if item["id"] == "beads")
+        beads["version_catalog"]["1.3.3"]["linux/amd64"]["sha256"] = "bad"
+        with self.assertRaisesRegex(ValueError, "beads/1.3.3.*SHA-256"):
+            validate_manifest(data)
+        data = load_manifest(ROOT / "versions/components.lock.json")
+        beads = next(item for item in data["components"] if item["id"] == "beads")
+        del beads["version_catalog"][beads["version"]]
+        with self.assertRaisesRegex(ValueError, "current version must be in version catalog"):
+            validate_manifest(data)
 
     def test_platform_runtime_dependencies_remain_candidates(self):
         data = load_manifest(ROOT / "versions/components.lock.json")

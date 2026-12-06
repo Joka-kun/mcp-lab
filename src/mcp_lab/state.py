@@ -20,9 +20,10 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
+_ANY_COMPONENT_STATE = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,8 +211,25 @@ def _open_database() -> sqlite3.Connection:
                            json_extract(payload, '$.request_key')
                        ) WHERE json_type(payload, '$.request_key') = 'text'"""
                 )
-                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-                version = _SCHEMA_VERSION
+                connection.execute("PRAGMA user_version = 4")
+                version = 4
+            if 0 <= version < 5:
+                connection.execute(
+                    """CREATE TABLE component_activations (
+                        root_path TEXT NOT NULL,
+                        component_id TEXT NOT NULL,
+                        active_version TEXT NOT NULL,
+                        active_artifact_sha256 TEXT NOT NULL,
+                        previous_version TEXT,
+                        previous_artifact_sha256 TEXT,
+                        activated_at TEXT NOT NULL,
+                        PRIMARY KEY (root_path, component_id),
+                        CHECK (length(active_artifact_sha256) = 64),
+                        CHECK (previous_artifact_sha256 IS NULL OR length(previous_artifact_sha256) = 64)
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 5")
+                version = 5
             connection.commit()
         except Exception:
             connection.rollback()
@@ -390,3 +408,95 @@ def register_workspace(name: str, path: str | Path) -> Workspace:
         workspace = _register_workspace(connection, name, canonical_path)
         connection.commit()
     return workspace
+
+
+def get_component_activation(root: str | Path, component_id: str) -> dict[str, str | None] | None:
+    """Read the last atomically activated component identity for an MCP Lab root.
+
+    This local record is execution state only. Callers must still match both
+    versions and digests against the checked-in trusted component catalog.
+    """
+    canonical = str(_canonical_workspace_path(root))
+    if not isinstance(component_id, str) or not component_id:
+        raise ValueError("component ID must be a non-empty string")
+    with _database() as connection:
+        row = connection.execute(
+            """SELECT active_version, active_artifact_sha256, previous_version,
+                      previous_artifact_sha256
+               FROM component_activations WHERE root_path = ? AND component_id = ?""",
+            (canonical, component_id),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "active_version": row["active_version"],
+        "active_artifact_sha256": row["active_artifact_sha256"],
+        "previous_version": row["previous_version"],
+        "previous_artifact_sha256": row["previous_artifact_sha256"],
+    }
+
+
+def activate_component_version(
+    root: str | Path,
+    component_id: str,
+    version: str,
+    artifact_sha256: str,
+    *,
+    expected_active: tuple[str, str] | None | object = _ANY_COMPONENT_STATE,
+) -> None:
+    """Atomically record an already verified activation, preserving its predecessor.
+
+    Verification, health probing and trust-catalog membership are deliberately
+    the caller's responsibility; the SQLite record is never an authorization.
+    """
+    import re
+
+    canonical = str(_canonical_workspace_path(root))
+    if not isinstance(component_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", component_id):
+        raise ValueError("component ID is invalid")
+    if not isinstance(version, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}", version):
+        raise ValueError("component version is invalid")
+    if not isinstance(artifact_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha256):
+        raise ValueError("component artifact SHA-256 is invalid")
+
+    activated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        previous = connection.execute(
+            """SELECT active_version, active_artifact_sha256
+               FROM component_activations WHERE root_path = ? AND component_id = ?""",
+            (canonical, component_id),
+        ).fetchone()
+        if expected_active is not _ANY_COMPONENT_STATE:
+            observed = (
+                (previous["active_version"], previous["active_artifact_sha256"])
+                if previous is not None
+                else None
+            )
+            if observed != expected_active:
+                connection.rollback()
+                raise RuntimeError("component activation changed concurrently; recheck candidate health")
+        if previous is not None and (
+            previous["active_version"], previous["active_artifact_sha256"]
+        ) == (version, artifact_sha256):
+            connection.commit()
+            return
+        connection.execute(
+            """INSERT INTO component_activations (
+                   root_path, component_id, active_version, active_artifact_sha256,
+                   previous_version, previous_artifact_sha256, activated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(root_path, component_id) DO UPDATE SET
+                   previous_version = component_activations.active_version,
+                   previous_artifact_sha256 = component_activations.active_artifact_sha256,
+                   active_version = excluded.active_version,
+                   active_artifact_sha256 = excluded.active_artifact_sha256,
+                   activated_at = excluded.activated_at""",
+            (
+                canonical, component_id, version, artifact_sha256,
+                previous["active_version"] if previous else None,
+                previous["active_artifact_sha256"] if previous else None,
+                activated_at,
+            ),
+        )
+        connection.commit()

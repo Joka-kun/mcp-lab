@@ -16,6 +16,21 @@ def current_project_root() -> Path:
     return Path(os.environ.get("MCP_LAB_ROOT", Path.cwd())).expanduser()
 
 
+def _developer_profile_status(components: list[dict[str, Any]]) -> str:
+    """Report profile readiness only when every required component is usable."""
+    if components and all(
+        item["installed"] and item["qualification"] == "qualified"
+        for item in components
+    ):
+        return "qualified"
+    if any(
+        item["installed"] or item["qualification"] in {"partial", "qualified"}
+        for item in components
+    ):
+        return "partial"
+    return "pending"
+
+
 def lab_status_snapshot() -> dict[str, Any]:
     """Build a lightweight status summary without claiming binary digest verification."""
     import sqlite3
@@ -40,7 +55,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "core_status": "ready",
         "state_status": state_status,
         "product_stage": "foundation",
-        "developer_profile_status": "pending" if qualified != len(components) else "qualified",
+        "developer_profile_status": _developer_profile_status(components),
         "developer_component_count": len(components),
         "installed_developer_component_count": installed,
         "component_integrity_status": "not_checked",

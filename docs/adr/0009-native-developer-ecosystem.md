@@ -1,6 +1,6 @@
 # ADR 0009: Adopt the four native Developer Ecosystem foundations
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR 0024](0024-task-and-execution-state-ownership.md)
 - **Date:** 2026-12-05
 - **Task authority:** [GitHub coordination decision](https://github.com/Joka-kun/mcp-lab/issues/148)
 

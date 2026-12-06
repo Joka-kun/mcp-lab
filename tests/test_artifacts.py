@@ -18,10 +18,13 @@ from unittest.mock import patch
 from mcp_lab import components as component_module
 from mcp_lab.artifacts import (
     ArtifactError,
+    activate_component,
     component_install_evidence,
     component_install_status,
     component_inventory,
+    component_health,
     install_component,
+    rollback_component,
     _existing_directory_chain,
     linux_architecture,
 )
@@ -128,6 +131,112 @@ assert not unexpected, sorted(unexpected)
                 superpowers = next(item for item in inventory if item["id"] == "superpowers")
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
+
+    def test_catalogued_rollback_version_can_be_staged_but_unknown_version_is_refused(self):
+        archive = make_archive(content=b"#!/bin/sh\necho bd 1.3.3\n")
+        manifest = load_manifest(ROOT / "versions" / "components.lock.json")
+        beads = next(item for item in manifest["components"] if item["id"] == "beads")
+        pinned = beads["version_catalog"]["1.3.3"]["linux/amd64"]
+        pinned.update({
+            "size_bytes": len(archive),
+            "sha256": hashlib.sha256(archive).hexdigest(),
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.3.3/beads_1.3.3_linux_amd64.tar.gz",
+        })
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)) as opener,
+            ):
+                binary = install_component(root, "beads", version="1.3.3", system="Linux", machine="x86_64")
+                evidence = component_install_evidence(
+                    root, "beads", version="1.3.3", system="Linux", machine="x86_64"
+                )
+                self.assertEqual(binary.read_bytes(), b"#!/bin/sh\necho bd 1.3.3\n")
+                self.assertEqual(evidence.version, "1.3.3")
+                self.assertTrue(binary.is_relative_to(root / ".state/components/beads/1.3.3"))
+                with self.assertRaisesRegex(ArtifactError, "no trusted artifact"):
+                    install_component(root, "beads", version="1.3.2", system="Linux", machine="x86_64")
+                self.assertEqual(opener.call_count, 1)
+
+    def test_confirmed_activation_and_rollback_follow_catalog_and_health(self):
+        current_archive = make_archive(content=b"#!/bin/sh\necho bd 1.3.4\n")
+        previous_archive = make_archive(content=b"#!/bin/sh\necho bd 1.3.3\n")
+        manifest = load_manifest(ROOT / "versions" / "components.lock.json")
+        beads = next(item for item in manifest["components"] if item["id"] == "beads")
+        beads["artifacts"]["linux/amd64"].update({
+            "size_bytes": len(current_archive),
+            "sha256": hashlib.sha256(current_archive).hexdigest(),
+        })
+        beads["version_catalog"]["1.3.4"] = beads["artifacts"]
+        beads["version_catalog"]["1.3.3"]["linux/amd64"].update({
+            "size_bytes": len(previous_archive),
+            "sha256": hashlib.sha256(previous_archive).hexdigest(),
+        })
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "mcp-lab"
+            root.mkdir()
+            state = Path(temporary) / "state"
+            with (
+                patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}),
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", side_effect=[FakeResponse(current_archive), FakeResponse(previous_archive)]),
+                patch("mcp_lab.artifacts.component_health", side_effect=lambda _root, cid, **kw: {
+                    "component": cid, "expected_version": kw["version"], "status": "healthy"
+                }),
+            ):
+                with self.assertRaisesRegex(ArtifactError, "explicit confirmation"):
+                    activate_component(root, "beads", "1.3.4")
+                install_component(root, "beads", system="Linux", machine="x86_64")
+                install_component(root, "beads", version="1.3.3", system="Linux", machine="x86_64")
+                activate_component(root, "beads", "1.3.4", confirm=True, system="Linux", machine="x86_64")
+                with patch("mcp_lab.artifacts.component_health", return_value={
+                    "component": "beads", "expected_version": "1.3.3", "status": "unhealthy", "reason": "timeout"
+                }):
+                    with self.assertRaisesRegex(ArtifactError, "health probe failed"):
+                        activate_component(root, "beads", "1.3.3", confirm=True, system="Linux", machine="x86_64")
+                self.assertEqual(
+                    component_install_evidence(root, "beads", system="Linux", machine="x86_64").version,
+                    "1.3.4",
+                )
+                activate_component(root, "beads", "1.3.3", confirm=True, system="Linux", machine="x86_64")
+                self.assertEqual(
+                    component_install_evidence(root, "beads", system="Linux", machine="x86_64").version,
+                    "1.3.3",
+                )
+                beads_row = next(
+                    row for row in component_inventory(root, system="Linux", machine="x86_64")
+                    if row["id"] == "beads"
+                )
+                self.assertEqual(beads_row["version"], "1.3.3")
+                self.assertTrue(beads_row["installed"])
+                rollback_component(root, "beads", confirm=True, system="Linux", machine="x86_64")
+                self.assertEqual(
+                    component_install_evidence(root, "beads", system="Linux", machine="x86_64").version,
+                    "1.3.4",
+                )
+
+    def test_health_probe_defaults_to_sqlite_active_version(self):
+        archive = make_archive(content=b"#!/bin/sh\necho bd 1.3.3\n")
+        manifest = load_manifest(ROOT / "versions" / "components.lock.json")
+        beads = next(item for item in manifest["components"] if item["id"] == "beads")
+        artifact = beads["version_catalog"]["1.3.3"]["linux/amd64"]
+        artifact.update({"size_bytes": len(archive), "sha256": hashlib.sha256(archive).hexdigest()})
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "mcp-lab"
+            root.mkdir()
+            state = Path(temporary) / "state"
+            with (
+                patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}),
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                install_component(root, "beads", version="1.3.3", system="Linux", machine="x86_64")
+                from mcp_lab.state import activate_component_version
+
+                activate_component_version(root, "beads", "1.3.3", artifact["sha256"])
+                result = component_health(root, "beads", system="Linux", machine="x86_64")
+        self.assertEqual(result, {"component": "beads", "expected_version": "1.3.3", "status": "healthy"})
 
     def test_bundled_components_work_with_a_fresh_state_and_no_download(self):
         archive = make_archive()
