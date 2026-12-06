@@ -1,6 +1,12 @@
 ARG PYTHON_BASE_IMAGE=python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ARG MCP_LAB_COMPONENTS_IMAGE=scratch
+
+# Pinned Docker CLI client bundled into the primary image (client binary only;
+# the raw Docker socket is never mounted). Digests are per architecture.
+ARG DOCKER_CLI_VERSION=28.5.2
+ARG DOCKER_CLI_AMD64_SHA256=ea90cfd12e1eeb12aa1c971741adb8bd4ed88e2a574eaac13f5029a1dbc6300d
+ARG DOCKER_CLI_ARM64_SHA256=9e4f82996ab790724094475ebed33a736434bfe5d45231b676fef22ffb80044d
 FROM ${MCP_LAB_COMPONENTS_IMAGE} AS component-seed
 
 FROM ${PYTHON_BASE_IMAGE} AS build
@@ -57,14 +63,58 @@ PYTHON
 chmod -R a+rX,a-w /bundle/components
 SH
 
+# Pinned Docker CLI client: download, verify the per-architecture digest and
+# extract only the docker client binary. The Docker daemon socket is never
+# mounted into this image.
+FROM ${PYTHON_BASE_IMAGE} AS docker-cli
+ARG TARGETARCH
+ARG DOCKER_CLI_VERSION
+ARG DOCKER_CLI_AMD64_SHA256
+ARG DOCKER_CLI_ARM64_SHA256
+RUN <<'SH'
+set -eu
+python3 - <<'PY'
+import hashlib
+import io
+import os
+import sys
+import tarfile
+import urllib.request
+
+version = os.environ["DOCKER_CLI_VERSION"]
+arch = os.environ["TARGETARCH"]
+mapping = {
+    "amd64": ("x86_64", os.environ["DOCKER_CLI_AMD64_SHA256"]),
+    "arm64": ("aarch64", os.environ["DOCKER_CLI_ARM64_SHA256"]),
+}
+if arch not in mapping:
+    sys.exit(f"unsupported TARGETARCH: {arch}")
+subdirectory, expected = mapping[arch]
+url = f"https://download.docker.com/linux/static/stable/{subdirectory}/docker-{version}.tgz"
+payload = urllib.request.urlopen(url).read()
+actual = hashlib.sha256(payload).hexdigest()
+if actual != expected:
+    sys.exit(f"docker cli checksum mismatch: {actual} != {expected}")
+with tarfile.open(fileobj=io.BytesIO(payload)) as archive:
+    client = archive.extractfile("docker/docker").read()
+os.makedirs("/docker-bin", exist_ok=True)
+with open("/docker-bin/docker", "wb") as client_file:
+    client_file.write(client)
+os.chmod("/docker-bin/docker", 0o755)
+print(f"bundled docker cli {version} for {arch} (sha256 {actual})")
+PY
+SH
+
 FROM ${PYTHON_BASE_IMAGE} AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/* \
+    && printf 'mcp-lab:x:65532:65532:MCP Lab:/tmp:/bin/sh\n' >> /etc/passwd \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
+COPY --from=docker-cli /docker-bin/docker /usr/local/bin/docker
 ENV PATH="/opt/mcp-lab/.venv/bin:${PATH}" \
     HOME=/tmp \
     PYTHONUNBUFFERED=1 \

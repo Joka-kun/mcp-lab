@@ -140,3 +140,27 @@ grants require an explicit `rootful_accepted` target-policy acceptance before
 they can be registered or executed. Read-only operations such as
 `docker.privilege` and `docker.inventory` run on a rootful target without that
 acceptance.
+
+## Bundled image clients
+
+The single primary image bundles the minimum clients needed for configured
+infrastructure targets: a pinned Docker CLI and the OpenSSH client, plus `git`.
+The Docker CLI is the official static client binary, pinned by version and a
+per-architecture SHA-256 digest that the build verifies before extracting only
+the `docker` executable; the raw Docker daemon socket is never mounted and there
+is no separate Compose profile. A passwd entry for the runtime uid lets the
+bundled OpenSSH client resolve its user under the non-root runtime account.
+
+| Client | Version | Pinned digest |
+| --- | --- | --- |
+| Docker CLI (linux/amd64) | 28.5.2 | `ea90cfd12e1eeb12aa1c971741adb8bd4ed88e2a574eaac13f5029a1dbc6300d` |
+| Docker CLI (linux/arm64) | 28.5.2 | `9e4f82996ab790724094475ebed33a736434bfe5d45231b676fef22ffb80044d` |
+| OpenSSH client | Debian bookworm package | signed apt repository |
+
+The image is verified by `scripts/ci/accept_clean_room.sh`: it builds, checks
+the architecture, then runs the image offline (`--network=none`), read-only with
+all capabilities dropped and no-new-privileges, against fresh state. The
+acceptance asserts a ready Core, healthy bundled components and the canonical
+MCP tool surface over stdio. A clean offline start and the bundled `docker`
+and `ssh` clients were confirmed on linux/amd64; the final image measures about
+1.1 GiB including the Python environment and the three native components.
