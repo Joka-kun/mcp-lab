@@ -160,7 +160,7 @@ MCP Lab SHALL capture a selected registered workspace's Beads backup and the exe
 
 ### Requirement: Resource admission control
 
-The coordinator SHALL verify available resources before starting each run, SHALL distinguish unknown resources from exhausted resources, SHALL reserve headroom for MCP Lab and other host processes, SHALL account for the budgets of running and starting runs exactly once, and SHALL keep runs queued while capacity is exhausted without failing or losing them.
+The coordinator SHALL verify available resources before starting each run, distinguish unknown resources from exhausted resources, reserve headroom for MCP Lab and other host processes, account for running and starting runs exactly once against the resources the fresh report cannot yet reflect, admit runs that fit even when a larger run ahead of them does not, and keep runs queued while capacity is exhausted without failing or losing them.
 
 #### Scenario: Capacity is exhausted while runs are queued
 
@@ -182,6 +182,24 @@ The coordinator SHALL verify available resources before starting each run, SHALL
 
 #### Scenario: A run declares an individual resource budget
 
-- **WHEN** a queued run was submitted with a memory requirement
-- **THEN** admission control compares the run's declared budget against the available resources minus the reservations of running and starting runs
-- **AND** the worker container is launched with that requirement
+- **WHEN** a queued run was submitted with individual CPU, memory or timeout requirements
+- **THEN** admission control compares the run's declared budgets against the available resources minus the reservations of running and starting runs
+- **AND** the worker container is launched with those requirements
+
+#### Scenario: A large run does not block the queue
+
+- **WHEN** a large run at the head of the queue does not fit while smaller ready runs do
+- **THEN** the coordinator dispatches the smaller runs and retries the large run on subsequent cycles
+- **AND** a repeatedly skipped large run regains priority so it is not starved by a stream of small runs
+
+#### Scenario: Consumption is counted once
+
+- **WHEN** a started run's container resource usage becomes visible in the fresh resource report
+- **THEN** the coordinator stops subtracting that run's reservation from memory and disk instead of subtracting it twice
+- **AND** the reservation still covers the window between dispatch and the report reflecting the container
+
+#### Scenario: CPU accounting is unified
+
+- **WHEN** the coordinator measures CPU capacity
+- **THEN** it combines the cgroup CPU quota, CPU affinity and cpuset into one effective count and resolves cgroup limits through the coordinator's real group path
+- **AND** a container coordinator is bounded by its own cgroup headroom and by Docker-host availability together

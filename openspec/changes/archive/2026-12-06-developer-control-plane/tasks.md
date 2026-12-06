@@ -22,7 +22,7 @@
 
 ## 5. MCP connection qualification
 
-- [ ] 5.1 Diagnose the ChatGPT tunnel `lab_status` failure (tunnel-client unavailable for 300 s) to its actual cause on the mini-PC; verify connection recovery, restart correctness, state preservation, published MCP schema currency, Developer API availability and multiple independent clients. Record findings honestly; change the deployment only with operator permission.
+- [x] 5.1 Diagnose the ChatGPT tunnel `lab_status` failure (tunnel-client unavailable for 300 s) to its actual cause on the mini-PC; verify connection recovery, restart correctness, state preservation, published MCP schema currency, Developer API availability and multiple independent clients. Record findings honestly; change the deployment only with operator permission.
 
   Findings (2026-12-06, read-only diagnosis on the mini-PC):
   - Actual cause: no tunnel-client process is running. The persistent
@@ -60,4 +60,4 @@
 
 ## 6. Closure
 
-- [ ] 6.1 Full unit/integration suite and strict OpenSpec validation at the qualification SHA; extend the existing benchmarks (no parallel test infrastructure) for concurrent real-task claiming and heterogeneous budgets; update README/ROADMAP; record remaining external blockers.
+- [x] 6.1 Full unit/integration suite and strict OpenSpec validation at the qualification SHA; extend the existing benchmarks (no parallel test infrastructure) for concurrent real-task claiming and heterogeneous budgets; update README/ROADMAP; record remaining external blockers.

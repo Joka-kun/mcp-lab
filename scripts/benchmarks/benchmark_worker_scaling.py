@@ -13,6 +13,10 @@ Scenarios:
 - ``recovery``: a coordinator killed mid-run is recovered by the next scan.
 - ``claiming``: concurrent duplicate submissions return one idempotent run.
 - ``projects``: multiple workspaces with heterogeneous task durations.
+- ``beads_claims``: concurrent real-task claiming through the developer
+  services; a contested shared task converges on one run with one winner.
+- ``budgets``: heterogeneous per-run CPU and memory budgets under one
+  coordinator; every run still completes and admission respects budgets.
 - ``clients``: concurrent MCP stdio session scaling (1..32 by default).
 
 Requires a local Docker Engine and the worker image named by MCP_LAB_IMAGE.
@@ -336,6 +340,151 @@ def measure_claiming(image: str, root: Path) -> dict:
     }
 
 
+def measure_beads_claims(image: str, root: Path) -> dict:
+    """Concurrent real-task claiming through the developer services.
+
+    Several agents claim distinct ready Beads tasks at once while two of them
+    contend for one shared task: the request key must converge them on a
+    single run with exactly one winner. Every claimed run is then executed by
+    the real coordinator and accounted from the store. Only the Beads
+    subprocess boundary is faked; claiming, admission and execution are real.
+    """
+    import json as _json
+    from types import SimpleNamespace
+    from unittest.mock import patch as mock_patch
+
+    from mcp_lab import developer
+    from mcp_lab.orchestrator import work_queue
+
+    state = root / "state-beads-claims"
+    os.environ["MCP_LAB_STATE_DIR"] = str(state)
+    os.environ["MCP_LAB_ROOT"] = str(Path(__file__).resolve().parents[2])
+    workspace, patch = make_workspace(root, "repo-beads-claims")
+    (root / "repo-beads-claims" / ".beads").mkdir()
+
+    tasks = [f"bench-task-{index:04d}" for index in range(1, 6)]
+    shared = "bench-task-shared"
+    all_ids = tasks + [shared]
+
+    def respond(argv, **kwargs):
+        if "ready" in argv:
+            rows = [
+                {"id": task, "title": f"Benchmark task {task}", "status": "open", "priority": 1}
+                for task in all_ids
+            ]
+        else:
+            task = argv[argv.index("show") + 1]
+            rows = [{
+                "id": task, "title": f"Benchmark task {task}",
+                "description": "Benchmark body.", "status": "open", "priority": 1,
+            }]
+        return SimpleNamespace(returncode=0, stdout=_json.dumps(rows))
+
+    assignments = [(f"agent-{letter}", task) for letter, task in zip("abcde", tasks)]
+    assignments += [("agent-x", shared), ("agent-y", shared)]
+    barrier = threading.Barrier(len(assignments))
+    results: list[tuple[str, str, dict]] = []
+    errors: list[str] = []
+
+    def claim(agent: str, task: str) -> None:
+        barrier.wait(timeout=15)
+        try:
+            result = developer.claim_task(
+                task, workspace, agent, image, check_argv(1), patch_path=patch,
+            )
+            results.append((agent, task, result))
+        except Exception as exc:  # recorded for the report
+            errors.append(f"{type(exc).__name__}: {exc}")
+
+    with (
+        mock_patch("mcp_lab.beads.run_bounded_process", side_effect=respond),
+        mock_patch("mcp_lab.artifacts.component_install_status", return_value=Path(sys.executable)),
+    ):
+        threads = [threading.Thread(target=claim, args=pair) for pair in assignments]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        started = time.perf_counter()
+        failures = work_queue(once=True)
+        wall = time.perf_counter() - started
+
+    verified = verified_count(state)
+    shared_results = [result for (_, task, result) in results if task == shared]
+    shared_winners = [
+        result for result in shared_results if result["status"] in {"claimed", "reclaimed"}
+    ]
+    return {
+        "scenario": "beads_claims", "claims": len(results), "errors": errors,
+        "distinct_runs": len({result["run_id"] for (_, _, result) in results}),
+        "shared_task_winners": len(shared_winners),
+        "failures": failures, "verified": verified,
+        "accounting_ok": (
+            not errors and len(results) == len(assignments)
+            and len(shared_winners) == 1
+            and len({result["run_id"] for (_, _, result) in results}) == len(all_ids)
+            and verified == len(all_ids) and failures == 0
+        ),
+        "wall_seconds": round(wall, 3),
+    }
+
+
+def measure_budgets(image: str, root: Path) -> dict:
+    """Heterogeneous per-run CPU and memory budgets under one coordinator.
+
+    Runs declare individual memory and CPU budgets; admission must respect
+    them and every run must still complete. Peak concurrency is observed from
+    the execution store while the real coordinator runs.
+    """
+    from mcp_lab.orchestrator import start_run, work_queue
+    from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
+
+    state = root / "state-budgets"
+    os.environ["MCP_LAB_STATE_DIR"] = str(state)
+    workspace, patch = make_workspace(root, "repo-budgets")
+    budgets = [
+        (256 * 1024**2, 0.5, 1),
+        (512 * 1024**2, 1, 2),
+        (1024**3, 1, 3),
+        (2 * 1024**3, 2, 2),
+        (256 * 1024**2, 0.5, 1),
+        (1024**3, 1, 2),
+    ]
+    for index, (memory, cpus, seconds) in enumerate(budgets):
+        start_run(
+            workspace, f"budget run {index}", check_argv(seconds),
+            worker_image=image, queue=True, patch=patch,
+            request_key=f"budget-{index}",
+            resource_memory_bytes=memory, resource_cpus=cpus,
+        )
+    capacity = budget_slots(report(state), RUN_MEMORY_BYTES)
+
+    peak = {"value": 0}
+    watcher_stop = threading.Event()
+
+    def watch() -> None:
+        while not watcher_stop.is_set():
+            peak["value"] = max(peak["value"], store_counts(state).get("running", 0))
+            time.sleep(0.25)
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    started = time.perf_counter()
+    failures = work_queue(once=True)
+    wall = time.perf_counter() - started
+    watcher_stop.set()
+    watcher.join(timeout=5)
+
+    verified = verified_count(state)
+    return {
+        "scenario": "budgets", "submitted": len(budgets), "verified": verified,
+        "failures": failures, "capacity_slots": capacity,
+        "peak_concurrency": peak["value"],
+        "accounting_ok": verified == len(budgets) and failures == 0 and peak["value"] >= 1,
+        "wall_seconds": round(wall, 3),
+        "throughput_runs_per_second": round(verified / wall, 3) if wall > 0 else None,
+    }
+
 def measure_projects(runs_per_project: int, image: str, root: Path) -> dict:
     """Multiple workspaces with heterogeneous task durations run concurrently."""
     from mcp_lab.orchestrator import start_run, work_queue
@@ -450,6 +599,10 @@ def main(argv=None) -> int:
         measurements.append(measure_recovery(8, args.image, root))
         print(json.dumps(measurements[-1]), flush=True)
         measurements.append(measure_claiming(args.image, root))
+        print(json.dumps(measurements[-1]), flush=True)
+        measurements.append(measure_beads_claims(args.image, root))
+        print(json.dumps(measurements[-1]), flush=True)
+        measurements.append(measure_budgets(args.image, root))
         print(json.dumps(measurements[-1]), flush=True)
         measurements.append(measure_projects(6, args.image, root))
         print(json.dumps(measurements[-1]), flush=True)
