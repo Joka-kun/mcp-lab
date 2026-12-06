@@ -108,7 +108,7 @@ Local agents connect over stdio. For a first ChatGPT connection, bind the pinned
 
 ## 9. Infrastructure boundary
 
-The current implementation reports only facts visible in the running process namespace and reads bounded Docker inventory through an explicitly configured SSH context. SQLite v6 and internal validation/storage APIs for target metadata are now present, but target management and infrastructure operations are not exposed through MCP or CLI. The primary Compose service is isolated and does not mount a Docker socket.
+The current implementation reports only facts visible in the running process namespace and reads bounded Docker inventory through an explicitly configured SSH context. SQLite v6, internal target metadata APIs and a typed Docker operation catalogue with fixed argv builders are now present, but target management and operation execution are not exposed through MCP or CLI. The primary Compose service is isolated and does not mount a Docker socket.
 
 The next architecture increment is recorded in [ADR 0023](adr/0023-unified-infrastructure-control-plane.md) and [OpenSpec](../openspec/changes/unified-infrastructure-control-plane/). It keeps one MCP Core, one SQLite state store and one primary Compose deployment, with a typed operation catalogue and explicitly registered targets. No automatic discovery, generic shell, unrestricted Docker API proxy or separate admin profile is part of the design. Remote execution uses strict SSH host-key validation and a restricted, non-resident MCP Lab executor. A rootful Docker target remains host-administrator-equivalent; rootless Docker is preferred. The proposed capabilities are not yet qualified or deployed.
 

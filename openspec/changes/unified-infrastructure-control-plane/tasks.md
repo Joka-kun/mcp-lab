@@ -7,7 +7,7 @@
 
 ## 2. Shared operation and policy pipeline
 
-- [ ] 2.1 Add one typed operation catalogue and provider contract with resource scoping, risk class, fixed argument builders, deadline/output/cancellation metadata; verify malformed and undeclared operations cannot start a process.
+- [x] 2.1 Add one typed operation catalogue and provider contract with resource scope, risk class, fixed Docker argv builders, finite deadline/output/cancellation metadata; eight tests cover invalid IDs, providers, arguments, injection and the read/change/destructive/critical classes without starting processes.
 - [ ] 2.2 Add policy evaluation and action-bound prepare/confirm/execute flow for read-only, ordinary, destructive and critical operations; verify missing, stale, replayed and modified confirmations are rejected.
 - [ ] 2.3 Add durable intent/audit records, target/resource leases, idempotency handling and interruption reconciliation; verify concurrent calls serialize and restart never blindly replays destructive work. Document recovery semantics.
 - [ ] 2.4 Expose the common target and operation services through the canonical MCP server and CLI without a second registry; verify stdio tool discovery, typed calls and CLI parity.
