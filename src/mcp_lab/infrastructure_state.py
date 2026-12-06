@@ -232,6 +232,20 @@ def get_target(target_id: str) -> InfrastructureTarget | None:
     return _target(row) if row is not None else None
 
 
+def get_credential_ref(target_id: str) -> str | None:
+    """Return the non-secret credential reference for a target, or None.
+
+    The reference names an owner-only identity/known-hosts file under the state
+    directory; the secret key material itself is never stored in SQLite.
+    """
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise InfrastructureTargetError("target ID must be a non-empty string")
+    with _database() as connection:
+        row = connection.execute(
+            "SELECT credential_ref FROM infrastructure_targets WHERE id = ?", (target_id,)
+        ).fetchone()
+    return row["credential_ref"] if row is not None else None
+
 def update_target_connection(
     target_id: str,
     endpoint: str,

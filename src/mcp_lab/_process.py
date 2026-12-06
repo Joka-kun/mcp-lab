@@ -89,6 +89,7 @@ def run_bounded_process(
     timeout_seconds: float,
     max_total_output_bytes: int | None = None,
     max_stream_output_bytes: int | None = None,
+    input: bytes | None = None,
 ) -> ProcessResult:
     """Run fixed argv without a shell, draining both pipes under strict bounds.
 
@@ -127,6 +128,8 @@ def run_bounded_process(
             raise ProcessRunnerError(f"{name} limit must be a positive integer", kind="invalid")
     if max_total_output_bytes is None and max_stream_output_bytes is None:
         raise ProcessRunnerError("at least one output limit is required", kind="invalid")
+    if input is not None and not isinstance(input, bytes):
+        raise ProcessRunnerError("input must be bytes when provided", kind="invalid")
 
     selector = selectors.DefaultSelector()
     try:
@@ -134,7 +137,7 @@ def run_bounded_process(
             list(arguments),
             cwd=cwd,
             env=dict(environment),
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             close_fds=True,
@@ -150,6 +153,16 @@ def run_bounded_process(
     except BaseException:
         selector.close()
         raise
+
+    if input is not None:
+        try:
+            assert process.stdin is not None
+            process.stdin.write(input)
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            # The process may exit before reading all input; the drain loop
+            # below still reaps it and surfaces its exit status or output.
+            pass
 
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     output = {"stdout": bytearray(), "stderr": bytearray()}

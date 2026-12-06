@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+import tempfile
+import unittest
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp_lab.infrastructure_executor import ExecutorRequest, ExecutorResponse
+from mcp_lab.infrastructure_host_helper import handle_request, main
+from mcp_lab.infrastructure_operations import InfrastructureOperationError
+from mcp_lab.infrastructure_ssh import (
+    RemoteProcessAdapter,
+    SshTransport,
+    parse_endpoint,
+)
+from mcp_lab.infrastructure_state import register_target, set_target_permissions
+
+_FAKE_SSH = """#!/bin/sh
+cat > /dev/null
+mode="${FAKE_SSH_MODE:-ok}"
+case "$mode" in
+  mismatch)
+    echo "Host key verification failed." >&2
+    exit 255
+    ;;
+  interruption)
+    echo "ssh: connect: Connection reset by peer" >&2
+    exit 255
+    ;;
+  hang)
+    sleep 5
+    ;;
+  badjson)
+    printf 'not json'
+    exit 0
+    ;;
+  *)
+    printf '{"protocol":1,"ok":true,"result":{"returncode":0,"stdout":"remote-ok"},"error_code":null,"error":null}'
+    exit 0
+    ;;
+esac
+"""
+
+
+def _write_fake_ssh(directory: Path, mode: str) -> str:
+    script = directory / "fake-ssh"
+    script.write_text(_FAKE_SSH)
+    script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return str(script)
+
+
+def _request(**overrides) -> ExecutorRequest:
+    fields = {
+        "operation": "docker.inventory",
+        "arguments": {},
+        "timeout_seconds": 8,
+        "max_output_bytes": 4096,
+    }
+    fields.update(overrides)
+    return ExecutorRequest(**fields)
+
+
+class HostHelperTests(unittest.TestCase):
+    def test_valid_request_runs_fixed_argv(self):
+        response = handle_request(
+            json.dumps(
+                {
+                    "protocol": 1,
+                    "operation": "docker.container.stop",
+                    "arguments": {"container_id": "a" * 64},
+                    "timeout_seconds": 20,
+                    "max_output_bytes": 16384,
+                }
+            ),
+            executable_resolver=lambda provider: "/bin/echo",
+        )
+        self.assertTrue(response.ok)
+        self.assertIn("stop", response.result["stdout"])
+
+    def test_unknown_protocol_is_rejected(self):
+        response = handle_request(
+            json.dumps({"protocol": 99, "operation": "docker.inventory", "arguments": {}}),
+            executable_resolver=lambda provider: "/bin/echo",
+        )
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, "unsupported_protocol")
+
+    def test_invalid_typed_arguments_are_rejected(self):
+        response = handle_request(
+            json.dumps(
+                {
+                    "protocol": 1,
+                    "operation": "docker.container.stop",
+                    "arguments": {"container_id": "not a hex id; rm -rf /"},
+                }
+            ),
+            executable_resolver=lambda provider: "/bin/echo",
+        )
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, "invalid_arguments")
+
+    def test_main_reads_stdin_and_writes_response(self):
+        request = json.dumps(
+            {"protocol": 1, "operation": "docker.inventory", "arguments": {}}
+        )
+        out = StringIO()
+        with patch("mcp_lab.infrastructure_host_helper.handle_request") as handler:
+            handler.return_value = ExecutorResponse(
+                ok=True, result={"returncode": 0, "stdout": "x"}, error_code=None, error=None
+            )
+            code = main([], stdin=StringIO(request), stdout=out, environ={})
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out.getvalue())["ok"])
+        handler.assert_called_once()
+
+    def test_main_rejects_extra_command_arguments(self):
+        out = StringIO()
+        code = main(["rm", "-rf", "/"], stdin=StringIO(""), stdout=out, environ={})
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error_code"], "invalid_request")
+
+    def test_main_rejects_ssh_original_command(self):
+        out = StringIO()
+        code = main(
+            [],
+            stdin=StringIO(""),
+            stdout=out,
+            environ={"SSH_ORIGINAL_COMMAND": "rm -rf /"},
+        )
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out.getvalue())["ok"])
+
+
+class ParseEndpointTests(unittest.TestCase):
+    def test_parses_user_host_port(self):
+        self.assertEqual(parse_endpoint("ssh://operator@mini-pc:2222"), ("operator", "mini-pc", 2222))
+        self.assertEqual(parse_endpoint("ssh://mini-pc"), ("", "mini-pc", None))
+
+    def test_rejects_paths_passwords_and_non_ssh(self):
+        for endpoint in (
+            "http://mini-pc",
+            "ssh://operator@mini-pc/path",
+            "ssh://operator:secret@mini-pc",
+            "ssh://mini-pc?proxy=x",
+        ):
+            with self.subTest(endpoint=endpoint), self.assertRaises(InfrastructureOperationError):
+                parse_endpoint(endpoint)
+
+
+class SshTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.state = self.root / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target(
+            "remote docker",
+            "docker",
+            "ssh://operator@mini-pc:2222",
+            host_key_sha256="a" * 64,
+            credential_ref="mini-pc-key",
+        )
+
+    def _transport(self, mode: str, *, connect_timeout: int = 10) -> SshTransport:
+        ssh = _write_fake_ssh(self.root, mode)
+        environment = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(self.root),
+            "FAKE_SSH_MODE": mode,
+        }
+        return SshTransport(
+            ssh_binary=ssh,
+            known_hosts_path=str(self.root / "known_hosts"),
+            identity_path=str(self.root / "id_key"),
+            connect_timeout=connect_timeout,
+            environment=environment,
+        )
+
+    def test_build_argv_disables_pty_forwarding_and_pins_identity(self):
+        transport = self._transport("ok")
+        argv = transport.build_argv(self.target)
+        self.assertIn("-T", argv)
+        self.assertIn("StrictHostKeyChecking=yes", argv)
+        self.assertIn("ClearAllForwardings=yes", argv)
+        self.assertIn("IdentitiesOnly=yes", argv)
+        self.assertIn("-p", argv)
+        self.assertIn("2222", argv)
+        self.assertIn("operator@mini-pc", argv)
+        self.assertTrue(any(item.startswith("UserKnownHostsFile=") for item in argv))
+        self.assertIn("-i", argv)
+
+    def test_successful_transport_returns_helper_response(self):
+        response = self._transport("ok").run(self.target, _request())
+        self.assertTrue(response.ok)
+        self.assertIn("remote-ok", response.result["stdout"])
+
+    def test_host_key_mismatch_is_mapped(self):
+        response = self._transport("mismatch").run(self.target, _request())
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, "host_identity_error")
+
+    def test_transport_interruption_is_mapped(self):
+        response = self._transport("interruption").run(self.target, _request())
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, "transport_error")
+
+    def test_timeout_is_mapped(self):
+        response = self._transport("hang", connect_timeout=1).run(
+            self.target, _request(timeout_seconds=1)
+        )
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, "timeout")
+
+    def test_invalid_helper_response_is_mapped(self):
+        response = self._transport("badjson").run(self.target, _request())
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, "invalid_response")
+
+
+class _StubTransport:
+    def __init__(self, response: ExecutorResponse):
+        self._response = response
+        self.calls: list = []
+
+    def run(self, target, request):
+        self.calls.append((target.id, request.operation))
+        return self._response
+
+
+class RemoteAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target(
+            "remote docker",
+            "docker",
+            "ssh://operator@mini-pc",
+            host_key_sha256="a" * 64,
+            credential_ref="mini-pc-key",
+        )
+        set_target_permissions(self.target.id, ["docker.inventory"])
+
+    def test_execute_delegates_to_transport(self):
+        transport = _StubTransport(
+            ExecutorResponse(
+                ok=True, result={"returncode": 0, "stdout": "remote-ok\n"}, error_code=None, error=None
+            )
+        )
+        adapter = RemoteProcessAdapter("docker", transport=transport)
+        result = adapter.execute(self.target, "docker.inventory", {})
+        self.assertEqual(result["operation_id"], "docker.inventory")
+        self.assertIn("remote-ok", result["stdout"])
+        self.assertEqual(transport.calls, [(self.target.id, "docker.inventory")])
+
+    def test_execute_failure_raises_typed_error(self):
+        transport = _StubTransport(
+            ExecutorResponse(ok=False, result=None, error_code="host_identity_error", error="key mismatch")
+        )
+        adapter = RemoteProcessAdapter("docker", transport=transport)
+        with self.assertRaisesRegex(InfrastructureOperationError, "host_identity_error"):
+            adapter.execute(self.target, "docker.inventory", {})
+
+    def test_reconcile_reports_unknown_effect(self):
+        adapter = RemoteProcessAdapter(
+            "docker",
+            transport=_StubTransport(
+                ExecutorResponse(ok=True, result={}, error_code=None, error=None)
+            ),
+        )
+        observation = adapter.reconcile(self.target, "docker.inventory", {})
+        self.assertIsNone(observation["effect_observed"])
+
+    def test_invalid_provider_is_rejected(self):
+        with self.assertRaises(InfrastructureOperationError):
+            RemoteProcessAdapter("quantum")
+
+
+if __name__ == "__main__":
+    unittest.main()
