@@ -7,6 +7,13 @@ lives in owner-only files under the state directory and is never copied to
 SQLite, logs or tool results. Read the target catalogue with `mcp-lab infra
 targets` or the `infrastructure_targets` MCP tool.
 
+Operations run through a provider adapter resolved per target. An explicitly
+registered adapter takes precedence; otherwise MCP Lab builds a default — the
+shared bounded process runner for a local target, the OpenSSH transport for an
+SSH target, and the local Docker engine for Compose projects. Providers without
+an implemented executor (Linux, network) fail closed until their slice lands,
+so an operation never runs against a guessed command.
+
 ## The non-resident host helper
 
 Remote Linux targets execute operations through a small bundled executable, the

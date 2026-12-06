@@ -317,6 +317,46 @@ def register_provider_adapter(adapter: InfrastructureAdapter) -> InfrastructureA
     return previous
 
 
+def _build_default_adapter(
+    provider: str, target: InfrastructureTarget
+) -> InfrastructureAdapter | None:
+    """Construct a default provider adapter for a registered target.
+
+    Local targets execute through the shared bounded process runner; SSH
+    targets execute through the OpenSSH transport using the target's pinned
+    identity and known-hosts files under the private state credentials
+    directory. Compose projects run on the local Docker engine. Providers
+    without an implemented executor (linux, network) return None so execution
+    keeps failing closed.
+    """
+    from mcp_lab.infrastructure_compose import ComposeAdapter
+    from mcp_lab.infrastructure_docker import DockerAdapter
+    from mcp_lab.infrastructure_local import LocalProcessAdapter
+    from mcp_lab.infrastructure_ssh import RemoteProcessAdapter
+    from mcp_lab.state import private_state_dir
+
+    if provider == "compose":
+        return ComposeAdapter()
+    if provider == "docker":
+        credentials_dir = private_state_dir() / "credentials"
+        if target.endpoint == "local":
+            return DockerAdapter(lambda _target: LocalProcessAdapter("docker"))
+        return DockerAdapter(
+            lambda _target: RemoteProcessAdapter("docker", credentials_dir=credentials_dir)
+        )
+    return None
+
+
+def _resolve_adapter(
+    provider: str, target: InfrastructureTarget
+) -> InfrastructureAdapter | None:
+    """Return the registered adapter for a provider, or build the default."""
+    adapter = _ADAPTERS.get(provider)
+    if adapter is not None:
+        return adapter
+    return _build_default_adapter(provider, target)
+
+
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
     target_id: str | None
@@ -529,12 +569,12 @@ def execute_operation_plan(plan_id: str, *, channel: str = "mcp") -> ExecutionRe
         if definition.risk == "critical" and not row["recovery_json"]:
             connection.rollback()
             raise InfrastructureOperationError("critical operation requires a recorded recovery plan")
-        adapter = _ADAPTERS.get(definition.provider)
+        target = _target(target_row)
+        adapter = _resolve_adapter(definition.provider, target)
         if adapter is None:
             connection.rollback()
-            raise InfrastructureOperationError("no provider adapter is registered for this operation")
+            raise InfrastructureOperationError("no provider adapter is available for this operation")
         arguments = json.loads(row["arguments_json"])
-        target = _target(target_row)
         attempt_row = connection.execute(
             "SELECT COALESCE(MAX(attempt), 0) AS attempt FROM infrastructure_runs WHERE plan_id = ?",
             (plan_id,),
@@ -696,14 +736,17 @@ def reconcile_interrupted_runs(*, channel: str = "mcp") -> tuple[ReconciliationR
                 definition = operation_definition(orphan["operation_id"])
             except InfrastructureOperationError:
                 definition = None
-            adapter = _ADAPTERS.get(definition.provider) if definition is not None else None
             target_row = connection.execute(
                 "SELECT * FROM infrastructure_targets WHERE id = ?", (orphan["target_id"],)
             ).fetchone()
-            if adapter is not None and target_row is not None and definition is not None:
+            orphan_target = _target(target_row) if target_row is not None else None
+            adapter = None
+            if definition is not None and orphan_target is not None:
+                adapter = _resolve_adapter(definition.provider, orphan_target)
+            if adapter is not None and orphan_target is not None and definition is not None:
                 try:
                     observation = adapter.reconcile(
-                        _target(target_row), definition.id, json.loads(orphan["arguments_json"])
+                        orphan_target, definition.id, json.loads(orphan["arguments_json"])
                     )
                     if isinstance(observation, dict) and isinstance(
                         observation.get("effect_observed"), bool

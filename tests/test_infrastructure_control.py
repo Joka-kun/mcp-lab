@@ -281,8 +281,10 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
         plan = prepare_operation(self.target.id, "docker.inventory", {}, "noadapter-req-001")
         import mcp_lab.infrastructure_control as control
 
-        with patch.dict(control._ADAPTERS, {}, clear=True):
-            with self.assertRaisesRegex(InfrastructureOperationError, "adapter"):
+        with patch.dict(control._ADAPTERS, {}, clear=True), patch.object(
+            control, "_build_default_adapter", return_value=None
+        ):
+            with self.assertRaisesRegex(InfrastructureOperationError, "no provider adapter"):
                 execute_operation_plan(plan.id)
         with self.database() as connection:
             status = connection.execute(
@@ -294,6 +296,32 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
         self.assertEqual(status, "confirmed")
         self.assertEqual(runs, 0)
         self.assertEqual(self.adapter.calls, [])
+
+    def test_default_provider_adapters_resolve_per_target(self):
+        import mcp_lab.infrastructure_control as control
+        from mcp_lab.infrastructure_compose import ComposeAdapter
+        from mcp_lab.infrastructure_docker import DockerAdapter
+
+        with patch.dict(control._ADAPTERS, {}, clear=True):
+            local = register_target("dl", "docker", "local", privilege_level="rootless")
+            remote = register_target(
+                "dr", "docker", "ssh://operator@host", host_key_sha256="a" * 64, credential_ref="k"
+            )
+            compose = register_target("cp", "compose", "local")
+            linux = register_target("lx", "linux", "local")
+            network = register_target("nt", "network", "local")
+            self.assertIsInstance(control._resolve_adapter("docker", local), DockerAdapter)
+            self.assertIsInstance(control._resolve_adapter("docker", remote), DockerAdapter)
+            self.assertIsInstance(control._resolve_adapter("compose", compose), ComposeAdapter)
+            self.assertIsNone(control._resolve_adapter("linux", linux))
+            self.assertIsNone(control._resolve_adapter("network", network))
+
+    def test_registered_adapter_takes_precedence_over_default(self):
+        import mcp_lab.infrastructure_control as control
+
+        with patch.dict(control._ADAPTERS, {"docker": self.adapter}, clear=True):
+            target = register_target("dp", "docker", "local", privilege_level="rootless")
+            self.assertIs(control._resolve_adapter("docker", target), self.adapter)
 
     def test_destructive_execution_requires_confirmation(self):
         plan = prepare_operation(
