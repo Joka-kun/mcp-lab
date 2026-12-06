@@ -44,6 +44,8 @@ async def main() -> None:
                 "host_diagnostics", "docker_inventory",
                 "codebase_search", "codebase_trace",
                 "infrastructure_targets", "infrastructure_policy",
+                "dev_tasks", "dev_claim", "dev_context", "dev_submit",
+                "dev_results", "dev_queue", "dev_resume", "dev_complete",
             }
             if not read_only:
                 expected_tools.update({
@@ -136,7 +138,7 @@ async def main() -> None:
 
     print(
         "MCP Lab canonical STDIO: "
-        f"{9 if read_only else 15} tools, three installed candidates, "
+        f"{17 if read_only else 23} tools, three installed candidates, "
         "one agent-side integration: PASS"
     )
 

@@ -317,6 +317,77 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             return _workspace_info(register_workspace(name, path))
 
     @server.tool()
+    def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:
+        """List the ready Beads engineering tasks of one registered workspace."""
+        from mcp_lab import developer
+
+        return developer.list_ready_tasks(workspace_id)
+
+    @server.tool()
+    def dev_claim(
+        task_id: str, workspace_id: str, agent_id: str, worker_image: str,
+        check: list[str], patch_path: str | None = None, executor: str | None = None,
+        spec_change: str | None = None, project_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically claim a ready Beads task for this agent; an abandoned claim can be reclaimed on the same run."""
+        from mcp_lab import developer
+
+        return developer.claim_task(
+            task_id, workspace_id, agent_id, worker_image, check,
+            patch_path=patch_path, executor=executor, spec_change=spec_change,
+            project_id=project_id,
+        )
+
+    @server.tool()
+    def dev_context(
+        target: str, agent_id: str | None = None, workspace_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Requirements and bounded context for a run ID or a Beads task ID."""
+        from mcp_lab import developer
+
+        return developer.run_context(target, agent_id=agent_id, workspace_id=workspace_id)
+
+    @server.tool()
+    def dev_submit(
+        run_id: str, patch_path: str | None = None, executor: str | None = None,
+        agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Submit one implementation result (a patch path or an executor) and run the check."""
+        from mcp_lab import developer
+
+        return developer.submit_result(
+            run_id, patch_path=patch_path, executor=executor, agent_id=agent_id
+        )
+
+    @server.tool()
+    def dev_results(run_id: str, agent_id: str | None = None) -> dict[str, Any]:
+        """Execution and review results for one run."""
+        from mcp_lab import developer
+
+        return developer.run_results(run_id, agent_id=agent_id)
+
+    @server.tool()
+    def dev_queue() -> dict[str, Any]:
+        """Queue depth, active workers, detected capacity and recent runs."""
+        from mcp_lab import developer
+
+        return developer.queue_view()
+
+    @server.tool()
+    def dev_resume(run_id: str, agent_id: str | None = None) -> dict[str, Any]:
+        """Resume interrupted work: retry a failed run or recover an in-flight one."""
+        from mcp_lab import developer
+
+        return developer.resume_work(run_id, agent_id=agent_id)
+
+    @server.tool()
+    def dev_complete(run_id: str) -> dict[str, Any]:
+        """Close the originating Beads task with the verified run receipt."""
+        from mcp_lab import developer
+
+        return developer.complete_work(run_id)
+
+    @server.tool()
     def codebase_search(
         workspace_id: str,
         query: str,

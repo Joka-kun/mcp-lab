@@ -173,6 +173,18 @@ def is_ready(
         return any(item["id"] == task_id for item in _ready(read))
 
 
+def list_ready(
+    project_root: Path, workspace_id: str, *, manifest_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Bounded ready-task listing for agent discovery over MCP."""
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        rows = _ready(read)
+    return [
+        {field: row[field] for field in ("id", "title", "status", "priority", "assignee") if field in row}
+        for row in rows
+    ]
+
+
 def ready_request(
     project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
 ) -> str:

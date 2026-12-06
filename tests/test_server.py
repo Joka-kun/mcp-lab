@@ -33,8 +33,20 @@ _BASE_TOOLS = {
     "codebase_search",
     "codebase_trace",
 }
-FULL_TOOL_SET = _BASE_TOOLS | {"workspace_register"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
-READ_ONLY_TOOL_SET = _BASE_TOOLS | _INFRA_READ_TOOLS
+_DEV_TOOLS = {
+    "dev_tasks",
+    "dev_claim",
+    "dev_context",
+    "dev_submit",
+    "dev_results",
+    "dev_queue",
+    "dev_resume",
+    "dev_complete",
+}
+FULL_TOOL_SET = (
+    _BASE_TOOLS | _DEV_TOOLS | {"workspace_register"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
+)
+READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_TOOLS | _INFRA_READ_TOOLS
 
 
 def unwrap_result(result):
@@ -85,6 +97,77 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                     updated_status = await client.call_tool("lab_status", {})
                     self.assertEqual(unwrap_result(updated_status)["registered_workspace_count"], 1)
+
+                    queue = await client.call_tool("dev_queue", {})
+                    queue_data = unwrap_result(queue)
+                    self.assertEqual(queue_data["queued"], 0)
+                    self.assertEqual(queue_data["running"], 0)
+                    self.assertIsInstance(queue_data["worker_capacity"], int)
+                    self.assertEqual(queue_data["recent_runs"], [])
+
+    async def test_dev_tools_delegate_to_the_developer_services(self):
+        with tempfile.TemporaryDirectory() as state_dir:
+            with patch.dict(
+                os.environ,
+                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                clear=False,
+            ):
+                async with Client(create_server()) as client:
+                    with (
+                        patch("mcp_lab.developer.list_ready_tasks", return_value=[{"id": "t"}]) as tasks,
+                        patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
+                        patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
+                        patch("mcp_lab.developer.submit_result", return_value={"status": "verified"}) as submit,
+                        patch("mcp_lab.developer.run_results", return_value={"status": "verified"}) as results,
+                        patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
+                        patch("mcp_lab.developer.resume_work", return_value={"status": "queued"}) as resume,
+                        patch("mcp_lab.developer.complete_work", return_value={"status": "verified"}) as complete,
+                    ):
+                        listed = await client.call_tool("dev_tasks", {"workspace_id": "w1"})
+                        self.assertEqual(unwrap_result(listed), [{"id": "t"}])
+                        tasks.assert_called_once_with("w1")
+
+                        claimed = await client.call_tool("dev_claim", {
+                            "task_id": "t1", "workspace_id": "w1", "agent_id": "agent-a",
+                            "worker_image": "img", "check": ["pytest"],
+                            "spec_change": "my-change", "project_id": "proj",
+                        })
+                        self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
+                        claim.assert_called_once_with(
+                            "t1", "w1", "agent-a", "img", ["pytest"],
+                            patch_path=None, executor=None, spec_change="my-change",
+                            project_id="proj",
+                        )
+
+                        viewed = await client.call_tool(
+                            "dev_context", {"target": "t1", "agent_id": "agent-a", "workspace_id": "w1"},
+                        )
+                        self.assertEqual(unwrap_result(viewed), {"kind": "run"})
+                        context.assert_called_once_with("t1", agent_id="agent-a", workspace_id="w1")
+
+                        submitted = await client.call_tool(
+                            "dev_submit", {"run_id": "r1", "patch_path": "/tmp/p.patch", "agent_id": "agent-a"},
+                        )
+                        self.assertEqual(unwrap_result(submitted), {"status": "verified"})
+                        submit.assert_called_once_with(
+                            "r1", patch_path="/tmp/p.patch", executor=None, agent_id="agent-a",
+                        )
+
+                        outcome = await client.call_tool("dev_results", {"run_id": "r1", "agent_id": "agent-a"})
+                        self.assertEqual(unwrap_result(outcome), {"status": "verified"})
+                        results.assert_called_once_with("r1", agent_id="agent-a")
+
+                        depth = await client.call_tool("dev_queue", {})
+                        self.assertEqual(unwrap_result(depth), {"queued": 0})
+                        queue.assert_called_once_with()
+
+                        resumed = await client.call_tool("dev_resume", {"run_id": "r1", "agent_id": "agent-a"})
+                        self.assertEqual(unwrap_result(resumed), {"status": "queued"})
+                        resume.assert_called_once_with("r1", agent_id="agent-a")
+
+                        closed = await client.call_tool("dev_complete", {"run_id": "r1"})
+                        self.assertEqual(unwrap_result(closed), {"status": "verified"})
+                        complete.assert_called_once_with("r1")
 
     async def test_codebase_tools_require_registered_workspace_and_delegate_to_scout(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
