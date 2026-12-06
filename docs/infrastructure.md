@@ -221,3 +221,30 @@ pagination. Every field is length- and control-character-checked. Process
 listings use the command name rather than full arguments, so secrets passed in
 argv are not exposed. All of these operations are read-only and need no
 confirmation; named service changes are a separate, separately authorized slice.
+
+## Named service changes
+
+The Linux adapter also exposes named systemd service changes. Every unit name
+is validated against a strict unit-name allowlist (a systemd unit name ending
+in `.service`, `.timer`, `.socket`, `.target`, `.path`, `.mount` or `.slice`),
+so caller input can never become a shell command or escape the operation
+surface.
+
+| Operation | Risk | Command |
+| --- | --- | --- |
+| `linux.service.status` | read-only | `systemctl show <unit>` (bounded ActiveState/SubState/UnitFileState) |
+| `linux.service.start` | change | `systemctl start <unit>` |
+| `linux.service.stop` | change | `systemctl stop <unit>` |
+| `linux.service.restart` | change | `systemctl restart <unit>` |
+| `linux.service.enable` | change | `systemctl enable <unit>` |
+| `linux.service.disable` | change | `systemctl disable <unit>` |
+
+Service changes run under the same risk policy as every other operation: they
+must be granted to the target, pass policy evaluation at plan and execution
+time, and are audited through the append-only event stream. Each change
+declares a recovery behaviour: reconciliation observes the unit's real state
+(`ActiveState`/`UnitFileState`) and reports `effect_observed`, so a restarted
+control plane completes a plan whose effect already landed instead of
+replaying it. A host that grants service changes through a non-interactive
+privilege broker (for example passwordless `sudo`) configures it as a fixed
+argv prefix on the adapter; no caller input joins it.

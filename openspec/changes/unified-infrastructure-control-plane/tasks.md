@@ -33,7 +33,7 @@
 ## 6. Linux adapter
 
 - [x] 6.1 Add bounded process, service, filesystem and journal observations through registered hosts; verify pagination, redaction, deadlines and limits.
-- [ ] 6.2 Add named allowlisted service changes with risk policy, audit and recovery behavior; test authorization denials and interruption recovery on a disposable host.
+- [x] 6.2 Add named allowlisted service changes with risk policy, audit and recovery behavior; test authorization denials and interruption recovery on a disposable host. Six named systemd service operations (`linux.service.status` read-only; `start`/`stop`/`restart`/`enable`/`disable` change) run fixed `systemctl` argv against a strict unit-name allowlist that rejects shell metacharacters and path escapes. Changes flow through the existing risk-policy pipeline (per-target grants, plan/execution policy re-check, append-only audit) and each declares a recovery behaviour: `LinuxAdapter.reconcile` observes the unit's real `ActiveState`/`UnitFileState` and reports `effect_observed`, so interrupted runs complete instead of replaying. A fixed `service_prefix` argv covers non-interactive privilege brokers. Eight new tests cover argv construction, risk classes, allowlist rejection, reconcile effect matching, grant denials at policy and plan level, and a disposable-host lifecycle plus interruption-recovery run on the mini-PC (a real transient unit is created, started/restarted/stopped/enabled/disabled and reconciled, then cleaned up). The full 402-test suite passed on the mini-PC with strict OpenSpec validation passing.
 
 ## 7. Network adapter
 

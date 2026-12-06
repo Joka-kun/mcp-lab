@@ -34,6 +34,12 @@ _REMOTE_OPERATIONS = {
         "linux.services",
         "linux.journal",
         "linux.filesystem",
+        "linux.service.status",
+        "linux.service.start",
+        "linux.service.stop",
+        "linux.service.restart",
+        "linux.service.enable",
+        "linux.service.disable",
     ],
     "network": ["network.interfaces", "network.routes", "network.dns", "network.connectivity"],
 }

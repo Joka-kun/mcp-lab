@@ -277,6 +277,21 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
         )
         self.assertEqual(decision.reasons, ("rootful_privilege_not_accepted",))
 
+    def test_linux_service_change_requires_grant(self):
+        target = register_target(
+            "linux host", "linux", "local",
+            allowed_operations=["linux.service.start", "linux.service.status"],
+        )
+        denied = evaluate_operation(target.id, "linux.service.stop", {"unit": "demo.service"})
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reasons, ("operation_not_granted",))
+        granted = evaluate_operation(target.id, "linux.service.start", {"unit": "demo.service"})
+        self.assertTrue(granted.allowed)
+        self.assertFalse(granted.requires_confirmation)
+        with self.assertRaisesRegex(InfrastructureOperationError, "not granted"):
+            prepare_operation(target.id, "linux.service.stop", {"unit": "demo.service"}, "svc-deny-001")
+        with self.assertRaisesRegex(InfrastructureOperationError, "systemd unit name"):
+            prepare_operation(target.id, "linux.service.start", {"unit": "demo; rm -rf /"}, "svc-bad-001")
     def test_execute_without_adapter_fails_closed(self):
         plan = prepare_operation(self.target.id, "docker.inventory", {}, "noadapter-req-001")
         import mcp_lab.infrastructure_control as control

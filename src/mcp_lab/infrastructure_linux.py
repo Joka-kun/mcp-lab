@@ -1,20 +1,25 @@
-"""Linux host observation adapter: bounded, paginated, redacted readings.
+"""Linux host adapter: bounded observations and allowlisted service changes.
 
 The adapter runs named read-only Linux observations (host, processes, services,
-journal, filesystem) through fixed argv under the shared bounded process runner
-for a local target, or through the OpenSSH host helper for a remote target.
-Caller input never becomes a shell command. Outputs are capped, every field is
-length- and control-character-checked, process listings use the command name
+journal, filesystem) and named systemd service changes (start, stop, restart,
+enable, disable, status) through fixed argv under the shared bounded process
+runner for a local target, or through the OpenSSH host helper for a remote
+target. Caller input never becomes a shell command; unit names are validated
+against a strict systemd unit-name allowlist. Outputs are capped, every field
+is length- and control-character-checked, process listings use the command name
 rather than full arguments so secrets in argv are not exposed, and list
-observations honour a pagination limit.
+observations honour a pagination limit. Service-change reconciliation observes
+the unit's real state so a restarted control plane never replays ambiguous
+work.
 """
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.infrastructure_operations import (
+    _LINUX_UNIT,
     InfrastructureOperationError,
     normalize_operation,
     operation_definition,
@@ -23,7 +28,7 @@ from mcp_lab.infrastructure_state import InfrastructureTarget
 
 
 class LinuxOperationError(InfrastructureOperationError):
-    """A Linux observation failed or returned output that violates its bounds."""
+    """A Linux observation or service change failed or violated its bounds."""
 
 
 def _field(value: str, limit: int) -> str:
@@ -114,12 +119,49 @@ def _parse_filesystem(stdout: str, limit: int) -> dict[str, Any]:
     return {"filesystems": filesystems, "filesystem_count": len(filesystems)}
 
 
+_STATUS_PROPERTIES = {"ActiveState", "SubState", "UnitFileState"}
+
+
+def parse_service_status(stdout: str) -> dict[str, str]:
+    """Parse bounded ``systemctl show --property=...`` output into states."""
+    values: dict[str, str] = {}
+    for line in stdout.splitlines():
+        key, separator, value = line.strip().partition("=")
+        if separator and key in _STATUS_PROPERTIES:
+            values[key.lower()] = _field(value, 64)
+    return {
+        "active_state": values.get("activestate", ""),
+        "sub_state": values.get("substate", ""),
+        "unit_file_state": values.get("unitfilestate", ""),
+    }
+
+
+def _service_status_argv(unit: str) -> list[str]:
+    return [
+        "systemctl", "show", unit,
+        "--property=ActiveState", "--property=SubState", "--property=UnitFileState",
+        "--no-pager",
+    ]
+
+
+# The effect each named service change must produce, judged against the real
+# observed unit state during reconciliation.
+_SERVICE_EFFECTS: dict[str, Callable[[dict[str, str]], bool]] = {
+    "linux.service.start": lambda state: state["active_state"] == "active",
+    "linux.service.restart": lambda state: state["active_state"] == "active",
+    "linux.service.stop": lambda state: state["active_state"] == "inactive",
+    "linux.service.enable": lambda state: state["unit_file_state"] == "enabled",
+    "linux.service.disable": lambda state: state["unit_file_state"]
+    in {"disabled", "disabled-runtime"},
+}
+
 _LINUX_PARSERS: dict[str, Any] = {
     "linux.host": _parse_host,
     "linux.processes": _parse_processes,
     "linux.services": _parse_services,
     "linux.journal": _parse_journal,
     "linux.filesystem": _parse_filesystem,
+    "linux.service.status": lambda stdout, limit: parse_service_status(stdout),
 }
 
 
@@ -133,43 +175,88 @@ def _linux_environment() -> dict[str, str]:
 
 
 class LinuxAdapter:
-    """Provider adapter that runs bounded Linux observations on a host."""
+    """Provider adapter that runs bounded Linux observations and service changes.
+
+    ``service_prefix`` is prepended to every locally executed argv; a host that
+    grants service changes through a non-interactive privilege broker can pass
+    e.g. ``("sudo", "-n")`` without any caller input becoming a command.
+    """
 
     provider = "linux"
 
-    def __init__(self, *, credentials_dir: Path | None = None, runner: Any = None) -> None:
+    def __init__(
+        self,
+        *,
+        credentials_dir: Path | None = None,
+        runner: Any = None,
+        service_prefix: tuple[str, ...] = (),
+    ) -> None:
         self._credentials_dir = credentials_dir
         self._runner = runner if runner is not None else run_bounded_process
+        self._service_prefix = tuple(service_prefix)
+
+    def _remote(self) -> Any:
+        from mcp_lab.infrastructure_ssh import RemoteProcessAdapter
+
+        return RemoteProcessAdapter("linux", credentials_dir=self._credentials_dir)
+
+    def _run_local(self, argv: list[str], *, timeout_seconds: float, max_output_bytes: int) -> str:
+        try:
+            result = self._runner(
+                argv,
+                cwd=Path.home(),
+                environment=_linux_environment(),
+                timeout_seconds=timeout_seconds,
+                max_total_output_bytes=max_output_bytes,
+            )
+        except ProcessRunnerError as exc:
+            raise LinuxOperationError(f"linux operation failed ({exc.kind}): {exc}") from exc
+        if result.returncode != 0:
+            raise LinuxOperationError(f"linux operation failed: {result.stderr.strip()[:256]}")
+        return result.stdout
 
     def execute(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
         definition = operation_definition(operation_id)
         _definition, normalized, _scope = normalize_operation(operation_id, self.provider, arguments)
         limit = normalized.get("limit", 100)
         if target.endpoint == "local":
-            argv = definition.build_argv(normalized)
-            try:
-                result = self._runner(
-                    argv,
-                    cwd=Path.home(),
-                    environment=_linux_environment(),
-                    timeout_seconds=definition.timeout_seconds,
-                    max_total_output_bytes=definition.max_output_bytes,
-                )
-            except ProcessRunnerError as exc:
-                raise LinuxOperationError(f"{operation_id} failed ({exc.kind}): {exc}") from exc
-            if result.returncode != 0:
-                raise LinuxOperationError(f"{operation_id} failed: {result.stderr.strip()[:256]}")
-            stdout = result.stdout
+            argv = [*self._service_prefix, *definition.build_argv(normalized)]
+            stdout = self._run_local(
+                argv,
+                timeout_seconds=definition.timeout_seconds,
+                max_output_bytes=definition.max_output_bytes,
+            )
         else:
-            from mcp_lab.infrastructure_ssh import RemoteProcessAdapter
-
-            remote = RemoteProcessAdapter("linux", credentials_dir=self._credentials_dir)
-            stdout = remote.execute(target, operation_id, arguments).get("stdout", "")
+            stdout = self._remote().execute(target, operation_id, arguments).get("stdout", "")
         parser = _LINUX_PARSERS.get(operation_id)
         parsed = parser(stdout, limit) if parser is not None else {"ok": True}
+        if "unit" in normalized:
+            parsed["unit"] = normalized["unit"]
         parsed["operation_id"] = operation_id
         return parsed
 
     def reconcile(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
         operation_definition(operation_id)
-        return {"effect_observed": None, "operation_id": operation_id}
+        if operation_id not in _SERVICE_EFFECTS:
+            return {"effect_observed": None, "operation_id": operation_id}
+        values = arguments if isinstance(arguments, dict) else {}
+        unit = values.get("unit")
+        if not isinstance(unit, str) or not _LINUX_UNIT.fullmatch(unit):
+            raise LinuxOperationError("reconcile requires a valid systemd unit name")
+        if target.endpoint == "local":
+            argv = [*self._service_prefix, *_service_status_argv(unit)]
+            stdout = self._run_local(argv, timeout_seconds=10, max_output_bytes=16 * 1024)
+        else:
+            stdout = self._remote().execute(
+                target, "linux.service.status", {"unit": unit}
+            ).get("stdout", "")
+        state = parse_service_status(stdout)
+        observed = _SERVICE_EFFECTS[operation_id](state)
+        return {
+            "effect_observed": observed,
+            "unit": unit,
+            "active_state": state["active_state"],
+            "sub_state": state["sub_state"],
+            "unit_file_state": state["unit_file_state"],
+            "operation_id": operation_id,
+        }

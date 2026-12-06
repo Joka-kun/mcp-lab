@@ -273,6 +273,46 @@ _add(OperationDefinition(
     cancellation_supported=True, build_argv=_linux_fixed(["df", "-hTP"]),
 ))
 
+_LINUX_UNIT = re.compile(r"[A-Za-z0-9_@:.\-]{1,255}\.(?:service|timer|socket|target|path|mount|slice)\Z")
+
+
+def _linux_unit(arguments: dict[str, Any]) -> str:
+    value = arguments.get("unit")
+    if not isinstance(value, str) or not _LINUX_UNIT.fullmatch(value):
+        raise InfrastructureOperationError(
+            "unit must be a systemd unit name ending in .service, .timer, .socket, "
+            ".target, .path, .mount or .slice"
+        )
+    return value
+
+
+def _linux_service_build(action: str):
+    def build(args: dict[str, Any]) -> list[str]:
+        return ["systemctl", action, _linux_unit(args)]
+    return build
+
+
+def _linux_service_status_build(args: dict[str, Any]) -> list[str]:
+    return [
+        "systemctl", "show", _linux_unit(args),
+        "--property=ActiveState", "--property=SubState", "--property=UnitFileState",
+        "--no-pager",
+    ]
+
+
+for _action in ("start", "stop", "restart", "enable", "disable"):
+    _add(OperationDefinition(
+        id=f"linux.service.{_action}", provider="linux", risk="change", argument_names=("unit",),
+        resource_argument="unit", timeout_seconds=30, max_output_bytes=16 * 1024,
+        cancellation_supported=False, build_argv=_linux_service_build(_action),
+    ))
+
+_add(OperationDefinition(
+    id="linux.service.status", provider="linux", risk="read-only", argument_names=("unit",),
+    resource_argument="unit", timeout_seconds=10, max_output_bytes=16 * 1024,
+    cancellation_supported=True, build_argv=_linux_service_status_build,
+))
+
 
 def operation_definition(operation_id: str) -> OperationDefinition:
     if not isinstance(operation_id, str) or operation_id not in _DEFINITIONS:
@@ -311,6 +351,9 @@ def normalize_operation(
         elif operation_id.startswith("docker.volume."):
             scope = _resource_name({"volume": scope}, "volume")
             resource_key = f"volume/{scope}"
+        elif operation_id.startswith("linux.service."):
+            scope = _linux_unit({"unit": scope})
+            resource_key = f"linux/service/{scope}"
         else:
             resource_key = f"{definition.provider}/{scope}"
     else:
