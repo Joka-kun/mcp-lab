@@ -81,6 +81,24 @@ class HostHelperTests(unittest.TestCase):
         self.assertTrue(response.ok)
         self.assertIn("stop", response.result["stdout"])
 
+    def test_network_request_uses_full_command_argv(self):
+        # A network operation carries its whole fixed command in argv; the
+        # helper must split argv[0] as the executable and never consult the
+        # per-provider executable resolver.
+        response = handle_request(
+            json.dumps(
+                {
+                    "protocol": 1,
+                    "operation": "network.dns",
+                    "arguments": {},
+                    "timeout_seconds": 10,
+                    "max_output_bytes": 16384,
+                }
+            ),
+            executable_resolver=lambda provider: self.fail("network must not use the provider resolver"),
+        )
+        self.assertTrue(response.ok)
+
     def test_unknown_protocol_is_rejected(self):
         response = handle_request(
             json.dumps({"protocol": 99, "operation": "docker.inventory", "arguments": {}}),

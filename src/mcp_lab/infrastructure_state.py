@@ -41,7 +41,15 @@ _REMOTE_OPERATIONS = {
         "linux.service.enable",
         "linux.service.disable",
     ],
-    "network": ["network.interfaces", "network.routes", "network.dns", "network.connectivity"],
+    "network": [
+        "network.interfaces",
+        "network.routes",
+        "network.dns",
+        "network.connectivity",
+        "network.route.add",
+        "network.route.show",
+        "network.route.del",
+    ],
 }
 
 

@@ -65,10 +65,10 @@ def handle_request(
     except InfrastructureOperationError as exc:
         return _failure("invalid_arguments", str(exc))
     argv = definition.build_argv(normalized)
-    if definition.provider == "linux":
-        # A Linux operation's argv is the full command; its first element is the
-        # fixed executable (ps, systemctl, journalctl, df, uname), there is no
-        # single per-provider binary.
+    if definition.provider in {"linux", "network"}:
+        # A Linux or network operation's argv is the full command; its first
+        # element is the fixed executable (ps, systemctl, journalctl, df,
+        # uname, ip, ping, cat), there is no single per-provider binary.
         executable, argv = argv[0], argv[1:]
     else:
         try:

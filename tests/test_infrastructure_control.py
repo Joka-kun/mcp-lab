@@ -292,6 +292,28 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
             prepare_operation(target.id, "linux.service.stop", {"unit": "demo.service"}, "svc-deny-001")
         with self.assertRaisesRegex(InfrastructureOperationError, "systemd unit name"):
             prepare_operation(target.id, "linux.service.start", {"unit": "demo; rm -rf /"}, "svc-bad-001")
+
+    def test_network_route_change_requires_recorded_recovery(self):
+        target = register_target(
+            "network host", "network", "local",
+            allowed_operations=["network.route.add", "network.route.show", "network.route.del"],
+        )
+        decision = evaluate_operation(
+            target.id, "network.route.add",
+            {"destination": "192.0.2.0/24", "gateway": "192.168.1.1"},
+        )
+        self.assertIn("recovery_plan_required", decision.reasons)
+        plan = prepare_operation(
+            target.id, "network.route.add",
+            {"destination": "192.0.2.0/24", "gateway": "192.168.1.1"},
+            "route-req-001",
+        )
+        confirm_operation_plan(plan.id, plan.confirmation_token or "")
+        with self.assertRaisesRegex(InfrastructureOperationError, "recovery plan"):
+            execute_operation_plan(plan.id)
+        recorded = record_plan_recovery(plan.id, {"action": "remove the route again"})
+        self.assertEqual(recorded.status, "confirmed")
+
     def test_execute_without_adapter_fails_closed(self):
         plan = prepare_operation(self.target.id, "docker.inventory", {}, "noadapter-req-001")
         import mcp_lab.infrastructure_control as control
@@ -317,6 +339,7 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
         from mcp_lab.infrastructure_compose import ComposeAdapter
         from mcp_lab.infrastructure_docker import DockerAdapter
         from mcp_lab.infrastructure_linux import LinuxAdapter
+        from mcp_lab.infrastructure_network import NetworkAdapter
 
         with patch.dict(control._ADAPTERS, {}, clear=True):
             local = register_target("dl", "docker", "local", privilege_level="rootless")
@@ -330,7 +353,7 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
             self.assertIsInstance(control._resolve_adapter("docker", remote), DockerAdapter)
             self.assertIsInstance(control._resolve_adapter("compose", compose), ComposeAdapter)
             self.assertIsInstance(control._resolve_adapter("linux", linux), LinuxAdapter)
-            self.assertIsNone(control._resolve_adapter("network", network))
+            self.assertIsInstance(control._resolve_adapter("network", network), NetworkAdapter)
 
     def test_registered_adapter_takes_precedence_over_default(self):
         import mcp_lab.infrastructure_control as control

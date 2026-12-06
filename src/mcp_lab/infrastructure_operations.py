@@ -313,6 +313,90 @@ _add(OperationDefinition(
     cancellation_supported=True, build_argv=_linux_service_status_build,
 ))
 
+_NETWORK_ADDRESS = re.compile(
+    r"(?:\d{1,3}(?:\.\d{1,3}){3}"
+    r"|[0-9A-Fa-f:]{2,45}"
+    r"|[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)\Z"
+)
+_NETWORK_CIDR = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}\Z")
+_NETWORK_INTERFACE = re.compile(r"[A-Za-z0-9]{1,15}\Z")
+
+
+def _network_address(arguments: dict[str, Any], key: str) -> str:
+    value = arguments.get(key)
+    if not isinstance(value, str) or not _NETWORK_ADDRESS.fullmatch(value):
+        raise InfrastructureOperationError(
+            f"{key} must be one literal IPv4/IPv6 address or hostname; ranges and lists are rejected"
+        )
+    return value
+
+
+def _network_cidr(arguments: dict[str, Any], key: str) -> str:
+    value = arguments.get(key)
+    if not isinstance(value, str) or not _NETWORK_CIDR.fullmatch(value):
+        raise InfrastructureOperationError(f"{key} must be an IPv4 CIDR prefix")
+    return value
+
+
+def _network_device(arguments: dict[str, Any]) -> str | None:
+    value = arguments.get("device")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _NETWORK_INTERFACE.fullmatch(value):
+        raise InfrastructureOperationError("device must be a bounded interface name")
+    return value
+
+
+def _network_route_add_build(args: dict[str, Any]) -> list[str]:
+    destination = _network_cidr(args, "destination")
+    gateway = _network_address(args, "gateway")
+    argv = ["ip", "route", "add", destination, "via", gateway]
+    device = _network_device(args)
+    if device is not None:
+        argv.extend(["dev", device])
+    return argv
+
+
+_add(OperationDefinition(
+    id="network.interfaces", provider="network", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=64 * 1024,
+    cancellation_supported=True, build_argv=_linux_fixed(["ip", "-o", "addr", "show"]),
+))
+_add(OperationDefinition(
+    id="network.routes", provider="network", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=64 * 1024,
+    cancellation_supported=True, build_argv=_linux_fixed(["ip", "-o", "route", "show"]),
+))
+_add(OperationDefinition(
+    id="network.dns", provider="network", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=16 * 1024,
+    cancellation_supported=True, build_argv=_linux_fixed(["cat", "/etc/resolv.conf"]),
+))
+_add(OperationDefinition(
+    id="network.connectivity", provider="network", risk="read-only", argument_names=("address",),
+    resource_argument="address", timeout_seconds=15, max_output_bytes=16 * 1024,
+    cancellation_supported=False,
+    build_argv=lambda args: ["ping", "-c", "1", "-W", "3", _network_address(args, "address")],
+))
+_add(OperationDefinition(
+    id="network.route.add", provider="network", risk="critical", argument_names=("destination", "gateway", "device"),
+    resource_argument="destination", timeout_seconds=20, max_output_bytes=16 * 1024,
+    cancellation_supported=False, build_argv=_network_route_add_build,
+))
+_add(OperationDefinition(
+    id="network.route.show", provider="network", risk="read-only", argument_names=("destination",),
+    resource_argument="destination", timeout_seconds=10, max_output_bytes=16 * 1024,
+    cancellation_supported=True,
+    build_argv=lambda args: ["ip", "-o", "route", "show", _network_cidr(args, "destination")],
+))
+_add(OperationDefinition(
+    id="network.route.del", provider="network", risk="change", argument_names=("destination",),
+    resource_argument="destination", timeout_seconds=20, max_output_bytes=16 * 1024,
+    cancellation_supported=False,
+    build_argv=lambda args: ["ip", "route", "del", _network_cidr(args, "destination")],
+))
+
 
 def operation_definition(operation_id: str) -> OperationDefinition:
     if not isinstance(operation_id, str) or operation_id not in _DEFINITIONS:

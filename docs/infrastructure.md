@@ -248,3 +248,32 @@ control plane completes a plan whose effect already landed instead of
 replaying it. A host that grants service changes through a non-interactive
 privilege broker (for example passwordless `sudo`) configures it as a fixed
 argv prefix on the adapter; no caller input joins it.
+
+## Network diagnostics and route changes
+
+The network adapter exposes bounded, named checks for registered targets.
+Every operation is fixed argv; caller input never becomes a shell command,
+and a connectivity check probes exactly one named address — never a range,
+never a list — so diagnostics cannot turn into host scanning.
+
+| Operation | Risk | Command | Returned fields |
+| --- | --- | --- | --- |
+| `network.interfaces` | read-only | `ip -o addr show` | `interfaces[]` of `{index, name, family, address}`, `interface_count` |
+| `network.routes` | read-only | `ip -o route show` | `routes[]` of `{destination, via, device}`, `route_count` |
+| `network.dns` | read-only | `cat /etc/resolv.conf` | `nameservers[]`, `search_domains[]`, `nameserver_count` |
+| `network.connectivity` | read-only | `ping -c 1 -W 3 <address>` | `reachable`, `address` |
+| `network.route.show` | read-only | `ip -o route show <destination>` | `routes[]`, `route_count` |
+| `network.route.add` | critical | `ip route add <destination> via <gateway> [dev <device>]` | `ok`, `rolled_back`, `destination` |
+| `network.route.del` | change | `ip route del <destination>` | `ok` |
+
+Addresses are validated as a single literal IPv4/IPv6 address or hostname;
+CIDR ranges, comma-separated lists, globs and shell metacharacters are
+rejected. Destinations for route operations are IPv4 CIDR prefixes.
+
+`network.route.add` is the only named configuration change. It is
+critical-class, so the pipeline requires an explicit recorded recovery plan
+before execution. The adapter snapshots the destination's routing state
+first; if the change fails — including after a simulated connection loss —
+it observes the routing table and removes a route that landed only because
+of this attempt, reporting `rolled_back` honestly. Reconciliation observes
+the routing table instead of replaying an interrupted change.
