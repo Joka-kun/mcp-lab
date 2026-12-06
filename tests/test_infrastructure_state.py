@@ -14,6 +14,7 @@ from mcp_lab.infrastructure_state import (
     list_targets,
     register_target,
     set_target_enabled,
+    set_target_permissions,
     update_target_connection,
 )
 
@@ -105,6 +106,11 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
         self.assertEqual(updated.endpoint, "ssh://operator@mini-pc:22")
         self.assertEqual(updated.host_key_sha256, "b" * 64)
         self.assertEqual(updated.privilege_level, "rootless")
+        rotated = update_target_connection(
+            target.id, "ssh://operator@mini-pc:22", host_key_sha256="c" * 64,
+            credential_ref="rotated-key",
+        )
+        self.assertEqual(rotated.privilege_level, "rootless")
         with sqlite3.connect(self.state / "state.sqlite3") as connection:
             self.assertEqual(
                 connection.execute("SELECT credential_ref FROM infrastructure_targets WHERE id = ?", (target.id,)).fetchone()[0],
@@ -112,7 +118,30 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
             )
         with self.assertRaises(InfrastructureTargetError):
             update_target_connection(target.id, "ssh://operator@mini-pc", credential_ref="rotated-key")
+        self.assertEqual(get_target(target.id), rotated)
+
+    def test_allowed_operation_grants_are_typed_and_empty_by_default(self):
+        target = register_target("local docker", "docker", "local", privilege_level="rootless")
+        self.assertEqual(target.allowed_operations, ())
+        updated = set_target_permissions(target.id, ["docker.inventory", "docker.container.stop"])
+        self.assertEqual(updated.allowed_operations, ("docker.container.stop", "docker.inventory"))
+        with self.assertRaisesRegex(InfrastructureTargetError, "not supported"):
+            set_target_permissions(target.id, ["docker.container.exec"])
+        with self.assertRaisesRegex(InfrastructureTargetError, "duplicates"):
+            set_target_permissions(target.id, ["docker.inventory", "docker.inventory"])
         self.assertEqual(get_target(target.id), updated)
+
+    def test_rootful_docker_mutations_need_separate_privilege_acceptance(self):
+        target = register_target("rootful", "docker", "local", privilege_level="host-admin-equivalent")
+        with self.assertRaisesRegex(InfrastructureTargetError, "privilege acceptance"):
+            set_target_permissions(target.id, ["docker.container.stop"])
+        read_only = set_target_permissions(target.id, ["docker.inventory"])
+        self.assertFalse(read_only.rootful_accepted)
+        accepted = set_target_permissions(
+            target.id, ["docker.inventory", "docker.container.stop"], rootful_accepted=True
+        )
+        self.assertTrue(accepted.rootful_accepted)
+        self.assertEqual(accepted.allowed_operations, ("docker.container.stop", "docker.inventory"))
 
 
 if __name__ == "__main__":

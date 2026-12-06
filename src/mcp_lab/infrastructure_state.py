@@ -34,6 +34,8 @@ class InfrastructureTarget:
     privilege_level: str
     enabled: bool
     capabilities: tuple[str, ...]
+    allowed_operations: tuple[str, ...]
+    rootful_accepted: bool
     created_at: str
     updated_at: str
 
@@ -105,10 +107,16 @@ def _validate_target(
 def _target(row) -> InfrastructureTarget:
     try:
         capabilities = json.loads(row["capabilities_json"])
+        allowed_operations = json.loads(row["allowed_operations_json"])
     except (TypeError, ValueError) as exc:
-        raise InfrastructureTargetError("stored target capabilities are invalid") from exc
-    if not isinstance(capabilities, list) or any(not isinstance(item, str) for item in capabilities):
-        raise InfrastructureTargetError("stored target capabilities are invalid")
+        raise InfrastructureTargetError("stored target operation metadata is invalid") from exc
+    if (
+        not isinstance(capabilities, list)
+        or any(not isinstance(item, str) for item in capabilities)
+        or not isinstance(allowed_operations, list)
+        or any(not isinstance(item, str) for item in allowed_operations)
+    ):
+        raise InfrastructureTargetError("stored target operation metadata is invalid")
     return InfrastructureTarget(
         id=row["id"],
         name=row["name"],
@@ -118,8 +126,59 @@ def _target(row) -> InfrastructureTarget:
         privilege_level=row["privilege_level"],
         enabled=bool(row["enabled"]),
         capabilities=tuple(capabilities),
+        allowed_operations=tuple(allowed_operations),
+        rootful_accepted=bool(row["rootful_accepted"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+    )
+
+
+def _validate_grants(
+    provider: str,
+    operations: list[str] | tuple[str, ...],
+    privilege_level: str,
+    rootful_accepted: bool,
+) -> tuple[str, ...]:
+    from mcp_lab.infrastructure_operations import operation_catalog
+
+    if not isinstance(operations, (list, tuple)) or any(not isinstance(item, str) for item in operations):
+        raise InfrastructureTargetError("allowed operations must be a list of operation IDs")
+    if len(set(operations)) != len(operations):
+        raise InfrastructureTargetError("allowed operations must not contain duplicates")
+    definitions = {item.id: item for item in operation_catalog(provider)}
+    if any(item not in definitions for item in operations):
+        raise InfrastructureTargetError("allowed operation is not supported by this provider")
+    if not isinstance(rootful_accepted, bool):
+        raise InfrastructureTargetError("rootful acceptance must be a boolean")
+    if rootful_accepted and (provider != "docker" or privilege_level != "host-admin-equivalent"):
+        raise InfrastructureTargetError("rootful acceptance applies only to a rootful Docker target")
+    if (
+        provider == "docker"
+        and privilege_level == "host-admin-equivalent"
+        and not rootful_accepted
+        and any(definitions[item].risk != "read-only" for item in operations)
+    ):
+        raise InfrastructureTargetError("state-changing grants on rootful Docker require explicit privilege acceptance")
+    return tuple(sorted(operations))
+
+
+def _cancel_pending_plans(connection, target_id: str, now: str, reason: str) -> None:
+    """Invalidate unconsumed confirmations whenever their target policy changes."""
+    rows = connection.execute(
+        "SELECT id FROM infrastructure_plans WHERE target_id = ? AND status = 'planned'",
+        (target_id,),
+    ).fetchall()
+    if not rows:
+        return
+    connection.execute(
+        "UPDATE infrastructure_plans SET status = 'cancelled', updated_at = ? WHERE target_id = ? AND status = 'planned'",
+        (now, target_id),
+    )
+    connection.executemany(
+        """INSERT INTO infrastructure_events (
+               plan_id, run_id, actor, channel, event_type, details_json, recorded_at
+           ) VALUES (?, NULL, 'local-operator', 'cli', 'cancelled', ?, ?)""",
+        [(row["id"], json.dumps({"reason": reason}, separators=(",", ":")), now) for row in rows],
     )
 
 
@@ -131,10 +190,13 @@ def register_target(
     host_key_sha256: str | None = None,
     credential_ref: str | None = None,
     privilege_level: str = "unknown",
+    allowed_operations: list[str] | tuple[str, ...] = (),
+    rootful_accepted: bool = False,
 ) -> InfrastructureTarget:
     """Register one operator-provided target without discovery or secret material."""
     values = _validate_target(name, provider, endpoint, host_key_sha256, credential_ref, privilege_level)
     normalized_name, name_key, provider, endpoint, host_key_sha256, credential_ref, privilege_level = values
+    grants = _validate_grants(provider, allowed_operations, privilege_level, rootful_accepted)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     target_id = str(uuid.uuid4())
     with _database() as connection:
@@ -148,11 +210,13 @@ def register_target(
         connection.execute(
             """INSERT INTO infrastructure_targets (
                    id, name, name_key, provider, endpoint, host_key_sha256, credential_ref,
-                   privilege_level, enabled, capabilities_json, created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)""",
+                   privilege_level, enabled, capabilities_json, allowed_operations_json,
+                   rootful_accepted, created_at, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)""",
             (
                 target_id, normalized_name, name_key, provider, endpoint, host_key_sha256,
-                credential_ref, privilege_level, json.dumps(_REMOTE_OPERATIONS[provider]), now, now,
+                credential_ref, privilege_level, json.dumps(_REMOTE_OPERATIONS[provider]),
+                json.dumps(grants), int(rootful_accepted), now, now,
             ),
         )
         row = connection.execute("SELECT * FROM infrastructure_targets WHERE id = ?", (target_id,)).fetchone()
@@ -174,7 +238,8 @@ def update_target_connection(
     *,
     host_key_sha256: str | None = None,
     credential_ref: str | None = None,
-    privilege_level: str = "unknown",
+    privilege_level: str | None = None,
+    rootful_accepted: bool | None = None,
 ) -> InfrastructureTarget:
     """Rotate a registered target's endpoint identity or credential reference explicitly."""
     if not isinstance(target_id, str) or not target_id.strip():
@@ -182,24 +247,62 @@ def update_target_connection(
     with _database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         current = connection.execute(
-            "SELECT name, provider FROM infrastructure_targets WHERE id = ?", (target_id,)
+            "SELECT * FROM infrastructure_targets WHERE id = ?", (target_id,)
         ).fetchone()
         if current is None:
             connection.rollback()
             raise InfrastructureTargetError("infrastructure target is not registered")
+        selected_privilege = current["privilege_level"] if privilege_level is None else privilege_level
         values = _validate_target(
             current["name"], current["provider"], endpoint, host_key_sha256,
-            credential_ref, privilege_level,
+            credential_ref, selected_privilege,
         )
         _, _, _, endpoint, host_key_sha256, credential_ref, privilege_level = values
+        accepted = bool(current["rootful_accepted"]) if rootful_accepted is None else rootful_accepted
+        grants = tuple(json.loads(current["allowed_operations_json"]))
+        _validate_grants(current["provider"], grants, privilege_level, accepted)
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         connection.execute(
             """UPDATE infrastructure_targets
                SET endpoint = ?, host_key_sha256 = ?, credential_ref = ?,
-                   privilege_level = ?, updated_at = ?
+                   privilege_level = ?, rootful_accepted = ?, updated_at = ?
                WHERE id = ?""",
-            (endpoint, host_key_sha256, credential_ref, privilege_level, now, target_id),
+            (endpoint, host_key_sha256, credential_ref, privilege_level, int(accepted), now, target_id),
         )
+        _cancel_pending_plans(connection, target_id, now, "target_connection_changed")
+        row = connection.execute("SELECT * FROM infrastructure_targets WHERE id = ?", (target_id,)).fetchone()
+        connection.commit()
+    return _target(row)
+
+
+def set_target_permissions(
+    target_id: str,
+    allowed_operations: list[str] | tuple[str, ...],
+    *,
+    rootful_accepted: bool = False,
+) -> InfrastructureTarget:
+    """Set the operator-approved operation allowlist for one registered target."""
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise InfrastructureTargetError("target ID must be a non-empty string")
+    if not isinstance(rootful_accepted, bool):
+        raise InfrastructureTargetError("rootful acceptance must be a boolean")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with _database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute(
+            "SELECT provider, privilege_level FROM infrastructure_targets WHERE id = ?", (target_id,)
+        ).fetchone()
+        if current is None:
+            connection.rollback()
+            raise InfrastructureTargetError("infrastructure target is not registered")
+        grants = _validate_grants(current["provider"], allowed_operations, current["privilege_level"], rootful_accepted)
+        connection.execute(
+            """UPDATE infrastructure_targets
+               SET allowed_operations_json = ?, rootful_accepted = ?, updated_at = ?
+               WHERE id = ?""",
+            (json.dumps(grants), int(rootful_accepted), now, target_id),
+        )
+        _cancel_pending_plans(connection, target_id, now, "target_permissions_changed")
         row = connection.execute("SELECT * FROM infrastructure_targets WHERE id = ?", (target_id,)).fetchone()
         connection.commit()
     return _target(row)
@@ -230,6 +333,8 @@ def set_target_enabled(target_id: str, enabled: bool) -> InfrastructureTarget:
         if not cursor.rowcount:
             connection.rollback()
             raise InfrastructureTargetError("infrastructure target is not registered")
+        if not enabled:
+            _cancel_pending_plans(connection, target_id, now, "target_disabled")
         row = connection.execute("SELECT * FROM infrastructure_targets WHERE id = ?", (target_id,)).fetchone()
         connection.commit()
     return _target(row)

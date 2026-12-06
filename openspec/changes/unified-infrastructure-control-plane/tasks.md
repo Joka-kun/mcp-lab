@@ -2,13 +2,13 @@
 
 ## 1. State and registered targets
 
-- [x] 1.1 Add backward-compatible SQLite migrations for infrastructure targets and operation plans, attempts, leases, idempotency and audit events. Schema v6 initializes from fresh state and upgrades v1, v2, v3, v4 and v5 fixtures; state/orchestrator tests cover backup, restore and recovery, and audit rows reject update/delete.
+- [x] 1.1 Add backward-compatible SQLite migrations for infrastructure targets and operation plans, attempts, leases, idempotency and audit events. Schema v7 initializes from fresh state and upgrades v1-v6 fixtures; v7 adds per-target operation grants, rootful-privilege acceptance and resource lock scope. State/orchestrator tests cover backup, restore and recovery, and audit rows reject update/delete.
 - [x] 1.2 Add internal target register/list/update/enable/disable APIs with stable IDs, provider/endpoint validation, pinned host-key fingerprints and non-secret credential references; six target-registry tests cover malformed/unknown targets, secret-reference redaction, credential rotation and enable/disable behavior.
 
 ## 2. Shared operation and policy pipeline
 
 - [x] 2.1 Add one typed operation catalogue and provider contract with resource scope, risk class, fixed Docker argv builders, finite deadline/output/cancellation metadata; eight tests cover invalid IDs, providers, arguments, injection and the read/change/destructive/critical classes without starting processes.
-- [ ] 2.2 Add policy evaluation and action-bound prepare/confirm/execute flow for read-only, ordinary, destructive and critical operations; verify missing, stale, replayed and modified confirmations are rejected.
+- [ ] 2.2 Add policy evaluation and action-bound prepare/confirm/execute flow for read-only, ordinary, destructive and critical operations; the internal prepare/confirm path now persists exact argument digests, requires single-use confirmations for destructive/critical plans, and cancels pending confirmations when target identity or permissions change. Execution and exposed policy evaluation remain open; verify missing, stale, replayed and modified confirmations are rejected.
 - [ ] 2.3 Add durable intent/audit records, target/resource leases, idempotency handling and interruption reconciliation; verify concurrent calls serialize and restart never blindly replays destructive work. Document recovery semantics.
 - [ ] 2.4 Expose the common target and operation services through the canonical MCP server and CLI without a second registry; verify stdio tool discovery, typed calls and CLI parity.
 

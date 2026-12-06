@@ -278,7 +278,7 @@ with maintenance_lock(exclusive=True):
         self.assertIsNone(get_component_activation(root, "beads"))
         connection = sqlite3.connect(database)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='component_activations'"
@@ -320,7 +320,7 @@ with maintenance_lock(exclusive=True):
                 with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
                     self.assertEqual(list_workspaces(), [])
                 with sqlite3.connect(database) as connection:
-                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
                     self.assertTrue(
                         connection.execute(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
@@ -389,12 +389,40 @@ with maintenance_lock(exclusive=True):
             connection.execute("PRAGMA user_version = 5")
         self.assertEqual(list_workspaces(), [])
         with sqlite3.connect(database) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
                 ).fetchone()
             )
+
+    def test_schema_six_migrates_target_operation_allowlists(self):
+        self.state_dir.mkdir(mode=0o700)
+        database = self.state_dir / "state.sqlite3"
+        with sqlite3.connect(database) as connection:
+            connection.execute(
+                """CREATE TABLE infrastructure_targets (
+                       id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+                       provider TEXT NOT NULL, endpoint TEXT NOT NULL, host_key_sha256 TEXT,
+                       credential_ref TEXT, privilege_level TEXT NOT NULL, enabled INTEGER NOT NULL,
+                       capabilities_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                   )"""
+            )
+            connection.execute("CREATE TABLE infrastructure_plans (id TEXT PRIMARY KEY)")
+            connection.execute("PRAGMA user_version = 6")
+        database.chmod(0o600)
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state_dir)}):
+            from mcp_lab.state import _open_database
+
+            migrated = _open_database()
+            migrated.close()
+        with sqlite3.connect(database) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 7)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(infrastructure_targets)")}
+            self.assertIn("allowed_operations_json", columns)
+            self.assertIn("rootful_accepted", columns)
+            plan_columns = {row[1] for row in connection.execute("PRAGMA table_info(infrastructure_plans)")}
+            self.assertIn("resource_key", plan_columns)
 
 
 if __name__ == "__main__":

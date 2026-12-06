@@ -24,7 +24,7 @@ MCP Lab includes:
 - Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-The MCP tools are lab_status, developer_components, host_diagnostics, docker_inventory, workspace_list, workspace_register, codebase_search and codebase_trace. Infrastructure tools are currently read-only: Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v6, internal target metadata APIs and a typed Docker operation catalogue with fixed argv builders are present, but target management and operation execution are not yet exposed through MCP or CLI. The roadmap and OpenSpec track MCP Lab development.
+The MCP tools are lab_status, developer_components, host_diagnostics, docker_inventory, workspace_list, workspace_register, codebase_search and codebase_trace. Infrastructure tools are currently read-only: Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v7, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. Target management and operation execution are not yet exposed through MCP or CLI. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
@@ -46,7 +46,7 @@ See the [roadmap](ROADMAP.md) for verified runs and remaining qualification.
 
 ## Local state and workspaces
 
-In a checkout, MCP Lab defaults to `.state/registry/state.sqlite3`. An existing XDG database remains in use until a local registry is present or you set `MCP_LAB_STATE_DIR` explicitly. Outside a checkout, the default is `$XDG_STATE_HOME/mcp-lab`, with `~/.local/state/mcp-lab` as fallback. The database stores workspaces, project bindings, workflow attempts and receipts; schema v6 adds infrastructure target metadata and operation-journal tables. SSH credential values remain outside SQLite. Git ignores the checkout's `.state` directory. Docker Compose stores runtime data in its `state` volume by default.
+In a checkout, MCP Lab defaults to `.state/registry/state.sqlite3`. An existing XDG database remains in use until a local registry is present or you set `MCP_LAB_STATE_DIR` explicitly. Outside a checkout, the default is `$XDG_STATE_HOME/mcp-lab`, with `~/.local/state/mcp-lab` as fallback. The database stores workspaces, project bindings, workflow attempts and receipts; schema v7 adds infrastructure targets, per-target operation grants and operation-journal tables. SSH credential values remain outside SQLite. Git ignores the checkout's `.state` directory. Docker Compose stores runtime data in its `state` volume by default.
 
 Register workspaces explicitly:
 
