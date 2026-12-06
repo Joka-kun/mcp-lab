@@ -32,7 +32,7 @@
 
 ## 6. Linux adapter
 
-- [ ] 6.1 Add bounded process, service, filesystem and journal observations through registered hosts; verify pagination, redaction, deadlines and limits.
+- [x] 6.1 Add bounded process, service, filesystem and journal observations through registered hosts; verify pagination, redaction, deadlines and limits.
 - [ ] 6.2 Add named allowlisted service changes with risk policy, audit and recovery behavior; test authorization denials and interruption recovery on a disposable host.
 
 ## 7. Network adapter

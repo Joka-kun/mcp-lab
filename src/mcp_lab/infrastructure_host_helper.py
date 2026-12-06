@@ -64,14 +64,21 @@ def handle_request(
         )
     except InfrastructureOperationError as exc:
         return _failure("invalid_arguments", str(exc))
-    try:
-        executable = executable_resolver(definition.provider)
-    except ExecutorProtocolError as exc:
-        return _failure(exc.code, str(exc))
+    argv = definition.build_argv(normalized)
+    if definition.provider == "linux":
+        # A Linux operation's argv is the full command; its first element is the
+        # fixed executable (ps, systemctl, journalctl, df, uname), there is no
+        # single per-provider binary.
+        executable, argv = argv[0], argv[1:]
+    else:
+        try:
+            executable = executable_resolver(definition.provider)
+        except ExecutorProtocolError as exc:
+            return _failure(exc.code, str(exc))
     return run_request(
         request,
         executable=executable,
-        argv=definition.build_argv(normalized),
+        argv=argv,
         cwd=cwd if cwd is not None else Path.home(),
         environment=environment if environment is not None else _host_environment(),
     )

@@ -325,12 +325,13 @@ def _build_default_adapter(
     Local targets execute through the shared bounded process runner; SSH
     targets execute through the OpenSSH transport using the target's pinned
     identity and known-hosts files under the private state credentials
-    directory. Compose projects run on the local Docker engine. Providers
-    without an implemented executor (linux, network) return None so execution
-    keeps failing closed.
+    directory. Compose projects run on the local Docker engine and Linux hosts
+    run bounded observations. Only the network provider lacks an executor yet,
+    so it returns None and execution keeps failing closed.
     """
     from mcp_lab.infrastructure_compose import ComposeAdapter
     from mcp_lab.infrastructure_docker import DockerAdapter
+    from mcp_lab.infrastructure_linux import LinuxAdapter
     from mcp_lab.infrastructure_local import LocalProcessAdapter
     from mcp_lab.infrastructure_ssh import RemoteProcessAdapter
     from mcp_lab.state import private_state_dir
@@ -344,6 +345,8 @@ def _build_default_adapter(
         return DockerAdapter(
             lambda _target: RemoteProcessAdapter("docker", credentials_dir=credentials_dir)
         )
+    if provider == "linux":
+        return LinuxAdapter(credentials_dir=private_state_dir() / "credentials")
     return None
 
 

@@ -301,6 +301,7 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
         import mcp_lab.infrastructure_control as control
         from mcp_lab.infrastructure_compose import ComposeAdapter
         from mcp_lab.infrastructure_docker import DockerAdapter
+        from mcp_lab.infrastructure_linux import LinuxAdapter
 
         with patch.dict(control._ADAPTERS, {}, clear=True):
             local = register_target("dl", "docker", "local", privilege_level="rootless")
@@ -313,7 +314,7 @@ class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
             self.assertIsInstance(control._resolve_adapter("docker", local), DockerAdapter)
             self.assertIsInstance(control._resolve_adapter("docker", remote), DockerAdapter)
             self.assertIsInstance(control._resolve_adapter("compose", compose), ComposeAdapter)
-            self.assertIsNone(control._resolve_adapter("linux", linux))
+            self.assertIsInstance(control._resolve_adapter("linux", linux), LinuxAdapter)
             self.assertIsNone(control._resolve_adapter("network", network))
 
     def test_registered_adapter_takes_precedence_over_default(self):

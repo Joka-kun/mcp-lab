@@ -220,6 +220,60 @@ _add(OperationDefinition(
 ))
 
 
+def _linux_limit(arguments: dict[str, Any]) -> int:
+    value = arguments.get("limit", 100)
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 1000:
+        raise InfrastructureOperationError("limit must be an integer from 1 through 1000")
+    return value
+
+
+def _linux_fixed(command: list[str]):
+    def build(args: dict[str, Any]) -> list[str]:
+        return list(command)
+    return build
+
+
+def _linux_processes_build(args: dict[str, Any]) -> list[str]:
+    _linux_limit(args)
+    return ["ps", "-eo", "pid,ppid,user,pcpu,pmem,etime,comm", "--no-headers"]
+
+
+def _linux_services_build(args: dict[str, Any]) -> list[str]:
+    _linux_limit(args)
+    return ["systemctl", "list-units", "--type=service", "--all", "--no-pager", "--plain", "--full"]
+
+
+def _linux_journal_build(args: dict[str, Any]) -> list[str]:
+    return ["journalctl", "--no-pager", "--output=short", "--reverse", "-n", str(_linux_limit(args))]
+
+
+_add(OperationDefinition(
+    id="linux.host", provider="linux", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=32 * 1024,
+    cancellation_supported=True, build_argv=_linux_fixed(["uname", "-a"]),
+))
+_add(OperationDefinition(
+    id="linux.processes", provider="linux", risk="read-only", argument_names=("limit",),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=128 * 1024,
+    cancellation_supported=True, build_argv=_linux_processes_build,
+))
+_add(OperationDefinition(
+    id="linux.services", provider="linux", risk="read-only", argument_names=("limit",),
+    resource_argument=None, timeout_seconds=15, max_output_bytes=128 * 1024,
+    cancellation_supported=True, build_argv=_linux_services_build,
+))
+_add(OperationDefinition(
+    id="linux.journal", provider="linux", risk="read-only", argument_names=("limit",),
+    resource_argument=None, timeout_seconds=15, max_output_bytes=128 * 1024,
+    cancellation_supported=True, build_argv=_linux_journal_build,
+))
+_add(OperationDefinition(
+    id="linux.filesystem", provider="linux", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=64 * 1024,
+    cancellation_supported=True, build_argv=_linux_fixed(["df", "-hTP"]),
+))
+
+
 def operation_definition(operation_id: str) -> OperationDefinition:
     if not isinstance(operation_id, str) or operation_id not in _DEFINITIONS:
         raise InfrastructureOperationError("infrastructure operation is not registered")

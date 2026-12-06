@@ -200,3 +200,24 @@ survive `down` unless explicitly removed). The supported Compose feature set is
 the standard v2 command surface (config, ps, up, down, restart, stop, pull)
 over registered file sets; arbitrary Compose file paths are rejected because
 only registered projects resolve.
+
+## Linux host observations
+
+The Linux adapter runs named read-only observations on a registered Linux host —
+a local target through the shared bounded process runner, or a remote target
+through the OpenSSH forced-command host helper. Caller input never becomes a
+shell command; every observation is fixed argv.
+
+| Operation | Command | Returned fields |
+| --- | --- | --- |
+| `linux.host` | `uname -a` | `host.uname` |
+| `linux.processes` | `ps -eo pid,ppid,user,pcpu,pmem,etime,comm` | `processes[]` of `{pid, ppid, user, cpu_percent, mem_percent, elapsed, command}`, `process_count` |
+| `linux.services` | `systemctl list-units --type=service` | `services[]` of `{unit, load, active, sub_state, description}`, `service_count` |
+| `linux.journal` | `journalctl -o short` | `journal[]` lines, `entry_count` |
+| `linux.filesystem` | `df -hTP` | `filesystems[]` of `{device, size, used, available, use_percent, mount}`, `filesystem_count` |
+
+List observations honour a `limit` argument (1-1000, default 100) for
+pagination. Every field is length- and control-character-checked. Process
+listings use the command name rather than full arguments, so secrets passed in
+argv are not exposed. All of these operations are read-only and need no
+confirmation; named service changes are a separate, separately authorized slice.

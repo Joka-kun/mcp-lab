@@ -28,7 +28,13 @@ _REMOTE_OPERATIONS = {
         "docker.privilege",
     ],
     "compose": ["compose.inventory", "compose.config"],
-    "linux": ["linux.host", "linux.processes", "linux.services", "linux.journal"],
+    "linux": [
+        "linux.host",
+        "linux.processes",
+        "linux.services",
+        "linux.journal",
+        "linux.filesystem",
+    ],
     "network": ["network.interfaces", "network.routes", "network.dns", "network.connectivity"],
 }
 
