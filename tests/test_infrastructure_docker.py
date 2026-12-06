@@ -10,7 +10,11 @@ from unittest.mock import patch
 from mcp_lab.infrastructure_docker import DockerAdapter, DockerAdapterError
 from mcp_lab.infrastructure_local import LocalProcessAdapter
 from mcp_lab.infrastructure_operations import InfrastructureOperationError
-from mcp_lab.infrastructure_state import register_target, set_target_permissions
+from mcp_lab.infrastructure_state import (
+    InfrastructureTargetError,
+    register_target,
+    set_target_permissions,
+)
 
 
 class _FakeBase:
@@ -388,6 +392,111 @@ class DockerLifecycleIntegrationTests(unittest.TestCase):
         removed = self.adapter.execute(self.target, "docker.container.remove", {"container_id": cid})
         self.assertTrue(removed["ok"])
         self.container_id = None
+
+
+_LITERAL_TAB = chr(92) + "t"
+PRIVILEGE_ROOTFUL_TSV = _LITERAL_TAB.join(
+    ["29.10.1", "CachyOS", "x86_64", "/var/lib/docker", "systemd", "2"]
+)
+PRIVILEGE_ROOTLESS_TSV = _LITERAL_TAB.join(
+    ["29.10.1", "Ubuntu", "x86_64", "/home/op/.local/share/docker", "fuse-overlayfs", "2"]
+)
+
+
+class DockerPrivilegeTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.environment = patch.dict(
+            os.environ, {"MCP_LAB_STATE_DIR": str(Path(self.temporary.name) / "state")}
+        )
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def test_privilege_reports_rootful_daemon(self):
+        base = _ScriptedBase({"docker.privilege": PRIVILEGE_ROOTFUL_TSV})
+        adapter = DockerAdapter(lambda target: base)
+        target = register_target("rootful", "docker", "local", privilege_level="host-admin-equivalent")
+        privilege = adapter.execute(target, "docker.privilege", {})["privilege"]
+        self.assertEqual(privilege["server_version"], "29.10.1")
+        self.assertEqual(privilege["docker_root_dir"], "/var/lib/docker")
+        self.assertFalse(privilege["rootless"])
+
+    def test_privilege_reports_rootless_daemon(self):
+        base = _ScriptedBase({"docker.privilege": PRIVILEGE_ROOTLESS_TSV})
+        adapter = DockerAdapter(lambda target: base)
+        target = register_target("rootless", "docker", "local", privilege_level="rootless")
+        privilege = adapter.execute(target, "docker.privilege", {})["privilege"]
+        self.assertTrue(privilege["rootless"])
+        self.assertEqual(privilege["docker_root_dir"], "/home/op/.local/share/docker")
+
+    def test_rootful_change_grant_requires_explicit_acceptance(self):
+        with self.assertRaisesRegex(InfrastructureTargetError, "privilege acceptance"):
+            register_target(
+                "rootful-noaccept", "docker", "local",
+                privilege_level="host-admin-equivalent", rootful_accepted=False,
+                allowed_operations=["docker.container.stop"],
+            )
+        accepted = register_target(
+            "rootful-accepted", "docker", "local",
+            privilege_level="host-admin-equivalent", rootful_accepted=True,
+            allowed_operations=["docker.container.stop"],
+        )
+        self.assertTrue(accepted.rootful_accepted)
+
+    def test_readonly_privilege_runs_on_unaccepted_rootful_target(self):
+        import mcp_lab.infrastructure_control as control
+        from mcp_lab.infrastructure_control import (
+            evaluate_operation,
+            execute_operation_plan,
+            prepare_operation,
+        )
+
+        target = register_target(
+            "rootful-readonly", "docker", "local",
+            privilege_level="host-admin-equivalent", rootful_accepted=False,
+            allowed_operations=["docker.privilege"],
+        )
+        previous = control._ADAPTERS.get("docker")
+        control._ADAPTERS["docker"] = DockerAdapter(
+            lambda t: _ScriptedBase({"docker.privilege": PRIVILEGE_ROOTFUL_TSV})
+        )
+
+        def restore():
+            if previous is None:
+                control._ADAPTERS.pop("docker", None)
+            else:
+                control._ADAPTERS["docker"] = previous
+
+        self.addCleanup(restore)
+        self.assertTrue(evaluate_operation(target.id, "docker.privilege", {}).allowed)
+        plan = prepare_operation(target.id, "docker.privilege", {}, "priv-req-0001")
+        self.assertEqual(plan.status, "confirmed")
+        self.assertEqual(execute_operation_plan(plan.id).status, "completed")
+
+
+@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+class DockerPrivilegeIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target("docker host", "docker", "local", privilege_level="rootless")
+        set_target_permissions(self.target.id, ["docker.privilege"])
+        self.adapter = DockerAdapter(
+            lambda target: LocalProcessAdapter(
+                "docker", executable=shutil.which("docker"), cwd=Path(tempfile.gettempdir())
+            )
+        )
+
+    def test_real_docker_privilege_reports_bounded_facts(self):
+        privilege = self.adapter.execute(self.target, "docker.privilege", {})["privilege"]
+        self.assertIsInstance(privilege["rootless"], bool)
+        self.assertIsInstance(privilege["server_version"], str)
+        self.assertNotIn(chr(9), privilege["docker_root_dir"])
 
 if __name__ == "__main__":
     unittest.main()

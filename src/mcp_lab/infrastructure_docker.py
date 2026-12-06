@@ -174,6 +174,27 @@ def _parse_logs(stdout: str) -> dict[str, Any]:
     return {"logs": text}
 
 
+def _parse_privilege(stdout: str) -> dict[str, Any]:
+    columns = _rows(stdout, 6)
+    if not columns:
+        raise DockerAdapterError("docker info returned no record")
+    server, operating_system, architecture, root_dir, cgroup_driver, cgroup_version = columns[0]
+    root_dir = _field(root_dir, "docker_root_dir")
+    return {
+        "privilege": {
+            "server_version": _field(server, "server_version"),
+            "operating_system": _field(operating_system, "operating_system"),
+            "architecture": _field(architecture, "architecture"),
+            "docker_root_dir": root_dir,
+            "cgroup_driver": _field(cgroup_driver, "cgroup_driver"),
+            "cgroup_version": _field(cgroup_version, "cgroup_version"),
+            # Rootless daemons keep their data directory under the user's home
+            # instead of the rootful /var/lib/docker default.
+            "rootless": not root_dir.startswith("/var/lib/docker"),
+        }
+    }
+
+
 _PARSERS: dict[str, Callable[[str], dict[str, Any]]] = {
     "docker.inventory": _parse_containers,
     "docker.images.list": _parse_images,
@@ -182,6 +203,7 @@ _PARSERS: dict[str, Callable[[str], dict[str, Any]]] = {
     "docker.container.inspect": _parse_inspect,
     "docker.container.stats": _parse_stats,
     "docker.container.logs": _parse_logs,
+    "docker.privilege": _parse_privilege,
 }
 
 

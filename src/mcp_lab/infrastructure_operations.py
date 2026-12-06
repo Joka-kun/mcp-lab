@@ -96,6 +96,12 @@ _add(OperationDefinition(
     build_argv=lambda args: ["ps", "--all", "--no-trunc", "--format", "{{.ID}}\\t{{.Image}}\\t{{.Names}}\\t{{.State}}\\t{{.Status}}\\t{{.Ports}}"],
 ))
 _add(OperationDefinition(
+    id="docker.privilege", provider="docker", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=8, max_output_bytes=16 * 1024,
+    cancellation_supported=True,
+    build_argv=lambda args: ["info", "--format", "{{.ServerVersion}}\\t{{.OperatingSystem}}\\t{{.Architecture}}\\t{{.DockerRootDir}}\\t{{.CgroupDriver}}\\t{{.CgroupVersion}}"],
+))
+_add(OperationDefinition(
     id="docker.container.inspect", provider="docker", risk="read-only", argument_names=("container_id",),
     resource_argument="container_id", timeout_seconds=8, max_output_bytes=32 * 1024,
     cancellation_supported=True,

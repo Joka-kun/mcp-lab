@@ -17,7 +17,16 @@ _NAME = re.compile(r"[\w][\w .-]{0,63}\Z", re.UNICODE)
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _REMOTE_OPERATIONS = {
-    "docker": ["docker.inventory", "docker.inspect", "docker.logs", "docker.stats"],
+    "docker": [
+        "docker.inventory",
+        "docker.container.inspect",
+        "docker.container.logs",
+        "docker.container.stats",
+        "docker.images.list",
+        "docker.networks.list",
+        "docker.volumes.list",
+        "docker.privilege",
+    ],
     "compose": ["compose.inventory", "compose.config"],
     "linux": ["linux.host", "linux.processes", "linux.services", "linux.journal"],
     "network": ["network.interfaces", "network.routes", "network.dns", "network.connectivity"],

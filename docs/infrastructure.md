@@ -122,6 +122,7 @@ with an unexpected column count or an over-long field fails closed.
 | `docker.container.inspect` | `inspect` of `{id, image, name, state, restart_count}` | single record |
 | `docker.container.stats` | `stats` of `{id (12), cpu_percent, mem_usage, mem_percent, net_io, block_io}` | single record |
 | `docker.container.logs` | `logs` text | 64 KiB |
+| `docker.privilege` | `privilege` of `{server_version, operating_system, architecture, docker_root_dir, cgroup_driver, cgroup_version, rootless}` | single record |
 | lifecycle (start/stop/restart/pause/unpause/remove, image pull/rm, network/volume rm) | `{operation_id, ok}` | — |
 
 Field limits: identifiers 128 characters (containers, images, networks and
@@ -129,3 +130,13 @@ stats are shortened to a 12-character id), names/images/status/ports up to 256,
 ports up to 512, state/driver up to 64, scope up to 32, ipv6 up to 8. The
 adapter is registered as the `docker` provider adapter and resolves a local
 fixed-argv executor or a remote OpenSSH executor per target.
+
+`docker.privilege` reports the daemon's own facts so an operator can verify a
+target's `privilege_level`. The `rootless` flag is a documented heuristic: a
+rootless daemon keeps its data directory under the user's home, while a rootful
+daemon uses the `/var/lib/docker` default. Rootless targets are preferred; a
+rootful target is labelled `host-admin-equivalent`, and its state-changing
+grants require an explicit `rootful_accepted` target-policy acceptance before
+they can be registered or executed. Read-only operations such as
+`docker.privilege` and `docker.inventory` run on a rootful target without that
+acceptance.
