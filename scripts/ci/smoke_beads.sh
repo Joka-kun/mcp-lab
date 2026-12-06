@@ -116,7 +116,49 @@ assert issue["assignee"] == sys.argv[1], issue
       exit 1
     fi
   done
-  "$BEADS_BIN" --actor "$winner" close "$contended" --reason "Native claim qualification fixture complete"
+  # A scoped reaper must not release an active lease.
+  "$BEADS_BIN" reclaim --id "$contended" --older-than 0s --json | python -c 'import json,sys; assert json.load(sys.stdin)["count"] == 0'
+  old_owner="$winner"
+  new_owner=mcp-claim-next
+  # The guard is atomic; use distinct actor identities for distinct attempts.
+  "$BEADS_BIN" --actor "$old_owner" update "$contended" --if-assignee "$old_owner" --if-status in_progress --assignee "" --status open --json > /dev/null
+  "$BEADS_BIN" --actor "$new_owner" update "$contended" --claim --json > /dev/null
+  rc=0
+  "$BEADS_BIN" --actor "$old_owner" update "$contended" --if-assignee "$old_owner" --if-status in_progress --status open --json > "$root/stale-update.json" 2> "$root/stale-update.err" || rc=$?
+  test "$rc" -eq 13
+  if "$BEADS_BIN" --actor "$old_owner" heartbeat "$contended" --json > /dev/null 2>&1; then
+    echo "Old owner refreshed a transferred claim" >&2
+    exit 1
+  fi
+  "$BEADS_BIN" show "$contended" --json | python -c '
+import json, sys
+payload = json.load(sys.stdin)
+issue = payload[0] if isinstance(payload, list) else payload
+assert issue["status"] == "in_progress", issue
+assert issue["assignee"] == sys.argv[1], issue
+' "$new_owner"
+  "$BEADS_BIN" --actor "$new_owner" heartbeat "$contended" --json > /dev/null
+  "$BEADS_BIN" --actor "$new_owner" close "$contended" --reason "Native claim qualification fixture complete"
+
+  # Optional real-time expiry check. The pinned upstream default is five minutes.
+  # Never accelerate this by editing the database or the host clock.
+  if [[ "${MCP_LAB_TEST_NATIVE_LEASE_EXPIRY:-0}" == 1 ]]; then
+    abandoned="$("$BEADS_BIN" create "Native lease expiry fixture" -p 1 --silent)"
+    "$BEADS_BIN" --actor mcp-abandoned update "$abandoned" --claim --json > /dev/null
+    sleep 310
+    "$BEADS_BIN" reclaim --id "$abandoned" --older-than 0s --json | python -c '
+import json, sys
+result = json.load(sys.stdin)
+assert result["count"] == 1, result
+assert result["reclaimed"][0]["id"] == sys.argv[1], result
+' "$abandoned"
+    "$BEADS_BIN" --actor mcp-recovered update "$abandoned" --claim --json > /dev/null
+    if "$BEADS_BIN" --actor mcp-abandoned heartbeat "$abandoned" --json > /dev/null 2>&1; then
+      echo "Abandoned owner refreshed a reclaimed task" >&2
+      exit 1
+    fi
+    "$BEADS_BIN" --actor mcp-recovered close "$abandoned" --reason "Native lease recovery fixture complete"
+  fi
 
   "$BEADS_BIN" backup init "$backup"
   "$BEADS_BIN" backup sync
