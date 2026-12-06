@@ -51,6 +51,20 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["state_directory"], "missing")
         self.assertIsNone(payload["state_free_bytes"])
 
+    def test_infrastructure_status_uses_read_only_snapshot(self):
+        expected = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
+        with patch("mcp_lab.infrastructure.host_network_snapshot", return_value=expected):
+            code, output = self.run_cli(["infra", "status"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), expected)
+
+    def test_docker_inventory_cli_reports_missing_ssh_context(self):
+        result = {"status": "unavailable", "reason": "ssh_context_not_configured", "count": 0, "containers": []}
+        with patch("mcp_lab.infrastructure.docker_inventory", return_value=result):
+            code, output = self.run_cli(["infra", "docker"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output), result)
+
     def test_components_list_reports_installation_and_qualification(self):
         code, output = self.run_cli(["components", "list"])
         payload = json.loads(output)

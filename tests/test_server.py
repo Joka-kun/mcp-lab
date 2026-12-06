@@ -30,7 +30,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_search", "codebase_trace"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "host_diagnostics", "docker_inventory", "codebase_search", "codebase_trace"},
                     )
 
                     status = await client.call_tool("lab_status", {})
@@ -204,7 +204,7 @@ if eager:
                     names = {tool.name for tool in listed.tools}
                     self.assertEqual(
                         names,
-                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "codebase_search", "codebase_trace"},
+                        {"lab_status", "developer_components", "workspace_list", "workspace_register", "host_diagnostics", "docker_inventory", "codebase_search", "codebase_trace"},
                     )
                     result = await session.call_tool("lab_status", arguments={})
                     self.assertIsNotNone(result.structured_content)
@@ -228,8 +228,25 @@ if eager:
                 tools = await session.list_tools()
                 self.assertEqual(
                     {tool.name for tool in tools.tools},
-                    {"lab_status", "developer_components", "workspace_list", "codebase_search", "codebase_trace"},
+                    {"lab_status", "developer_components", "workspace_list", "host_diagnostics", "docker_inventory", "codebase_search", "codebase_trace"},
                 )
+
+    async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
+        host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
+        docker = {"status": "unavailable", "reason": "ssh_context_not_configured", "count": 0, "containers": []}
+        with (
+            patch("mcp_lab.infrastructure.host_network_snapshot", return_value=host),
+            patch("mcp_lab.infrastructure.docker_inventory", return_value=docker),
+        ):
+            async with Client(create_server(read_only=True)) as client:
+                names = {tool.name for tool in (await client.list_tools()).tools}
+                self.assertIn("host_diagnostics", names)
+                self.assertIn("docker_inventory", names)
+                self.assertFalse(any("restart" in name or "stop" in name for name in names))
+                host_result = await client.call_tool("host_diagnostics", {})
+                docker_result = await client.call_tool("docker_inventory", {})
+        self.assertEqual(unwrap_result(host_result), host)
+        self.assertEqual(unwrap_result(docker_result), docker)
 
 if __name__ == "__main__":
     unittest.main()

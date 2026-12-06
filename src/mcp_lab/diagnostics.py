@@ -29,7 +29,9 @@ def _docker_socket() -> str:
         return "missing"
     except OSError:
         return "unavailable"
-    return "accessible" if stat.S_ISSOCK(mode) and os.access(socket, os.W_OK) else "unavailable"
+    if not stat.S_ISSOCK(mode):
+        return "unavailable"
+    return "writable" if os.access(socket, os.W_OK) else "not_writable"
 
 
 def host_snapshot() -> dict[str, Any]:

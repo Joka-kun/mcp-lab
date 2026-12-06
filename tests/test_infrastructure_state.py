@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import dataclasses
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp_lab.infrastructure_state import (
+    InfrastructureTargetError,
+    get_target,
+    list_targets,
+    register_target,
+    set_target_enabled,
+    update_target_connection,
+)
+
+
+class InfrastructureTargetRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def test_registration_is_explicit_stable_and_lists_no_credentials(self):
+        target = register_target("Olympus", "docker", "local", privilege_level="rootless")
+        self.assertTrue(target.id)
+        self.assertEqual(target.endpoint, "local")
+        self.assertEqual(target.privilege_level, "rootless")
+        self.assertEqual(list_targets(), [target])
+        self.assertEqual(get_target(target.id), target)
+        self.assertIsNone(get_target("unknown"))
+
+        with sqlite3.connect(self.state / "state.sqlite3") as connection:
+            stored = connection.execute(
+                "SELECT credential_ref, capabilities_json FROM infrastructure_targets WHERE id = ?",
+                (target.id,),
+            ).fetchone()
+        self.assertIsNone(stored[0])
+        self.assertIn("docker.inventory", stored[1])
+        self.assertNotIn("credential_ref", dataclasses.asdict(target))
+
+    def test_target_names_are_unique_case_insensitively(self):
+        register_target("Mini PC", "linux", "local")
+        with self.assertRaisesRegex(InfrastructureTargetError, "already registered"):
+            register_target("mini pc", "linux", "local")
+
+    def test_remote_target_requires_pinned_host_key_and_credential_reference(self):
+        fingerprint = "a" * 64
+        target = register_target(
+            "remote", "docker", "ssh://operator@mini-pc:22",
+            host_key_sha256=fingerprint, credential_ref="mini-pc-key",
+        )
+        self.assertEqual(target.host_key_sha256, fingerprint)
+        self.assertNotIn("mini-pc-key", repr(target))
+        with sqlite3.connect(self.state / "state.sqlite3") as connection:
+            self.assertEqual(
+                connection.execute("SELECT credential_ref FROM infrastructure_targets WHERE id = ?", (target.id,)).fetchone()[0],
+                "mini-pc-key",
+            )
+
+    def test_invalid_provider_endpoint_credentials_and_host_key_fail_closed(self):
+        cases = [
+            ("bad", "shell", "local", None, None),
+            ("bad", "docker", "ssh://operator@mini-pc", None, "key"),
+            ("bad", "docker", "ssh://operator@mini-pc", "a" * 64, None),
+            ("bad", "docker", "ssh://operator:password@mini-pc", "a" * 64, "key"),
+            ("bad", "docker", "ssh://operator@mini-pc?proxy=x", "a" * 64, "key"),
+            ("bad", "docker", "local", "a" * 64, "key"),
+            ("bad", "docker", "ssh://operator@mini-pc", "z" * 64, "key"),
+            ("bad", "docker", "ssh://operator@mini-pc", "a" * 64, "../key"),
+        ]
+        for name, provider, endpoint, host_key, credential in cases:
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaises(InfrastructureTargetError):
+                    register_target(
+                        name, provider, endpoint,
+                        host_key_sha256=host_key, credential_ref=credential,
+                    )
+        self.assertEqual(list_targets(), [])
+
+    def test_target_can_be_disabled_and_reenabled_by_stable_id(self):
+        target = register_target("nas", "network", "local")
+        disabled = set_target_enabled(target.id, False)
+        self.assertFalse(disabled.enabled)
+        self.assertEqual(list_targets(), [])
+        self.assertEqual(list_targets(include_disabled=True), [disabled])
+        enabled = set_target_enabled(target.id, True)
+        self.assertTrue(enabled.enabled)
+        with self.assertRaisesRegex(InfrastructureTargetError, "not registered"):
+            set_target_enabled("unknown", True)
+
+    def test_remote_endpoint_and_credential_rotation_keeps_target_id(self):
+        target = register_target("server", "linux", "local")
+        updated = update_target_connection(
+            target.id, "ssh://operator@mini-pc:22", host_key_sha256="b" * 64,
+            credential_ref="rotated-key", privilege_level="rootless",
+        )
+        self.assertEqual(updated.id, target.id)
+        self.assertEqual(updated.endpoint, "ssh://operator@mini-pc:22")
+        self.assertEqual(updated.host_key_sha256, "b" * 64)
+        self.assertEqual(updated.privilege_level, "rootless")
+        with sqlite3.connect(self.state / "state.sqlite3") as connection:
+            self.assertEqual(
+                connection.execute("SELECT credential_ref FROM infrastructure_targets WHERE id = ?", (target.id,)).fetchone()[0],
+                "rotated-key",
+            )
+        with self.assertRaises(InfrastructureTargetError):
+            update_target_connection(target.id, "ssh://operator@mini-pc", credential_ref="rotated-key")
+        self.assertEqual(get_target(target.id), updated)
+
+
+if __name__ == "__main__":
+    unittest.main()

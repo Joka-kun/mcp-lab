@@ -72,7 +72,10 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             "Codebase graph tools are read-only, use the upstream Scout profile, and fail closed "
             "unless the selected registered workspace has a fresh exact-revision receipt and verified "
             "coverage. Trace output is navigation-only; resolve source paths with codebase_search "
-            "before citing. A component marked candidate or pending is not installed or qualified."
+            "before citing. Infrastructure diagnostics are read-only and describe only the current "
+            "runtime namespace. Docker inventory requires an explicitly configured SSH context and "
+            "never falls back to a local socket. A component marked candidate or pending is not "
+            "installed or qualified."
         ),
     )
 
@@ -90,6 +93,20 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             DeveloperComponent(**item)
             for item in component_inventory(current_project_root(), verify_integrity=False)
         ]
+
+    @server.tool()
+    def host_diagnostics() -> dict[str, Any]:
+        """Return bounded, read-only host and network facts for the current runtime namespace."""
+        from mcp_lab.infrastructure import host_network_snapshot
+
+        return host_network_snapshot()
+
+    @server.tool()
+    def docker_inventory() -> dict[str, Any]:
+        """List limited container metadata through an explicitly configured SSH Docker context."""
+        from mcp_lab.infrastructure import docker_inventory as read_docker_inventory
+
+        return read_docker_inventory()
 
     @server.tool()
     def workspace_list() -> list[WorkspaceInfo]:

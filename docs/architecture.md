@@ -47,6 +47,8 @@ The first-party server uses the official MCP Python SDK 2.3.0 and starts over st
 The current MCP tools are:
 - lab_status — reports Core readiness, local-state readiness, registered workspace count and Developer profile qualification.
 - developer_components — reports the four upstream candidates and their qualification state.
+- host_diagnostics — reports bounded facts about the current runtime namespace, local interfaces and default IPv4 routes.
+- docker_inventory — lists limited container metadata only through an explicitly configured SSH Docker context.
 - workspace_list — lists only explicitly registered workspace metadata.
 - workspace_register — registers one operator-selected existing absolute directory.
 - codebase_search — invokes only the upstream Scout search operation, scoped to receipt-verified repository-relative files.
@@ -106,7 +108,9 @@ Local agents connect over stdio. For a first ChatGPT connection, bind the pinned
 
 ## 9. Infrastructure boundary
 
-Start with read-only diagnostics and SSH to explicitly configured hosts. Docker inventory must use a restricted read-only API boundary or remote Docker context over SSH. Never mount the raw Docker socket into Core. Privileged mutations require named allowlisted operations, separate privilege boundary, explicit confirmation and audit.
+The current implementation reports only facts visible in the running process namespace and reads bounded Docker inventory through an explicitly configured SSH context. SQLite v6 and internal validation/storage APIs for target metadata are now present, but target management and infrastructure operations are not exposed through MCP or CLI. The primary Compose service is isolated and does not mount a Docker socket.
+
+The next architecture increment is recorded in [ADR 0023](adr/0023-unified-infrastructure-control-plane.md) and [OpenSpec](../openspec/changes/unified-infrastructure-control-plane/). It keeps one MCP Core, one SQLite state store and one primary Compose deployment, with a typed operation catalogue and explicitly registered targets. No automatic discovery, generic shell, unrestricted Docker API proxy or separate admin profile is part of the design. Remote execution uses strict SSH host-key validation and a restricted, non-resident MCP Lab executor. A rootful Docker target remains host-administrator-equivalent; rootless Docker is preferred. The proposed capabilities are not yet qualified or deployed.
 
 ## 10. Performance and reliability
 

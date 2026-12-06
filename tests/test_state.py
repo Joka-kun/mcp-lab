@@ -278,14 +278,123 @@ with maintenance_lock(exclusive=True):
         self.assertIsNone(get_component_activation(root, "beads"))
         connection = sqlite3.connect(database)
         try:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
             self.assertTrue(
                 connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='component_activations'"
                 ).fetchone()
             )
+            self.assertTrue(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_events'"
+                ).fetchone()
+            )
         finally:
             connection.close()
+
+    def test_schema_one_and_two_migrate_to_infrastructure_state(self):
+        for version in (1, 2):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                state = Path(temporary) / "state"
+                state.mkdir(mode=0o700)
+                database = state / "state.sqlite3"
+                with sqlite3.connect(database) as connection:
+                    connection.execute(
+                        """CREATE TABLE workspaces (
+                               id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+                               root_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+                           )"""
+                    )
+                    if version == 2:
+                        connection.execute(
+                            """CREATE TABLE projects (
+                                   id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                                   workspace_id TEXT UNIQUE REFERENCES workspaces(id),
+                                   repository TEXT UNIQUE, remote TEXT,
+                                   CHECK (workspace_id IS NOT NULL OR repository IS NOT NULL),
+                                   CHECK ((remote IS NOT NULL) = (workspace_id IS NOT NULL AND repository IS NOT NULL))
+                               )"""
+                        )
+                    connection.execute(f"PRAGMA user_version = {version}")
+                database.chmod(0o600)
+                with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+                    self.assertEqual(list_workspaces(), [])
+                with sqlite3.connect(database) as connection:
+                    self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+                    self.assertTrue(
+                        connection.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
+                        ).fetchone()
+                    )
+
+    def test_infrastructure_schema_has_append_only_audit_events(self):
+        from mcp_lab.state import private_state_dir
+
+        # Schema creation is lazy and does not require infrastructure targets.
+        list_workspaces()
+        with sqlite3.connect(private_state_dir() / "state.sqlite3") as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'infrastructure_%'"
+                )
+            }
+            self.assertEqual(
+                tables,
+                {
+                    "infrastructure_targets",
+                    "infrastructure_plans",
+                    "infrastructure_runs",
+                    "infrastructure_leases",
+                    "infrastructure_events",
+                },
+            )
+            connection.execute(
+                """INSERT INTO infrastructure_targets (
+                       id, name, name_key, provider, endpoint, privilege_level, enabled,
+                       capabilities_json, created_at, updated_at
+                   ) VALUES ('target', 'target', 'target', 'docker', 'local', 'unknown', 1, '[]', 'now', 'now')"""
+            )
+            connection.execute(
+                """INSERT INTO infrastructure_plans (
+                       id, target_id, operation_id, arguments_json, arguments_sha256,
+                       risk, status, idempotency_key, expires_at, created_at, updated_at
+                   ) VALUES ('plan', 'target', 'docker.inventory', '{}', ?, 'read-only',
+                             'planned', 'key', 'later', 'now', 'now')""",
+                ("a" * 64,),
+            )
+            connection.execute(
+                """INSERT INTO infrastructure_events (
+                       plan_id, actor, channel, event_type, details_json, recorded_at
+                   ) VALUES ('plan', 'operator', 'mcp', 'planned', '{}', 'now')"""
+            )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+                connection.execute("UPDATE infrastructure_events SET event_type = 'changed'")
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+                connection.execute("DELETE FROM infrastructure_events")
+
+    def test_schema_five_migrates_infrastructure_tables(self):
+        from mcp_lab.state import private_state_dir
+
+        list_workspaces()
+        database = private_state_dir() / "state.sqlite3"
+        with sqlite3.connect(database) as connection:
+            connection.execute("DROP TRIGGER infrastructure_events_no_update")
+            connection.execute("DROP TRIGGER infrastructure_events_no_delete")
+            for table in (
+                "infrastructure_events", "infrastructure_leases", "infrastructure_runs",
+                "infrastructure_plans", "infrastructure_targets",
+            ):
+                connection.execute(f"DROP TABLE {table}")
+            connection.execute("PRAGMA user_version = 5")
+        self.assertEqual(list_workspaces(), [])
+        with sqlite3.connect(database) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertTrue(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='infrastructure_targets'"
+                ).fetchone()
+            )
 
 
 if __name__ == "__main__":

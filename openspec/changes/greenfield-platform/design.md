@@ -41,6 +41,8 @@ The first product increment must establish a coherent Core without turning logic
 
 Native adapters must use explicit workspace cwd, environment allowlists, deadlines, output caps and cancellation. Paths must be confined to selected workspaces with symlink escapes rejected. Caller input must never become a shell command string. Privileged infrastructure operations require named allowlisted actions, a separate least-privilege boundary, explicit confirmation and audit. The local state directory/database must be owned by the current user and have 0700/0600 permissions.
 
+The initial infrastructure increment keeps host and network diagnostics inside the canonical Core and reports only the process-visible namespace, local interfaces, default routes and MCP Lab state storage. Its Docker inventory accepts an explicitly configured SSH context, runs fixed bounded read-only queries and returns a small metadata allowlist; it never falls back to the local Docker context or opens `/var/run/docker.sock`. A Docker SSH context protects transport but forwards the Engine API and is not an operation authorization boundary. The primary Compose deployment has no separate infrastructure profile. The broader typed executor, registered-target registry, audit, confirmation and Docker lifecycle policy are specified in the separate `unified-infrastructure-control-plane` change.
+
 ## Risks / Trade-offs
 
 - A small Core and thin CLI limit early capabilities, but avoid premature distributed-system complexity and duplicate registries.

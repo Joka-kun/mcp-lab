@@ -20,7 +20,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
 _ANY_COMPONENT_STATE = object()
@@ -230,6 +230,95 @@ def _open_database() -> sqlite3.Connection:
                 )
                 connection.execute("PRAGMA user_version = 5")
                 version = 5
+            if 0 <= version < 6:
+                connection.execute(
+                    """CREATE TABLE infrastructure_targets (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        name_key TEXT NOT NULL UNIQUE,
+                        provider TEXT NOT NULL,
+                        endpoint TEXT NOT NULL,
+                        host_key_sha256 TEXT,
+                        credential_ref TEXT,
+                        privilege_level TEXT NOT NULL DEFAULT 'unknown'
+                            CHECK (privilege_level IN ('unknown', 'rootless', 'host-admin-equivalent')),
+                        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                        capabilities_json TEXT NOT NULL DEFAULT '[]',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        CHECK (host_key_sha256 IS NULL OR length(host_key_sha256) = 64)
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE infrastructure_plans (
+                        id TEXT PRIMARY KEY,
+                        target_id TEXT NOT NULL REFERENCES infrastructure_targets(id),
+                        operation_id TEXT NOT NULL,
+                        arguments_json TEXT NOT NULL,
+                        arguments_sha256 TEXT NOT NULL CHECK (length(arguments_sha256) = 64),
+                        risk TEXT NOT NULL CHECK (risk IN ('read-only', 'change', 'destructive', 'critical')),
+                        status TEXT NOT NULL CHECK (status IN ('planned', 'confirmed', 'running', 'completed', 'failed', 'cancelled', 'interrupted', 'expired')),
+                        confirmation_sha256 TEXT,
+                        idempotency_key TEXT NOT NULL,
+                        recovery_json TEXT,
+                        expires_at TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        UNIQUE (target_id, idempotency_key),
+                        CHECK (confirmation_sha256 IS NULL OR length(confirmation_sha256) = 64)
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE infrastructure_runs (
+                        id TEXT PRIMARY KEY,
+                        plan_id TEXT NOT NULL REFERENCES infrastructure_plans(id),
+                        attempt INTEGER NOT NULL CHECK (attempt > 0),
+                        status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'cancelled', 'interrupted', 'reconciled')),
+                        started_at TEXT NOT NULL,
+                        completed_at TEXT,
+                        result_json TEXT,
+                        error_code TEXT,
+                        UNIQUE (plan_id, attempt)
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE infrastructure_leases (
+                        target_id TEXT NOT NULL REFERENCES infrastructure_targets(id),
+                        resource_key TEXT NOT NULL,
+                        run_id TEXT NOT NULL REFERENCES infrastructure_runs(id),
+                        expires_at TEXT NOT NULL,
+                        PRIMARY KEY (target_id, resource_key)
+                    )"""
+                )
+                connection.execute(
+                    """CREATE TABLE infrastructure_events (
+                        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                        plan_id TEXT NOT NULL REFERENCES infrastructure_plans(id),
+                        run_id TEXT REFERENCES infrastructure_runs(id),
+                        actor TEXT NOT NULL,
+                        channel TEXT NOT NULL,
+                        event_type TEXT NOT NULL,
+                        details_json TEXT NOT NULL,
+                        recorded_at TEXT NOT NULL
+                    )"""
+                )
+                connection.execute(
+                    "CREATE INDEX infrastructure_plans_target_status ON infrastructure_plans(target_id, status, expires_at)"
+                )
+                connection.execute("CREATE INDEX infrastructure_runs_plan ON infrastructure_runs(plan_id, attempt)")
+                connection.execute("CREATE INDEX infrastructure_events_plan ON infrastructure_events(plan_id, sequence)")
+                connection.execute(
+                    """CREATE TRIGGER infrastructure_events_no_update
+                       BEFORE UPDATE ON infrastructure_events
+                       BEGIN SELECT RAISE(ABORT, 'infrastructure audit events are append-only'); END"""
+                )
+                connection.execute(
+                    """CREATE TRIGGER infrastructure_events_no_delete
+                       BEFORE DELETE ON infrastructure_events
+                       BEGIN SELECT RAISE(ABORT, 'infrastructure audit events are append-only'); END"""
+                )
+                connection.execute("PRAGMA user_version = 6")
+                version = 6
             connection.commit()
         except Exception:
             connection.rollback()

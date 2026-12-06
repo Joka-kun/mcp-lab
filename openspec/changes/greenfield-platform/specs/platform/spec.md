@@ -119,9 +119,52 @@ MCP Lab MUST NOT rely on Codebase Memory graph results unless successful indexin
 - **THEN** the graph evidence is marked stale or partial
 - **AND** is not presented as describing the requested revision
 
+### Requirement: Universal infrastructure target adapters
+
+Infrastructure integrations MUST use provider adapters and explicitly configured named targets. Each adapter MUST expose bounded typed capabilities; target data MUST NOT become arbitrary commands or URLs. MCP Lab MUST support multiple Docker Engine targets through named SSH contexts. Host/network diagnostics MUST identify whether they describe the local namespace or a selected remote target. Adding a provider MUST NOT require a second MCP registry or raw host socket.
+
+#### Scenario: Operator selects one of several configured Docker targets
+
+- **WHEN** an operator requests inventory for a named configured Docker SSH context
+- **THEN** MCP Lab queries only that context using its fixed Docker inventory operations
+- **AND** an unconfigured context name is rejected before process execution
+- **AND** no host or target discovery is performed
+
+#### Scenario: The canonical MCP server exposes infrastructure capabilities
+
+- **WHEN** an operator starts the canonical MCP Lab server
+- **THEN** bounded infrastructure diagnostics and registered-target tools share the same MCP Core as developer tools
+- **AND** MCP Lab does not require a separate infrastructure deployment or administration profile
+
 ### Requirement: Infrastructure privilege boundaries
 
-Infrastructure capabilities MUST be read-only by default. Privileged or destructive actions MUST use named operations, least-privilege helpers, explicit confirmation and audit records.
+Infrastructure reads MUST be bounded and target-scoped. Host/network diagnostics MUST describe only observable namespaces and MUST NOT scan arbitrary targets. Initial Docker inventory uses explicit SSH contexts and fixed read-only queries; SSH is transport, not authorization. Core MUST NOT mount or connect to a local Docker socket. Mutations MUST use named operations and the shared authorization, confirmation and audit policy.
+
+#### Scenario: Operator reads host and network diagnostics
+
+- **WHEN** an operator requests infrastructure diagnostics
+- **THEN** MCP Lab reports bounded platform, runtime-namespace, storage, interface and route metadata
+- **AND** the response identifies a container namespace when detectable and otherwise reports scope as unknown
+- **AND** the operation does not initialize product state, scan remote targets or change host/network state
+
+#### Scenario: Operator reads Docker inventory
+
+- **WHEN** an operator requests Docker inventory with a configured SSH Docker context
+- **THEN** MCP Lab verifies that the selected context endpoint uses SSH and runs only a fixed bounded container-list query
+- **AND** the response omits container commands, labels, environment variables and other secret-bearing metadata
+- **AND** a missing, invalid or unreachable context is reported as unavailable without falling back to the local Docker socket
+
+#### Scenario: Default deployment has no Docker access
+
+- **WHEN** MCP Lab runs in its default isolated Compose deployment without an SSH Docker context
+- **THEN** Docker inventory is reported unavailable
+- **AND** the container receives no Docker socket mount and exposes no container mutation operation
+
+#### Scenario: The primary deployment has no registered remote targets
+
+- **WHEN** the operator starts the single primary Compose deployment without registering remote targets
+- **THEN** local developer workflows remain usable and remote infrastructure operations report that no target is configured
+- **AND** the Core receives no Docker socket and does not discover or connect to remote hosts
 
 #### Scenario: Destructive operation without confirmation
 

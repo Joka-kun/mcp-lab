@@ -1,0 +1,52 @@
+# Tasks
+
+## 1. State and registered targets
+
+- [x] 1.1 Add backward-compatible SQLite migrations for infrastructure targets and operation plans, attempts, leases, idempotency and audit events. Schema v6 initializes from fresh state and upgrades v1, v2, v3, v4 and v5 fixtures; state/orchestrator tests cover backup, restore and recovery, and audit rows reject update/delete.
+- [x] 1.2 Add internal target register/list/update/enable/disable APIs with stable IDs, provider/endpoint validation, pinned host-key fingerprints and non-secret credential references; six target-registry tests cover malformed/unknown targets, secret-reference redaction, credential rotation and enable/disable behavior.
+
+## 2. Shared operation and policy pipeline
+
+- [ ] 2.1 Add one typed operation catalogue and provider contract with resource scoping, risk class, fixed argument builders, deadline/output/cancellation metadata; verify malformed and undeclared operations cannot start a process.
+- [ ] 2.2 Add policy evaluation and action-bound prepare/confirm/execute flow for read-only, ordinary, destructive and critical operations; verify missing, stale, replayed and modified confirmations are rejected.
+- [ ] 2.3 Add durable intent/audit records, target/resource leases, idempotency handling and interruption reconciliation; verify concurrent calls serialize and restart never blindly replays destructive work. Document recovery semantics.
+- [ ] 2.4 Expose the common target and operation services through the canonical MCP server and CLI without a second registry; verify stdio tool discovery, typed calls and CLI parity.
+
+## 3. Restricted local and remote execution
+
+- [ ] 3.1 Implement the versioned bounded JSON executor protocol and local adapter using fixed argv and the existing process runner; verify limits, error mapping and hostile input rejection.
+- [ ] 3.2 Implement per-target OpenSSH transport with strict pinned host keys, identity-file references, no PTY/forwarding and forced-command host helper; verify key mismatch, unknown protocol, extra command text and transport interruption.
+- [ ] 3.3 Add installation/provisioning and rotation documentation for the non-resident host helper; verify the instructions on a disposable SSH host.
+
+## 4. Docker vertical slice
+
+- [ ] 4.1 Complete bounded Docker host/container/image/network/volume inventory, inspect, logs and resource statistics for registered targets; add unit/integration tests and document returned fields and limits.
+- [ ] 4.2 Add named container lifecycle, image pull/update/remove, network and volume operations using risk policy and impact previews; test against an isolated Docker Engine including denial and rollback cases.
+- [ ] 4.3 Add Docker privilege reporting and rootless preference; verify rootful targets are visibly host-administrator-equivalent and cannot enable changes without explicit target-policy acceptance.
+- [ ] 4.4 Bundle pinned Docker CLI and OpenSSH client into the single primary image without socket mounts or a separate Compose profile; verify checksums, image configuration and a clean offline start.
+
+## 5. Docker Compose adapter
+
+- [ ] 5.1 Register Compose projects only by canonical root and validated file set; verify traversal, symlink, external include and arbitrary path rejection.
+- [ ] 5.2 Implement config preview, up/down/restart/stop, image refresh and health verification with action confirmation and recoverable rollback; test on an isolated project and document supported Compose features.
+
+## 6. Linux adapter
+
+- [ ] 6.1 Add bounded process, service, filesystem and journal observations through registered hosts; verify pagination, redaction, deadlines and limits.
+- [ ] 6.2 Add named allowlisted service changes with risk policy, audit and recovery behavior; test authorization denials and interruption recovery on a disposable host.
+
+## 7. Network adapter
+
+- [ ] 7.1 Add bounded interface, route, DNS and connectivity diagnostics for registered targets; verify no arbitrary host scanning.
+- [ ] 7.2 Add network configuration changes only with a tested automatic rollback and explicit critical-operation plan; verify rollback after simulated connection loss.
+
+## 8. Independent qualification
+
+- [ ] 8.1 Run full unit/integration, negative security, concurrency, timeout/cancellation, crash recovery, Docker lifecycle and Compose rollback suites against disposable targets; record exact Git SHA and environment.
+- [ ] 8.2 Run strict OpenSpec validation, GitHub CI, Secret Scan and independent security review; resolve all findings and attach evidence to the roadmap.
+- [ ] 8.3 After isolated acceptance, perform a separately scoped mini-PC smoke test against disposable resources only; verify installed image digest, executor, host-key behavior, audit and recovery without touching active production services.
+- [ ] 8.4 Measure Core image size, idle memory, operation latency and resource ceilings; remove unnecessary runtime/build artifacts only when tests and reproducible-build evidence confirm they are unused.
+
+## Workflow follow-up
+
+- Archive this change only after all implementation tasks and required qualification evidence are complete.

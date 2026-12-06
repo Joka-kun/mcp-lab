@@ -46,6 +46,13 @@ def _parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="read fixed host and state-directory indicators without initializing state")
     doctor.set_defaults(handler="doctor")
 
+    infrastructure = commands.add_parser("infra", help="read bounded host, network and Docker diagnostics")
+    infra_commands = infrastructure.add_subparsers(dest="infra_action", required=True)
+    infra_status = infra_commands.add_parser("status", help="report current runtime and network namespace")
+    infra_status.set_defaults(handler="infra_status")
+    infra_docker = infra_commands.add_parser("docker", help="list containers through the configured SSH context")
+    infra_docker.set_defaults(handler="infra_docker")
+
     backup = commands.add_parser("backup", help="create, verify or restore MCP Lab state")
     backup_commands = backup.add_subparsers(dest="backup_action", required=True)
     for action in ("create", "verify", "restore", "restore-beads"):
@@ -415,6 +422,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             _print_json(host_snapshot())
             return 0
+        if args.handler == "infra_status":
+            from mcp_lab.infrastructure import host_network_snapshot
+
+            _print_json(host_network_snapshot())
+            return 0
+        if args.handler == "infra_docker":
+            from mcp_lab.infrastructure import docker_inventory
+
+            result = docker_inventory()
+            _print_json(result)
+            return 0 if result["status"] == "available" else 1
         if args.handler == "status":
             from mcp_lab.status import lab_status_snapshot
 
