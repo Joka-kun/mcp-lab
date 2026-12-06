@@ -70,33 +70,61 @@ Threats and the controls that answer them:
   check-record-register sequence is atomic under the service lock, so two
   concurrent starts sharing a key can never both launch.
 
-## Rootless finding and the minimal-privilege decision
+## Rootless Docker re-qualification (2026-12-07) and the execution-model decision
 
-Rootless Docker was qualified first, per the mission. On the verification host
-(Ubuntu 24.04, docker-ce 29.9.3, rootlesskit 1.1.1): unprivileged user
-namespaces are enabled, `subuid`/`subgid` ranges exist for the user, the user
-slice already delegates the `cpu`/`memory`/`pids` cgroup controllers, and a
-rootless `dockerd` can be started under rootlesskit (the daemon initializes and
-can pull images). However, launching it manually runs into host-owned runtime
-paths at each layer — `/etc/hosts` permissions (restored to the standard 644),
-traversal of `/run/docker` for the plugins directory, and the containerd shim
-socket under `/run/containerd` — because docker-ce does not ship the
-`dockerd-rootless-setuptool.sh`/systemd user service that configures those
-automatically. Rootless is achievable in principle but needs a systematic host
-runtime setup that is out of scope to force here, and touching the shared
-`/run/docker` risks the running rootful daemon. The disposable rootless
-instance was removed and the host restored.
+Rootless Docker was re-qualified on the verification host (Ubuntu 24.04,
+docker-ce 29.10.1) with the official tooling. The earlier manual rootlesskit
+experiment (which ran into host-owned `/run/*` paths) was not treated as proof
+of impossibility; the official `docker-ce-rootless-extras` package and
+`dockerd-rootless-setuptool.sh` were used instead.
 
-Per the mission's fallback, the adopted model is the **minimal-privilege
-alternative**: rootful Docker with the broker running as a non-root user that
-needs only Docker-socket access; the broker's host-side execution surface is a
-fixed argv template; containers carry the hardened flags above and no
-privileged container is ever created. The residual risk is that Docker-group
-access is host-root-equivalent; it is mitigated by the broker's narrow
-fixed-argv surface, per-request authorization, path confinement, audit, and the
-absence of privileged containers. Rootless Docker (or daemon `userns-remap`) is
-the documented path to remove that equivalence once the host runtime setup is
-done deliberately.
+Infrastructure qualification — all PASS:
+
+- `docker-ce-rootless-extras` installed; `dockerd-rootless-setuptool.sh`
+  present.
+- Prerequisites: unprivileged user namespaces enabled; `subuid`/`subgid`
+  `core:100000:65536`; cgroup v2 with the user slice delegating
+  `cpu memory pids`; AppArmor present on the platform.
+- `dockerd-rootless-setuptool.sh install --force` created and started the
+  rootless `docker.service` systemd user service (enabled), with linger on.
+- User Docker socket `/run/user/1000/docker.sock` (owner/group access).
+- Auto-start and recovery: the user service is enabled and, after
+  `systemctl --user restart docker`, the socket returns and containers run.
+- Network isolation: a `--network=none` worker cannot reach the network.
+- CPU/memory/PID limits applied and enforced (HostConfig Memory, NanoCpus,
+  PidsLimit; ReadonlyRootfs; CapEff all-zero; non-root uid).
+
+Host protection: the setuptool switches the default Docker CLI context to
+`rootless`. On a host that also runs the rootful live deployment and tunnel,
+that would point the tunnel's `docker compose exec` at the rootless daemon
+(which does not carry the live project). The default context was restored to
+`default` (rootful) immediately after setup; the rootless daemon keeps running
+and is reached only through an explicit endpoint. Rootless was staged
+additively and the existing rootful infrastructure was left untouched.
+
+Rootless worker execution — a real integration gap was found (not a fundamental
+blocker): a broker-launched worker container run with
+`--user <host_uid>:<host_gid>` cannot read the host-user-owned (0700/0600)
+execution-root files under rootless, because the container uid maps to a subuid
+rather than the host user. A focused diagnosis confirmed the cause and the fix
+direction: a rootless container running as the namespace root (which maps to
+the host user and is still non-root on the host) reads those files, while
+`--user 1000:1000` does not. The fix is a mode-aware container user in the
+worker launcher (rootless runs as the identity that maps to the host user);
+this is bounded integration work tracked as a next step, not a reason rootless
+is infeasible.
+
+Execution-model decision: rootful Docker remains the qualified production
+execution path (broker qualification passed on rootful: bounded result,
+no-network isolation, audit trail, cancellation of a live worker). Rootless is
+fully qualified at the infrastructure level and its worker uid integration is
+a known, diagnosed, bounded fix. Production is not switched to rootless until
+that integration is implemented, qualified, and an operator makes the deployment
+decision. The residual risk of the rootful path (Docker-group access is
+host-root-equivalent) is mitigated by the broker's narrow fixed-argv surface,
+per-request authorization, path confinement, audit, and the absence of
+privileged containers; rootless (or daemon `userns-remap`) is the documented
+path to remove that equivalence.
 
 ## Performance
 
@@ -135,5 +163,8 @@ isolation rather than throughput.
 - Connecting the production Compose topology to the broker (a shared
   execution-root volume and the broker service) — prepared, not connected,
   until qualification and an operator deployment decision.
-- Rootless Docker (or `userns-remap`) as the path to remove the Docker-group
-  equivalence, once the host runtime setup is done deliberately.
+- Rootless worker uid integration: the mode-aware container user fix that lets
+  a rootless broker-launched worker read the host-user-owned execution root
+  (diagnosed, bounded), after which rootless can replace the rootful path and
+  remove the Docker-group equivalence, subject to an operator deployment
+  decision.
