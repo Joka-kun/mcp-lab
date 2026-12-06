@@ -30,7 +30,7 @@ GitHub Actions on remote `main` at [`4753dfc9`](https://github.com/Joka-kun/mcp-
 
 ## Engineering work
 
-`greenfield-platform`, `unified-infrastructure-control-plane`, `scale-execution-parallelism` and `optimize-artifact-inventory-hot-path` are complete and archived under `openspec/changes/archive/`; their rows record final evidence. The two remaining rows wait only on hosted CI and Secret Scan. `developer-control-plane` is complete at 10/10; its row records the qualification evidence.
+`greenfield-platform`, `unified-infrastructure-control-plane`, `scale-execution-parallelism`, `optimize-artifact-inventory-hot-path` and `developer-control-plane` are complete and archived under `openspec/changes/archive/`; their rows record final evidence. The two remaining rows wait only on hosted CI and Secret Scan.
 
 | OpenSpec change | Progress | Remaining evidence or implementation |
 | --- | ---: | --- |

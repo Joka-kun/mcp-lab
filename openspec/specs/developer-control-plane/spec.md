@@ -1,6 +1,10 @@
-# Delta: developer-control-plane
+# Developer Control Plane Specification
 
-## ADDED Requirements
+## Purpose
+
+The typed MCP interface through which independent AI agents drive the MCP Lab engineering cycle — discovering, claiming, submitting, resuming and completing Beads tasks over the canonical Core — with bounded contexts and multi-agent claim coordination.
+
+## Requirements
 
 ### Requirement: MCP engineering cycle interface
 
