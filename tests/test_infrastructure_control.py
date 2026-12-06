@@ -9,7 +9,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab.infrastructure_control import confirm_operation_plan, prepare_operation
+from mcp_lab.infrastructure_control import (
+    confirm_operation_plan,
+    evaluate_operation,
+    execute_operation_plan,
+    prepare_operation,
+    record_plan_recovery,
+    register_provider_adapter,
+)
 from mcp_lab.infrastructure_operations import InfrastructureOperationError
 from mcp_lab.infrastructure_state import (
     InfrastructureTargetError,
@@ -177,6 +184,270 @@ class InfrastructurePlanTests(unittest.TestCase):
         popen.assert_not_called()
         runner.assert_not_called()
 
+
+
+class _RecordingAdapter:
+    provider = "docker"
+
+    def __init__(self, result=None, error=None):
+        self.result = {"ok": True} if result is None else result
+        self.error = error
+        self.calls: list[tuple] = []
+
+    def execute(self, target, operation_id, arguments):
+        self.calls.append((target.id, operation_id, arguments))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+    def reconcile(self, target, operation_id, arguments):
+        return {"reconciled": True}
+
+
+class InfrastructurePolicyAndExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target("docker host", "docker", "local", privilege_level="rootless")
+        self.target = set_target_permissions(
+            self.target.id,
+            ["docker.inventory", "docker.container.stop", "docker.container.remove", "docker.volume.remove"],
+        )
+        self.adapter = _RecordingAdapter()
+        previous = register_provider_adapter(self.adapter)
+
+        def restore():
+            import mcp_lab.infrastructure_control as control
+
+            if previous is None:
+                control._ADAPTERS.pop("docker", None)
+            else:
+                control._ADAPTERS["docker"] = previous
+
+        self.addCleanup(restore)
+
+    def database(self):
+        return sqlite3.connect(self.state / "state.sqlite3")
+
+    def test_policy_evaluation_reports_allows_and_denial_reasons(self):
+        allowed = evaluate_operation(self.target.id, "docker.inventory", {})
+        self.assertTrue(allowed.allowed)
+        self.assertFalse(allowed.requires_confirmation)
+        self.assertEqual(allowed.reasons, ())
+        destructive = evaluate_operation(
+            self.target.id, "docker.container.remove", {"container_id": "a" * 64}
+        )
+        self.assertTrue(destructive.allowed)
+        self.assertTrue(destructive.requires_confirmation)
+        self.assertIn("confirmation_required", destructive.reasons)
+        critical = evaluate_operation(self.target.id, "docker.volume.remove", {"volume": "data"})
+        self.assertIn("recovery_plan_required", critical.reasons)
+        ungranted = evaluate_operation(self.target.id, "docker.images.list", {})
+        self.assertFalse(ungranted.allowed)
+        self.assertEqual(ungranted.reasons, ("operation_not_granted",))
+        unknown_target = evaluate_operation("missing", "docker.inventory", {})
+        self.assertEqual(unknown_target.reasons, ("target_not_registered",))
+        unknown_operation = evaluate_operation(self.target.id, "docker.nope", {})
+        self.assertEqual(unknown_operation.reasons, ("operation_not_registered",))
+        bad_arguments = evaluate_operation(
+            self.target.id, "docker.container.remove", {"container_id": "not a digest"}
+        )
+        self.assertEqual(bad_arguments.reasons, ("invalid_arguments",))
+        set_target_enabled(self.target.id, False)
+        disabled = evaluate_operation(self.target.id, "docker.inventory", {})
+        self.assertEqual(disabled.reasons, ("target_disabled",))
+        set_target_enabled(self.target.id, True)
+
+        rootful = register_target(
+            "rootful host", "docker", "local", privilege_level="host-admin-equivalent",
+            allowed_operations=["docker.inventory"],
+        )
+        with self.database() as connection:
+            connection.execute(
+                "UPDATE infrastructure_targets SET allowed_operations_json = ? WHERE id = ?",
+                (json.dumps(["docker.inventory", "docker.container.stop"]), rootful.id),
+            )
+        decision = evaluate_operation(
+            rootful.id, "docker.container.stop", {"container_id": "e" * 64}
+        )
+        self.assertEqual(decision.reasons, ("rootful_privilege_not_accepted",))
+
+    def test_execute_without_adapter_fails_closed(self):
+        plan = prepare_operation(self.target.id, "docker.inventory", {}, "noadapter-req-001")
+        import mcp_lab.infrastructure_control as control
+
+        with patch.dict(control._ADAPTERS, {}, clear=True):
+            with self.assertRaisesRegex(InfrastructureOperationError, "adapter"):
+                execute_operation_plan(plan.id)
+        with self.database() as connection:
+            status = connection.execute(
+                "SELECT status FROM infrastructure_plans WHERE id = ?", (plan.id,)
+            ).fetchone()[0]
+            runs = connection.execute(
+                "SELECT COUNT(*) FROM infrastructure_runs WHERE plan_id = ?", (plan.id,)
+            ).fetchone()[0]
+        self.assertEqual(status, "confirmed")
+        self.assertEqual(runs, 0)
+        self.assertEqual(self.adapter.calls, [])
+
+    def test_destructive_execution_requires_confirmation(self):
+        plan = prepare_operation(
+            self.target.id, "docker.container.remove", {"container_id": "b" * 64}, "missing-req-001"
+        )
+        with self.assertRaisesRegex(InfrastructureOperationError, "awaiting confirmation"):
+            execute_operation_plan(plan.id)
+        self.assertEqual(self.adapter.calls, [])
+        with self.database() as connection:
+            status = connection.execute(
+                "SELECT status FROM infrastructure_plans WHERE id = ?", (plan.id,)
+            ).fetchone()[0]
+        self.assertEqual(status, "planned")
+
+    def test_replayed_and_stale_confirmations_are_rejected(self):
+        first = prepare_operation(
+            self.target.id, "docker.container.remove", {"container_id": "c" * 64}, "replay-a"
+        )
+        second = prepare_operation(
+            self.target.id, "docker.container.remove", {"container_id": "d" * 64}, "replay-b"
+        )
+        confirm_operation_plan(first.id, first.confirmation_token or "")
+        with self.assertRaisesRegex(InfrastructureOperationError, "does not match"):
+            confirm_operation_plan(second.id, first.confirmation_token or "")
+        confirm_operation_plan(second.id, second.confirmation_token or "")
+        with self.database() as connection:
+            connection.execute(
+                "UPDATE infrastructure_plans SET expires_at = '2000-01-01T00:00:00+00:00' WHERE id = ?",
+                (second.id,),
+            )
+        with self.assertRaisesRegex(InfrastructureOperationError, "expired"):
+            execute_operation_plan(second.id)
+        with self.database() as connection:
+            status = connection.execute(
+                "SELECT status FROM infrastructure_plans WHERE id = ?", (second.id,)
+            ).fetchone()[0]
+        self.assertEqual(status, "expired")
+        self.assertEqual(self.adapter.calls, [])
+        result = execute_operation_plan(first.id)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(self.adapter.calls), 1)
+        replay = execute_operation_plan(first.id)
+        self.assertTrue(replay.reused)
+        self.assertEqual(replay.result, {"ok": True})
+        self.assertEqual(len(self.adapter.calls), 1)
+
+    def test_execute_flow_records_run_lease_and_events(self):
+        self.adapter.result = {"containers": []}
+        plan = prepare_operation(self.target.id, "docker.inventory", {}, "flow-req-001")
+        result = execute_operation_plan(plan.id)
+        self.assertEqual(result.status, "completed")
+        self.assertFalse(result.reused)
+        self.assertEqual(result.result, {"containers": []})
+        self.assertIsNone(result.error_code)
+        self.assertEqual(self.adapter.calls, [(self.target.id, "docker.inventory", {})])
+        with self.database() as connection:
+            plan_status = connection.execute(
+                "SELECT status FROM infrastructure_plans WHERE id = ?", (plan.id,)
+            ).fetchone()[0]
+            run = connection.execute(
+                "SELECT status, attempt, result_json FROM infrastructure_runs WHERE plan_id = ?",
+                (plan.id,),
+            ).fetchone()
+            event_types = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT event_type FROM infrastructure_events WHERE plan_id = ? ORDER BY sequence",
+                    (plan.id,),
+                )
+            ]
+            leases = connection.execute(
+                "SELECT COUNT(*) FROM infrastructure_leases WHERE target_id = ?", (self.target.id,)
+            ).fetchone()[0]
+        self.assertEqual(plan_status, "completed")
+        self.assertEqual(run, ("completed", 1, '{"containers":[]}'))
+        self.assertEqual(event_types, ["planned", "intent_confirmed", "execution_started", "execution_completed"])
+        self.assertEqual(leases, 0)
+
+    def test_execute_detects_modified_arguments(self):
+        plan = prepare_operation(self.target.id, "docker.inventory", {}, "modify-req-001")
+        with self.database() as connection:
+            connection.execute(
+                "UPDATE infrastructure_plans SET arguments_json = '{\"extra\":1}' WHERE id = ?",
+                (plan.id,),
+            )
+        with self.assertRaisesRegex(InfrastructureOperationError, "digest"):
+            execute_operation_plan(plan.id)
+        self.assertEqual(self.adapter.calls, [])
+
+    def test_critical_execution_requires_recovery_then_succeeds(self):
+        plan = prepare_operation(
+            self.target.id, "docker.volume.remove", {"volume": "project-data"}, "critical-req-001"
+        )
+        confirm_operation_plan(plan.id, plan.confirmation_token or "")
+        with self.assertRaisesRegex(InfrastructureOperationError, "recovery plan"):
+            execute_operation_plan(plan.id)
+        with self.assertRaises(InfrastructureOperationError):
+            record_plan_recovery(plan.id, ["not", "an", "object"])
+        recorded = record_plan_recovery(plan.id, {"action": "restore volume from verified backup"})
+        self.assertEqual(recorded.status, "confirmed")
+        result = execute_operation_plan(plan.id)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(self.adapter.calls, [(self.target.id, "docker.volume.remove", {"volume": "project-data"})])
+        with self.assertRaisesRegex(InfrastructureOperationError, "before execution"):
+            record_plan_recovery(plan.id, {"action": "again"})
+
+    def test_failed_adapter_execution_is_recorded_and_released(self):
+        self.adapter.error = RuntimeError("engine down")
+        plan = prepare_operation(self.target.id, "docker.inventory", {}, "fail-req-001")
+        result = execute_operation_plan(plan.id)
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.error_code, "RuntimeError")
+        with self.database() as connection:
+            plan_status = connection.execute(
+                "SELECT status FROM infrastructure_plans WHERE id = ?", (plan.id,)
+            ).fetchone()[0]
+            run = connection.execute(
+                "SELECT status, error_code FROM infrastructure_runs WHERE plan_id = ?", (plan.id,)
+            ).fetchone()
+            leases = connection.execute(
+                "SELECT COUNT(*) FROM infrastructure_leases WHERE target_id = ?", (self.target.id,)
+            ).fetchone()[0]
+            event = connection.execute(
+                """SELECT details_json FROM infrastructure_events
+                   WHERE plan_id = ? ORDER BY sequence DESC LIMIT 1""",
+                (plan.id,),
+            ).fetchone()[0]
+        self.assertEqual(plan_status, "failed")
+        self.assertEqual(run, ("failed", "RuntimeError"))
+        self.assertEqual(leases, 0)
+        self.assertEqual(json.loads(event)["error_code"], "RuntimeError")
+
+    def test_active_lease_serializes_concurrent_runs(self):
+        plan = prepare_operation(
+            self.target.id, "docker.container.stop", {"container_id": "f" * 64}, "lease-req-001"
+        )
+        with self.database() as connection:
+            connection.execute(
+                """INSERT INTO infrastructure_runs (id, plan_id, attempt, status, started_at)
+                   VALUES ('lease-run', ?, 1, 'running', '2026-01-01T00:00:00+00:00')""",
+                (plan.id,),
+            )
+            connection.execute(
+                """INSERT INTO infrastructure_leases (target_id, resource_key, run_id, expires_at)
+                   VALUES (?, ?, 'lease-run', '2999-01-01T00:00:00+00:00')""",
+                (self.target.id, f"container/{'f' * 64}"),
+            )
+        with self.assertRaisesRegex(InfrastructureOperationError, "leased"):
+            execute_operation_plan(plan.id)
+        self.assertEqual(self.adapter.calls, [])
+        with self.database() as connection:
+            connection.execute("UPDATE infrastructure_runs SET status = 'completed' WHERE id = 'lease-run'")
+        result = execute_operation_plan(plan.id)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(self.adapter.calls), 1)
 
 if __name__ == "__main__":
     unittest.main()
