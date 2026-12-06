@@ -167,5 +167,227 @@ class DockerAdapterIntegrationTests(unittest.TestCase):
             self.assertIsInstance(result[key], list)
 
 
+class _ScriptedBase:
+    """A base executor that returns canned stdout per operation."""
+
+    def __init__(self, responses: dict[str, str] | None = None):
+        self.responses = responses or {}
+        self.calls: list[str] = []
+
+    def execute(self, target, operation_id, arguments):
+        self.calls.append(operation_id)
+        return {"operation_id": operation_id, "returncode": 0, "stdout": self.responses.get(operation_id, "")}
+
+    def reconcile(self, target, operation_id, arguments):
+        return {"effect_observed": None, "operation_id": operation_id}
+
+
+INSPECT_TSV = "\t".join(["a" * 64, "nginx:latest", "/web", "running", "0"]) + "\n"
+IMAGES_TSV = "\t".join(["b" * 64, "nginx", "latest", "120MB"]) + "\n"
+NETWORKS_TSV = "\t".join(["c" * 64, "mynet", "bridge", "local", "false"]) + "\n"
+VOLUMES_TSV = "\t".join(["data", "local", "local"]) + "\n"
+
+
+class DockerAdapterPreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.environment = patch.dict(
+            os.environ, {"MCP_LAB_STATE_DIR": str(Path(self.temporary.name) / "state")}
+        )
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target("docker host", "docker", "local", privilege_level="rootless")
+
+    def _adapter(self, responses):
+        base = _ScriptedBase(responses)
+        return DockerAdapter(lambda target: base), base
+
+    def test_container_remove_preview_inspects_the_container(self):
+        adapter, base = self._adapter({"docker.container.inspect": INSPECT_TSV})
+        preview = adapter.preview(self.target, "docker.container.remove", {"container_id": "a" * 64})
+        self.assertEqual(preview["resource"], "container")
+        self.assertTrue(preview["present"])
+        self.assertEqual(preview["affected"]["name"], "web")
+        self.assertEqual(base.calls, ["docker.container.inspect"])
+
+    def test_image_remove_preview_matches_the_reference(self):
+        adapter, _ = self._adapter({"docker.images.list": IMAGES_TSV})
+        preview = adapter.preview(self.target, "docker.image.remove", {"image": "nginx:latest"})
+        self.assertEqual(preview["resource"], "image")
+        self.assertTrue(preview["present"])
+        self.assertEqual(preview["affected"]["repository"], "nginx")
+
+    def test_network_and_volume_remove_preview_match_by_name(self):
+        adapter, _ = self._adapter({"docker.networks.list": NETWORKS_TSV, "docker.volumes.list": VOLUMES_TSV})
+        network = adapter.preview(self.target, "docker.network.remove", {"network": "mynet"})
+        self.assertTrue(network["present"])
+        volume = adapter.preview(self.target, "docker.volume.remove", {"volume": "data"})
+        self.assertTrue(volume["present"])
+
+    def test_missing_resource_reports_absent(self):
+        adapter, _ = self._adapter({"docker.volumes.list": VOLUMES_TSV})
+        preview = adapter.preview(self.target, "docker.volume.remove", {"volume": "ghost"})
+        self.assertFalse(preview["present"])
+        self.assertIsNone(preview["affected"])
+
+    def test_non_removal_operation_has_no_preview(self):
+        adapter, _ = self._adapter({})
+        preview = adapter.preview(self.target, "docker.container.stop", {"container_id": "a" * 64})
+        self.assertFalse(preview["present"])
+        self.assertIsNone(preview["resource"])
+
+
+class DockerControlPlaneTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.target = register_target("docker host", "docker", "local", privilege_level="rootless")
+        self.target = set_target_permissions(
+            self.target.id, ["docker.inventory", "docker.container.remove", "docker.volume.remove"]
+        )
+        import mcp_lab.infrastructure_control as control
+
+        self._previous = control._ADAPTERS.get("docker")
+        self.base = _ScriptedBase({"docker.container.inspect": INSPECT_TSV})
+        control._ADAPTERS["docker"] = DockerAdapter(lambda target: self.base)
+
+        def restore():
+            if self._previous is None:
+                control._ADAPTERS.pop("docker", None)
+            else:
+                control._ADAPTERS["docker"] = self._previous
+
+        self.addCleanup(restore)
+
+    def test_ungranted_destructive_operation_is_denied(self):
+        from mcp_lab.infrastructure_control import prepare_operation
+
+        narrow = register_target("narrow", "docker", "local", privilege_level="rootless")
+        set_target_permissions(narrow.id, ["docker.inventory"])
+        with self.assertRaisesRegex(InfrastructureOperationError, "not granted"):
+            prepare_operation(narrow.id, "docker.container.remove", {"container_id": "a" * 64}, "deny-req-0001")
+
+    def test_destructive_remove_requires_confirmation_then_executes(self):
+        from mcp_lab.infrastructure_control import (
+            confirm_operation_plan,
+            execute_operation_plan,
+            prepare_operation,
+        )
+
+        plan = prepare_operation(
+            self.target.id, "docker.container.remove", {"container_id": "a" * 64}, "rm-req-0001"
+        )
+        self.assertEqual(plan.status, "planned")
+        confirmed = confirm_operation_plan(plan.id, plan.confirmation_token)
+        self.assertEqual(confirmed.status, "confirmed")
+        result = execute_operation_plan(plan.id)
+        self.assertEqual(result.status, "completed")
+
+    def test_critical_volume_remove_requires_recovery_then_executes(self):
+        from mcp_lab.infrastructure_control import (
+            confirm_operation_plan,
+            execute_operation_plan,
+            prepare_operation,
+            record_plan_recovery,
+        )
+
+        plan = prepare_operation(self.target.id, "docker.volume.remove", {"volume": "data"}, "vol-req-0001")
+        confirm_operation_plan(plan.id, plan.confirmation_token)
+        with self.assertRaisesRegex(InfrastructureOperationError, "recovery"):
+            execute_operation_plan(plan.id)
+        record_plan_recovery(plan.id, {"strategy": "restore-from-backup", "steps": ["pg_dump"]})
+        result = execute_operation_plan(plan.id)
+        self.assertEqual(result.status, "completed")
+
+
+@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+class DockerLifecycleIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.state = Path(self.temporary.name) / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.docker = shutil.which("docker")
+        self.target = register_target("docker host", "docker", "local", privilege_level="rootless")
+        set_target_permissions(
+            self.target.id,
+            [
+                "docker.inventory",
+                "docker.container.start",
+                "docker.container.stop",
+                "docker.container.restart",
+                "docker.container.pause",
+                "docker.container.unpause",
+                "docker.container.remove",
+            ],
+        )
+        self.adapter = DockerAdapter(
+            lambda target: LocalProcessAdapter("docker", executable=self.docker, cwd=Path(tempfile.gettempdir()))
+        )
+        self.container_id: str | None = None
+
+    def tearDown(self):
+        if self.container_id is not None:
+            import subprocess
+
+            subprocess.run(
+                [self.docker, "rm", "-f", self.container_id],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+    def _create_container(self) -> str:
+        import subprocess
+
+        listing = subprocess.run(
+            [self.docker, "images", "--format", "{{.Repository}}:{{.Tag}}"],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        candidates = [
+            line.strip()
+            for line in listing.stdout.splitlines()
+            if line.strip() and not line.endswith(":<none>")
+        ]
+        if not candidates:
+            self.skipTest("no local Docker image available for a disposable container")
+        image = candidates[0]
+        created = subprocess.run(
+            [self.docker, "create", "--entrypoint", "sleep", image, "300"],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if created.returncode != 0:
+            self.skipTest(f"could not create a disposable container from {image}")
+        return created.stdout.strip()
+
+    def test_lifecycle_and_preview_against_real_docker(self):
+        self.container_id = self._create_container()
+        cid = self.container_id
+        for operation in (
+            "docker.container.start",
+            "docker.container.pause",
+            "docker.container.unpause",
+            "docker.container.restart",
+            "docker.container.stop",
+        ):
+            result = self.adapter.execute(self.target, operation, {"container_id": cid})
+            self.assertTrue(result["ok"], f"{operation} did not succeed")
+        preview = self.adapter.preview(self.target, "docker.container.remove", {"container_id": cid})
+        self.assertEqual(preview["resource"], "container")
+        removed = self.adapter.execute(self.target, "docker.container.remove", {"container_id": cid})
+        self.assertTrue(removed["ok"])
+        self.container_id = None
+
 if __name__ == "__main__":
     unittest.main()

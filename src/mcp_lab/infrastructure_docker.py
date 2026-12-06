@@ -63,7 +63,9 @@ def _rows(stdout: str, column_count: int) -> list[list[str]]:
     for line in stdout.splitlines():
         if not line.strip():
             continue
-        columns = line.split("\t")
+        # Docker's inspect/stats --format emits a literal backslash-t while the
+        # list commands emit a real tab; normalise so one split handles both.
+        columns = line.replace(chr(92) + "t", chr(9)).split(chr(9))
         if len(columns) != column_count:
             raise DockerAdapterError("docker response has an unexpected column count")
         rows.append(columns)
@@ -211,6 +213,62 @@ class DockerAdapter:
         parsed["operation_id"] = operation_id
         return parsed
 
+
+    # Maps a destructive/critical removal to the read-only operation that
+    # observes the affected resource, so a caller can preview impact before the
+    # separate confirmation a removal requires.
+    _PREVIEW_INSPECT = {"docker.container.remove": "docker.container.inspect"}
+    _PREVIEW_LIST = {
+        "docker.image.remove": ("docker.images.list", "image", "images"),
+        "docker.network.remove": ("docker.networks.list", "network", "networks"),
+        "docker.volume.remove": ("docker.volumes.list", "volume", "volumes"),
+    }
+
+    def preview(self, target: InfrastructureTarget, operation_id: str, arguments: dict) -> dict:
+        """Return a bounded read-only preview of the resource a removal affects."""
+        operation_definition(operation_id)
+        base = self._base(target)
+        inspect_op = self._PREVIEW_INSPECT.get(operation_id)
+        if inspect_op is not None:
+            raw = base.execute(target, inspect_op, {"container_id": arguments["container_id"]})
+            if not isinstance(raw, dict):
+                raise DockerAdapterError("executor returned an invalid result")
+            return {
+                "operation_id": operation_id,
+                "resource": "container",
+                "affected": _parse_inspect(raw.get("stdout", ""))["inspect"],
+                "present": True,
+            }
+        list_entry = self._PREVIEW_LIST.get(operation_id)
+        if list_entry is not None:
+            list_op, resource, records_key = list_entry
+            raw = base.execute(target, list_op, {})
+            if not isinstance(raw, dict):
+                raise DockerAdapterError("executor returned an invalid result")
+            records = _PARSERS[list_op](raw.get("stdout", "")).get(records_key, [])
+            wanted = arguments.get(resource)
+            match = None
+            for record in records:
+                if resource == "image":
+                    reference = record["repository"]
+                    tag = record["tag"]
+                    if tag and tag != "<none>":
+                        reference = f"{reference}:{tag}"
+                    if wanted in (reference, record["repository"], record["id"]) or (
+                        isinstance(wanted, str) and wanted.startswith(record["id"])
+                    ):
+                        match = record
+                        break
+                elif record.get("name") == wanted:
+                    match = record
+                    break
+            return {
+                "operation_id": operation_id,
+                "resource": resource,
+                "affected": match,
+                "present": match is not None,
+            }
+        return {"operation_id": operation_id, "resource": None, "affected": None, "present": False}
     def reconcile(self, target: InfrastructureTarget, operation_id: str, arguments: dict) -> dict:
         operation_definition(operation_id)
         return {"effect_observed": None, "operation_id": operation_id}
