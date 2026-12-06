@@ -71,6 +71,53 @@ init_workspace "$workspace"
   ready_after="$("$BEADS_BIN" list --ready --json --flat --limit 0)"
   assert_ready "$ready_after" "$dependent"
 
+  # Qualify the pinned upstream ownership primitive before replacing any
+  # first-party claim/lease implementation. All actors use this same store.
+  contended="$("$BEADS_BIN" create "Native claim contention fixture" -p 1 --silent)"
+  test -n "$contended"
+  pids=()
+  for actor in mcp-claim-a mcp-claim-b mcp-claim-c mcp-claim-d; do
+    (
+      if "$BEADS_BIN" --actor "$actor" update "$contended" --claim --json > "$root/$actor.out" 2> "$root/$actor.err"; then
+        printf '%s\n' "$actor" > "$root/$actor.winner"
+      fi
+    ) &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid"
+  done
+  shopt -s nullglob
+  winners=("$root"/mcp-claim-*.winner)
+  if (( ${#winners[@]} != 1 )); then
+    printf 'Expected exactly one native claim winner; found %s\n' "${#winners[@]}" >&2
+    cat "$root"/mcp-claim-*.err >&2
+    exit 1
+  fi
+  winner="$(cat "${winners[0]}")"
+  shopt -u nullglob
+  "$BEADS_BIN" show "$contended" --json | python -c '
+import json, sys
+payload = json.load(sys.stdin)
+issue = payload[0] if isinstance(payload, list) else payload
+assert issue["status"] == "in_progress", issue
+assert issue["assignee"] == sys.argv[1], issue
+' "$winner"
+  "$BEADS_BIN" --actor "$winner" update "$contended" --claim --json > /dev/null
+  "$BEADS_BIN" --actor "$winner" heartbeat "$contended" --json > /dev/null
+  for actor in mcp-claim-a mcp-claim-b mcp-claim-c mcp-claim-d; do
+    if [[ "$actor" == "$winner" ]]; then continue; fi
+    if "$BEADS_BIN" --actor "$actor" update "$contended" --claim --json > /dev/null 2>&1; then
+      echo "A non-owner was able to claim the live issue" >&2
+      exit 1
+    fi
+    if "$BEADS_BIN" --actor "$actor" heartbeat "$contended" --json > /dev/null 2>&1; then
+      echo "A non-owner was able to refresh the live issue" >&2
+      exit 1
+    fi
+  done
+  "$BEADS_BIN" --actor "$winner" close "$contended" --reason "Native claim qualification fixture complete"
+
   "$BEADS_BIN" backup init "$backup"
   "$BEADS_BIN" backup sync
   test -n "$(find "$backup" -mindepth 1 -print -quit)"
@@ -140,4 +187,4 @@ git clone -q "$sync_remote" "$sync_reader"
   grep -Eiq 'closed|done' <<< "$updated"
 )
 
-echo "Beads v1.3.4 task/dependency lifecycle, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
+echo "Beads v1.3.4 task/dependency lifecycle, native claim/heartbeat contention, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
