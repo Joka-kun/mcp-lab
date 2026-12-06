@@ -224,3 +224,134 @@ def inspect_task(
         if record.get("dispatch_wait"):
             run["dispatch_wait"] = record["dispatch_wait"]
     return {"task": task, "run": run}
+
+
+@contextmanager
+def _writer(
+    project_root: Path, workspace_id: str, manifest_path: Path | None,
+) -> Iterator[Callable[..., Any]]:
+    """A bounded sandboxed Beads command runner for native ownership writes."""
+    from mcp_lab.artifacts import component_install_status
+
+    _, root = resolve_workspace(workspace_id)
+    store = root / ".beads"
+    if store.is_symlink() or not store.is_dir():
+        raise ValueError("the workspace needs an existing local .beads directory")
+    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+    if executable is None:
+        raise ValueError("pinned Beads is not installed; run components install beads")
+    with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
+        environment = {
+            "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
+            "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+        }
+
+        def run(*arguments: str) -> tuple[int, str, str]:
+            result = run_bounded_process(
+                [str(executable), "--sandbox", *arguments],
+                cwd=root, environment=environment, timeout_seconds=30,
+                max_total_output_bytes=1024 * 1024,
+            )
+            return result.returncode, result.stdout, getattr(result, "stderr", "")
+
+        yield run
+
+
+class OwnershipError(ValueError):
+    """A native Beads ownership operation could not complete."""
+
+
+def _owned_issue(run: Callable[..., Any], task_id: str) -> dict[str, Any]:
+    code, out, _ = run("show", task_id, "--json", "--brief-deps")
+    if code:
+        raise OwnershipError(f"Beads task {task_id} could not be read (exit {code})")
+    try:
+        records = json.loads(out)
+    except ValueError as exc:
+        raise OwnershipError("Beads did not return valid task JSON") from exc
+    if (
+        not isinstance(records, list) or len(records) != 1
+        or not isinstance(records[0], dict) or records[0].get("id") != task_id
+    ):
+        raise OwnershipError("Beads did not return the exact requested task ID")
+    return records[0]
+
+
+def claim(
+    project_root: Path, workspace_id: str, task_id: str, principal: str, *,
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """Own a Beads task for one principal with the native claim primitive.
+
+    The claim is atomic: concurrent claimants converge on one owner. A claim
+    that fails because the ownership lease expired is reclaimed first, so an
+    abandoned task transfers on the next attempt. Returns the ownership
+    status and the current owner principal.
+    """
+    if not TASK_ID.fullmatch(task_id):
+        raise ValueError("use a valid Beads task ID")
+    if not isinstance(principal, str) or not principal:
+        raise ValueError("a claim principal is required")
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        code, _, _ = run("--actor", principal, "update", task_id, "--claim", "--json")
+        if code == 0:
+            return {"status": "claimed", "owner": principal}
+        code, out, _ = run("reclaim", "--id", task_id, "--older-than", "0s", "--json")
+        if code == 0:
+            try:
+                expired = json.loads(out).get("count") == 1
+            except ValueError:
+                expired = False
+            if expired:
+                code, _, _ = run("--actor", principal, "update", task_id, "--claim", "--json")
+                if code == 0:
+                    return {"status": "reclaimed", "owner": principal}
+        issue = _owned_issue(run, task_id)
+        if issue.get("status") == "in_progress" and issue.get("assignee"):
+            return {"status": "claimed_by_agent", "owner": str(issue["assignee"])}
+        raise OwnershipError(f"Beads task {task_id} is missing or not ready")
+
+
+def heartbeat(
+    project_root: Path, workspace_id: str, task_id: str, principal: str, *,
+    manifest_path: Path | None = None,
+) -> bool:
+    """Refresh the owner's native lease; False when ownership transferred."""
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        code, _, _ = run("--actor", principal, "heartbeat", task_id, "--json")
+        return code == 0
+
+
+def owner_of(
+    project_root: Path, workspace_id: str, task_id: str, *,
+    manifest_path: Path | None = None,
+) -> str | None:
+    """The principal holding the task's native ownership, or None."""
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        issue = _owned_issue(run, task_id)
+    if issue.get("status") == "in_progress" and issue.get("assignee"):
+        return str(issue["assignee"])
+    return None
+
+
+def owned_request(
+    project_root: Path, workspace_id: str, task_id: str, *,
+    manifest_path: Path | None = None,
+) -> str:
+    """The run request for a task whose ownership was just claimed.
+
+    Replays the recorded submission when one exists; otherwise reads the task
+    itself. The native claim already enforced readiness and ownership, so the
+    ready list is not re-checked: a task reclaimed after a crash is still
+    describable while its ownership transfers.
+    """
+    from mcp_lab.run_store import find_submission
+
+    if not TASK_ID.fullmatch(task_id):
+        raise ValueError("use a valid Beads task ID")
+    previous = find_submission(workspace_id, f"beads:{task_id}")
+    if previous is not None and previous.get("beads_task") == task_id:
+        return previous["request"]
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        return _request(_exact_task(read, task_id))

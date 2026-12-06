@@ -128,6 +128,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(unwrap_result(listed), [{"id": "t"}])
                         tasks.assert_called_once_with("w1")
 
+                        from mcp_lab import developer
+
+                        principal = developer.server_principal()
                         claimed = await client.call_tool("dev_claim", {
                             "task_id": "t1", "workspace_id": "w1", "agent_id": "agent-a",
                             "worker_image": "img", "check": ["pytest"],
@@ -135,40 +138,53 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         })
                         self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
                         claim.assert_called_once_with(
-                            "t1", "w1", "agent-a", "img", ["pytest"],
-                            patch_path=None, executor=None, spec_change="my-change",
-                            project_id="proj",
+                            "t1", "w1", principal, "img", ["pytest"],
+                            agent_id="agent-a", patch_path=None, executor=None,
+                            spec_change="my-change", project_id="proj",
                         )
 
                         viewed = await client.call_tool(
                             "dev_context", {"target": "t1", "agent_id": "agent-a", "workspace_id": "w1"},
                         )
                         self.assertEqual(unwrap_result(viewed), {"kind": "run"})
-                        context.assert_called_once_with("t1", agent_id="agent-a", workspace_id="w1")
+                        context.assert_called_once_with(
+                            "t1", principal=principal, agent_id="agent-a", workspace_id="w1",
+                        )
 
                         submitted = await client.call_tool(
-                            "dev_submit", {"run_id": "r1", "patch_path": "/tmp/p.patch", "agent_id": "agent-a"},
+                            "dev_submit",
+                            {"run_id": "r1", "patch_path": "/tmp/p.patch",
+                             "agent_id": "agent-a", "attempt_id": "tok"},
                         )
                         self.assertEqual(unwrap_result(submitted), {"status": "verified"})
                         submit.assert_called_once_with(
-                            "r1", patch_path="/tmp/p.patch", executor=None, agent_id="agent-a",
+                            "r1", patch_path="/tmp/p.patch", executor=None,
+                            principal=principal, agent_id="agent-a", attempt_id="tok",
                         )
 
-                        outcome = await client.call_tool("dev_results", {"run_id": "r1", "agent_id": "agent-a"})
+                        outcome = await client.call_tool(
+                            "dev_results", {"run_id": "r1", "agent_id": "agent-a", "attempt_id": "tok"},
+                        )
                         self.assertEqual(unwrap_result(outcome), {"status": "verified"})
-                        results.assert_called_once_with("r1", agent_id="agent-a")
+                        results.assert_called_once_with(
+                            "r1", principal=principal, agent_id="agent-a", attempt_id="tok",
+                        )
 
                         depth = await client.call_tool("dev_queue", {})
                         self.assertEqual(unwrap_result(depth), {"queued": 0})
                         queue.assert_called_once_with()
 
-                        resumed = await client.call_tool("dev_resume", {"run_id": "r1", "agent_id": "agent-a"})
+                        resumed = await client.call_tool(
+                            "dev_resume", {"run_id": "r1", "agent_id": "agent-a"},
+                        )
                         self.assertEqual(unwrap_result(resumed), {"status": "queued"})
-                        resume.assert_called_once_with("r1", agent_id="agent-a")
+                        resume.assert_called_once_with(
+                            "r1", principal=principal, agent_id="agent-a", attempt_id=None,
+                        )
 
                         closed = await client.call_tool("dev_complete", {"run_id": "r1"})
                         self.assertEqual(unwrap_result(closed), {"status": "verified"})
-                        complete.assert_called_once_with("r1")
+                        complete.assert_called_once_with("r1", principal=principal)
 
     async def test_codebase_tools_require_registered_workspace_and_delegate_to_scout(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:

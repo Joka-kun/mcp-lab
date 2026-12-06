@@ -438,6 +438,23 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover
             defer = run["status"] in {"queued", "running"} and patch is None and executor is None
             if _wait_for_beads(directory, run, defer=defer):
                 return run
+        principal = run.get("beads_principal")
+        task_id = run.get("beads_task")
+        admission = run.get("beads_admission")
+        if isinstance(principal, str) and isinstance(task_id, str) and admission:
+            # Keep the native ownership lease alive for the duration of the
+            # attempt; a failed heartbeat is re-checked at completion.
+            try:
+                from mcp_lab import beads as beads_service
+
+                beads_service.heartbeat(
+                    Path(admission["root"]), run["workspace_id"], task_id, principal,
+                    manifest_path=(
+                        Path(admission["manifest"]) if admission.get("manifest") else None
+                    ),
+                )
+            except (OSError, ValueError, RuntimeError):
+                pass
         if run["status"] == "running":
             attempts[-1]["status"] = "interrupted"
         attempt_dir = directory / f"attempt-{len(attempts) + 1}"

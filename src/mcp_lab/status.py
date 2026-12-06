@@ -12,8 +12,10 @@ from typing import Any
 from mcp_lab import __version__
 
 # Version of the MCP tool interface contract; bump when tool signatures or
-# their typed results change in a way clients must account for.
-MCP_INTERFACE_VERSION = 1
+# their typed results change in a way clients must account for. Version 2:
+# dev_claim returns an attempt token and dev_submit/dev_results/dev_resume
+# accept it to fence superseded ownership.
+MCP_INTERFACE_VERSION = 2
 
 
 def current_project_root() -> Path:
