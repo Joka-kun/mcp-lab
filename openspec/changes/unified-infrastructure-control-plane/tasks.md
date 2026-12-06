@@ -27,7 +27,7 @@
 
 ## 5. Docker Compose adapter
 
-- [ ] 5.1 Register Compose projects only by canonical root and validated file set; verify traversal, symlink, external include and arbitrary path rejection.
+- [x] 5.1 Register Compose projects only by canonical root and validated file set; verify traversal, symlink, external include and arbitrary path rejection. `infrastructure_compose.py` adds a `compose_projects` registry (schema v8) where `register_compose_project` resolves the canonical root, validates every file is a relative, existing, in-root regular file, rejects `..` traversal and symlinks that escape the root, rejects Compose `include:` directives reaching outside the root, and refuses duplicate names; `resolve_compose_path` maps a path to its registered project and rejects arbitrary unregistered paths without opening them. Twelve new tests cover registration, canonical-root and file-set validation, traversal/symlink/include/arbitrary-path rejection; schema v8 migration and the affected state/orchestrator migration tests were updated. The full 375-test suite passed on the mini-PC with strict OpenSpec validation passing.
 - [ ] 5.2 Implement config preview, up/down/restart/stop, image refresh and health verification with action confirmation and recoverable rollback; test on an isolated project and document supported Compose features.
 
 ## 6. Linux adapter

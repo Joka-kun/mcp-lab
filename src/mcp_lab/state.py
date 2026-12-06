@@ -20,7 +20,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
 _ANY_COMPONENT_STATE = object()
@@ -335,6 +335,20 @@ def _open_database() -> sqlite3.Connection:
                 )
                 connection.execute("PRAGMA user_version = 7")
                 version = 7
+            if 0 <= version < 8:
+                connection.execute(
+                    """CREATE TABLE compose_projects (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        name_key TEXT NOT NULL UNIQUE,
+                        root_path TEXT NOT NULL,
+                        files_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 8")
+                version = 8
             connection.commit()
         except Exception:
             connection.rollback()
