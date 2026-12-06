@@ -6,13 +6,18 @@ from unittest.mock import patch
 
 from mcp_lab import resources
 from mcp_lab.resources import (
-    MAX_SLOTS,
+    HOST_RESERVE_BYTES,
+    RUN_DISK_BYTES,
     RUN_MEMORY_BYTES,
-    RUN_TMPFS_BYTES,
+    ResourceReport,
+    budget_slots,
     cpu_quota_cpus,
-    detected_capacity,
+    effective_cpu_count,
     memory_limit_bytes,
+    report,
 )
+
+GIB = 1024 ** 3
 
 
 def _fake_path(files: dict[str, str]):
@@ -51,6 +56,17 @@ class CgroupParsingTests(unittest.TestCase):
         with _fake_path({}):
             self.assertIsNone(cpu_quota_cpus())
 
+    def test_effective_cpu_count_prefers_affinity(self):
+        with patch.object(resources.os, "sched_getaffinity", return_value={0, 1, 2, 3}):
+            self.assertEqual(effective_cpu_count(), 4)
+
+    def test_effective_cpu_count_falls_back_to_core_count(self):
+        with (
+            patch.object(resources.os, "sched_getaffinity", side_effect=OSError),
+            patch.object(resources.os, "cpu_count", return_value=6),
+        ):
+            self.assertEqual(effective_cpu_count(), 6)
+
     def test_memory_limit_reads_v2_and_ignores_the_v1_sentinel(self):
         with _fake_path({"/sys/fs/cgroup/memory.max": "2147483648\n"}):
             self.assertEqual(memory_limit_bytes(), 2147483648)
@@ -68,71 +84,77 @@ class CgroupParsingTests(unittest.TestCase):
             self.assertIsNone(resources.memory_available_bytes())
 
 
-class CapacityTests(unittest.TestCase):
-    def _capacity(self, *, cpu, limit, current, available, free):
+class ReportTests(unittest.TestCase):
+    def _report(self, *, quota, cores, limit, current, available, free):
         with (
-            patch.object(resources, "cpu_quota_cpus", return_value=cpu),
+            patch.object(resources, "cpu_quota_cpus", return_value=quota),
+            patch.object(resources, "effective_cpu_count", return_value=cores),
             patch.object(resources, "memory_limit_bytes", return_value=limit),
             patch.object(resources, "memory_current_bytes", return_value=current),
             patch.object(resources, "memory_available_bytes", return_value=available),
             patch.object(resources, "disk_free_bytes", return_value=free),
         ):
-            return detected_capacity(Path("/tmp/state"))
+            return report(Path("/tmp/state"))
 
-    def test_capacity_divides_the_per_run_budget(self):
-        # 4 CPUs, 8 GiB of memory, 4 GiB of disk -> 4 runs (memory allows 10).
-        self.assertEqual(
-            self._capacity(cpu=4.0, limit=8 * 1024**3, current=0, available=None, free=4 * 1024**3),
-            4,
+    def test_cgroup_limit_minus_current_minus_reserve(self):
+        result = self._report(
+            quota=None, cores=8, limit=4 * GIB, current=GIB, available=99 * GIB, free=99 * GIB,
         )
-        # A half-CPU quota still admits exactly one run.
+        # The cgroup limit path never re-subtracts what MemAvailable nets out.
+        self.assertEqual(result.memory_bytes, 3 * GIB - HOST_RESERVE_BYTES)
+        self.assertEqual(result.cpu_slots, 8)
+
+    def test_host_memory_path_subtracts_only_the_reserve(self):
+        result = self._report(
+            quota=None, cores=8, limit=None, current=None, available=2 * GIB, free=99 * GIB,
+        )
+        self.assertEqual(result.memory_bytes, 2 * GIB - HOST_RESERVE_BYTES)
+
+    def test_exhaustion_is_zero_not_unknown(self):
+        exhausted = self._report(
+            quota=None, cores=8, limit=2 * GIB, current=2 * GIB, available=None, free=0,
+        )
+        self.assertEqual(exhausted.memory_bytes, 0)
+        self.assertEqual(exhausted.disk_bytes, 0)
+        unknown = self._report(
+            quota=None, cores=None, limit=None, current=None, available=None, free=None,
+        )
+        self.assertIsNone(unknown.memory_bytes)
+        self.assertIsNone(unknown.cpu_slots)
+        self.assertIsNone(unknown.disk_bytes)
+
+    def test_fractional_cpu_quota_slots_floor(self):
+        result = self._report(quota=2.5, cores=None, limit=None, current=None, available=8 * GIB, free=8 * GIB)
+        self.assertEqual(result.cpu_slots, 2)
+
+class BudgetSlotsTests(unittest.TestCase):
+    def test_unknown_sources_admit_exactly_one_run(self):
+        self.assertEqual(budget_slots(ResourceReport(None, None, None), RUN_MEMORY_BYTES), 1)
+        self.assertEqual(budget_slots(ResourceReport(8, None, None), RUN_MEMORY_BYTES), 1)
+        self.assertEqual(budget_slots(ResourceReport(None, 8 * GIB, None), RUN_MEMORY_BYTES), 1)
+
+    def test_exhausted_sources_admit_zero(self):
+        self.assertEqual(budget_slots(ResourceReport(8, 0, 8 * GIB), RUN_MEMORY_BYTES), 0)
+        self.assertEqual(budget_slots(ResourceReport(0, 8 * GIB, 8 * GIB), RUN_MEMORY_BYTES), 0)
+        self.assertEqual(budget_slots(ResourceReport(8, 8 * GIB, 0), RUN_MEMORY_BYTES), 0)
+
+    def test_division_by_the_per_run_budget(self):
         self.assertEqual(
-            self._capacity(cpu=0.5, limit=None, available=8 * 1024**3, current=None, free=None),
-            1,
+            budget_slots(ResourceReport(8, 4 * GIB, 8 * GIB), RUN_MEMORY_BYTES), 8,
+        )
+        # A larger declared budget admits fewer runs from the same memory.
+        self.assertEqual(
+            budget_slots(ResourceReport(8, 4 * GIB, 8 * GIB), 2 * GIB), 2,
         )
 
-    def test_capacity_uses_host_memory_when_no_cgroup_limit_exists(self):
-        # No cgroup limit: MemAvailable of one budget fits one run, two fit two.
+    def test_the_minimum_source_wins(self):
         self.assertEqual(
-            self._capacity(cpu=8.0, limit=None, available=RUN_MEMORY_BYTES + RUN_TMPFS_BYTES,
-                           current=None, free=100 * 1024**3),
-            1,
+            budget_slots(ResourceReport(2, 8 * GIB, 2 * RUN_DISK_BYTES), RUN_MEMORY_BYTES), 2,
         )
+        # A disk that barely fits one run's budget caps the whole report.
         self.assertEqual(
-            self._capacity(cpu=8.0, limit=None, available=2 * (RUN_MEMORY_BYTES + RUN_TMPFS_BYTES),
-                           current=None, free=100 * 1024**3),
-            2,
+            budget_slots(ResourceReport(8, 8 * GIB, RUN_DISK_BYTES + 1), RUN_MEMORY_BYTES), 1,
         )
-
-    def test_subtracted_cgroup_usage_shrinks_capacity(self):
-        limit = 2 * (RUN_MEMORY_BYTES + RUN_TMPFS_BYTES)
-        self.assertEqual(
-            self._capacity(cpu=8.0, limit=limit, current=limit - RUN_MEMORY_BYTES,
-                           available=None, free=None),
-            1,
-        )
-
-    def test_exhausted_resources_degrade_to_one_slot(self):
-        # Zero free memory and an unreadable disk still admit one run.
-        self.assertEqual(
-            self._capacity(cpu=16.0, limit=None, available=0, current=None, free=None),
-            1,
-        )
-        self.assertEqual(
-            self._capacity(cpu=16.0, limit=RUN_MEMORY_BYTES, current=RUN_MEMORY_BYTES,
-                           available=None, free=None),
-            1,
-        )
-
-    def test_capacity_is_clamped_to_the_sanity_bound(self):
-        with (
-            patch.object(resources, "cpu_quota_cpus", return_value=10_000.0),
-            patch.object(resources, "memory_limit_bytes", return_value=None),
-            patch.object(resources, "memory_current_bytes", return_value=None),
-            patch.object(resources, "memory_available_bytes", return_value=10_000 * 1024**3),
-            patch.object(resources, "disk_free_bytes", return_value=10_000 * 1024**3),
-        ):
-            self.assertEqual(detected_capacity(Path("/tmp/state")), MAX_SLOTS)
 
 
 if __name__ == "__main__":

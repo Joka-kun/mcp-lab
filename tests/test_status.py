@@ -65,7 +65,7 @@ class StatusSnapshotTests(unittest.TestCase):
             with (
                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(Path(temporary) / "state")}),
                 patch("mcp_lab.state.count_workflow_runs", return_value=(2, 1)),
-                patch("mcp_lab.resources.detected_capacity", return_value=5),
+                patch("mcp_lab.resources.budget_slots", return_value=5),
             ):
                 snapshot = lab_status_snapshot()
         self.assertEqual(snapshot["schema_version"], _SCHEMA_VERSION)
@@ -80,7 +80,7 @@ class StatusSnapshotTests(unittest.TestCase):
             broken.write_text("not a directory")
             with (
                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(broken)}),
-                patch("mcp_lab.resources.detected_capacity", return_value=1),
+                patch("mcp_lab.resources.budget_slots", return_value=1),
             ):
                 snapshot = lab_status_snapshot()
         self.assertEqual(snapshot["state_status"], "unavailable")

@@ -40,7 +40,7 @@ def lab_status_snapshot() -> dict[str, Any]:
     import sqlite3
 
     from mcp_lab.artifacts import component_inventory
-    from mcp_lab.resources import detected_capacity
+    from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
     from mcp_lab.state import _SCHEMA_VERSION, count_workspaces, count_workflow_runs, default_state_dir
 
     components = component_inventory(current_project_root(), verify_integrity=False)
@@ -57,7 +57,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         workspace_count = 0
         state_status = "unavailable"
     try:
-        worker_capacity = detected_capacity(default_state_dir())
+        worker_capacity = budget_slots(report(default_state_dir()), RUN_MEMORY_BYTES)
     except (OSError, ValueError):
         worker_capacity = 1
 

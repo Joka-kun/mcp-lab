@@ -224,6 +224,7 @@ def _parser() -> argparse.ArgumentParser:
     workflow_start.add_argument("--request-key", help="reuse an earlier queued submission in this workspace")
     workflow_start.add_argument("--beads-task", help="existing Beads task ID for queued execution")
     workflow_start.add_argument("--spec-change", help="OpenSpec change associated with the run")
+    workflow_start.add_argument("--resource-memory-mb", type=int, help="individual worker memory limit for this run in MiB; default is the shared budget")
     workflow_start.add_argument("--check", nargs=argparse.REMAINDER, required=True, help="absolute executable followed by arguments; place last")
     workflow_start.set_defaults(handler="workflow_start")
     workflow_status = workflow_commands.add_parser("status", help="inspect a saved run and its evidence")
@@ -259,7 +260,7 @@ def _parser() -> argparse.ArgumentParser:
     workflow_worker.add_argument("--worker-image", help="prebuilt image used for pulled tasks")
     workflow_worker.add_argument("--executor", help="absolute executable inside the worker image")
     workflow_worker.add_argument("--check", nargs=argparse.REMAINDER, help="verification command for pulled tasks; place last")
-    workflow_worker.add_argument("--jobs", type=int, default=0, help="parallel local Docker slots: 0 = automatic resource-derived, or an explicit 1-256")
+    workflow_worker.add_argument("--jobs", type=int, default=0, help="desired maximum parallel local Docker slots: 0 = automatic resource-derived; a positive value is still bounded by admission control")
     workflow_worker.set_defaults(handler="workflow_worker")
     workflow_review = workflow_commands.add_parser("review", help="review a verified candidate in a fresh checkout")
     workflow_review.add_argument("run_id")
@@ -399,10 +400,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run = start_run(
                     workspace_id, request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
-                    executor=args.executor, request_key=args.request_key,
                     beads_task=args.beads_task, spec_change=args.spec_change,
                     beads_root=project_root if args.from_beads else None,
                     beads_manifest=manifest_path,
+                    resource_memory_bytes=args.resource_memory_mb * 1024 * 1024 if args.resource_memory_mb else None,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)

@@ -1,36 +1,51 @@
 """Compact resource controller for coordinator concurrency.
 
-Derives how many workflow runs may execute concurrently from primary
-resource sources — cgroup v2/v1 limits and current usage, host available
-memory and state-directory disk space — divided by the fixed per-run
-execution budget. Nothing is reserved between runs: capacity is re-read
-whenever a coordinator slot is refilled, so scale-up and scale-down happen
-without losing tasks. Unreadable sources degrade conservatively to one slot.
+Reports the resources available to the workflow coordinator — CPU slots,
+memory bytes and disk bytes — from primary sources only: cgroup v2/v1
+limits minus current usage (never re-subtracting what MemAvailable already
+nets out), CPU affinity, host memory and state-directory disk space, minus
+a documented headroom reserve for MCP Lab itself and other host processes.
+
+Every quantity may be ``None`` (unknown) or zero (exhausted); the two are
+never conflated. The coordinator admits a run only when its memory budget
+fits the available resources minus the reservations of running and starting
+runs, so capacity grows and shrinks without restarting the coordinator and
+consumption is counted exactly once. Unreadable sources degrade
+conservatively to a single run at a time; known exhaustion admits zero.
 """
 from __future__ import annotations
 
 import os
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 # Per-run execution budget. These numbers are the single source for the
 # Docker worker container flags and for capacity detection; changing one
 # without the other is a bug.
 RUN_MEMORY_BYTES = 512 * 1024 * 1024   # docker run --memory=512m
-RUN_TMPFS_BYTES = 256 * 1024 * 1024    # tmpfs /tmp size=256m
+RUN_TMPFS_BYTES = 256 * 1024 * 1024    # tmpfs /tmp size=256m (charged to the container memory limit)
 RUN_CPUS = 1                           # docker run --cpus=1
 RUN_PIDS_LIMIT = 64                    # docker run --pids-limit=64
 # Checkout scratch, verification artifacts and the worker input staging on
 # disk per run; generous, because disk is the least contended resource.
 RUN_DISK_BYTES = 512 * 1024 * 1024
 
-# A sanity bound against operator typos, not a parallelism policy: the
-# effective concurrency is the smaller of the operator setting and the
-# detected capacity (automatic mode) or the operator setting (explicit).
-MAX_SLOTS = 256
+# Headroom kept for the MCP Lab coordinator itself (interpreter, SQLite,
+# state) and host processes that are not workflow containers.
+HOST_RESERVE_BYTES = 128 * 1024 * 1024
 
 # cgroup v1 reports "no limit" as a huge page-aligned sentinel.
 _V1_NO_LIMIT = 1 << 50
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceReport:
+    """Available resources for new runs; ``None`` means unknown, 0 exhausted."""
+
+    cpu_slots: int | None
+    memory_bytes: int | None
+    disk_bytes: int | None
 
 
 def _read_int(path: Path) -> int | None:
@@ -55,6 +70,17 @@ def cpu_quota_cpus() -> float | None:
     if quota is not None and quota > 0 and period:
         return quota / period
     return None
+
+
+def effective_cpu_count() -> int | None:
+    """CPUs actually usable by this process: affinity, then core count."""
+    try:
+        affinity = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        affinity = 0
+    if affinity > 0:
+        return affinity
+    return os.cpu_count()
 
 
 def memory_limit_bytes() -> int | None:
@@ -94,24 +120,44 @@ def disk_free_bytes(path: Path) -> int | None:
         return None
 
 
-def detected_capacity(state_dir: Path) -> int:
-    """Concurrent runs the host can fit under the per-run budget, at least one."""
+def report(state_dir: Path) -> ResourceReport:
+    """Available resources for new runs, after the host headroom reserve."""
     quota = cpu_quota_cpus()
-    cpu_slots = max(1, int((quota if quota is not None else float(os.cpu_count() or 1)) // RUN_CPUS))
+    if quota is not None:
+        cpu_slots = int(quota // RUN_CPUS)
+    else:
+        cores = effective_cpu_count()
+        cpu_slots = None if not cores else int(cores // RUN_CPUS)
 
     limit = memory_limit_bytes()
     if limit is not None:
-        current = memory_current_bytes() or 0
-        memory_budget = max(0, limit - current)
+        current = memory_current_bytes()
+        memory_bytes = None if current is None else max(0, limit - current - HOST_RESERVE_BYTES)
     else:
         available = memory_available_bytes()
-        memory_budget = available if available is not None else 0
-    if memory_budget <= 0:
-        memory_slots = 1
-    else:
-        memory_slots = max(1, memory_budget // (RUN_MEMORY_BYTES + RUN_TMPFS_BYTES))
+        memory_bytes = None if available is None else max(0, available - HOST_RESERVE_BYTES)
 
     free = disk_free_bytes(state_dir)
-    disk_slots = 1 if free is None else max(1, int(free // RUN_DISK_BYTES))
+    disk_bytes = None if free is None else max(0, free - HOST_RESERVE_BYTES)
 
-    return max(1, min(cpu_slots, memory_slots, disk_slots, MAX_SLOTS))
+    return ResourceReport(cpu_slots=cpu_slots, memory_bytes=memory_bytes, disk_bytes=disk_bytes)
+
+
+def budget_slots(resource_report: ResourceReport, memory_bytes: int) -> int:
+    """How many runs of the given memory budget fit; zero when exhausted.
+
+    An unknown source degrades conservatively to one run rather than
+    guessing a large capacity; known exhaustion is never masked.
+    """
+    cpu = 1 if resource_report.cpu_slots is None else max(0, resource_report.cpu_slots // RUN_CPUS)
+    memory = (
+        1
+        if resource_report.memory_bytes is None
+        else max(0, resource_report.memory_bytes // max(1, memory_bytes))
+    )
+    disk = (
+        1
+        if resource_report.disk_bytes is None
+        else max(0, resource_report.disk_bytes // RUN_DISK_BYTES)
+    )
+    return min(cpu, memory, disk)

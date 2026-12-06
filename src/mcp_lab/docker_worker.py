@@ -59,9 +59,12 @@ sys.exit(result.returncode)
 """
 
 
-def launch(image: str, argv: list[str], workspace: Path, home: Path, variables: dict[str, str]) -> ProcessResult:
+def launch(image: str, argv: list[str], workspace: Path, home: Path, variables: dict[str, str], *, memory_bytes: int | None = None) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
+    memory = RUN_MEMORY_BYTES if memory_bytes is None else memory_bytes
+    if not isinstance(memory, int) or isinstance(memory, bool) or memory < 1024 * 1024:
+        raise ValueError("the worker memory limit must be an integer of at least 1 MiB")
     docker = shutil.which("docker", path=os.defpath)
     if docker is None:
         raise ValueError("Docker CLI is required for isolated execution on the coordinator host")
@@ -79,7 +82,7 @@ def launch(image: str, argv: list[str], workspace: Path, home: Path, variables: 
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
-            f"--memory={RUN_MEMORY_BYTES // (1024 * 1024)}m", f"--cpus={RUN_CPUS}",
+            f"--memory={memory // (1024 * 1024)}m", f"--cpus={RUN_CPUS}",
             f"--pids-limit={RUN_PIDS_LIMIT}",
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Event, Lock
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -626,120 +626,100 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             self.assertEqual(work_queue(once=True), 0)
         self.assertEqual(work_queue(once=True), 0)
 
-    def test_parallel_queue_keeps_only_two_futures_and_refills_the_free_slot(self):
-        from mcp_lab.orchestrator import work_queue
-
-        from concurrent.futures import wait
-
-        first_finished = Event()
-        third_started = Event()
-        fast_can_finish = Event()
-        submitted = []
-
-        class CheckedExecutor(ThreadPoolExecutor):
-            def submit(executor, fn, /, run_id):
-                unfinished = sum(not future.done() for future in submitted)
-                self.assertLess(unfinished, 2)
-                future = super().submit(fn, run_id)
-                submitted.append(future)
-                return future
-
-        def resume(run_id, *_args, **_kwargs):
-            if run_id == "slow":
-                self.assertTrue(third_started.wait(3))
-                first_finished.set()
-            elif run_id == "fast":
-                self.assertTrue(fast_can_finish.wait(3))
-            elif run_id == "third":
-                self.assertFalse(first_finished.is_set())
-                third_started.set()
-            return {"status": "verified"}
-
-        def observe_wait(*args, **kwargs):
-            fast_can_finish.set()
-            return wait(*args, **kwargs)
-
-        with (
-            patch("concurrent.futures.ThreadPoolExecutor", CheckedExecutor),
-            patch("concurrent.futures.wait", side_effect=observe_wait),
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["slow", "fast", "third"]),
-            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-        ):
-            self.assertEqual(work_queue(once=True, jobs=2), 0)
-        self.assertEqual(len(submitted), 3)
-
-    def test_slot_count_validation_rejects_out_of_range_values(self):
-        from mcp_lab.orchestrator import _validate_slot_count
-        from mcp_lab.resources import MAX_SLOTS
-
-        self.assertEqual(_validate_slot_count(0), 0)
-        self.assertEqual(_validate_slot_count(MAX_SLOTS), MAX_SLOTS)
-        for bad in (257, -1, 2.5, True, "2"):
-            with self.assertRaises(ValueError):
-                _validate_slot_count(bad)
-
-    def test_automatic_capacity_limits_concurrency_without_losing_runs(self):
+    def test_dispatcher_limits_concurrency_to_capacity_and_refills(self):
+        # One thread per actively running run; queued runs get none. The
+        # capacity bounds concurrency and every run still completes.
         import time as _time
 
         from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
 
         state = {"active": 0, "peak": 0, "executed": []}
+        lock = Lock()
 
         def resume(run_id, *_args, **_kwargs):
-            state["active"] += 1
-            state["peak"] = max(state["peak"], state["active"])
-            _time.sleep(0.02)
-            state["active"] -= 1
-            state["executed"].append(run_id)
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.05)
+            with lock:
+                state["active"] -= 1
+                state["executed"].append(run_id)
             return {"status": "verified"}
 
+        capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         with (
             patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
-            self.assertEqual(work_queue(once=True, capacity=lambda: 2), 0)
+            self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
         self.assertLessEqual(state["peak"], 2)
+        self.assertEqual(state["peak"], 2)  # the capacity is actually used
         self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(6)])
 
-    def test_explicit_slot_count_overrides_detected_capacity(self):
+    def test_explicit_slot_count_is_a_desired_maximum_bounded_by_capacity(self):
         import time as _time
 
         from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
 
-        state = {"active": 0, "peak": 0}
+        def run_case(jobs, capacity, runs):
+            state = {"active": 0, "peak": 0}
+            lock = Lock()
+
+            def resume(run_id, *_args, **_kwargs):
+                with lock:
+                    state["active"] += 1
+                    state["peak"] = max(state["peak"], state["active"])
+                _time.sleep(0.03)
+                with lock:
+                    state["active"] -= 1
+                return {"status": "verified"}
+
+            with (
+                patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
+                patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            ):
+                self.assertEqual(work_queue(once=True, jobs=jobs, capacity=lambda: capacity), 0)
+            return state["peak"]
+
+        small = ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
+        large = ResourceReport(cpu_slots=4, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        # The operator maximum cannot exceed the available resources.
+        self.assertEqual(run_case(2, small, ["a", "b"]), 1)
+        # And the resources cannot exceed the operator maximum.
+        self.assertEqual(run_case(1, large, ["a", "b"]), 1)
+
+    def test_zero_capacity_admits_nothing_and_keeps_runs_queued(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        executed = []
 
         def resume(run_id, *_args, **_kwargs):
-            state["active"] += 1
-            state["peak"] = max(state["peak"], state["active"])
-            _time.sleep(0.02)
-            state["active"] -= 1
+            executed.append(run_id)
             return {"status": "verified"}
 
+        exhausted = ResourceReport(cpu_slots=0, memory_bytes=0, disk_bytes=0)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["a", "b"]),
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b"]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
-            self.assertEqual(work_queue(once=True, jobs=2, capacity=lambda: 1), 0)
-        self.assertEqual(state["peak"], 2)
+            self.assertEqual(work_queue(once=True, capacity=lambda: exhausted), 0)
+        self.assertEqual(executed, [])
 
-    def test_capacity_backpressure_keeps_runs_queued_and_loses_none(self):
+    def test_unknown_resources_admit_one_run_at_a_time(self):
         import time as _time
 
         from mcp_lab.orchestrator import work_queue
-
-        calls = [0]
-
-        def probe():
-            calls[0] += 1
-            # Capacity shrinks from two slots to one after startup.
-            return 2 if calls[0] <= 1 else 1
+        from mcp_lab.resources import ResourceReport
 
         state = {"active": 0, "peak": 0, "executed": []}
 
         def resume(run_id, *_args, **_kwargs):
             state["active"] += 1
             state["peak"] = max(state["peak"], state["active"])
-            _time.sleep(0.02)
+            _time.sleep(0.03)
             state["active"] -= 1
             state["executed"].append(run_id)
             return {"status": "verified"}
@@ -748,14 +728,100 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
-            self.assertEqual(work_queue(once=True, capacity=probe), 0)
+            self.assertEqual(work_queue(once=True, capacity=lambda: ResourceReport(None, None, None)), 0)
         self.assertEqual(state["peak"], 1)
         self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])
+
+    def test_growing_capacity_resumes_dispatch_without_restart(self):
+        # Starts with one slot; after the first run completes the capacity
+        # grows and the remaining runs execute concurrently — the old
+        # startup-sized pool could never do this.
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        narrow = ResourceReport(cpu_slots=1, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        wide = ResourceReport(cpu_slots=4, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        first_done = Event()
+        state = {"active": 0, "peak": 0, "wave2_peak": 0, "executed": []}
+        lock = Lock()
+
+        def resume(run_id, *_args, **_kwargs):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+                if run_id != "run-0":
+                    state["wave2_peak"] = max(state["wave2_peak"], state["active"])
+            _time.sleep(0.08)
+            with lock:
+                state["active"] -= 1
+                state["executed"].append(run_id)
+            if run_id == "run-0":
+                first_done.set()
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+        ):
+            result = work_queue(
+                once=True, capacity=lambda: narrow if not first_done.is_set() else wide
+            )
+        self.assertEqual(result, 0)
+        self.assertEqual(state["peak"], 3)
+        self.assertEqual(state["wave2_peak"], 3)
+        self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])
+
+    def test_per_run_memory_budget_gates_admission(self):
+        import signal as signals
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        capacity = ResourceReport(cpu_slots=8, memory_bytes=2 * 1024**3, disk_bytes=8 * 1024**3)
+        budget = 1024**3 + 512 * 1024**2  # two 1.5 GiB runs
+        pending = ["big-a", "big-b"]
+        state = {"active": 0, "peak": 0, "executed": []}
+
+        def resume(run_id, *_args, **_kwargs):
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+            pending.remove(run_id)
+            state["executed"].append(run_id)
+            state["active"] -= 1
+            return {"status": "verified"}
+
+        def terminate_on_sleep(_seconds):
+            os.kill(os.getpid(), signals.SIGTERM)
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", side_effect=lambda: list(pending)),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._memory_budget_for", side_effect=lambda run_id: budget),
+            patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
+        ):
+            self.assertEqual(work_queue(capacity=lambda: capacity), 0)
+        # 2 GiB of memory admits one 1.5 GiB run at a time, never both, even
+        # though eight CPU slots are available.
+        self.assertEqual(state["peak"], 1)
+        self.assertEqual(sorted(state["executed"]), ["big-a", "big-b"])
+
+    def test_slot_count_validation_rejects_invalid_values(self):
+        from mcp_lab.orchestrator import _validate_slot_count
+
+        self.assertEqual(_validate_slot_count(0), 0)
+        # No ceiling constant: any positive integer is a valid desired maximum.
+        self.assertEqual(_validate_slot_count(257), 257)
+        for bad in (-1, 2.5, True, "2", None):
+            with self.assertRaises(ValueError):
+                _validate_slot_count(bad)
 
     def test_shutdown_signal_stops_dispatch_and_drains_in_flight(self):
         import signal as signals
 
         from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
 
         executed = []
 
@@ -771,13 +837,15 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b", "run-c"]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
-            self.assertEqual(work_queue(capacity=lambda: 1), 0)
+            capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
+            self.assertEqual(work_queue(capacity=capacity), 0)
         self.assertEqual(executed, ["run-a"])
 
     def test_shutdown_signal_also_stops_the_idle_loop(self):
         import signal as signals
 
         from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
 
         def terminate_on_sleep(_seconds):
             os.kill(os.getpid(), signals.SIGTERM)
@@ -786,7 +854,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             patch("mcp_lab.run_store.recoverable_ids", return_value=[]),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
         ):
-            self.assertEqual(work_queue(capacity=lambda: 1), 0)
+            capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
+            self.assertEqual(work_queue(capacity=capacity), 0)
 
     def test_worker_once_returns_failure_for_a_failed_queued_check(self):
         _, queued = self.call(
@@ -794,14 +863,51 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
             "--check", "/usr/local/bin/python", "-c", "raise SystemExit(4)",
         )
+        from mcp_lab.resources import ResourceReport
+
         with (
             patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
                 stdout="", stderr="", returncode=4,
             )),
+            patch(
+                "mcp_lab.orchestrator.report",
+                return_value=ResourceReport(
+                    cpu_slots=4, memory_bytes=4 * 1024**3, disk_bytes=4 * 1024**3
+                ),
+            ),
             redirect_stderr(StringIO()),
         ):
             self.assertEqual(main(["workflow", "worker", "--once"]), 1)
         self.assertEqual(self.call("status", queued["id"])[1]["status"], "failed")
+
+    def test_start_run_accepts_a_per_run_memory_budget(self):
+        run = start_run(
+            self.workspace, "Update the value", ["/usr/local/bin/python", "-c", "print('ok')"],
+            worker_image="fixture", queue=True, patch=self.patch,
+            request_key="budget-0001", resource_memory_bytes=1024 * 1024,
+        )
+        self.assertEqual(run["resource_memory_bytes"], 1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            start_run(
+                self.workspace, "Bad budget", ["/usr/local/bin/python"],
+                worker_image="fixture", queue=True, patch=self.patch,
+                request_key="budget-0002", resource_memory_bytes=0,
+            )
+        # The declared budget survives into the dispatcher's admission reads.
+        from mcp_lab.orchestrator import _memory_budget_for
+
+        self.assertEqual(_memory_budget_for(run["id"]), 1024 * 1024)
+
+    def test_workflow_start_cli_passes_the_resource_memory_budget(self):
+        code, queued = self.call(
+            "start", "--workspace-id", self.workspace, "--request", "CLI budget",
+            "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
+            "--resource-memory-mb", "256",
+            "--check", "/usr/local/bin/python", "-c", "print('ok')",
+        )
+        self.assertEqual(code, 0)
+        status = self.call("status", queued["id"])[1]
+        self.assertEqual(status["resource_memory_bytes"], 256 * 1024 * 1024)
 
     def test_successful_check_that_changes_tracked_files_is_rejected(self):
         run_id = self.start("from pathlib import Path; Path('value.txt').write_text('unexpected')")

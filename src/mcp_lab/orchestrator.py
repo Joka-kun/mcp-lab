@@ -18,7 +18,12 @@ from typing import Any, Callable, Iterator
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.git import run_git as _git
-from mcp_lab.resources import MAX_SLOTS, detected_capacity
+from mcp_lab.resources import (
+    RUN_DISK_BYTES,
+    RUN_MEMORY_BYTES,
+    ResourceReport,
+    report,
+)
 from mcp_lab.state import (
     WORKFLOW_SCRATCH, _assert_owned_private, guarded_operation, maintenance_lock,
     private_state_dir, remove_workflow_scratch, resolve_workspace,
@@ -98,6 +103,7 @@ def start_run(
     queue: bool = False, patch: Path | None = None, executor: str | None = None,
     request_key: str | None = None, beads_task: str | None = None, spec_change: str | None = None,
     beads_root: Path | None = None, beads_manifest: Path | None = None,
+    resource_memory_bytes: int | None = None,
 ) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
@@ -123,6 +129,12 @@ def start_run(
         raise ValueError("use an OpenSpec change name with --spec-change")
     if request_key is not None and (not queue or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", request_key)):
         raise ValueError("--request-key requires --queue and 1–128 letters, digits or ._:-")
+    if resource_memory_bytes is not None and (
+        not isinstance(resource_memory_bytes, int)
+        or isinstance(resource_memory_bytes, bool)
+        or resource_memory_bytes <= 0
+    ):
+        raise ValueError("resource_memory_bytes must be a positive integer")
     candidate = _read_patch(patch) if queue and patch is not None else None
     selected_executor = _workflow_executable(executor, worker_image) if queue and executor is not None else None
     _, root = resolve_workspace(workspace_id)
@@ -132,6 +144,7 @@ def start_run(
     if request_key is not None:
         identity = [
             project_id, request, check, worker_image, selected_executor,
+            resource_memory_bytes,
             hashlib.sha256(candidate).hexdigest() if candidate is not None else None,
         ]
         if spec_change is not None:
@@ -169,6 +182,8 @@ def start_run(
         run["project_id"] = project_id
     if worker_image is not None:
         run["worker_image"] = worker_image
+    if resource_memory_bytes is not None:
+        run["resource_memory_bytes"] = resource_memory_bytes
     _write(directory / "request.txt", (request + "\n").encode())
     if queue:
         run["status"] = "queued"
@@ -221,12 +236,13 @@ def _workflow_executable(value: str, image: str | None) -> str:
 
 
 def _launch(
-    argv: list[str], workspace: Path, home: Path, *, image: str | None = None, **variables: str,
+    argv: list[str], workspace: Path, home: Path, *, image: str | None = None,
+    memory_bytes: int | None = None, **variables: str,
 ) -> ProcessResult:
     if image is not None:
         from mcp_lab.docker_worker import launch
 
-        return launch(image, argv, workspace, home, variables)
+        return launch(image, argv, workspace, home, variables, memory_bytes=memory_bytes)
     return run_bounded_process(
         argv, cwd=workspace, environment=git_environment(home) | variables,
         timeout_seconds=180, max_total_output_bytes=_MAX_PATCH,
@@ -489,6 +505,7 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
                 verified_patch = _read_patch(patch)
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),
+                    memory_bytes=run.get("resource_memory_bytes"),
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),
                 )
@@ -522,7 +539,7 @@ def _verify(
     checkout, home = _checkout(root, scratch, run["base_commit"])
     patch_path = attempt_dir / "candidate.patch"
     if executor is not None:
-        generated = _launch([executor], checkout, home, image=run.get("worker_image"), MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
+        generated = _launch([executor], checkout, home, image=run.get("worker_image"), memory_bytes=run.get("resource_memory_bytes"), MCP_LAB_REQUEST_FILE=str(directory / "request.txt"))
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
         if generated.returncode:
             raise RuntimeError(f"local executor exited with status {generated.returncode}")
@@ -539,7 +556,7 @@ def _verify(
     expected_tree = _git(checkout, home, "write-tree")
     if expected_tree == _git(checkout, home, "rev-parse", "HEAD^{tree}"):
         raise ValueError("candidate does not change the recorded Git tree")
-    result = _launch(run["check"], checkout, home, image=run.get("worker_image"))
+    result = _launch(run["check"], checkout, home, image=run.get("worker_image"), memory_bytes=run.get("resource_memory_bytes"))
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())
     attempt["check_exit_code"] = result.returncode
@@ -573,41 +590,50 @@ def _validate_slot_count(jobs: int) -> int:
     """Resolve the operator slot setting; 0 selects automatic capacity."""
     if isinstance(jobs, bool) or not isinstance(jobs, int):
         raise ValueError("workflow worker slot count must be an integer")
-    if jobs == 0:
-        return 0
-    if not 1 <= jobs <= MAX_SLOTS:
-        raise ValueError(
-            f"workflow worker slot count must be between 1 and {MAX_SLOTS}, or 0 for automatic"
-        )
+    if jobs < 0:
+        raise ValueError("workflow worker slot count must be positive or 0 for automatic")
     return jobs
+
+
+def _memory_budget_for(run_id: str) -> int:
+    """The run's declared memory requirement, or the shared default budget."""
+    try:
+        run = run_store.load(Path("runs") / run_id)
+        declared = run.get("resource_memory_bytes")
+        if isinstance(declared, int) and not isinstance(declared, bool) and declared > 0:
+            return declared
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return RUN_MEMORY_BYTES
 
 
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
-    jobs: int = 0, capacity: Callable[[], int] | None = None,
+    jobs: int = 0, capacity: Callable[[], ResourceReport] | None = None,
 ) -> int:
     """Process isolated runs under one coordinator.
 
-    ``jobs`` is the operator slot setting: 0 (the default) derives the
-    concurrency from the detected resource capacity; any positive integer
-    requests that many slots (an explicit operator override). Freed slots
-    refill dynamically from the paged queue scan. Automatic mode re-probes
-    capacity before every dispatch and refill, so shrinking resources apply
-    backpressure — runs stay queued instead of failing or being lost.
-    SIGINT/SIGTERM stop new dispatch, let in-flight runs finish and release
-    the worker lock.
+    ``jobs`` is the operator's desired maximum: 0 (the default) is purely
+    resource-derived; a positive integer caps concurrency, but admission
+    control still bounds it by the available resources. Each actively
+    executing run gets one OS thread — queued runs get none — and the
+    effective concurrency is recomputed from a resource report every
+    dispatch cycle, so capacity grows and shrinks without restarting the
+    coordinator. The coordinator keeps a reservation ledger of running and
+    starting runs, so consumption is counted exactly once; when resources
+    are exhausted nothing is dispatched and runs stay queued. A run may
+    declare an individual memory requirement, admitted against the ledger
+    and passed to its worker container. SIGINT/SIGTERM stop new dispatch,
+    let in-flight runs finish and release the worker lock.
     """
+    import queue as _queue
     import signal
     import sys
-    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-    from itertools import chain, islice
+    import threading
+    from itertools import chain
 
-    slots = _validate_slot_count(jobs)
-    probe = capacity if capacity is not None else (
-        lambda: detected_capacity(private_state_dir())
-    )
-    if slots == 0:
-        slots = max(1, probe())
+    desired = _validate_slot_count(jobs)
+    probe = capacity if capacity is not None else (lambda: report(private_state_dir()))
 
     stopping = False
 
@@ -635,48 +661,118 @@ def work_queue(
             return True
         return False
 
+    completions: "_queue.SimpleQueue" = _queue.SimpleQueue()
+    active: dict[str, int] = {}  # run_id -> reserved memory budget
+    threads: set[threading.Thread] = set()
+
+    def worker(run_id: str) -> None:
+        try:
+            outcome: Any = execute(run_id)
+        except BaseException as exc:  # an interruption must surface, not vanish
+            outcome = exc
+        finally:
+            threads.discard(threading.current_thread())
+            completions.put((run_id, outcome))
+
+    failed = 0
+    scan: Iterator[str] | None = None
+    scan_done = False
+    held: str | None = None
+    next_admission = 0.0
     try:
-        with (
-            _exclusive_operation(private_state_dir() / "worker.lock", "the Docker queue already has a worker"),
-            ThreadPoolExecutor(max_workers=slots) as pool,
+        with _exclusive_operation(
+            private_state_dir() / "worker.lock", "the Docker queue already has a worker"
         ):
-            next_admission = 0.0
             while True:
-                failed = False
-                remaining = iter(run_store.recoverable_ids())
-                first = next(remaining, None)
-                if first is None and admit is not None and time.monotonic() >= next_admission:
+                # Release the reservations of completed runs.
+                while True:
                     try:
-                        admitted = admit()
-                        if admitted is not None:
-                            first = admitted["id"]
-                    except (OSError, ValueError, RuntimeError) as exc:
-                        failed = True
-                        print(f"Beads intake: {exc}", file=sys.stderr)
-                    if first is None:
-                        next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
-                ready = chain((first,), remaining) if first is not None else ()
-                if stopping:
-                    ready = ()
-                initial_room = slots if jobs > 0 else min(slots, max(0, probe()))
-                active = {pool.submit(execute, run_id) for run_id in islice(ready, initial_room)}
-                while active:
-                    completed, active = wait(active, return_when=FIRST_COMPLETED)
-                    for future in completed:
-                        failed |= future.result()
-                    if stopping:
-                        continue  # drain in-flight runs without refilling
-                    room = (
-                        len(completed)
-                        if jobs > 0
-                        else min(len(completed), max(0, probe() - len(active)))
+                        run_id, outcome = completions.get_nowait()
+                    except _queue.Empty:
+                        break
+                    active.pop(run_id, None)
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    failed |= outcome
+
+                # Refill the queue scan when exhausted.
+                if scan is None and not stopping and not (once and scan_done):
+                    remaining = iter(run_store.recoverable_ids())
+                    first = next(remaining, None)
+                    if first is None and admit is not None and time.monotonic() >= next_admission:
+                        try:
+                            admitted = admit()
+                            if admitted is not None:
+                                first = admitted["id"]
+                        except (OSError, ValueError, RuntimeError) as exc:
+                            failed = True
+                            print(f"Beads intake: {exc}", file=sys.stderr)
+                        if first is None:
+                            next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
+                    scan = chain((first,), remaining) if first is not None else iter(())
+
+                # Dispatch as far as the available resources allow.
+                if not stopping and scan is not None:
+                    current = probe()
+                    cpu = 1 if current.cpu_slots is None else max(0, current.cpu_slots)
+                    memory = (
+                        RUN_MEMORY_BYTES if current.memory_bytes is None
+                        else max(0, current.memory_bytes)
                     )
-                    active.update(pool.submit(execute, run_id) for run_id in islice(remaining, room))
-                if once:
+                    disk = (
+                        RUN_DISK_BYTES if current.disk_bytes is None
+                        else max(0, current.disk_bytes)
+                    )
+                    # Subtract the reservations of running and starting runs.
+                    cpu -= len(active)
+                    memory -= sum(active.values())
+                    disk -= len(active) * RUN_DISK_BYTES
+                    while not stopping:
+                        if desired and len(active) >= desired:
+                            break
+                        if held is not None:
+                            run_id, held = held, None
+                        else:
+                            try:
+                                run_id = next(scan)
+                            except StopIteration:
+                                scan = None
+                                scan_done = True
+                                break
+                        budget = _memory_budget_for(run_id)
+                        if cpu >= 1 and memory >= budget and disk >= RUN_DISK_BYTES:
+                            active[run_id] = budget
+                            cpu -= 1
+                            memory -= budget
+                            disk -= RUN_DISK_BYTES
+                            thread = threading.Thread(
+                                target=worker, args=(run_id,),
+                                name=f"mcp-lab-run-{run_id[:8]}",
+                            )
+                            threads.add(thread)
+                            thread.start()
+                        else:
+                            held = run_id
+                            break
+
+                # Exit decisions.
+                if once and not active and (scan is None or held is not None):
                     return int(failed)
-                if stopping:
+                if stopping and not active:
                     return int(failed)
-                time.sleep(1)
+                if active:
+                    try:
+                        run_id, outcome = completions.get(timeout=0.5)
+                    except _queue.Empty:
+                        continue
+                    active.pop(run_id, None)
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    failed |= outcome
+                else:
+                    time.sleep(1)
     finally:
         for sig, handler in previous_handlers.items():
             signal.signal(sig, handler)
+        for thread in list(threads):
+            thread.join(timeout=30)
