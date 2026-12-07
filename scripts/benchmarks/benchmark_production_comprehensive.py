@@ -150,44 +150,44 @@ def store_counts(state: Path) -> dict[str, int]:
     return counts
 
 
- def store_run_details(state: Path) -> list[dict[str, Any]]:
-     """Get detailed run information from the execution store."""
-     database = sqlite3.connect(state / "state.sqlite3")
-     database.row_factory = sqlite3.Row
-     try:
-         # workflow_runs schema: id, status, attempt_id, payload
-         runs = database.execute(
-             "SELECT id, status, attempt_id FROM workflow_runs ORDER BY id"
-         ).fetchall()
-         
-         # Calculate duration from workflow_events if available
-         run_durations: dict[str, float] = {}
-         try:
-             events = database.execute(
-                 "SELECT run_id, MIN(recorded_at) as start, MAX(recorded_at) as end "
-                 "FROM workflow_events "
-                 "GROUP BY run_id"
-             ).fetchall()
-             for event in events:
-                 if event["start"] and event["end"]:
-                     # Parse ISO timestamps and calculate duration in seconds
-                     from datetime import datetime
-                     start_dt = datetime.fromisoformat(event["start"].replace("Z", "+00:00"))
-                     end_dt = datetime.fromisoformat(event["end"].replace("Z", "+00:00"))
-                     duration = (end_dt - start_dt).total_seconds()
-                     run_durations[event["run_id"]] = duration
-         except sqlite3.OperationalError:
-             # workflow_events table might not exist in older schemas
-             pass
-         
-         result = []
-         for run in runs:
-             run_dict = dict(run)
-             run_dict["duration_seconds"] = run_durations.get(run["id"])
-             result.append(run_dict)
-         return result
-     finally:
-         database.close()
+def store_run_details(state: Path) -> list[dict[str, Any]]:
+    """Get detailed run information from the execution store."""
+    database = sqlite3.connect(state / "state.sqlite3")
+    database.row_factory = sqlite3.Row
+    try:
+        # workflow_runs schema: id, status, attempt_id, payload
+        runs = database.execute(
+            "SELECT id, status, attempt_id FROM workflow_runs ORDER BY id"
+        ).fetchall()
+        
+        # Calculate duration from workflow_events if available
+        run_durations: dict[str, float] = {}
+        try:
+            events = database.execute(
+                "SELECT run_id, MIN(recorded_at) as start, MAX(recorded_at) as end "
+                "FROM workflow_events "
+                "GROUP BY run_id"
+            ).fetchall()
+            for event in events:
+                if event["start"] and event["end"]:
+                    # Parse ISO timestamps and calculate duration in seconds
+                    from datetime import datetime
+                    start_dt = datetime.fromisoformat(event["start"].replace("Z", "+00:00"))
+                    end_dt = datetime.fromisoformat(event["end"].replace("Z", "+00:00"))
+                    duration = (end_dt - start_dt).total_seconds()
+                    run_durations[event["run_id"]] = duration
+        except sqlite3.OperationalError:
+            # workflow_events table might not exist in older schemas
+            pass
+        
+        result = []
+        for run in runs:
+            run_dict = dict(run)
+            run_dict["duration_seconds"] = run_durations.get(run["id"])
+            result.append(run_dict)
+        return result
+    finally:
+        database.close()
 
 
 class ResourceSampler(threading.Thread):
