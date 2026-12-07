@@ -165,7 +165,7 @@ def store_run_details(state: Path) -> list[dict[str, Any]]:
         database.close()
 
 
- class ResourceSampler(threading.Thread):
+class ResourceSampler(threading.Thread):
      """Sample host resources during a scenario with extensive metrics."""
  
      def __init__(self, interval: float = 0.25):
@@ -259,15 +259,6 @@ def store_run_details(state: Path) -> list[dict[str, Any]]:
              }
          except (OSError, ValueError, IndexError):
              return None
-                "mem_available_mb": meminfo.get("MemAvailable", 0) / 1024,
-                "mem_total_mb": meminfo.get("MemTotal", 0) / 1024,
-                "pids_current": float(pid_count),
-                "pids_max": float(pid_max),
-                **pressure,
-            }
-        except (OSError, ValueError, IndexError):
-            return None
-
 
 def measure_scenario(
     task_key: str,
