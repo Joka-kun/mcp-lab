@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Exercise the pinned OpenSpec lifecycle through MCP Lab in registered scratch workspaces."""
+"""Exercise the pinned OpenSpec lifecycle through MCP Lab in a deterministic
+disposable fixture.
+
+The smoke must never depend on whichever OpenSpec changes happen to be active
+in the repository: it builds a synthetic change inside a temporary copy of the
+repository's openspec tree, registers that copy as the workspace and runs
+list/show/validate/archive against the fixture only.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -13,6 +20,48 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+FIXTURE_CHANGE = "smoke-fixture-change"
+FIXTURE_CAPABILITY = "smoke-capability"
+
+PROPOSAL = """# Proposal: OpenSpec Smoke Fixture
+
+## Why
+
+The CI smoke must exercise the pinned OpenSpec lifecycle deterministically,
+without depending on whichever OpenSpec changes happen to be active in the
+repository.
+
+## What Changes
+
+- Register a disposable fixture project as an MCP Lab workspace.
+- List, show and validate one fixture change.
+- Archive the fixture change with confirmation and verify the atomic move and
+  the requirement merge.
+"""
+
+TASKS = """# Implementation Tasks
+
+## 1. Smoke fixture
+
+- [ ] 1.1 Complete the smoke fixture task.
+"""
+
+SPEC = f"""# {FIXTURE_CAPABILITY} Specification
+
+## ADDED Requirements
+
+### Requirement: Smoke fixture requirement
+
+The pinned OpenSpec lifecycle MUST list, show, validate and archive a
+registered fixture change through MCP Lab.
+
+#### Scenario: Fixture archive merges requirements
+
+- **WHEN** the fixture change is archived with confirmation
+- **THEN** the change moves to the archive atomically
+- **AND** its requirement appears in the merged main specification
+"""
 
 
 def run(*arguments: str, timeout: int = 120) -> str:
@@ -61,101 +110,69 @@ def register_workspace(name: str, path: Path) -> str:
     return workspace_id
 
 
-def pick_active_change() -> str:
-    """Pick the first active change that carries a verifiable spec delta.
-
-    The smoke must never reference an archived change: active changes come and
-    go, so the name is resolved at run time from the repository state.
-    """
-    changes_root = ROOT / "openspec" / "changes"
-    for change in sorted(path for path in changes_root.iterdir()
-                         if path.is_dir() and path.name != "archive"):
-        delta_root = change / "specs"
-        specs = list(delta_root.rglob("spec.md")) if delta_root.is_dir() else []
-        if specs and any(
-            re.search(r"(?m)^### Requirement: .+$", spec.read_text(encoding="utf-8"))
-            for spec in specs
-        ):
-            return change.name
-    raise RuntimeError("no active OpenSpec change with requirement deltas found for the smoke test")
+def build_fixture(destination: Path) -> None:
+    shutil.copytree(ROOT / "openspec", destination / "openspec")
+    change = destination / "openspec" / "changes" / FIXTURE_CHANGE
+    (change / "specs" / FIXTURE_CAPABILITY).mkdir(parents=True)
+    (change / "proposal.md").write_text(PROPOSAL, encoding="utf-8")
+    (change / "tasks.md").write_text(TASKS, encoding="utf-8")
+    (change / "specs" / FIXTURE_CAPABILITY / "spec.md").write_text(SPEC, encoding="utf-8")
 
 
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-state-") as state:
         os.environ["MCP_LAB_STATE_DIR"] = str(Path(state) / "state")
-        workspace_id = register_workspace("openspec-smoke", ROOT)
-        change_name = pick_active_change()
-        active_repo_change = ROOT / "openspec" / "changes" / change_name
-        active_repo_digest = tree_digest(active_repo_change)
-        listed = json.loads(run("openspec", "list", "--workspace-id", workspace_id))
-        shown = json.loads(
-            run("openspec", "show", change_name, "--workspace-id", workspace_id)
-        )
-        validated = json.loads(
-            run("openspec", "validate", change_name, "--workspace-id", workspace_id)
-        )
-        if not isinstance(listed, (dict, list)) or not isinstance(shown, dict) or not isinstance(validated, dict):
-            raise RuntimeError("OpenSpec JSON contract returned an unexpected shape")
+        repository_openspec = ROOT / "openspec"
+        repository_digest = tree_digest(repository_openspec)
+        with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-fixture-") as temporary:
+            fixture = Path(temporary)
+            build_fixture(fixture)
+            change = fixture / "openspec" / "changes" / FIXTURE_CHANGE
+            workspace_id = register_workspace("openspec-smoke", fixture)
+            listed = json.loads(run("openspec", "list", "--workspace-id", workspace_id))
+            shown = json.loads(
+                run("openspec", "show", FIXTURE_CHANGE, "--workspace-id", workspace_id)
+            )
+            validated = json.loads(
+                run("openspec", "validate", FIXTURE_CHANGE, "--workspace-id", workspace_id)
+            )
+            if not isinstance(listed, (dict, list)) or not isinstance(shown, dict) or not isinstance(validated, dict):
+                raise RuntimeError("OpenSpec JSON contract returned an unexpected shape")
 
-        source = ROOT / "openspec"
-        with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-archive-") as temporary:
-            scratch = Path(temporary)
-            shutil.copytree(source, scratch / "openspec")
-            changes = scratch / "openspec" / "changes"
-            fixture_name = "archive-smoke-ci"
-            source_change = changes / change_name
-            delta_root = source_change / "specs"
-            delta_specs = list(delta_root.rglob("spec.md"))
-            if not delta_specs:
-                raise RuntimeError(f"{change_name} has no spec deltas to verify")
-            expected_requirements = {
-                delta.relative_to(delta_root): re.findall(
-                    r"(?m)^### Requirement: .+$",
-                    delta.read_text(encoding="utf-8"),
-                )
-                for delta in delta_specs
-            }
-            if not any(expected_requirements.values()):
-                raise RuntimeError(f"{change_name} delta specs contain no requirement headings to verify")
-            shutil.copytree(source_change, changes / fixture_name)
-            tasks = changes / fixture_name / "tasks.md"
+            tasks = change / "tasks.md"
             content = tasks.read_text(encoding="utf-8")
-            content = re.sub(r"(?m)^(\s*-\s*)\[ \]", r"\1[x]", content)
-            tasks.write_text(content, encoding="utf-8")
+            tasks.write_text(re.sub(r"(?m)^(\s*-\s*)\[ \]", r"\1[x]", content), encoding="utf-8")
 
-            scratch_workspace_id = register_workspace("openspec-archive-smoke", scratch)
             run(
                 "openspec",
                 "archive",
-                fixture_name,
+                FIXTURE_CHANGE,
                 "--workspace-id",
-                scratch_workspace_id,
+                workspace_id,
                 "--confirm",
                 timeout=180,
             )
-            active = changes / fixture_name
-            archive_root = changes / "archive"
-            archived = list(archive_root.glob(f"*-{fixture_name}"))
+
+            active = fixture / "openspec" / "changes" / FIXTURE_CHANGE
+            archive_root = fixture / "openspec" / "changes" / "archive"
+            archived = list(archive_root.glob(f"*-{FIXTURE_CHANGE}"))
             if active.exists() or len(archived) != 1:
                 raise RuntimeError(
                     f"OpenSpec archive did not move the change atomically: "
                     f"active={active.exists()}, archives={len(archived)}"
                 )
-            merged_specs = scratch / "openspec" / "specs"
-            for relative_path, requirement_headers in expected_requirements.items():
-                merged_spec = merged_specs / relative_path
-                if not merged_spec.is_file():
-                    raise RuntimeError(f"OpenSpec archive did not create merged spec: {relative_path}")
-                merged_content = merged_spec.read_text(encoding="utf-8")
-                missing = [header for header in requirement_headers if header not in merged_content]
-                if missing:
-                    raise RuntimeError(
-                        f"OpenSpec archive did not merge requirements from {relative_path}: {missing}"
-                    )
-            if not active_repo_change.is_dir() or tree_digest(active_repo_change) != active_repo_digest:
-                raise RuntimeError("OpenSpec archive smoke modified the repository's active change")
+            merged_spec = fixture / "openspec" / "specs" / FIXTURE_CAPABILITY / "spec.md"
+            if not merged_spec.is_file():
+                raise RuntimeError("OpenSpec archive did not create the merged spec")
+            merged_content = merged_spec.read_text(encoding="utf-8")
+            for header in re.findall(r"(?m)^### Requirement: .+$", SPEC):
+                if header not in merged_content:
+                    raise RuntimeError(f"OpenSpec archive did not merge requirement: {header}")
 
-    print("OpenSpec 2.3.0 through MCP Lab: registered workspace list/show/strict-validate/archive: PASS")
+        if tree_digest(repository_openspec) != repository_digest:
+            raise RuntimeError("OpenSpec smoke modified the repository's openspec tree")
+
+    print("OpenSpec 2.3.0 through MCP Lab: deterministic fixture list/show/validate/archive: PASS")
     return 0
 
 
