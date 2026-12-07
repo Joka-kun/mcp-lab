@@ -24,7 +24,7 @@ MCP Lab includes:
 - Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-The MCP tools are lab_status, developer_components, host_diagnostics, docker_inventory, workspace_list, workspace_register, codebase_search and codebase_trace. Infrastructure tools are currently read-only: Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v7, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. Target management and operation execution are not yet exposed through MCP or CLI. The roadmap and OpenSpec track MCP Lab development.
+The full MCP surface serves 24 tools; read-only mode serves 13. They are the status and inventory reads (lab_status, developer_components, workspace_list, host_diagnostics, docker_inventory, codebase_search, codebase_trace), the workflow reads and writes (dev_tasks, dev_context, dev_results, dev_queue, dev_claim, dev_submit, dev_heartbeat, dev_resume, dev_complete), workspace registration (workspace_register) and the infrastructure tools (infrastructure_targets, infrastructure_policy, plus infrastructure_plan, infrastructure_confirm, infrastructure_recovery, infrastructure_execute and infrastructure_reconcile outside read-only mode). Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v7, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool sets are pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
@@ -114,7 +114,7 @@ Publishing requires an authenticated `gh` CLI and write access to the selected G
 
 ## Install and run
 
-Source installation requires Python 3.12 or 3.13 and uv 0.10.0. Use the checked-in dependency lock to reproduce the runtime.
+Source installation requires Python 3.12 or 3.13 and uv 0.13.13. Use the checked-in dependency lock to reproduce the runtime.
 
 ~~~sh
 uv sync --locked --no-dev

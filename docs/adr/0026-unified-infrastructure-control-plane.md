@@ -1,7 +1,7 @@
-# ADR 0023: Unified infrastructure control plane
+# ADR 0026: Unified infrastructure control plane
 
 - **Status:** Proposed
-- **Date:** 2026-12-06
+- **Date:** 2026-12-06 (numbered 0026; originally drafted as 0023, which was already taken by the artifact inventory hot-path record)
 
 ## Context
 

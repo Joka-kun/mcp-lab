@@ -25,7 +25,7 @@ jobs:
           python-version: "3.12.16"
       - name: Install MCP Lab from the dependency lock
         run: |
-          python -m pip install --disable-pip-version-check --no-input uv==0.10.0
+          python -m pip install --disable-pip-version-check --no-input uv==0.13.13
           uv sync --locked --no-dev
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Verify installed MCP Lab CLI

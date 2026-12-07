@@ -316,7 +316,11 @@ def _launch_via_broker(
         limits["cpus"] = cpus
     if timeout_seconds is not None:
         limits["timeout_seconds"] = timeout_seconds
-    result = BrokerClient(socket_path).call({
+    # The client deadline covers the worker's own budget (broker default: 180
+    # seconds) plus a fixed margin for container startup and teardown, so a
+    # stalled broker fails the attempt instead of blocking the coordinator.
+    client_timeout = float(limits.get("timeout_seconds") or 180) + 120.0
+    result = BrokerClient(socket_path, timeout=client_timeout).call({
         "operation": "worker.start",
         "idempotency_key": idempotency_key,
         "workspace_id": workspace_id,

@@ -37,12 +37,13 @@
         "evidence": [
           "CI push and pull-request runs verified the official Linux amd64 release digest and exercised bd init --skip-agents, create, dependency blocking/unblocking, ready, claim and close in an isolated scratch repository",
           "The smoke test verified that Beads did not overwrite the repository AGENTS.md",
-          "The same scratch workflow completed Dolt-native backup init, sync and restore, then read the restored issue successfully"
+          "The same scratch workflow completed Dolt-native backup init, sync and restore, then read the restored issue successfully",
+          "Native qualification at commit 7ef2fd05e (PR #177, merged as 360562ad) passed on the x86-64 host with the checksum-verified pinned binary: dependency gating, four-actor native claim/heartbeat contention with exactly one winner, owner-only operations, live reclaim refusal, conditional handoff with stale CAS rejection, real lease expiry and reclaim, ownership sweeps up to 32 actors, and Dolt backup/sync/restore into a fresh workspace",
+          "The same qualification verified the local Dolt remote push/clone/bootstrap/pull roundtrip, closing the canonical Dolt remote workflow check",
+          "The repository Beads workspace is initialized in place via scripts/init-beads.sh (.beads config and backlog seeded in this checkout)"
         ],
         "required": [
-          "verify and execute the Linux arm64 artifact",
-          "initialize the canonical MCP Lab Beads workspace",
-          "configure and verify the canonical Dolt remote push/pull workflow"
+          "verify and execute the Linux arm64 artifact"
         ]
       },
       "storage": {

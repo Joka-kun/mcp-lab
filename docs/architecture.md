@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023 and ADR 0024.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023, ADR 0024 and ADR 0026.
 
 ## 1. Objective
 
@@ -110,7 +110,7 @@ Local agents connect over stdio. For a first ChatGPT connection, bind the pinned
 
 The current implementation reports only facts visible in the running process namespace and reads bounded Docker inventory through an explicitly configured SSH context. SQLite v6, internal target metadata APIs and a typed Docker operation catalogue with fixed argv builders are now present, but target management and operation execution are not exposed through MCP or CLI. The primary Compose service is isolated and does not mount a Docker socket.
 
-The next architecture increment is recorded in [ADR 0023](adr/0023-unified-infrastructure-control-plane.md) and [OpenSpec](../openspec/changes/unified-infrastructure-control-plane/). It keeps one MCP Core, one SQLite state store and one primary Compose deployment, with a typed operation catalogue and explicitly registered targets. No automatic discovery, generic shell, unrestricted Docker API proxy or separate admin profile is part of the design. Per-target operation grants default to deny; changing target identity or grants cancels any unconsumed confirmation tied to its previous policy. Remote execution uses strict SSH host-key validation and a restricted, non-resident MCP Lab executor. A rootful Docker target remains host-administrator-equivalent; rootless Docker is preferred. The proposed capabilities are not yet qualified or deployed.
+The next architecture increment is recorded in [ADR 0026](adr/0026-unified-infrastructure-control-plane.md) and [OpenSpec](../openspec/changes/archive/2026-12-06-unified-infrastructure-control-plane/). It keeps one MCP Core, one SQLite state store and one primary Compose deployment, with a typed operation catalogue and explicitly registered targets. No automatic discovery, generic shell, unrestricted Docker API proxy or separate admin profile is part of the design. Per-target operation grants default to deny; changing target identity or grants cancels any unconsumed confirmation tied to its previous policy. Remote execution uses strict SSH host-key validation and a restricted, non-resident MCP Lab executor. A rootful Docker target remains host-administrator-equivalent; rootless Docker is preferred. The proposed capabilities are not yet qualified or deployed.
 
 ## 10. Performance and reliability
 

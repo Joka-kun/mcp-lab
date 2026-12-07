@@ -258,6 +258,18 @@ class BrokerServiceTests(_BrokerTestCase):
         self.assertEqual(health["status"], "ok")
 
 
+    def test_the_requested_pids_limit_reaches_the_worker_launch(self):
+        # The validated pids budget is part of the launch contract: accepting
+        # a limit and silently capping it in the container would be a lie.
+        result = self.handle(self.start_request(limits={"pids_limit": 128}))
+        self.assertEqual(result["state"], "done")
+        self.assertEqual(self.launches[0]["pids_limit"], 128)
+
+    def test_the_default_pids_limit_is_forwarded_explicitly(self):
+        self.handle(self.start_request())
+        self.assertEqual(self.launches[0]["pids_limit"], 64)
+
+
 class BrokerSocketTests(_BrokerTestCase):
     def setUp(self):
         super().setUp()
@@ -316,6 +328,65 @@ class BrokerSocketTests(_BrokerTestCase):
             buffer += chunk
         connection.close()
         self.assertIn(b"request too large", buffer)
+
+
+    def test_a_connection_beyond_the_cap_is_denied_not_queued_forever(self):
+        # Every connection holds a thread; the broker must refuse extra peers
+        # instead of growing without bound.
+        import socket as _socket
+        import time
+        from mcp_lab import broker as broker_module
+
+        held = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        self.addCleanup(held.close)
+        held.connect(str(self.config.socket_path))
+        with patch.object(broker_module, "_MAX_CONNECTIONS", 1):
+            deadline = time.monotonic() + 5
+            while self.server._connections < 1 and time.monotonic() < deadline:  # noqa: SLF001
+                time.sleep(0.01)
+            self.assertGreaterEqual(self.server._connections, 1)  # noqa: SLF001
+            extra = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            self.addCleanup(extra.close)
+            extra.connect(str(self.config.socket_path))
+            extra.settimeout(5)
+            buffer = b""
+            while b"\n" not in buffer:
+                chunk = extra.recv(4096)
+                if not chunk:
+                    break
+                buffer += chunk
+        payload = json.loads(buffer)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"]["code"], "denied")
+        self.assertIn("broker is busy", payload["error"]["message"])
+
+    def test_a_deadline_turns_a_stalled_broker_into_a_bounded_error(self):
+        # The coordinator must never block indefinitely on a peer that accepts
+        # the connection but never answers.
+        import socket as _socket
+        import threading
+        import time
+
+        listener = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        listener.bind(str(self.root / "silent.sock"))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+
+        def accept_and_hold() -> None:
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            time.sleep(2.0)
+            connection.close()
+
+        threading.Thread(target=accept_and_hold, daemon=True).start()
+        client = BrokerClient(self.root / "silent.sock", timeout=0.3)
+        started = time.monotonic()
+        with self.assertRaises(BrokerError) as raised:
+            client.call({"operation": "health"})
+        self.assertEqual(raised.exception.code, "timeout")
+        self.assertLess(time.monotonic() - started, 5.0)
 
 
 class OrchestratorBrokerIntegrationTests(_BrokerTestCase):

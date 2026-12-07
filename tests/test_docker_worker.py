@@ -62,6 +62,14 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive integer"):
             self._launch(timeout_seconds=0)
 
+    def test_an_individual_pids_limit_reaches_the_container_flags(self):
+        argv = self._launch(pids_limit=128)["argv"]
+        self.assertIn("--pids-limit=128", argv)
+
+    def test_a_nonpositive_pids_limit_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "pids limit"):
+            self._launch(pids_limit=0)
+
     def test_rootful_worker_pins_the_explicit_host_user(self):
         argv = self._launch()["argv"]
         self.assertIn("--user", argv)

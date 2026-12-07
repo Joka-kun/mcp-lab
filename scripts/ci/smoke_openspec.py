@@ -61,18 +61,38 @@ def register_workspace(name: str, path: Path) -> str:
     return workspace_id
 
 
+def pick_active_change() -> str:
+    """Pick the first active change that carries a verifiable spec delta.
+
+    The smoke must never reference an archived change: active changes come and
+    go, so the name is resolved at run time from the repository state.
+    """
+    changes_root = ROOT / "openspec" / "changes"
+    for change in sorted(path for path in changes_root.iterdir()
+                         if path.is_dir() and path.name != "archive"):
+        delta_root = change / "specs"
+        specs = list(delta_root.rglob("spec.md")) if delta_root.is_dir() else []
+        if specs and any(
+            re.search(r"(?m)^### Requirement: .+$", spec.read_text(encoding="utf-8"))
+            for spec in specs
+        ):
+            return change.name
+    raise RuntimeError("no active OpenSpec change with requirement deltas found for the smoke test")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="mcp-lab-openspec-state-") as state:
         os.environ["MCP_LAB_STATE_DIR"] = str(Path(state) / "state")
         workspace_id = register_workspace("openspec-smoke", ROOT)
-        active_repo_change = ROOT / "openspec" / "changes" / "greenfield-platform"
+        change_name = pick_active_change()
+        active_repo_change = ROOT / "openspec" / "changes" / change_name
         active_repo_digest = tree_digest(active_repo_change)
         listed = json.loads(run("openspec", "list", "--workspace-id", workspace_id))
         shown = json.loads(
-            run("openspec", "show", "greenfield-platform", "--workspace-id", workspace_id)
+            run("openspec", "show", change_name, "--workspace-id", workspace_id)
         )
         validated = json.loads(
-            run("openspec", "validate", "greenfield-platform", "--workspace-id", workspace_id)
+            run("openspec", "validate", change_name, "--workspace-id", workspace_id)
         )
         if not isinstance(listed, (dict, list)) or not isinstance(shown, dict) or not isinstance(validated, dict):
             raise RuntimeError("OpenSpec JSON contract returned an unexpected shape")
@@ -83,11 +103,11 @@ def main() -> int:
             shutil.copytree(source, scratch / "openspec")
             changes = scratch / "openspec" / "changes"
             fixture_name = "archive-smoke-ci"
-            source_change = changes / "greenfield-platform"
+            source_change = changes / change_name
             delta_root = source_change / "specs"
             delta_specs = list(delta_root.rglob("spec.md"))
             if not delta_specs:
-                raise RuntimeError("greenfield-platform has no spec deltas to verify")
+                raise RuntimeError(f"{change_name} has no spec deltas to verify")
             expected_requirements = {
                 delta.relative_to(delta_root): re.findall(
                     r"(?m)^### Requirement: .+$",
@@ -96,7 +116,7 @@ def main() -> int:
                 for delta in delta_specs
             }
             if not any(expected_requirements.values()):
-                raise RuntimeError("greenfield-platform delta specs contain no requirement headings to verify")
+                raise RuntimeError(f"{change_name} delta specs contain no requirement headings to verify")
             shutil.copytree(source_change, changes / fixture_name)
             tasks = changes / fixture_name / "tasks.md"
             content = tasks.read_text(encoding="utf-8")

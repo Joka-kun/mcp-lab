@@ -63,6 +63,7 @@ def launch(
     image: str, argv: list[str], workspace: Path, home: Path,
     variables: dict[str, str], *, memory_bytes: int | None = None,
     cpus: float | None = None, timeout_seconds: int | None = None,
+    pids_limit: int | None = None,
     docker_host: str = "unix:///var/run/docker.sock",
     container: str | None = None,
     rootless: bool = False,
@@ -78,6 +79,9 @@ def launch(
     total = 180 if timeout_seconds is None else timeout_seconds
     if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
         raise ValueError("the worker timeout must be a positive integer")
+    pids = RUN_PIDS_LIMIT if pids_limit is None else pids_limit
+    if not isinstance(pids, int) or isinstance(pids, bool) or pids < 1:
+        raise ValueError("the worker pids limit must be a positive integer")
     docker = shutil.which("docker", path=os.defpath)
     if docker is None:
         raise ValueError("Docker CLI is required for isolated execution on the coordinator host")
@@ -102,7 +106,7 @@ def launch(
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
             f"--memory={memory // (1024 * 1024)}m", f"--cpus={cpu_budget:g}",
-            f"--pids-limit={RUN_PIDS_LIMIT}",
+            f"--pids-limit={pids}",
             *user_flag,
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",

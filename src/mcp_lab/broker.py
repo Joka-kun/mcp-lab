@@ -42,6 +42,7 @@ _MAX_ARGV = 64
 _MAX_ARG_LEN = 4096
 _MAX_INPUTS = 32
 _MAX_LINE = 1 << 20  # 1 MiB per request/response line
+_MAX_CONNECTIONS = 16  # one thread per connection; matches the listen backlog
 _MAX_RESULT_BYTES = 2 * 1024 * 1024
 _OPERATIONS = frozenset({"worker.start", "worker.status", "worker.cancel", "worker.result", "health"})
 _STATE_CHANGING_OPERATIONS = frozenset({"worker.start", "worker.cancel"})
@@ -559,6 +560,7 @@ class BrokerService:
                 image, argv, checkout, self._home, variables,
                 memory_bytes=limits["memory_bytes"], cpus=limits["cpus"],
                 timeout_seconds=limits["timeout_seconds"],
+                pids_limit=limits["pids_limit"],
                 docker_host=self.config.docker_endpoint, container=worker.container,
                 rootless=self._rootless,
             )
@@ -581,13 +583,15 @@ class BrokerService:
 
 
 class BrokerServer:
-    """Threaded Unix Domain Socket server: one connection per client."""
+    """Threaded Unix Domain Socket server: one bounded connection per client."""
 
     def __init__(self, service: BrokerService, config: BrokerConfig):
         self._service = service
         self._config = config
         self._socket: socket.socket | None = None
         self._threads: list[threading.Thread] = []
+        self._connections = 0
+        self._connections_lock = threading.Lock()
         self._running = threading.Event()
 
     def start(self) -> None:
@@ -613,6 +617,19 @@ class BrokerServer:
                 connection, _ = self._socket.accept()
             except OSError:
                 break
+            # Prune finished handler threads so the list reflects live peers.
+            self._threads = [thread for thread in self._threads if thread.is_alive()]
+            # Bound concurrent peers: every connection holds a thread, so an
+            # unbounded accept loop would grow the broker without limit.
+            with self._connections_lock:
+                if self._connections >= _MAX_CONNECTIONS:
+                    self._respond(
+                        connection,
+                        {"ok": False, "error": {"code": "denied", "message": "broker is busy"}},
+                    )
+                    connection.close()
+                    continue
+                self._connections += 1
             handler = threading.Thread(
                 target=self._handle_connection, args=(connection,),
                 name="mcp-lab-broker-conn", daemon=True,
@@ -653,6 +670,9 @@ class BrokerServer:
                         self._respond(connection, self._process_line(line, uid, pid))
         except OSError:
             pass
+        finally:
+            with self._connections_lock:
+                self._connections -= 1
 
     def _process_line(self, line: bytes, uid: int | None, pid: int | None) -> dict[str, Any]:
         try:
@@ -707,6 +727,10 @@ class BrokerClient:
                 buffer += chunk
             if len(buffer) > _MAX_LINE:
                 raise BrokerError("broker response too large", code="error")
+        except TimeoutError as exc:
+            # A configured deadline must fail as a bounded broker error rather
+            # than blocking the coordinator forever on a stalled peer.
+            raise BrokerError("the broker did not respond within the deadline", code="timeout") from exc
         finally:
             connection.close()
         if not buffer.strip():
