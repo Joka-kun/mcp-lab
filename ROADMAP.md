@@ -224,6 +224,28 @@ execution remains NOT RUN on this host; hosted GitHub CI and Secret Scan
 remain payment-blocked. Engineering readiness is qualified; the production
 deployment migration remains an operator decision.
 
+### Provenance-forgery resistance verification (2026-12-07, fifth round)
+
+An adversarial probe of the workspace-to-checkout binding confirmed four
+real forgery vectors in the fourth-round checks: a recorded fetch commit
+mismatching HEAD, a borrowed object store through alternates, forged
+worktree content under a valid HEAD (including same-commit foreign content),
+and cross-project content under rewritten fetch provenance. Fixed minimally
+without new subsystems: the binding now requires the checkout to be shaped
+exactly like the coordinator's depth-1 staging fetch (shallow history, no
+configured remotes, no alternates), the recorded `.git/FETCH_HEAD` commit to
+equal HEAD, the HEAD object to exist in the checkout's own store as well as
+the workspace store, and every difference from HEAD to be a staged index
+change (the candidate is applied with `git apply --index`). After the fix
+the probe refuses every attack class; the single remaining acceptance is
+the documented structural boundary — a deliberately staged forgery with an
+authentic HEAD, whose intended candidate is known only to the Core and whose
+containment is the isolated worker plus the frozen verified copy — pinned by
+a regression test. Re-qualification after the fix: full unit suite 568
+tests pass (2 environment-gated skips), worker/broker real-runtime 19/19,
+hardening 11/11, end-to-end hardened topology 15/15, OpenSpec strict
+validation unchanged in scope.
+
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.

@@ -702,12 +702,13 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
         with self.assertRaisesRegex(BrokerError, "not fetched from the registered workspace"):
             _handle(self.service, self.start_request())
 
-    def test_the_worker_receives_a_verified_copy_of_a_dirty_checkout(self):
-        # A dirty checkout is legitimate: the coordinator applies the
-        # candidate before verification. The worker must receive exactly
-        # that content, from the broker-private staged copy.
+    def test_the_worker_receives_a_verified_copy_of_a_staged_candidate(self):
+        # A staged candidate is legitimate: the coordinator applies the
+        # patch with `git apply --index` before verification. The worker
+        # must receive exactly that content, from the broker-private copy.
         (self.checkout / "value.txt").write_text("modified\n")
-        (self.checkout / "extra.txt").write_text("untracked\n")
+        (self.checkout / "extra.txt").write_text("added\n")
+        subprocess.run(["git", "-C", str(self.checkout), "add", "-A"], check=True, timeout=30)
         captured: dict = {}
 
         def spy(image, argv, workspace, home, variables, **kwargs):
@@ -722,7 +723,7 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
         self.assertNotEqual(captured["workspace"], self.checkout)
         self.assertIn("staged", str(captured["workspace"]))
         self.assertEqual(captured["value"], "modified\n")
-        self.assertEqual(captured["extra"], "untracked\n")
+        self.assertEqual(captured["extra"], "added\n")
         # The broker-private staging copy is removed after the worker ends.
         self.assertFalse(captured["workspace"].exists())
 
@@ -772,6 +773,10 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
         target = self.root / "target.txt"
         target.write_text("linked\n")
         (self.checkout / "link.txt").symlink_to(target)
+        # A legitimate patch addition is staged (`git apply --index`), which
+        # keeps the checkout inside the staged-only-differences invariant.
+        subprocess.run(
+            ["git", "-C", str(self.checkout), "add", "link.txt"], check=True, timeout=30)
         captured: dict = {}
 
         def spy(image, argv, workspace, home, variables, **kwargs):
@@ -782,6 +787,118 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
             result = _handle(self.service, self.start_request())
         self.assertEqual(result["state"], "done")
         self.assertTrue(captured["is_symlink"])
+
+
+class BrokerBindingForgeryTests(_BrokerTestCase):
+    """Regressions for the provenance-forgery probe (six attack classes)."""
+
+    def setUp(self):
+        super().setUp()
+        self.service = BrokerService(self.config, home=self.root / "home")
+        self.addCleanup(self.service.close)
+
+    def _second_repo(self) -> Path:
+        other = self.root / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=other, check=True, timeout=30)
+        (other / "other.txt").write_text("other project\n")
+        subprocess.run(["git", "add", "other.txt"], cwd=other, check=True, timeout=30)
+        subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "other"],
+            cwd=other, check=True, timeout=30)
+        return other
+
+    def _rewrite_fetch_head(self, checkout: Path, source: Path, sha: str) -> None:
+        (checkout / ".git" / "FETCH_HEAD").write_text(
+            f"{sha}\t\t'{sha}' of {source}\n", encoding="utf-8")
+
+    def test_a_recorded_fetch_commit_mismatch_is_refused(self):
+        self._rewrite_fetch_head(self.checkout, self.repo, "0" * 40)
+        with self.assertRaisesRegex(BrokerError, "does not match the worker checkout HEAD"):
+            _handle(self.service, self.start_request())
+
+    def test_a_foreign_object_store_is_refused(self):
+        info = self.checkout / ".git" / "objects" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "alternates").write_text(
+            str(self._second_repo() / ".git" / "objects") + "\n")
+        with self.assertRaisesRegex(BrokerError, "foreign object store"):
+            _handle(self.service, self.start_request())
+
+    def test_a_configured_remote_is_refused(self):
+        other = self._second_repo()
+        subprocess.run(
+            ["git", "-C", str(self.checkout), "remote", "add", "origin", str(other)],
+            check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "must not configure remotes"):
+            _handle(self.service, self.start_request())
+
+    def test_a_non_shallow_checkout_is_refused(self):
+        (self.checkout / ".git" / "shallow").unlink()
+        with self.assertRaisesRegex(BrokerError, "depth-1 staging fetch"):
+            _handle(self.service, self.start_request())
+
+    def test_unstaged_forgery_under_a_valid_head_is_refused(self):
+        (self.checkout / "value.txt").write_text("forged\n")
+        with self.assertRaisesRegex(BrokerError, "unstaged or untracked"):
+            _handle(self.service, self.start_request())
+
+    def test_untracked_forgery_is_refused(self):
+        (self.checkout / "stray.txt").write_text("stray\n")
+        with self.assertRaisesRegex(BrokerError, "unstaged or untracked"):
+            _handle(self.service, self.start_request())
+
+    def test_foreign_content_under_a_shared_commit_is_refused(self):
+        # A clone-based sibling shares the fixture commit. Staging from the
+        # sibling at the shared commit, copying the sibling's newer content
+        # into the worktree and rewriting the fetch provenance must still
+        # fail: the differences are unstaged/untracked.
+        import shutil as shutil_module
+
+        sibling = self.root / "sibling"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(sibling)],
+                       check=True, timeout=60)
+        (sibling / "value.txt").write_text("sibling content\n")
+        (sibling / "sibling.txt").write_text("sibling only\n")
+        subprocess.run(["git", "-C", str(sibling), "add", "-A"], check=True, timeout=30)
+        subprocess.run(
+            ["git", "-C", str(sibling), "-c", "user.name=T",
+             "-c", "user.email=t@example.test", "commit", "-qm", "sibling"],
+            check=True, timeout=30)
+        shared = subprocess.check_output(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+        checkout = self.execution_root / "shared-commit"
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=30)
+        subprocess.run(
+            ["git", "-C", str(checkout), "fetch", "-q", "--depth=1", "--no-tags",
+             "--no-recurse-submodules", "--", str(sibling), shared],
+            check=True, timeout=30)
+        subprocess.run(
+            ["git", "-C", str(checkout), "checkout", "-q", "--detach", shared],
+            check=True, timeout=30)
+        for name in ("value.txt", "sibling.txt"):
+            shutil_module.copyfile(sibling / name, checkout / name)
+        self._rewrite_fetch_head(checkout, self.repo, shared)
+        with self.assertRaisesRegex(BrokerError, "unstaged or untracked"):
+            _handle(self.service, self.start_request(checkout=str(checkout)))
+
+    def test_a_deliberately_staged_forgery_is_the_documented_boundary(self):
+        # Structural checks cannot distinguish a deliberately staged forgery
+        # with an authentic HEAD from a legitimate candidate: the intended
+        # patch is known only to the Core. Containment is the isolated
+        # worker plus the frozen verified copy. This test pins the boundary.
+        (self.checkout / "value.txt").write_text("staged forgery\n")
+        subprocess.run(["git", "-C", str(self.checkout), "add", "-A"], check=True, timeout=30)
+        captured: dict = {}
+
+        def spy(image, argv, workspace, home, variables, **kwargs):
+            captured["value"] = (Path(workspace) / "value.txt").read_text()
+            return ProcessResult(0, "checked\n", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=spy):
+            result = _handle(self.service, self.start_request())
+        self.assertEqual(result["state"], "done")
+        self.assertEqual(captured["value"], "staged forgery\n")
 
 
 class BrokerAdmissionRaceTests(_BrokerTestCase):

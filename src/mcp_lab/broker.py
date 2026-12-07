@@ -194,8 +194,8 @@ def _checkout_git_state(checkout: Path) -> tuple[str, str, str]:
     return head, tree, status
 
 
-def _fetch_source(checkout: Path) -> str | None:
-    """The source recorded by the staging fetch, when Git recorded one."""
+def _fetch_provenance(checkout: Path) -> tuple[str, str] | None:
+    """The (source, recorded commit) of the staging fetch, when Git recorded one."""
     fetch_head = checkout / ".git" / "FETCH_HEAD"
     if fetch_head.is_symlink() or not fetch_head.is_file():
         return None
@@ -204,42 +204,92 @@ def _fetch_source(checkout: Path) -> str | None:
     except OSError:
         return None
     for line in content.splitlines():
-        if " of " in line:
-            return line.rsplit(" of ", 1)[-1].strip().strip("'\"")
+        if " of " not in line:
+            continue
+        source = line.rsplit(" of ", 1)[-1].strip().strip("'\"")
+        recorded = line.split(None, 1)[0].strip()
+        return source, recorded if _COMMIT_SHA.fullmatch(recorded) else ""
     return None
+
+
+def _require_staged_only_differences(status: str) -> None:
+    """Every difference from HEAD must be a staged index change.
+
+    The legitimate candidate is applied with `git apply --index`, so unstaged
+    worktree modifications and untracked strays never occur in the product
+    flow and mark hand-forged content.
+    """
+    for line in status.splitlines():
+        if not line.strip():
+            continue
+        flags = line[:2]
+        if len(flags) < 2 or "?" in flags or flags[1] != " ":
+            raise BrokerError(
+                "the worker checkout contains unstaged or untracked differences; "
+                "the candidate must be applied to the index",
+                code="binding")
 
 
 def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
     """Prove the worker checkout was derived from the registered workspace.
 
-    Three independent signals are required:
-    1. a standalone Git repository (no symlinked `.git`);
+    Required signals, all bounded fixed-argv Git probes:
+    1. a standalone Git repository shaped exactly like the coordinator's
+       depth-1 staging fetch: shallow history, no configured remotes and no
+       foreign object store through alternates;
     2. the fetch source recorded in `.git/FETCH_HEAD` references the
-       registered workspace root — the coordinator stages attempt checkouts
-       with `git init` plus a depth-1 fetch from that root;
-    3. the HEAD commit exists in the registered workspace object store.
+       registered workspace root and its recorded commit equals HEAD;
+    3. the HEAD commit exists both in the checkout's own object store and in
+       the registered workspace object store;
+    4. every difference from HEAD is a staged index change.
 
-    The supplied workspace ID alone is never sufficient proof, and a
-    checkout staged from another project fails even when both repositories
-    share commits. Content beyond these signals is pinned by the
-    broker-owned staging copy (`_stage_checkout`): the worker bind mount
-    never observes the coordinator-owned staging directory again.
+    The supplied workspace ID alone is never sufficient proof, and a checkout
+    staged from another project fails even when both repositories share
+    commits. Content beyond these signals is pinned by the broker-owned
+    staging copy (`_stage_checkout`): the worker bind mount never observes
+    the coordinator-owned staging directory again. A deliberately staged
+    forgery with an authentic HEAD remains the documented boundary: the
+    intended candidate is known only to the Core, and containment is the
+    isolated worker plus the frozen verified copy.
     """
     git_dir = checkout / ".git"
     if git_dir.is_symlink() or not git_dir.is_dir():
         raise BrokerError(
             "the worker checkout must be a standalone Git repository", code="binding")
-    source = _fetch_source(checkout)
-    if source is None or Path(source).resolve() != workspace_root.resolve():
+    if (git_dir / "objects" / "info" / "alternates").exists():
+        raise BrokerError(
+            "the worker checkout must not use a foreign object store", code="binding")
+    if not (git_dir / "shallow").is_file():
+        raise BrokerError(
+            "the worker checkout must be a depth-1 staging fetch", code="binding")
+    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    if _git_probe(checkout, environment, "remote").strip():
+        raise BrokerError(
+            "the worker checkout must not configure remotes", code="binding")
+    provenance = _fetch_provenance(checkout)
+    if provenance is None:
         raise BrokerError(
             "the worker checkout was not fetched from the registered workspace",
             code="binding")
-    head, _tree, _status = _checkout_git_state(checkout)
-    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    source, recorded = provenance
+    if not source or Path(source).resolve() != workspace_root.resolve():
+        raise BrokerError(
+            "the worker checkout was not fetched from the registered workspace",
+            code="binding")
+    head, _tree, status = _checkout_git_state(checkout)
+    if recorded and recorded != head:
+        raise BrokerError(
+            "the recorded fetch commit does not match the worker checkout HEAD",
+            code="binding")
     from mcp_lab._process import ProcessRunnerError
 
     try:
-        commit_exists = run_bounded_process(
+        local_object = run_bounded_process(
+            ["git", "-C", str(checkout), "cat-file", "-e", f"{head}^{{commit}}"],
+            cwd=checkout, environment=environment, timeout_seconds=15,
+            max_total_output_bytes=4096,
+        ).returncode == 0
+        workspace_object = run_bounded_process(
             ["git", "-C", str(workspace_root), "cat-file", "-e", f"{head}^{{commit}}"],
             cwd=workspace_root, environment=environment, timeout_seconds=30,
             max_total_output_bytes=4096,
@@ -247,10 +297,15 @@ def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
     except (ProcessRunnerError, OSError) as exc:
         raise BrokerError(
             f"the worker checkout binding probe failed: {exc}", code="binding") from exc
-    if not commit_exists:
+    if not local_object:
+        raise BrokerError(
+            "the worker checkout HEAD object is missing from its own store",
+            code="binding")
+    if not workspace_object:
         raise BrokerError(
             "the worker checkout does not belong to the registered workspace",
             code="binding")
+    _require_staged_only_differences(status)
 
 def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
     if limits is None:

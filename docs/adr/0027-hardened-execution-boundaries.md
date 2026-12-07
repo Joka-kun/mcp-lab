@@ -26,18 +26,28 @@ deployment must not depend on the coordinator behaving correctly.
   reconciled as orphaned on restart. The broker refuses over-budget requests
   even against an unbounded coordinator. This is resource admission, not a
   second scheduler: task selection and queues stay with the Core coordinator.
-- **Workspace-to-checkout provenance binding.** Every worker checkout must
-  prove its provenance with three signals: a standalone Git repository (no
-  symlinked `.git`), a recorded fetch source (`.git/FETCH_HEAD`) referencing
-  the registered workspace root, and a HEAD commit existing in the
-  registered workspace object store — verified with bounded fixed-argv Git
-  probes. The workspace ID alone is never sufficient proof. Content is then
-  pinned by a broker-private staging copy whose HEAD/tree/status triple must
-  equal the original at staging time; the worker mounts the frozen copy, so
-  substitution between probe and Docker bind mount fails closed (TOCTOU
-  closed at the execution boundary; a compromised coordinator sharing the
-  broker's uid remains a host-level compromise outside this boundary). No
-  snapshot or versioning system is added; Git remains the foundation.
+  prove its provenance against Git-provenance forgery with four groups of
+  bounded fixed-argv signals: the checkout must be shaped exactly like the
+  coordinator's depth-1 staging fetch (shallow history, no remotes, no
+  foreign object store via alternates); its recorded fetch source
+  (`.git/FETCH_HEAD`) must reference the registered workspace root and its
+  recorded commit must equal HEAD; the HEAD commit must exist both in the
+  checkout's own store and in the registered workspace object store; and
+  every difference from HEAD must be a staged index change (the candidate
+  is applied with `git apply --index`). An adversarial probe confirmed
+  refusals for forged fetch provenance, recorded-commit mismatch, tampered
+  HEAD metadata, borrowed object stores, forged worktree content and
+  cross-project content under rewritten provenance. The workspace ID alone
+  is never sufficient proof. Content is then pinned by a broker-private
+  staging copy whose HEAD/tree/status triple must equal the original at
+  staging time; the worker mounts the frozen copy, so substitution between
+  probe and Docker bind mount fails closed. A deliberately staged forgery
+  with an authentic HEAD remains the documented structural boundary: the
+  intended candidate is known only to the Core, and containment is the
+  isolated worker plus the frozen verified copy; a compromised coordinator
+  sharing the broker's uid is a host-level compromise outside this
+  boundary. No snapshot or versioning system is added; Git remains the
+  foundation.
 - **Host broker service, identical-path convention.** Worker bind mounts must
   resolve to the same paths on the host and inside the Core container, which
   a containerized broker cannot guarantee. The broker therefore runs as a

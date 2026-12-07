@@ -52,11 +52,11 @@ MUST be refused without leaving intent or reservation state behind.
 ### Requirement: Worker checkout provenance binding
 
 The broker MUST verify that every worker checkout belongs to the registered
-workspace: the checkout MUST be a standalone Git repository whose recorded
-fetch source references the registered workspace root and whose HEAD commit
-exists in the registered workspace object store. The supplied workspace ID
-MUST NOT alone be treated as sufficient proof, and foreign, non-repository or
-symlink-substituted checkouts MUST be refused with a typed error.
+workspace: it MUST be shaped exactly like the coordinator's depth-1 staging
+fetch — a standalone shallow Git repository without configured remotes and
+without a foreign object store — and its recorded `.git/FETCH_HEAD` source
+MUST reference the registered workspace root. The supplied workspace ID
+MUST NOT alone be treated as sufficient proof.
 
 #### Scenario: Foreign checkout substitution
 
@@ -64,9 +64,40 @@ symlink-substituted checkouts MUST be refused with a typed error.
 - **THEN** the broker refuses the request with a binding error
 - **AND** no container is launched
 
+#### Scenario: Borrowed object store
+
+- **WHEN** a checkout resolves Git objects through a foreign store such as alternates
+- **THEN** the broker refuses the request with a binding error
+- **AND** no container is launched
+
+### Requirement: Fetch commit and object-store consistency
+
+The worker checkout's recorded fetch commit MUST equal its HEAD, and the
+HEAD commit MUST exist in both the checkout's own object store and the
+registered workspace object store.
+
+#### Scenario: Forged Git provenance
+
+- **WHEN** a checkout carries a recorded fetch commit different from HEAD or a HEAD object missing from either store
+- **THEN** the broker refuses the request with a binding error
+- **AND** no container is launched
+
+### Requirement: Staged-only differences from HEAD
+
+Every difference between the worker checkout and its HEAD MUST be a staged
+index change: the legitimate candidate is applied with `git apply --index`,
+so unstaged worktree modifications and untracked files mark hand-forged
+content and MUST be refused with a typed error.
+
+#### Scenario: Forged worktree content
+
+- **WHEN** a checkout under an authentic HEAD carries unstaged modifications or untracked files
+- **THEN** the broker refuses the request with a binding error
+- **AND** no container is launched
+
 #### Scenario: Correctly staged checkout
 
-- **WHEN** the checkout was staged from the registered workspace root
+- **WHEN** the checkout was staged from the registered workspace root with the candidate applied to the index
 - **THEN** the binding check passes and execution proceeds under the normal admission path
 
 ### Requirement: Broker-private staging of worker sources

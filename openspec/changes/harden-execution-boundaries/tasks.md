@@ -37,3 +37,10 @@
 - [x] 5.4 Clean orphaned staging copies during broker reconciliation.
 - [x] 5.5 Add parallel-request budget race and TOCTOU regression tests.
 - [x] 5.6 Qualify the hardened topology end to end without root (host broker + Core container, identical-path binds).
+
+## 6. Provenance-forgery resistance (pre-closure verification)
+
+- [x] 6.1 Adversarial probe: forged FETCH_HEAD, tampered HEAD metadata, borrowed object store via alternates, forged HEAD/index, same commit with different content, cross-project content under rewritten provenance.
+- [x] 6.2 Minimal fix: require the depth-1 staging shape (shallow, no remotes, no alternates), a recorded fetch commit equal to HEAD, the HEAD object present in the checkout's own store, and staged-only differences from HEAD.
+- [x] 6.3 Regression tests per attack class plus a boundary test pinning the documented residual (deliberately staged forgery).
+- [x] 6.4 Re-run the real-runtime qualifications (worker, hardening, end-to-end topology) after the fix.

@@ -43,20 +43,38 @@ Threats and the controls that answer them:
 - **Compromised or malicious Core client.** The broker does not trust the
   client. Every request is authorized: the operation must be allowed, the
   Refusals are typed and audited. In addition, every worker checkout must
-  **prove its provenance**: it has to be a standalone Git repository whose
-  recorded fetch source (`.git/FETCH_HEAD`) references the registered
-  workspace root and whose HEAD commit exists in the registered workspace
-  object store, so a checkout staged from another project cannot be
-  substituted under a permitted workspace ID. Content beyond these signals
-  is pinned by a broker-private staging copy: before the Docker bind mount
-  the checkout is copied into broker-owned storage and the copy's pinned
-  Git state (HEAD commit, tree, working status — covering tracked changes,
-  index changes and untracked files) must equal the original read at staging
-  time; the worker then mounts the frozen copy, never the coordinator-owned
-  staging directory, so substitution between probe and mount fails closed.
-  Symlinked `.git`, foreign fetch sources, non-repositories and escaping
-  paths are refused; content symlinks are preserved as symlinks and resolve
-  only inside the isolated container filesystem.
+  **prove its provenance** against Git-provenance forgery. Required signals,
+  all bounded fixed-argv Git probes:
+  1. a standalone Git repository shaped exactly like the coordinator's
+     depth-1 staging fetch: shallow history (`.git/shallow`), no configured
+     remotes and no foreign object store through `.git/objects/info/alternates`;
+  2. the fetch source recorded in `.git/FETCH_HEAD` references the registered
+     workspace root, and its recorded commit equals HEAD;
+  3. the HEAD commit exists both in the checkout's own object store and in
+     the registered workspace object store;
+  4. every difference from HEAD is a staged index change — the legitimate
+     candidate is applied with `git apply --index`, so unstaged worktree
+     modifications and untracked files mark hand-forged content.
+  An adversarial probe confirmed refusals for: forged FETCH_HEAD under a
+  foreign HEAD, recorded-commit/HEAD mismatch, tampered HEAD metadata, a
+  borrowed object store via alternates, forged worktree content under a
+  valid HEAD, same-commit foreign content, and workspace-B content under a
+  workspace-A identity with rewritten provenance.
+  Content beyond these signals is pinned by a broker-private staging copy:
+  before the Docker bind mount the checkout is copied into broker-owned
+  storage and the copy's pinned Git state (HEAD commit, tree, working
+  status) must equal the original read at staging time; the worker then
+  mounts the frozen copy, never the coordinator-owned staging directory, so
+  substitution between probe and mount fails closed. Symlinked `.git`,
+  foreign fetch sources, non-repositories and escaping paths are refused;
+  content symlinks are preserved as symlinks and resolve only inside the
+  isolated container filesystem.
+  **Documented residual boundary:** a deliberately staged forgery with an
+  authentic HEAD is structurally indistinguishable from a legitimate
+  candidate — the intended patch is known only to the Core. Containment is
+  the isolated worker, the frozen verified copy and Core-owned staging; a
+  coordinator compromised at the broker's own uid is a host-level
+  compromise outside this boundary.
 - **OS-level client identity.** The socket is created owner-only (`0600`), so
   access is gated before any request is read. `SO_PEERCRED` identifies the
   connecting process (uid/pid); the broker records it on every audit row and
