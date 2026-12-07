@@ -324,48 +324,82 @@ def create_server(*, read_only: bool = False) -> MCPServer:
 
         return developer.list_ready_tasks(workspace_id)
 
-    @server.tool()
-    def dev_claim(
-        task_id: str, workspace_id: str, agent_id: str, worker_image: str,
-        check: list[str], patch_path: str | None = None, executor: str | None = None,
-        spec_change: str | None = None, project_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Atomically claim a ready Beads task for this agent; an abandoned claim can be reclaimed on the same run."""
-        from mcp_lab import developer
+    if not read_only:
+        @server.tool()
+        def dev_claim(
+            task_id: str, workspace_id: str, worker_image: str, check: list[str],
+            agent_id: str | None = None, patch_path: str | None = None,
+            executor: str | None = None, spec_change: str | None = None,
+            project_id: str | None = None,
+        ) -> dict[str, Any]:
+            """Atomically claim a ready Beads task with the native claim; an abandoned ownership reclaims on the same run and the result carries the attempt token."""
+            from mcp_lab import developer
 
-        return developer.claim_task(
-            task_id, workspace_id, agent_id, worker_image, check,
-            patch_path=patch_path, executor=executor, spec_change=spec_change,
-            project_id=project_id,
-        )
+            return developer.claim_task(
+                task_id, workspace_id, developer.server_principal(), worker_image, check,
+                agent_id=agent_id, patch_path=patch_path, executor=executor,
+                spec_change=spec_change, project_id=project_id,
+            )
+
+        @server.tool()
+        def dev_submit(
+            run_id: str, attempt_id: str,
+            patch_path: str | None = None, executor: str | None = None,
+            agent_id: str | None = None,
+        ) -> dict[str, Any]:
+            """Submit one implementation result (a patch path or an executor) and run the check; the current attempt token is mandatory."""
+            from mcp_lab import developer
+
+            return developer.submit_result(
+                run_id, patch_path=patch_path, executor=executor,
+                principal=developer.server_principal(), agent_id=agent_id,
+                attempt_id=attempt_id,
+            )
+
+        @server.tool()
+        def dev_heartbeat(run_id: str, attempt_id: str) -> dict[str, Any]:
+            """Explicitly renew the native ownership lease for long agent work; the authorized owner only."""
+            from mcp_lab import developer
+
+            return developer.heartbeat_work(
+                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+            )
+
+        @server.tool()
+        def dev_resume(run_id: str, attempt_id: str) -> dict[str, Any]:
+            """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
+            from mcp_lab import developer
+
+            return developer.resume_work(
+                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+            )
+
+        @server.tool()
+        def dev_complete(run_id: str, attempt_id: str) -> dict[str, Any]:
+            """Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership."""
+            from mcp_lab import developer
+
+            return developer.complete_work(
+                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+            )
 
     @server.tool()
     def dev_context(
-        target: str, agent_id: str | None = None, workspace_id: str | None = None,
+        target: str, workspace_id: str | None = None,
     ) -> dict[str, Any]:
-        """Requirements and bounded context for a run ID or a Beads task ID."""
+        """Requirements and bounded context for a run ID or a Beads task ID; a pure read that never refreshes the lease."""
         from mcp_lab import developer
 
-        return developer.run_context(target, agent_id=agent_id, workspace_id=workspace_id)
-
-    @server.tool()
-    def dev_submit(
-        run_id: str, patch_path: str | None = None, executor: str | None = None,
-        agent_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Submit one implementation result (a patch path or an executor) and run the check."""
-        from mcp_lab import developer
-
-        return developer.submit_result(
-            run_id, patch_path=patch_path, executor=executor, agent_id=agent_id
+        return developer.run_context(
+            target, principal=developer.server_principal(), workspace_id=workspace_id,
         )
 
     @server.tool()
-    def dev_results(run_id: str, agent_id: str | None = None) -> dict[str, Any]:
-        """Execution and review results for one run."""
+    def dev_results(run_id: str) -> dict[str, Any]:
+        """Execution and review results for one run; a pure read that never discloses the attempt token."""
         from mcp_lab import developer
 
-        return developer.run_results(run_id, agent_id=agent_id)
+        return developer.run_results(run_id, principal=developer.server_principal())
 
     @server.tool()
     def dev_queue() -> dict[str, Any]:
@@ -373,20 +407,6 @@ def create_server(*, read_only: bool = False) -> MCPServer:
         from mcp_lab import developer
 
         return developer.queue_view()
-
-    @server.tool()
-    def dev_resume(run_id: str, agent_id: str | None = None) -> dict[str, Any]:
-        """Resume interrupted work: retry a failed run or recover an in-flight one."""
-        from mcp_lab import developer
-
-        return developer.resume_work(run_id, agent_id=agent_id)
-
-    @server.tool()
-    def dev_complete(run_id: str) -> dict[str, Any]:
-        """Close the originating Beads task with the verified run receipt."""
-        from mcp_lab import developer
-
-        return developer.complete_work(run_id)
 
     @server.tool()
     def codebase_search(

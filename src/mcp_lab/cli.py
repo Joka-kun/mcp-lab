@@ -289,6 +289,16 @@ def _parser() -> argparse.ArgumentParser:
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
     server_run.add_argument("--read-only", action="store_true", help="expose only read tools for a remote client")
     server_run.set_defaults(handler="server_run")
+    broker = commands.add_parser("broker", help="run the Host Execution Broker service")
+    broker_commands = broker.add_subparsers(dest="broker_action", required=True)
+    broker_run = broker_commands.add_parser("run", help="run the broker on a Unix Domain Socket")
+    broker_run.add_argument("--socket", required=True, help="Unix Domain Socket path to listen on")
+    broker_run.add_argument("--execution-root", required=True, help="directory that worker paths are confined to")
+    broker_run.add_argument("--data-dir", required=True, help="directory for the broker's SQLite intents and audit trail")
+    broker_run.add_argument("--docker-endpoint", default="unix:///var/run/docker.sock", help="Docker endpoint the broker drives")
+    broker_run.add_argument("--image", action="append", default=[], help="allowlisted worker image (repeatable)")
+    broker_run.add_argument("--allow-peer-uid", action="append", default=[], type=int, help="allowed client uid (repeatable; default: any peer that can reach the socket)")
+    broker_run.set_defaults(handler="broker_run")
     return parser
 
 
@@ -402,6 +412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run = start_run(
                     workspace_id, request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
+                    executor=args.executor, request_key=args.request_key,
                     beads_task=args.beads_task, spec_change=args.spec_change,
                     beads_root=project_root if args.from_beads else None,
                     beads_manifest=manifest_path,
@@ -669,6 +680,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                 manifest_path=manifest_path,
             )
             return _emit_native_result(result)
+        if args.handler == "broker_run":
+            import signal
+            import threading
+
+            from mcp_lab.broker import BrokerConfig, BrokerServer, BrokerService
+
+            config = BrokerConfig(
+                socket_path=Path(args.socket),
+                execution_root=Path(args.execution_root),
+                data_dir=Path(args.data_dir),
+                docker_endpoint=args.docker_endpoint,
+                image_allowlist=tuple(args.image),
+                allowed_peer_uids=tuple(args.allow_peer_uid),
+            )
+            service = BrokerService(config)
+            server = BrokerServer(service, config)
+            server.start()
+            stop = threading.Event()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                signal.signal(sig, lambda *_: stop.set())
+            print(f"mcp-lab: broker listening on {args.socket}", file=sys.stderr)
+            stop.wait()
+            server.stop()
+            service.close()
+            return 0
         if args.handler == "server_run":
             from mcp_lab.server import create_server
 

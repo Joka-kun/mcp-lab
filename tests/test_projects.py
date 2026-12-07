@@ -67,6 +67,37 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertEqual(self.git("remote"), "")
 
+    def test_attaching_a_plain_folder_is_refused_with_explicit_git_guidance(self):
+        plain = self.repo.parent / "plain"
+        plain.mkdir()
+        code, error = self.cli("project", "attach", "Plain", "--path", str(plain))
+        self.assertNotEqual(code, 0)
+        self.assertIn("Git repository", error)
+        self.assertIn("git init", error)
+        self.assertFalse((plain / ".git").exists())
+        code, projects = self.cli("project", "list")
+        self.assertEqual(code, 0, projects)
+        self.assertEqual(projects, [])
+
+    def test_a_git_failure_that_is_not_about_repos_propagates(self):
+        with patch("mcp_lab.projects._git",
+                   side_effect=RuntimeError("Git rev-parse failed: timed out")):
+            code, error = self.cli("project", "attach", "Timeout", "--path", str(self.repo))
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", error)
+        self.assertNotIn("Git repository", error)
+
+    def test_a_git_worktree_attaches_as_a_local_project(self):
+        worktree = self.repo.parent / "worktree"
+        subprocess.check_output(
+            ["git", "worktree", "add", "-q", "-b", "feature", str(worktree), "HEAD"],
+            cwd=self.repo, timeout=30,
+        )
+        code, project = self.cli("project", "attach", "Worktree", "--path", str(worktree))
+        self.assertEqual(code, 0, project)
+        self.assertEqual(project["mode"], "local")
+        self.assertEqual(project["path"], str(worktree.resolve()))
+
     def test_github_reads_without_creating_a_workspace_or_checkout(self):
         with patch("mcp_lab.projects._github") as request:
             code, project = self.cli("project", "attach", "Remote", "--repo", "Owner/Project")

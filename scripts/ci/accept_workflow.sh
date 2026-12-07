@@ -20,7 +20,9 @@ git -C "$repo" config user.email "fixture@example.invalid"
 printf 'before\n' > "$repo/value"
 mkdir -p "$repo/openspec/changes"
 cp "$source_root/openspec/config.yaml" "$repo/openspec/"
-cp -R "$source_root/openspec/changes/recover-local-runs" "$repo/openspec/changes/"
+# The change is archived; the fixture keeps the pre-archive name the execution
+# path and the validation step reference.
+cp -R "$source_root/openspec/changes/archive/2026-12-06-recover-local-runs" "$repo/openspec/changes/recover-local-runs"
 cat > "$repo/executor" <<'PY'
 #!/usr/local/bin/python
 import os
@@ -130,7 +132,19 @@ code=$?
 set -e
 test "$code" = 137
 cli workflow status "$first" > "$root/interrupted.json"
-test "$(field status < "$root/interrupted.json")" = running
+cli workflow status "$second" > "$root/second-after-kill.json"
+# The kill lands on whichever verify is entered first: that run persists as
+# running, no run can be verified yet, and the other is queued or mid-worker.
+first_status="$(field status < "$root/interrupted.json")"
+second_status="$(field status < "$root/second-after-kill.json")"
+test "$first_status" != verified
+test "$second_status" != verified
+if [[ "$first_status" == running || "$second_status" == running ]]; then
+    :
+else
+    echo "no run persisted as running across the fault-injection kill" >&2
+    exit 1
+fi
 
 # The coordinator and all CLI writers are stopped here.
 workspace="$(cli project show "$local_id" | field workspace_id)"
@@ -216,17 +230,25 @@ import sys
 
 root = Path(sys.argv[1])
 windows = []
-for name, task, expected in (
-    ("first", sys.argv[2], ["interrupted", "verified"]),
-    ("second", sys.argv[3], ["verified"]),
+interrupted_seen = 0
+for name, task in (
+    ("first", sys.argv[2]),
+    ("second", sys.argv[3]),
 ):
     run = json.loads((root / (name + ".json")).read_text())
     assert run["beads_task"] == task and run["spec_change"] == "recover-local-runs", run
-    assert [attempt["status"] for attempt in run["attempts"]] == expected, run
+    statuses = [attempt["status"] for attempt in run["attempts"]]
+    assert statuses[-1] == "verified", run
+    if "interrupted" in statuses:
+        interrupted_seen += 1
     attempt = run["attempts"][-1]
     assert run["review"]["decision"] == "approved", run
     assert run["review"]["verified_tree"] == attempt["verified_tree"], run
     windows.append(tuple(float(value) for value in (Path(attempt["directory"]) / "check.stdout.txt").read_text().split()))
+# The kill lands on whichever verify is entered first, so the interrupted
+# run is not statically known; both final windows come from the recovery
+# pass and must overlap.
+assert interrupted_seen >= 1, "the fault injection did not interrupt an in-flight attempt"
 assert max(window[0] for window in windows) < min(window[1] for window in windows), windows
 print("PASS: parallel isolated checks overlapped; peak bytes per container:", *(int(w[2]) for w in windows))
 PY

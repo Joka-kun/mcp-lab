@@ -10,6 +10,7 @@ import os
 import shutil
 import sqlite3
 import stat
+import threading
 import unicodedata
 import uuid
 from contextlib import contextmanager
@@ -101,11 +102,34 @@ def remove_workflow_scratch(path: Path) -> None:
         shutil.rmtree(path)
 
 
+_LOCK_NESTING = threading.local()
+
+
 @contextmanager
 def maintenance_lock(*, exclusive: bool = False) -> Iterator[None]:
-    """Coordinate state operations across local processes."""
+    """Coordinate state operations across local processes.
+
+    Cross-process coordination stays a real non-blocking flock. A nested
+    shared request on the same thread is served from the per-thread hold
+    registry instead: the thread already holds at least shared strength, and
+    a second flock on another descriptor would self-conflict with the
+    existing hold (for example, the exclusive backup barrier around a state
+    read). An exclusive request always takes the real path.
+    """
     state = private_state_dir()
     path = state / "maintenance.lock"
+    canonical = str(path)
+    holds = getattr(_LOCK_NESTING, "holds", None)
+    if holds is None:
+        holds = {}
+        _LOCK_NESTING.holds = holds
+    if not exclusive and holds.get(canonical):
+        holds[canonical] += 1
+        try:
+            yield
+        finally:
+            holds[canonical] -= 1
+        return
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(descriptor)
@@ -115,7 +139,11 @@ def maintenance_lock(*, exclusive: bool = False) -> Iterator[None]:
             fcntl.flock(descriptor, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError("MCP Lab state is busy with maintenance or active operations") from exc
-        yield
+        holds[canonical] = holds.get(canonical, 0) + 1
+        try:
+            yield
+        finally:
+            holds[canonical] -= 1
     finally:
         os.close(descriptor)
 

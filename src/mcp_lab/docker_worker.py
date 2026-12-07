@@ -63,6 +63,9 @@ def launch(
     image: str, argv: list[str], workspace: Path, home: Path,
     variables: dict[str, str], *, memory_bytes: int | None = None,
     cpus: float | None = None, timeout_seconds: int | None = None,
+    docker_host: str = "unix:///var/run/docker.sock",
+    container: str | None = None,
+    rootless: bool = False,
 ) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
@@ -80,8 +83,8 @@ def launch(
         raise ValueError("Docker CLI is required for isolated execution on the coordinator host")
     if os.getuid() == 0:
         raise ValueError("run the Docker coordinator as a non-root user")
-    container = f"mcp-lab-worker-{uuid.uuid4().hex}"
-    command = [docker, "--host", "unix:///var/run/docker.sock"]
+    container = container or f"mcp-lab-worker-{uuid.uuid4().hex}"
+    command = [docker, "--host", docker_host]
     environment = {"PATH": os.defpath, "HOME": str(home), "DOCKER_CONFIG": str(home)}
     with tempfile.TemporaryDirectory(prefix="worker-inputs-", dir=home) as temporary:
         inputs = Path(temporary)
@@ -89,12 +92,18 @@ def launch(
             shutil.copyfile(path, inputs / key)
         if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
             raise ValueError("Docker worker bind source contains unsupported characters")
+        # The worker image pins a non-root default USER (65532), which under a
+        # rootless daemon maps to a subuid that cannot read the host user's
+        # execution areas. Rootless workers therefore run as namespace root
+        # (--user 0:0): uid 0 maps to the host user and stays non-root on the
+        # host. Rootful workers keep the explicit non-root host user.
+        user_flag = ["--user", "0:0"] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
             f"--memory={memory // (1024 * 1024)}m", f"--cpus={cpu_budget:g}",
             f"--pids-limit={RUN_PIDS_LIMIT}",
-            "--user", f"{os.getuid()}:{os.getgid()}",
+            *user_flag,
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",
             "--mount", f"type=bind,source={inputs},target=/inputs,readonly",

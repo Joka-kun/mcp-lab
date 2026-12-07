@@ -71,6 +71,137 @@ init_workspace "$workspace"
   ready_after="$("$BEADS_BIN" list --ready --json --flat --limit 0)"
   assert_ready "$ready_after" "$dependent"
 
+  # Qualify the pinned upstream ownership primitive before replacing any
+  # first-party claim/lease implementation. All actors use this same store.
+  contended="$("$BEADS_BIN" create "Native claim contention fixture" -p 1 --silent)"
+  test -n "$contended"
+  pids=()
+  for actor in mcp-claim-a mcp-claim-b mcp-claim-c mcp-claim-d; do
+    (
+      if "$BEADS_BIN" --actor "$actor" update "$contended" --claim --json > "$root/$actor.out" 2> "$root/$actor.err"; then
+        printf '%s\n' "$actor" > "$root/$actor.winner"
+      fi
+    ) &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid"
+  done
+  shopt -s nullglob
+  winners=("$root"/mcp-claim-*.winner)
+  if (( ${#winners[@]} != 1 )); then
+    printf 'Expected exactly one native claim winner; found %s\n' "${#winners[@]}" >&2
+    cat "$root"/mcp-claim-*.err >&2
+    exit 1
+  fi
+  winner="$(cat "${winners[0]}")"
+  shopt -u nullglob
+  "$BEADS_BIN" show "$contended" --json | python -c '
+import json, sys
+payload = json.load(sys.stdin)
+issue = payload[0] if isinstance(payload, list) else payload
+assert issue["status"] == "in_progress", issue
+assert issue["assignee"] == sys.argv[1], issue
+' "$winner"
+  "$BEADS_BIN" --actor "$winner" update "$contended" --claim --json > /dev/null
+  "$BEADS_BIN" --actor "$winner" heartbeat "$contended" --json > /dev/null
+  for actor in mcp-claim-a mcp-claim-b mcp-claim-c mcp-claim-d; do
+    if [[ "$actor" == "$winner" ]]; then continue; fi
+    if "$BEADS_BIN" --actor "$actor" update "$contended" --claim --json > /dev/null 2>&1; then
+      echo "A non-owner was able to claim the live issue" >&2
+      exit 1
+    fi
+    if "$BEADS_BIN" --actor "$actor" heartbeat "$contended" --json > /dev/null 2>&1; then
+      echo "A non-owner was able to refresh the live issue" >&2
+      exit 1
+    fi
+  done
+  # A scoped reaper must not release an active lease.
+  "$BEADS_BIN" reclaim --id "$contended" --older-than 0s --json | python -c 'import json,sys; assert json.load(sys.stdin)["count"] == 0'
+  old_owner="$winner"
+  new_owner=mcp-claim-next
+  # The guard is atomic; use distinct actor identities for distinct attempts.
+  "$BEADS_BIN" --actor "$old_owner" update "$contended" --if-assignee "$old_owner" --if-status in_progress --assignee "" --status open --json > /dev/null
+  "$BEADS_BIN" --actor "$new_owner" update "$contended" --claim --json > /dev/null
+  rc=0
+  "$BEADS_BIN" --actor "$old_owner" update "$contended" --if-assignee "$old_owner" --if-status in_progress --status open --json > "$root/stale-update.json" 2> "$root/stale-update.err" || rc=$?
+  test "$rc" -eq 13
+  if "$BEADS_BIN" --actor "$old_owner" heartbeat "$contended" --json > /dev/null 2>&1; then
+    echo "Old owner refreshed a transferred claim" >&2
+    exit 1
+  fi
+  "$BEADS_BIN" show "$contended" --json | python -c '
+import json, sys
+payload = json.load(sys.stdin)
+issue = payload[0] if isinstance(payload, list) else payload
+assert issue["status"] == "in_progress", issue
+assert issue["assignee"] == sys.argv[1], issue
+' "$new_owner"
+  "$BEADS_BIN" --actor "$new_owner" heartbeat "$contended" --json > /dev/null
+  "$BEADS_BIN" --actor "$new_owner" close "$contended" --reason "Native claim qualification fixture complete"
+
+  # Ownership sweep at the mission's executor scales: each round creates
+  # a fresh task and races N independent actors for it. Exactly one actor
+  # may obtain ownership; a non-owner cannot refresh an owned task.
+  for actors in 2 8 16 32; do
+    swept="$("$BEADS_BIN" create "Native claim sweep ${actors}x" -p 1 --silent)"
+    pids=()
+    for ((index = 1; index <= actors; index++)); do
+      (
+        if "$BEADS_BIN" --actor "mcp-sweep-${actors}-${index}" update "$swept" --claim --json \
+          > "$root/sweep-${actors}-${index}.out" 2> "$root/sweep-${actors}-${index}.err"; then
+          printf '%s\n' "mcp-sweep-${actors}-${index}" > "$root/sweep-${actors}-${index}.winner"
+        fi
+      ) &
+      pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do
+      wait "$pid"
+    done
+    shopt -s nullglob
+    winners=("$root"/sweep-"${actors}"-*.winner)
+    shopt -u nullglob
+    if (( ${#winners[@]} != 1 )); then
+      printf 'Expected exactly one winner in the %sx sweep; found %s\n' "$actors" "${#winners[@]}" >&2
+      cat "$root"/sweep-"${actors}"-*.err >&2 || true
+      exit 1
+    fi
+    sweep_winner="$(cat "${winners[0]}")"
+    "$BEADS_BIN" show "$swept" --json | python -c '
+import json, sys
+payload = json.load(sys.stdin)
+issue = payload[0] if isinstance(payload, list) else payload
+assert issue["status"] == "in_progress", issue
+assert issue["assignee"] == sys.argv[1], issue
+' "$sweep_winner"
+    if "$BEADS_BIN" --actor "mcp-sweep-probe-${actors}" heartbeat "$swept" --json > /dev/null 2>&1; then
+      echo "sweep ${actors}x: a non-owner refreshed the owned task" >&2
+      exit 1
+    fi
+    "$BEADS_BIN" --actor "$sweep_winner" close "$swept" --reason "Native claim sweep ${actors}x complete"
+    echo "sweep ${actors}x: exactly one owner among ${actors} concurrent claimants"
+  done
+
+  # Optional real-time expiry check. The pinned upstream default is five minutes.
+  # Never accelerate this by editing the database or the host clock.
+  if [[ "${MCP_LAB_TEST_NATIVE_LEASE_EXPIRY:-0}" == 1 ]]; then
+    abandoned="$("$BEADS_BIN" create "Native lease expiry fixture" -p 1 --silent)"
+    "$BEADS_BIN" --actor mcp-abandoned update "$abandoned" --claim --json > /dev/null
+    sleep 310
+    "$BEADS_BIN" reclaim --id "$abandoned" --older-than 0s --json | python -c '
+import json, sys
+result = json.load(sys.stdin)
+assert result["count"] == 1, result
+assert result["reclaimed"][0]["id"] == sys.argv[1], result
+' "$abandoned"
+    "$BEADS_BIN" --actor mcp-recovered update "$abandoned" --claim --json > /dev/null
+    if "$BEADS_BIN" --actor mcp-abandoned heartbeat "$abandoned" --json > /dev/null 2>&1; then
+      echo "Abandoned owner refreshed a reclaimed task" >&2
+      exit 1
+    fi
+    "$BEADS_BIN" --actor mcp-recovered close "$abandoned" --reason "Native lease recovery fixture complete"
+  fi
+
   "$BEADS_BIN" backup init "$backup"
   "$BEADS_BIN" backup sync
   test -n "$(find "$backup" -mindepth 1 -print -quit)"
@@ -140,4 +271,4 @@ git clone -q "$sync_remote" "$sync_reader"
   grep -Eiq 'closed|done' <<< "$updated"
 )
 
-echo "Beads v1.3.4 task/dependency lifecycle, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
+echo "Beads v1.3.4 task/dependency lifecycle, native claim/heartbeat contention (4 actors), 2x/8x/16x/32x ownership sweeps, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"

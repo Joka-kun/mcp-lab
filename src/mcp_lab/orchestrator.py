@@ -10,6 +10,7 @@ import shutil
 import stat
 import tempfile
 import time
+import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -117,13 +118,15 @@ def start_run(
     if not check or any("\0" in argument for argument in check):
         raise ValueError("a verification executable and optional arguments are required")
     check = [_workflow_executable(check[0], worker_image), *check[1:]]
+    if patch is not None and executor is not None:
+        raise ValueError("choose either a patch or an executor")
     if queue and (not worker_image or (patch is None) == (executor is None)):
         raise ValueError("--queue requires --worker-image and exactly one patch or executor")
     if beads_task is not None:
         from mcp_lab.beads import TASK_ID
 
-        if not queue or not TASK_ID.fullmatch(beads_task):
-            raise ValueError("--beads-task requires --queue and a valid Beads task ID")
+        if not TASK_ID.fullmatch(beads_task):
+            raise ValueError("use a valid Beads task ID")
         if request_key is not None:
             raise ValueError("the Beads task ID supplies the request key")
         request_key = f"beads:{beads_task}"
@@ -133,8 +136,10 @@ def start_run(
         raise ValueError("Beads admission needs a task ID")
     if spec_change is not None and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", spec_change):
         raise ValueError("use an OpenSpec change name with --spec-change")
-    if request_key is not None and (not queue or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", request_key)):
-        raise ValueError("--request-key requires --queue and 1–128 letters, digits or ._:-")
+    if request_key is not None and not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", request_key):
+        raise ValueError("use a request key of 1–128 letters, digits or ._:-")
+    if request_key is not None and not queue and beads_task is None:
+        raise ValueError("--request-key requires --queue")
     if resource_memory_bytes is not None and (
         not isinstance(resource_memory_bytes, int)
         or isinstance(resource_memory_bytes, bool)
@@ -213,9 +218,11 @@ def start_run(
             _write(directory / "candidate.patch", candidate)
         if selected_executor is not None:
             run["executor"] = selected_executor
-        if request_key is not None:
-            run["request_key"] = request_key
-            run["request_fingerprint"] = fingerprint
+    if request_key is not None:
+        # The request key also identifies an unqueued claim (an external
+        # agent's awaiting_candidate run), so it is recorded either way.
+        run["request_key"] = request_key
+        run["request_fingerprint"] = fingerprint
     _sync_directory(directory.parent)
     if queue:
         _sync_directory(directory.parent.parent)
@@ -260,9 +267,19 @@ def _workflow_executable(value: str, image: str | None) -> str:
 def _launch(
     argv: list[str], workspace: Path, home: Path, *, image: str | None = None,
     memory_bytes: int | None = None, cpus: float | None = None,
-    timeout_seconds: int | None = None, **variables: str,
+    timeout_seconds: int | None = None, workspace_id: str | None = None,
+    idempotency_key: str | None = None, **variables: str,
 ) -> ProcessResult:
     if image is not None:
+        from mcp_lab.broker import broker_socket_from_environment
+
+        broker_socket = broker_socket_from_environment()
+        if broker_socket is not None:
+            return _launch_via_broker(
+                broker_socket, image, argv, workspace, variables,
+                memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
+                workspace_id=workspace_id, idempotency_key=idempotency_key,
+            )
         from mcp_lab.docker_worker import launch
 
         return launch(
@@ -274,6 +291,44 @@ def _launch(
         timeout_seconds=180 if timeout_seconds is None else timeout_seconds,
         max_total_output_bytes=_MAX_PATCH,
     )
+
+
+def _launch_via_broker(
+    socket_path: Path, image: str, argv: list[str], workspace: Path,
+    variables: dict[str, str], *, memory_bytes: int | None, cpus: float | None,
+    timeout_seconds: int | None, workspace_id: str | None, idempotency_key: str | None,
+) -> ProcessResult:
+    """Run one Docker worker through the Host Execution Broker.
+
+    The broker is the configured execution path when a socket is present: the
+    hardened Core has no Docker access of its own, so every worker goes through
+    the broker's authorized, audited and bounded surface. The call is
+    synchronous — it returns once the worker has finished.
+    """
+    from mcp_lab.broker import BrokerClient
+
+    if not workspace_id or not idempotency_key:
+        raise ValueError("broker execution requires a workspace id and an idempotency key")
+    limits: dict[str, object] = {}
+    if memory_bytes is not None:
+        limits["memory_bytes"] = memory_bytes
+    if cpus is not None:
+        limits["cpus"] = cpus
+    if timeout_seconds is not None:
+        limits["timeout_seconds"] = timeout_seconds
+    result = BrokerClient(socket_path).call({
+        "operation": "worker.start",
+        "idempotency_key": idempotency_key,
+        "workspace_id": workspace_id,
+        "image": image,
+        "argv": argv,
+        "checkout": str(workspace),
+        "inputs": {name: str(path) for name, path in variables.items()},
+        "limits": limits,
+    })
+    exit_code = result.get("exit_code")
+    returncode = exit_code if isinstance(exit_code, int) else 1
+    return ProcessResult(returncode, result.get("stdout", ""), result.get("stderr", ""))
 
 
 class RunBusyError(ValueError):
@@ -340,9 +395,13 @@ def _saved_candidate(directory: Path, run: dict[str, Any]) -> Path | None:
     return saved if saved.exists() else None
 
 
-def retry_run(run_id: str) -> dict[str, Any]:
+def retry_run(run_id: str, *, require_beads_attempt: str | None = None) -> dict[str, Any]:
     """Return a failed Docker run to the queue using its saved inputs."""
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None:
+            current = run.get("beads_attempt")
+            if not isinstance(current, str) or current != require_beads_attempt:
+                raise ValueError("the attempt is no longer current; re-claim the task")
         if run["status"] != "failed" or not run.get("worker_image"):
             raise ValueError("only a failed Docker workflow run can be queued for retry")
         if len(run["attempts"]) >= _MAX_ATTEMPTS:
@@ -367,17 +426,45 @@ def _remove_interrupted_checkout(directory: Path, attempt_number: int) -> None:
             shutil.rmtree(scratch)
 
 
+class _TransferredOwnership(Exception):
+    """Internal signal: the native ownership moved under a run."""
+
+    def __init__(self, owner: str):
+        super().__init__(owner)
+        self.owner = owner
+
+
 def _wait_for_beads(directory: Path, run: dict[str, Any], *, defer: bool) -> bool:
-    from mcp_lab.beads import is_ready
+    from mcp_lab.beads import OwnershipError, is_ready, owner_of
 
     admission = run["beads_admission"]
+    manifest = Path(admission["manifest"]) if admission["manifest"] else None
+    principal = run.get("beads_principal")
     try:
-        if is_ready(
-            Path(admission["root"]), run["workspace_id"], run["beads_task"],
-            manifest_path=Path(admission["manifest"]) if admission["manifest"] else None,
-        ):
+        if isinstance(principal, str):
+            # A claimed task is in_progress and has left the ready list: the
+            # native ownership of the run's principal is the live proof.
+            owner = owner_of(
+                Path(admission["root"]), run["workspace_id"], run["beads_task"],
+                manifest_path=manifest,
+            )
+            if owner is not None and owner != principal and not defer:
+                # Ownership moved under the run: report it to the agent
+                # instead of treating the task as merely not ready.
+                raise _TransferredOwnership(owner)
+            ready = owner == principal
+        else:
+            ready = is_ready(
+                Path(admission["root"]), run["workspace_id"], run["beads_task"],
+                manifest_path=manifest,
+            )
+        if ready:
             run.pop("dispatch_wait", None)
             return False
+    except _TransferredOwnership as transferred:
+        raise OwnershipError(
+            f"the task ownership was transferred to {transferred.owner}"
+        ) from None
     except (OSError, ValueError, RuntimeError) as exc:
         reason = "beads_unavailable"
         error = exc
@@ -398,8 +485,76 @@ def _wait_for_beads(directory: Path, run: dict[str, Any], *, defer: bool) -> boo
     return True
 
 
-def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover: bool = False) -> dict[str, Any]:
+class _LeaseWatchdog:
+    """Keep the native ownership lease alive while a long attempt executes.
+
+    The first beat happens immediately and subsequent beats follow at a
+    fixed interval. A rejected beat means the ownership was transferred;
+    the attempt result is then downgraded instead of being recorded, so an
+    execution longer than the native lease neither stalls nor double-runs.
+    """
+
+    def __init__(self, run: dict[str, Any], interval: float = 60.0):
+        self._run = run
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.lost = False
+
+    def start(self) -> None:
+        admission = self._run.get("beads_admission") or {}
+        principal = self._run.get("beads_principal")
+        task_id = self._run.get("beads_task")
+        workspace_id = self._run.get("workspace_id")
+        if not (
+            isinstance(principal, str) and isinstance(task_id, str)
+            and isinstance(workspace_id, str) and admission
+        ):
+            return
+        self._thread = threading.Thread(
+            target=self._beat,
+            args=(
+                Path(admission["root"]), workspace_id, task_id, principal,
+                Path(admission["manifest"]) if admission.get("manifest") else None,
+            ),
+            name="mcp-lab-lease-watchdog",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _beat(
+        self, root: Path, workspace_id: str, task_id: str,
+        principal: str, manifest: Path | None,
+    ) -> None:
+        from mcp_lab import beads as beads_service
+
+        while not self._stop.is_set():
+            try:
+                if not beads_service.heartbeat(
+                    root, workspace_id, task_id, principal, manifest_path=manifest,
+                ):
+                    self.lost = True
+                    return
+            except (OSError, ValueError, RuntimeError):
+                pass
+            self._stop.wait(self._interval)
+
+    def stop(self) -> bool:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        return self.lost
+
+
+def resume_run(
+    run_id: str, patch: Path | None, executor: str | None, *,
+    recover: bool = False, require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None:
+            current = run.get("beads_attempt")
+            if not isinstance(current, str) or current != require_beads_attempt:
+                raise ValueError("the attempt is no longer current; re-claim the task")
         if recover and run["status"] not in {"queued", "running"}:
             return run
         if run["status"] == "cancelled":
@@ -461,11 +616,18 @@ def resume_run(run_id: str, patch: Path | None, executor: str | None, *, recover
         run.pop("result_sha256", None)
         run["status"] = "running"
         _save(directory, run)
+        watch = _LeaseWatchdog(run)
+        watch.start()
         try:
             with tempfile.TemporaryDirectory(prefix="checkout-", dir=attempt_dir) as scratch:
                 _verify(root, directory, attempt_dir, Path(scratch), run, attempt, candidate, selected_executor)
         except (OSError, ValueError, RuntimeError) as exc:
             attempt.update(status="failed", error=str(exc))
+        if watch.stop() and attempt["status"] == "verified":
+            attempt.update(
+                status="interrupted",
+                error="the task ownership was transferred during verification",
+            )
         run["status"] = attempt["status"]
         run_store.save(run, completing=attempt["id"])
         return run
@@ -533,6 +695,8 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),
                     memory_bytes=run.get("resource_memory_bytes"),
+                    workspace_id=run["workspace_id"],
+                    idempotency_key=f"{run['id']}:review",
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),
                 )
@@ -571,6 +735,8 @@ def _verify(
             memory_bytes=run.get("resource_memory_bytes"),
             cpus=run.get("resource_cpus"),
             timeout_seconds=run.get("resource_timeout_seconds"),
+            workspace_id=run["workspace_id"],
+            idempotency_key=f"{run['id']}:{attempt['id']}:executor",
             MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
         )
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
@@ -594,6 +760,8 @@ def _verify(
         memory_bytes=run.get("resource_memory_bytes"),
         cpus=run.get("resource_cpus"),
         timeout_seconds=run.get("resource_timeout_seconds"),
+        workspace_id=run["workspace_id"],
+        idempotency_key=f"{run['id']}:{attempt['id']}:check",
     )
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())
@@ -633,33 +801,31 @@ def _validate_slot_count(jobs: int) -> int:
     return jobs
 
 
-def _memory_budget_for(run_id: str) -> int:
-    """The run's declared memory requirement, or the shared default budget."""
+def _budgets_for(run_id: str) -> tuple[int, float]:
+    """The run's declared memory and CPU budgets, or the shared defaults.
+
+    A single store read serves both budgets, so dispatching a candidate
+    run never pays two loads for the same record.
+    """
     try:
         run = run_store.load(Path("runs") / run_id)
+        memory = RUN_MEMORY_BYTES
         declared = run.get("resource_memory_bytes")
         if isinstance(declared, int) and not isinstance(declared, bool) and declared > 0:
-            return declared
-    except (OSError, ValueError, RuntimeError):
-        pass
-    return RUN_MEMORY_BYTES
-
-
-
-def _cpu_budget_for(run_id: str) -> float:
-    """The run's declared CPU requirement, or the shared default budget."""
-    try:
-        run = run_store.load(Path("runs") / run_id)
-        declared = run.get("resource_cpus")
+            memory = declared
+        cpus = float(RUN_CPUS)
+        declared_cpus = run.get("resource_cpus")
         if (
-            isinstance(declared, (int, float))
-            and not isinstance(declared, bool)
-            and declared > 0
+            isinstance(declared_cpus, (int, float))
+            and not isinstance(declared_cpus, bool)
+            and declared_cpus > 0
         ):
-            return float(declared)
+            cpus = float(declared_cpus)
+        return memory, cpus
     except (OSError, ValueError, RuntimeError):
-        pass
-    return float(RUN_CPUS)
+        return RUN_MEMORY_BYTES, float(RUN_CPUS)
+
+
 
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
@@ -815,8 +981,7 @@ def work_queue(
                                 break
                         else:
                             break
-                        budget = _memory_budget_for(run_id)
-                        cpus = _cpu_budget_for(run_id)
+                        budget, cpus = _budgets_for(run_id)
                         if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES:
                             active[run_id] = (
                                 budget, cpus, time.monotonic() + _REPORT_LAG_SECONDS,

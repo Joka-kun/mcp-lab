@@ -37,26 +37,127 @@ returned contexts.
 ### Requirement: Independent agent coordination
 
 MCP Lab SHALL let any number of independent AI clients claim and execute
-engineering tasks without manual coordination: claims carry agent identity
-and attempt identity, an abandoned claim expires and can be reclaimed by
-another agent on the same run, agent activity refreshes the lease, and
-stale workers are fenced.
+engineering tasks without manual coordination, with task ownership held by
+the native Beads primitives: claims carry a server-observed session principal
+and a mandatory attempt token, an abandoned ownership expires with the native
+lease and can be reclaimed by another session on the same run, agent activity
+heartbeats the lease through an explicit authorized operation, and stale
+workers are fenced by the attempt token.
 
 #### Scenario: Several agents compete for one Beads task
 
-- **WHEN** clients with different agent identifiers claim the same Beads
-  task concurrently
+- **WHEN** clients on different MCP sessions claim the same Beads task
+  concurrently through the native claim primitive
 - **THEN** exactly one run exists for the task and the claim result
-  identifies the winning agent
-- **AND** losing clients receive the recorded run instead of a duplicate
+  identifies the winning principal
+- **AND** losing clients receive the recorded run and the current owner
+  instead of a duplicate, and they neither create nor mutate the execution
+  record nor observe the owner's attempt token
 
 #### Scenario: An abandoned claim expires
 
-- **WHEN** a claimed run receives no agent activity beyond the lease window
-- **THEN** another agent may reclaim the same run, transferring ownership
+- **WHEN** a claimed task receives no agent activity beyond the native lease
+  window
+- **THEN** another session may reclaim the same ownership on the task and
+  claim the run, transferring ownership
 - **AND** no second run is created for the task
 
 #### Scenario: A stale worker submits a result
 
-- **WHEN** a worker whose attempt is no longer current submits a result
+- **WHEN** a worker whose attempt token is no longer current submits a result
 - **THEN** MCP Lab rejects the submission rather than merging it
+
+#### Scenario: The executor identity is bound to the session
+
+- **WHEN** a client claims a task with an arbitrary `agent_id`
+- **THEN** the ownership principal derives from the server-observed MCP
+  session and the supplied name is stored only as an advisory label
+- **AND** a heartbeat or result from a different session principal cannot
+  impersonate the owner
+
+#### Scenario: The same session reclaims a task after losing the lease
+
+- **WHEN** a session loses its ownership, another session reclaims the task,
+  and the first session later reclaims it again
+- **THEN** every ownership period carries a distinct attempt token
+- **AND** results from the earlier period of the same session are rejected
+
+#### Scenario: A missing token is never an implicit bypass
+
+- **WHEN** an agent state change arrives without the current attempt token
+- **THEN** MCP Lab rejects it explicitly instead of treating the absence as
+  authorization
+- **AND** the separately authorized operator path remains the only route
+  that does not carry the token
+
+#### Scenario: A claim without inputs awaits an external candidate
+
+- **WHEN** a session claims a task without a patch or an executor
+- **THEN** MCP Lab creates a run that waits in `awaiting_candidate` for the
+  agent's submission instead of failing the claim
+- **AND** the coordinator never dispatches that run before a candidate
+  arrives
+
+### Requirement: Beads and SQLite ownership reconciliation
+
+MCP Lab SHALL keep one authority per responsibility — Beads owns engineering
+tasks, dependencies and owners; SQLite owns execution state, attempts,
+results and technical audit — and SHALL reconcile the window between a Beads
+claim and its run record without an additional service.
+
+#### Scenario: A crash between the Beads claim and the run record
+
+- **WHEN** a process dies after claiming a task in Beads but before its run
+  record is committed
+- **THEN** the ownership expires with the native lease
+- **AND** the next claim reclaims it and the idempotent submission creates
+  the missing run without duplicating work
+
+#### Scenario: Ownership is transferred while a run is executing
+
+- **WHEN** a run's Beads ownership is transferred to another session while
+  its attempt is executing or pending submission
+- **THEN** the attempt token fences the superseded ownership
+- **AND** exactly one result is recorded and the task is closed once with a
+  CAS-verified receipt
+
+#### Scenario: A transfer during completion fails the CAS close
+
+- **WHEN** a run's task ownership is transferred between the verification
+  check and the completion write
+- **THEN** the guarded update finds its precondition no longer holds, writes
+  nothing, and reports the transferred ownership
+- **AND** the new owner closes the task with the receipt, and the closed
+  task carries exactly one receipt
+
+### Requirement: Read and authority boundary
+
+MCP Lab SHALL enforce the read/authority boundary on its MCP surface: the
+state-changing developer tools exist only in the full mode, the pure reads
+are available in both modes, a pure read never refreshes the ownership lease
+and never discloses the attempt token, and lease renewal is an explicit
+authorized operation bound to the current owner and token.
+
+#### Scenario: Read-only mode excludes state changes
+
+- **WHEN** a read-only MCP client lists the tool surface
+- **THEN** the state-changing developer tools (claim, submit, heartbeat,
+  resume, complete) are absent
+- **AND** the pure developer reads and the infrastructure reads remain
+  available
+
+#### Scenario: A read never renews or discloses ownership
+
+- **WHEN** an agent reads the context or the results of a run
+- **THEN** the native ownership lease is not refreshed by the read
+- **AND** the attempt token is not disclosed by the read
+
+#### Scenario: The lease is renewed explicitly
+
+- **WHEN** the authorized owner renews the lease with the current attempt
+  token
+- **THEN** the native Beads heartbeat refreshes the lease and reports the
+  ownership as current
+- **AND** a foreign principal, a missing token or a superseded token is
+  refused, and a transferred ownership is reported instead of silently
+  renewed

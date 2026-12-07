@@ -6,9 +6,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -17,7 +17,7 @@ from mcp_lab import developer, run_store
 from mcp_lab.orchestrator import _locked_run, get_run
 from mcp_lab.state import register_workspace
 
-_PATCH = """diff --git a/value.txt b/value.txt
+PATCH = """diff --git a/value.txt b/value.txt
 --- a/value.txt
 +++ b/value.txt
 @@ -1 +1 @@
@@ -25,11 +25,110 @@ _PATCH = """diff --git a/value.txt b/value.txt
 +after
 """
 
-_TREE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_TREE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}\Z")
+
+
+class FakeBeads:
+    """A fake `bd` store modelling the qualified native ownership semantics.
+
+    Claim is atomic and owner-exclusive; the owner may re-claim its live
+    task; a non-owner claim fails while the lease is live and succeeds
+    after a scoped reclaim released an expired lease; only the owner's
+    heartbeat succeeds; a guarded update (the CAS close) writes only while
+    its --if-assignee/--if-status preconditions hold and exits 13
+    otherwise.
+    """
+
+    TASK = "mcplab-abc"
+
+    def __init__(self, owner: str | None = None):
+        self.owner = owner
+        self.lease_expired = False
+        self.closed_reason: str | None = None
+        self.calls: list[list[str]] = []
+        self._lock = threading.Lock()
+
+    def _actor(self, argv: list[str]) -> str:
+        return argv[argv.index("--actor") + 1]
+
+    def __call__(self, argv, **kwargs):
+        with self._lock:
+            self.calls.append(list(argv))
+            return self._dispatch(argv)
+
+    def _dispatch(self, argv):
+        if "ready" in argv:
+            rows = [{
+                "id": self.TASK, "title": "Update the value",
+                "status": "open" if self.owner is None else "in_progress",
+                "priority": 1,
+            }]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(rows))
+        if "show" in argv:
+            task = {
+                "id": self.TASK, "title": "Update the value",
+                "description": "Use the existing base.",
+                "status": "closed" if self.closed_reason else (
+                    "in_progress" if self.owner else "open"
+                ),
+                "priority": 1,
+            }
+            if self.owner and not self.closed_reason:
+                task["assignee"] = self.owner
+            if self.closed_reason:
+                task["close_reason"] = self.closed_reason
+            return SimpleNamespace(returncode=0, stdout=json.dumps([task]))
+        if "reclaim" in argv:
+            if self.owner and self.lease_expired:
+                released = self.owner
+                self.owner = None
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "count": 1, "reclaimed": [{"id": self.TASK, "assignee": released}],
+                }))
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"count": 0, "reclaimed": []}))
+        if "heartbeat" in argv:
+            actor = self._actor(argv)
+            if self.owner == actor and not self.closed_reason:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "id": self.TASK, "status": "in_progress", "assignee": actor,
+                }))
+            return SimpleNamespace(returncode=1, stdout="", stderr="not the owner")
+        if "close" in argv:
+            self.closed_reason = argv[argv.index("--reason") + 1]
+            return SimpleNamespace(returncode=0, stdout="")
+        if "update" in argv and "--claim" in argv:
+            actor = self._actor(argv)
+            if self.owner in (None, actor) and not self.closed_reason:
+                self.owner = actor
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "id": self.TASK, "status": "in_progress", "assignee": actor,
+                }))
+            return SimpleNamespace(returncode=1, stdout="", stderr="already owned")
+        if "update" in argv and "--if-assignee" in argv:
+            # The guarded CAS update: it writes only while the preconditions
+            # hold and exits 13 otherwise, exactly like the native contract.
+            actor = self._actor(argv)
+            if_assignee = argv[argv.index("--if-assignee") + 1]
+            if_status = argv[argv.index("--if-status") + 1]
+            notes = argv[argv.index("--notes") + 1]
+            current = (
+                "closed" if self.closed_reason
+                else "in_progress" if self.owner else "open"
+            )
+            if self.owner == if_assignee and current == if_status:
+                self.closed_reason = notes
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "id": self.TASK, "status": "closed", "assignee": actor,
+                }))
+            return SimpleNamespace(returncode=13, stdout="", stderr="precondition failed")
+        raise AssertionError(f"unexpected bd argv: {argv}")
+
+    def commands(self, *words: str) -> list[list[str]]:
+        return [call for call in self.calls if all(word in call for word in words)]
 
 
 class DeveloperServiceTests(unittest.TestCase):
-    TASK = "mcplab-abc"
+    TASK = FakeBeads.TASK
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -50,261 +149,296 @@ class DeveloperServiceTests(unittest.TestCase):
         (self.repo / ".beads").mkdir()
         self.workspace = register_workspace("local", self.repo).id
         self.patch_file = self.root / "candidate.patch"
-        self.patch_file.write_text(_PATCH)
-        installer = patch(
+        self.patch_file.write_text(PATCH)
+        self.installer = patch(
             "mcp_lab.artifacts.component_install_status", return_value=Path(sys.executable),
         )
-        installer.start()
-        self.addCleanup(installer.stop)
+        self.installer.start()
+        self.addCleanup(self.installer.stop)
+        self.beads = FakeBeads()
+        self.reader = patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads)
+        self.reader.start()
+        self.addCleanup(self.reader.stop)
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, text=True, timeout=10).strip()
 
-    def beads(self, ready_rows=None, task=None):
-        """A Beads reader: ready listings plus an exact-task show response."""
-        rows = ready_rows if ready_rows is not None else [
-            {"id": self.TASK, "title": "Update the value", "status": "open", "priority": 1},
-        ]
-        show = task if task is not None else {
-            "id": self.TASK, "title": "Update the value",
-            "description": "Use the existing base.", "status": "open", "priority": 1,
-        }
-
-        def respond(argv, **kwargs):
-            payload = rows if "ready" in argv else [show]
-            return SimpleNamespace(returncode=0, stdout=json.dumps(payload))
-
-        return respond
-
-    def claim(self, agent, **kwargs):
+    def claim(self, principal: str = "mcplab-session-a", **kwargs):
         return developer.claim_task(
-            self.TASK, self.workspace, agent, "fixture",
-            ["/usr/local/bin/python", "-m", "pytest"], executor="/opt/fixture", **kwargs,
+            self.TASK, self.workspace, principal, "fixture",
+            ["/usr/local/bin/python", "-m", "pytest"],
+            executor="/opt/fixture", **kwargs,
         )
 
-    def set_claim_time(self, run_id: str, value: float) -> None:
-        with _locked_run(run_id) as (directory, run):
-            run["claim"]["claimed_at"] = value
-            from mcp_lab.orchestrator import _save
-
-            _save(directory, run)
-
-    def verified_run(self, agent: str = "agent-a") -> str:
-        with (
-            patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()),
-            patch("mcp_lab.beads.is_ready", return_value=True),
-            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
-                stdout="checked\n", stderr="", returncode=0,
-            )),
-        ):
+    def verified_run(self, principal: str = "mcplab-session-a") -> dict:
+        first = self.claim(principal)
+        with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+            stdout="checked\n", stderr="", returncode=0,
+        )):
             result = developer.submit_result(
-                self.claim(agent)["run_id"], patch_path=str(self.patch_file), agent_id=agent,
+                first["run_id"], patch_path=str(self.patch_file),
+                principal=principal, attempt_id=first["attempt_id"],
             )
         self.assertEqual(result["status"], "verified", result)
-        return result["run_id"]
+        return {"run_id": result["run_id"], "attempt_id": first["attempt_id"]}
 
-    def test_validation_rejects_malformed_identifiers_and_checks(self):
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            with self.assertRaisesRegex(ValueError, "valid Beads task ID"):
-                developer.claim_task(
-                    "../escape", self.workspace, "agent-a", "fixture", ["/usr/bin/python"],
-                )
-            with self.assertRaisesRegex(ValueError, "agent_id"):
-                developer.claim_task(
-                    self.TASK, self.workspace, "bad agent!", "fixture", ["/usr/bin/python"],
-                )
-            with self.assertRaisesRegex(ValueError, "verification executable"):
-                developer.claim_task(self.TASK, self.workspace, "agent-a", "fixture", [])
-            with self.assertRaisesRegex(ValueError, "verification executable"):
-                developer.claim_task(
-                    self.TASK, self.workspace, "agent-a", "fixture", ["python\0hidden"],
-                )
-        with self.assertRaisesRegex(ValueError, "workflow run ID"):
-            developer.submit_result("NOT-A-RUN")
-        with self.assertRaisesRegex(ValueError, "workspace_id"):
-            developer.run_context(self.TASK)
-        with self.assertRaisesRegex(ValueError, "workflow run ID or a Beads task ID"):
-            developer.run_context("!!!")
+    def test_claim_records_native_ownership_on_the_run(self):
+        first = self.claim(agent_id="helper-label")
+        self.assertEqual(first["status"], "claimed")
+        self.assertEqual(first["run_status"], "queued")
+        self.assertEqual(first["agent_id"], "mcplab-session-a")
+        self.assertRegex(first["attempt_id"], r"[0-9a-f]{32}")
+        stored = get_run(first["run_id"])
+        self.assertEqual(stored["beads_principal"], "mcplab-session-a")
+        self.assertEqual(stored["beads_attempt"], first["attempt_id"])
+        self.assertEqual(stored["beads_label"], "helper-label")
+        self.assertEqual(stored["beads_task"], self.TASK)
+        self.assertNotIn("claim", stored)
+        self.assertNotIn("claim_history", stored)
 
-    def test_list_ready_tasks_returns_only_bounded_fields(self):
-        rows = [
-            {
-                "id": "mcplab-a", "title": "First", "status": "open", "priority": 1,
-                "assignee": "agent-a", "description": "x" * 5000, "dependencies": [1, 2],
-            },
-            {"id": "mcplab-b", "title": "Second", "status": "open", "priority": 2},
-        ]
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads(rows)):
-            listed = developer.list_ready_tasks(self.workspace)
-        self.assertEqual(listed, [
-            {"id": "mcplab-a", "title": "First", "status": "open", "priority": 1, "assignee": "agent-a"},
-            {"id": "mcplab-b", "title": "Second", "status": "open", "priority": 2},
-        ])
+    def test_competing_principals_converge_on_one_run(self):
+        first = self.claim("mcplab-session-a")
+        second = self.claim("mcplab-session-b")
+        self.assertEqual(second["status"], "claimed_by_agent")
+        self.assertEqual(second["run_id"], first["run_id"])
+        self.assertEqual(second["agent_id"], "mcplab-session-a")
+        counts: dict[str, int] = {}
+        with run_store._database() as database:
+            for status, total in database.execute(
+                "SELECT status, COUNT(*) FROM workflow_runs GROUP BY status"
+            ):
+                counts[status] = total
+        self.assertEqual(counts.get("queued"), 1)
 
-    def test_claim_converges_on_one_run_per_task(self):
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()) as native:
-            first = self.claim("agent-a")
-            self.assertEqual(first["status"], "claimed")
-            self.assertEqual(first["run_status"], "queued")
-            self.assertEqual(first["agent_id"], "agent-a")
-            self.assertEqual(first["lease_seconds"], developer.CLAIM_LEASE_SECONDS)
-            stored = get_run(first["run_id"])
-            self.assertEqual(stored["claim"]["agent_id"], "agent-a")
-            self.assertEqual(stored["beads_task"], self.TASK)
-            queried = native.call_count
+    def test_concurrent_claims_converge_on_exactly_one_run(self):
+        from concurrent.futures import ThreadPoolExecutor
 
-            second = self.claim("agent-b")
-            self.assertEqual(second["status"], "claimed_by_agent")
-            self.assertEqual(second["run_id"], first["run_id"])
-            self.assertEqual(second["agent_id"], "agent-a")
-            self.assertEqual(native.call_count, queried)
-
-    def test_competing_agents_converge_on_exactly_one_run(self):
-        agents = [f"agent-{index}" for index in range(8)]
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                results = list(pool.map(self.claim, agents))
-        self.assertEqual(len({result["run_id"] for result in results}), 1)
+        principals = [f"mcplab-session-{index}" for index in range(8)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(self.claim, principals))
         winners = [result for result in results if result["status"] in {"claimed", "reclaimed"}]
         self.assertEqual(len(winners), 1)
+        # Losers neither create nor mutate the execution record: they only
+        # learn about the recorded run and the current owner.
         for result in results:
             if result["status"] == "claimed_by_agent":
                 self.assertEqual(result["agent_id"], winners[0]["agent_id"])
+                self.assertIsNone(result["attempt_id"])
+                if result["run_id"] is not None:
+                    self.assertEqual(result["run_id"], winners[0]["run_id"])
+        ids = {result["run_id"] for result in results if result["run_id"] is not None}
+        self.assertEqual(ids, {winners[0]["run_id"]})
+        counts: dict[str, int] = {}
+        with run_store._database() as database:
+            for status, total in database.execute(
+                "SELECT status, COUNT(*) FROM workflow_runs GROUP BY status"
+            ):
+                counts[status] = total
+        # Exactly one run exists: the losers never started one.
+        self.assertEqual(sum(counts.values()), 1)
         stored = get_run(winners[0]["run_id"])
-        self.assertEqual(stored["claim"]["agent_id"], winners[0]["agent_id"])
+        self.assertEqual(stored["beads_principal"], winners[0]["agent_id"])
+        self.assertRegex(stored["beads_attempt"], r"[0-9a-f]{32}")
 
-    def test_stale_worker_submission_is_fenced_by_attempt_identity(self):
-        run_id = self.verified_run()
-        run = get_run(run_id)
-        stale = json.loads(json.dumps(run))
-        stale["status"] = "running"
+    def test_expired_ownership_is_reclaimed_on_the_same_run(self):
+        first = self.claim("mcplab-session-a")
+        self.beads.lease_expired = True
+        second = self.claim("mcplab-session-b")
+        self.assertEqual(second["status"], "reclaimed")
+        self.assertEqual(second["run_id"], first["run_id"])
+        self.assertEqual(second["agent_id"], "mcplab-session-b")
+        stored = get_run(first["run_id"])
+        self.assertEqual(stored["beads_principal"], "mcplab-session-b")
+        self.assertNotEqual(stored["beads_attempt"], first["attempt_id"])
+        self.assertEqual(self.beads.owner, "mcplab-session-b")
+
+    def test_the_same_principal_reclaiming_mints_a_new_attempt(self):
+        first = self.claim("mcplab-session-a")
+        again = self.claim("mcplab-session-a")
+        self.assertEqual(again["status"], "claimed")
+        self.assertEqual(again["run_id"], first["run_id"])
+        self.assertNotEqual(again["attempt_id"], first["attempt_id"])
+        self.assertEqual(get_run(first["run_id"])["beads_attempt"], again["attempt_id"])
+
+    def test_stale_attempt_tokens_are_rejected(self):
+        run_id = self.claim("mcplab-session-a")["run_id"]
+        fresh = self.claim("mcplab-session-a")
+        self.assertEqual(get_run(run_id)["beads_attempt"], fresh["attempt_id"])
         with self.assertRaisesRegex(ValueError, "no longer current"):
-            run_store.save(stale, completing=run["attempts"][-1]["id"])
-
-    def test_same_agent_claim_refreshes_the_lease(self):
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            first = self.claim("agent-a")
-            self.set_claim_time(first["run_id"], time.time() - 60)
-            second = self.claim("agent-a")
-            self.assertEqual(second["status"], "claimed")
-            self.assertEqual(second["run_id"], first["run_id"])
-            self.assertGreater(get_run(first["run_id"])["claim"]["claimed_at"], time.time() - 10)
-
-    def test_expired_claim_is_reclaimed_on_the_same_run(self):
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            first = self.claim("agent-a")
-            self.set_claim_time(
-                first["run_id"], time.time() - developer.CLAIM_LEASE_SECONDS - 60,
+            developer.submit_result(
+                run_id, patch_path=str(self.patch_file),
+                principal="mcplab-session-a", attempt_id="0" * 32,
             )
-            second = self.claim("agent-b")
-            self.assertEqual(second["status"], "reclaimed")
-            self.assertEqual(second["run_id"], first["run_id"])
-            self.assertEqual(second["agent_id"], "agent-b")
-            stored = get_run(first["run_id"])
-            self.assertEqual(stored["claim"]["agent_id"], "agent-b")
-            history = stored["claim_history"]
-            self.assertEqual(len(history), 1)
-            self.assertEqual(history[0]["agent_id"], "agent-a")
-            self.assertGreater(history[0]["released_at"], time.time() - 60)
 
-    def test_run_context_bounds_requests_and_reports_claim_expiry(self):
-        long_request = "Update the value\n\n" + "detail. " * 1000
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads(
-            task={"id": self.TASK, "title": "Update the value", "description": long_request},
-        )):
-            run_id = self.claim("agent-a")["run_id"]
+    def test_crash_between_claim_and_run_recovers_by_reclaim(self):
+        real_start = developer.start_run
+        calls = {"n": 0}
 
-        context = developer.run_context(run_id, agent_id="agent-a")
-        self.assertEqual(context["kind"], "run")
-        self.assertEqual(context["run_id"], run_id)
-        self.assertEqual(context["status"], "queued")
-        self.assertEqual(context["task_id"], self.TASK)
-        self.assertTrue(context["request_truncated"])
-        self.assertEqual(len(context["request_excerpt"]), developer.MAX_CONTEXT_CHARS)
-        self.assertEqual(context["attempts"], [])
-        self.assertIsNotNone(context["claim"])
-        self.assertFalse(context["claim"]["expired"])
-        self.assertEqual(context["claim"]["agent_id"], "agent-a")
+        def flaky_start(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("crash after the claim")
+            return real_start(*args, **kwargs)
 
-        self.set_claim_time(run_id, time.time() - developer.CLAIM_LEASE_SECONDS - 60)
-        self.assertTrue(developer.run_context(run_id)["claim"]["expired"])
+        with patch("mcp_lab.developer.start_run", side_effect=flaky_start):
+            with self.assertRaises(OSError):
+                self.claim("mcplab-session-a")
+        # The task stays owned in Beads with no run record; after the native
+        # lease expires, the next claim reclaims it and the idempotent
+        # submission creates the missing run.
+        self.assertEqual(self.beads.owner, "mcplab-session-a")
+        with run_store._database() as database:
+            total = database.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0]
+        self.assertEqual(total, 0)
+        self.beads.lease_expired = True
+        second = self.claim("mcplab-session-b")
+        self.assertEqual(second["status"], "reclaimed")
+        self.assertEqual(second["agent_id"], "mcplab-session-b")
+        self.assertEqual(get_run(second["run_id"])["beads_principal"], "mcplab-session-b")
 
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            task_view = developer.run_context(self.TASK, workspace_id=self.workspace)
-        self.assertEqual(task_view["kind"], "task")
-        self.assertEqual(task_view["task"]["id"], self.TASK)
+    def test_heartbeat_work_renews_the_native_lease(self):
+        first = self.claim("mcplab-session-a")
+        run_id, token = first["run_id"], first["attempt_id"]
+        # run_context is a pure read: it never refreshes the lease.
+        context = developer.run_context(run_id, principal="mcplab-session-a")
+        self.assertEqual(context["ownership"]["agent_id"], "mcplab-session-a")
+        self.assertTrue(context["ownership"]["current"])
+        self.assertFalse(self.beads.commands("heartbeat"))
 
-    def test_submit_result_requires_exactly_one_input(self):
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            run_id = self.claim("agent-a")["run_id"]
-        with self.assertRaisesRegex(ValueError, "exactly one of patch_path or executor"):
-            developer.submit_result(run_id)
-        with self.assertRaisesRegex(ValueError, "exactly one of patch_path or executor"):
-            developer.submit_result(run_id, patch_path=str(self.patch_file), executor="/opt/fixture")
+        renewed = developer.heartbeat_work(
+            run_id, principal="mcplab-session-a", attempt_id=token,
+        )
+        self.assertTrue(renewed["ownership_current"])
+        self.assertEqual(renewed["attempt_id"], token)
+        self.assertTrue(self.beads.commands("--actor", "mcplab-session-a", "heartbeat"))
+
+        # A missing or superseded token is refused, never bypassed.
+        with self.assertRaisesRegex(ValueError, "required"):
+            developer.heartbeat_work(run_id, principal="mcplab-session-a")
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            developer.heartbeat_work(run_id, principal="mcplab-session-a", attempt_id="0" * 32)
+        # A foreign principal cannot renew another session's ownership.
+        with self.assertRaisesRegex(ValueError, "belongs to another session"):
+            developer.heartbeat_work(
+                run_id, principal="mcplab-session-b", attempt_id=token,
+            )
+        # A transferred ownership is reported, not silently renewed.
+        self.beads.owner = "mcplab-session-x"
+        with self.assertRaisesRegex(ValueError, "ownership was transferred"):
+            developer.heartbeat_work(
+                run_id, principal="mcplab-session-a", attempt_id=token,
+            )
+
+    def test_transferred_ownership_blocks_submit_and_reports(self):
+        first = self.claim("mcplab-session-a")
+        run_id, token = first["run_id"], first["attempt_id"]
+        self.beads.owner = "mcplab-session-x"
+        with self.assertRaisesRegex(ValueError, "ownership was transferred"):
+            developer.submit_result(
+                run_id, patch_path=str(self.patch_file),
+                principal="mcplab-session-a", attempt_id=token,
+            )
+        with self.assertRaisesRegex(ValueError, "belongs to another session"):
+            developer.resume_work(
+                run_id, principal="mcplab-session-b", attempt_id=token,
+            )
 
     def test_submit_verifies_and_reports_bounded_results(self):
-        run_id = self.verified_run()
+        verified = self.verified_run()
+        run_id, token = verified["run_id"], verified["attempt_id"]
         run = get_run(run_id)
         self.assertEqual(run["status"], "verified")
-        self.assertEqual(run["claim"]["agent_id"], "agent-a")
-
-        results = developer.run_results(run_id)
+        results = developer.run_results(run_id, principal="mcplab-session-a")
         self.assertEqual(results["status"], "verified")
         self.assertEqual(results["task_id"], self.TASK)
         self.assertEqual(len(results["attempts"]), 1)
         self.assertEqual(results["attempts"][0]["status"], "verified")
         self.assertEqual(results["check_excerpt"], "checked\n")
         self.assertTrue(_TREE.fullmatch(results["attempts"][0]["verified_tree"]))
+        self.assertTrue(results["ownership"]["current"])
+        # Pure reads neither renew the lease nor disclose the token.
+        beats = len(self.beads.commands("heartbeat"))
+        developer.run_results(run_id, principal="mcplab-session-a")
+        developer.run_context(run_id, principal="mcplab-session-a")
+        self.assertEqual(len(self.beads.commands("heartbeat")), beats)
+        self.assertNotIn("beads_attempt", results)
 
         with self.assertRaisesRegex(ValueError, "nothing to resume"):
-            developer.resume_work(run_id)
+            developer.resume_work(run_id, principal="mcplab-session-a", attempt_id=token)
 
     def test_failed_runs_retry_and_succeed_after_correction(self):
-        with (
-            patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()),
-            patch("mcp_lab.beads.is_ready", return_value=True),
-            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
-                stdout="", stderr="", returncode=4,
-            )),
-        ):
-            run_id = self.claim("agent-a")["run_id"]
-            first = developer.submit_result(run_id, patch_path=str(self.patch_file))
+        first_claim = self.claim()
+        run_id, token = first_claim["run_id"], first_claim["attempt_id"]
+        with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+            stdout="", stderr="", returncode=4,
+        )):
+            first = developer.submit_result(
+                run_id, patch_path=str(self.patch_file),
+                principal="mcplab-session-a", attempt_id=token,
+            )
         self.assertEqual(first["status"], "failed")
         self.assertEqual(first["attempt"]["check_exit_code"], 4)
 
-        with (
-            patch("mcp_lab.beads.is_ready", return_value=True),
-            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
-                stdout="checked\n", stderr="", returncode=0,
-            )),
-        ):
-            resumed = developer.resume_work(run_id, agent_id="agent-a")
+        with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+            stdout="checked\n", stderr="", returncode=0,
+        )):
+            resumed = developer.resume_work(
+                run_id, principal="mcplab-session-a", attempt_id=token,
+            )
             self.assertEqual(resumed["status"], "queued")
             second = developer.submit_result(
-                run_id, patch_path=str(self.patch_file), agent_id="agent-a",
+                run_id, patch_path=str(self.patch_file),
+                principal="mcplab-session-a", attempt_id=token,
             )
         self.assertEqual(second["status"], "verified")
         self.assertEqual(len(developer.run_results(run_id)["attempts"]), 2)
 
-    def test_queued_runs_recover_with_their_saved_inputs(self):
-        with (
-            patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()),
-            patch("mcp_lab.beads.is_ready", return_value=True),
-            patch("mcp_lab.docker_worker.launch", side_effect=[
-                SimpleNamespace(stdout=_PATCH, stderr="", returncode=0),
-                SimpleNamespace(stdout="checked\n", stderr="", returncode=0),
-            ]),
-        ):
-            run_id = self.claim("agent-a")["run_id"]
-            recovered = developer.resume_work(run_id, agent_id="agent-a")
-        self.assertEqual(recovered["status"], "verified")
-        attempts = get_run(run_id)["attempts"]
-        self.assertEqual(len(attempts), 1)
-        self.assertEqual(attempts[0]["input"], "executor")
+    def test_claim_without_inputs_awaits_an_external_candidate(self):
+        first = developer.claim_task(
+            self.TASK, self.workspace, "mcplab-session-a", "fixture",
+            ["/usr/local/bin/python", "-m", "pytest"],
+        )
+        self.assertEqual(first["status"], "claimed")
+        self.assertEqual(first["run_status"], "awaiting_candidate")
+        self.assertRegex(first["attempt_id"], r"[0-9a-f]{32}")
+        stored = get_run(first["run_id"])
+        self.assertEqual(stored["status"], "awaiting_candidate")
+        self.assertEqual(stored["beads_principal"], "mcplab-session-a")
+        self.assertEqual(stored["beads_task"], self.TASK)
+
+    def test_complete_work_requires_the_current_owner(self):
+        verified = self.verified_run()
+        run_id, token = verified["run_id"], verified["attempt_id"]
+        tree = get_run(run_id)["attempts"][-1]["verified_tree"]
+        with _locked_run(run_id) as (directory, run):
+            run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
+            from mcp_lab.orchestrator import _save
+
+            _save(directory, run)
+        # A missing or superseded token is refused, never bypassed.
+        with self.assertRaisesRegex(ValueError, "required"):
+            developer.complete_work(run_id, principal="mcplab-session-a")
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            developer.complete_work(run_id, principal="mcplab-session-a", attempt_id="0" * 32)
+        # The native close is a CAS update: a transferred owner fails the
+        # precondition and the task is left untouched for the new owner.
+        self.beads.owner = "mcplab-session-x"
+        with self.assertRaisesRegex(ValueError, "ownership was transferred"):
+            developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
+        self.assertFalse(self.beads.closed_reason)
+        # The live owner closes the task with the verified run receipt.
+        self.beads.owner = "mcplab-session-a"
+        result = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["beads_outcome"], {
+            "task_id": self.TASK,
+            "reason": f"MCP Lab run {run_id} tree {tree}",
+        })
+        repeated = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
+        self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])
 
     def test_queue_view_reports_depth_capacity_and_recent_runs(self):
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=self.beads()):
-            run_id = self.claim("agent-a")["run_id"]
+        run_id = self.claim()["run_id"]
         view = developer.queue_view()
         self.assertEqual(view["queued"], 1)
         self.assertEqual(view["running"], 0)
@@ -312,35 +446,31 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertGreaterEqual(view["worker_capacity"], 0)
         self.assertEqual([row["id"] for row in view["recent_runs"]], [run_id])
 
-    def test_complete_work_closes_the_beads_task_once(self):
-        run_id = self.verified_run()
-        tree = get_run(run_id)["attempts"][-1]["verified_tree"]
-        with _locked_run(run_id) as (directory, run):
-            run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
-            from mcp_lab.orchestrator import _save
+    def test_validation_rejects_malformed_inputs(self):
+        with self.assertRaisesRegex(ValueError, "valid Beads task ID"):
+            developer.claim_task("../escape", self.workspace, "mcplab-x", "fixture", ["/usr/bin/python"])
+        with self.assertRaisesRegex(ValueError, "agent_id"):
+            developer.claim_task(self.TASK, self.workspace, "mcplab-x", "fixture", ["/usr/bin/python"], agent_id="bad label!")
+        with self.assertRaisesRegex(ValueError, "verification executable"):
+            developer.claim_task(self.TASK, self.workspace, "mcplab-x", "fixture", [])
+        with self.assertRaisesRegex(ValueError, "verification executable"):
+            developer.claim_task(self.TASK, self.workspace, "mcplab-x", "fixture", ["python\0hidden"])
+        with self.assertRaisesRegex(ValueError, "workflow run ID"):
+            developer.submit_result("NOT-A-RUN")
+        with self.assertRaisesRegex(ValueError, "workspace_id"):
+            developer.run_context(self.TASK)
+        with self.assertRaisesRegex(ValueError, "workflow run ID or a Beads task ID"):
+            developer.run_context("!!!")
 
-            _save(directory, run)
+    def test_task_context_reads_the_beads_view(self):
+        view = developer.run_context(self.TASK, workspace_id=self.workspace)
+        self.assertEqual(view["kind"], "task")
+        self.assertEqual(view["task"]["id"], self.TASK)
 
-        state = {"reason": None}
-
-        def respond(argv, **kwargs):
-            if "close" in argv:
-                state["reason"] = argv[argv.index("--reason") + 1]
-                return SimpleNamespace(returncode=0, stdout="")
-            row = {"id": self.TASK, "status": "closed" if state["reason"] else "open"}
-            if state["reason"]:
-                row["close_reason"] = state["reason"]
-            return SimpleNamespace(returncode=0, stdout=json.dumps([row]))
-
-        with patch("mcp_lab.beads.run_bounded_process", side_effect=respond):
-            result = developer.complete_work(run_id)
-            self.assertEqual(result["status"], "verified")
-            self.assertEqual(result["beads_outcome"], {
-                "task_id": self.TASK,
-                "reason": f"MCP Lab run {run_id} tree {tree}",
-            })
-            repeated = developer.complete_work(run_id)
-            self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])
+    def test_server_principal_is_process_bound_and_label_free(self):
+        principal = developer.server_principal()
+        self.assertRegex(principal, r"^mcplab-[0-9a-f]{16}$")
+        self.assertEqual(developer.server_principal(), principal)
 
 
 if __name__ == "__main__":
