@@ -296,7 +296,8 @@ def _launch(
     argv: list[str], workspace: Path, home: Path, *, image: str | None = None,
     memory_bytes: int | None = None, cpus: float | None = None,
     timeout_seconds: int | None = None, workspace_id: str | None = None,
-    idempotency_key: str | None = None, **variables: str,
+    idempotency_key: str | None = None, expected_tree: str | None = None,
+    **variables: str,
 ) -> ProcessResult:
     if image is not None:
         mode = execution_mode()
@@ -322,6 +323,7 @@ def _launch(
             broker_socket, image, argv, workspace, variables,
             memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
             workspace_id=workspace_id, idempotency_key=idempotency_key,
+            expected_tree=expected_tree,
         )
     return run_bounded_process(
         argv, cwd=workspace, environment=git_environment(home) | variables,
@@ -334,6 +336,7 @@ def _launch_via_broker(
     socket_path: Path, image: str, argv: list[str], workspace: Path,
     variables: dict[str, str], *, memory_bytes: int | None, cpus: float | None,
     timeout_seconds: int | None, workspace_id: str | None, idempotency_key: str | None,
+    expected_tree: str | None,
 ) -> ProcessResult:
     """Run one Docker worker through the Host Execution Broker.
 
@@ -346,6 +349,8 @@ def _launch_via_broker(
 
     if not workspace_id or not idempotency_key:
         raise ValueError("broker execution requires a workspace id and an idempotency key")
+    if not expected_tree:
+        raise ValueError("broker execution requires the tree verified for the attempt")
     limits: dict[str, object] = {}
     if memory_bytes is not None:
         limits["memory_bytes"] = memory_bytes
@@ -367,6 +372,7 @@ def _launch_via_broker(
             "checkout": str(workspace),
             "inputs": {name: str(path) for name, path in variables.items()},
             "limits": limits,
+            "expected_tree": expected_tree,
         })
     except OSError as exc:
         # A transport failure is an explicit attempt failure: the broker is
@@ -745,6 +751,7 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
                     memory_bytes=run.get("resource_memory_bytes"),
                     workspace_id=run["workspace_id"],
                     idempotency_key=f"{run['id']}:review",
+                    expected_tree=tree,
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),
                 )
@@ -778,6 +785,7 @@ def _verify(
     checkout, home = _checkout(root, scratch, run["base_commit"])
     patch_path = attempt_dir / "candidate.patch"
     if executor is not None:
+        base_tree = _git(checkout, home, "rev-parse", "HEAD^{tree}")
         generated = _launch(
             [executor], checkout, home, image=run.get("worker_image"),
             memory_bytes=run.get("resource_memory_bytes"),
@@ -785,6 +793,7 @@ def _verify(
             timeout_seconds=run.get("resource_timeout_seconds"),
             workspace_id=run["workspace_id"],
             idempotency_key=f"{run['id']}:{attempt['id']}:executor",
+            expected_tree=base_tree,
             MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
         )
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
@@ -810,6 +819,7 @@ def _verify(
         timeout_seconds=run.get("resource_timeout_seconds"),
         workspace_id=run["workspace_id"],
         idempotency_key=f"{run['id']}:{attempt['id']}:check",
+        expected_tree=expected_tree,
     )
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())

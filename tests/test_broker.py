@@ -72,6 +72,8 @@ class _BrokerTestCase(unittest.TestCase):
             ["git", "-C", str(self.checkout), "checkout", "--detach", base],
             check=True, timeout=30,
         )
+        self.expected_tree = subprocess.check_output(
+            ["git", "-C", str(self.checkout), "write-tree"], text=True, timeout=30).strip()
         self.config = BrokerConfig(
             socket_path=self.root / "broker.sock",
             execution_root=self.execution_root,
@@ -111,6 +113,7 @@ class _BrokerTestCase(unittest.TestCase):
             "image": "fixture:latest",
             "argv": ["/usr/local/bin/python", "-m", "pytest"],
             "checkout": str(self.checkout),
+            "expected_tree": self.expected_tree,
             "limits": {"memory_bytes": 64 * 1024 * 1024, "cpus": 1, "timeout_seconds": 60},
         }
         request.update(overrides)
@@ -315,6 +318,7 @@ class BrokerSocketTests(_BrokerTestCase):
             "operation": "worker.start", "idempotency_key": "sock-1",
             "workspace_id": self.workspace_id, "image": "fixture:latest",
             "argv": ["/bin/true"], "checkout": str(self.checkout),
+            "expected_tree": self.expected_tree,
         })
         self.assertEqual(result["state"], "done")
         self.assertEqual(result["stdout"], "checked\n")
@@ -436,6 +440,9 @@ class OrchestratorBrokerIntegrationTests(_BrokerTestCase):
                 image="fixture:latest",
                 workspace_id=self.workspace_id,
                 idempotency_key="run-1:attempt-1:check",
+                expected_tree=subprocess.check_output(
+                    ["git", "-C", str(self.checkout), "write-tree"],
+                    text=True, timeout=30).strip(),
             )
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "checked\n")
@@ -709,6 +716,10 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
         (self.checkout / "value.txt").write_text("modified\n")
         (self.checkout / "extra.txt").write_text("added\n")
         subprocess.run(["git", "-C", str(self.checkout), "add", "-A"], check=True, timeout=30)
+        # The legitimate flow declares the tree verified after applying the
+        # candidate (`git apply --index`), exactly like the coordinator.
+        staged_tree = subprocess.check_output(
+            ["git", "-C", str(self.checkout), "write-tree"], text=True, timeout=30).strip()
         captured: dict = {}
 
         def spy(image, argv, workspace, home, variables, **kwargs):
@@ -718,7 +729,7 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
             return ProcessResult(0, "checked\n", "")
 
         with patch("mcp_lab.docker_worker.launch", side_effect=spy):
-            result = _handle(self.service, self.start_request())
+            result = _handle(self.service, self.start_request(expected_tree=staged_tree))
         self.assertEqual(result["state"], "done")
         self.assertNotEqual(captured["workspace"], self.checkout)
         self.assertIn("staged", str(captured["workspace"]))
@@ -751,8 +762,8 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
         service = self.service
         original_stage = service._stage_checkout  # noqa: SLF001
 
-        def stage_then_mutate(checkout, worker_id):
-            staged = original_stage(checkout, worker_id)
+        def stage_then_mutate(checkout, worker_id, expected_tree):
+            staged = original_stage(checkout, worker_id, expected_tree)
             (self.checkout / "value.txt").write_text("mutated-after-staging\n")
             return staged
 
@@ -777,6 +788,8 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
         # keeps the checkout inside the staged-only-differences invariant.
         subprocess.run(
             ["git", "-C", str(self.checkout), "add", "link.txt"], check=True, timeout=30)
+        staged_tree = subprocess.check_output(
+            ["git", "-C", str(self.checkout), "write-tree"], text=True, timeout=30).strip()
         captured: dict = {}
 
         def spy(image, argv, workspace, home, variables, **kwargs):
@@ -784,7 +797,7 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
             return ProcessResult(0, "checked\n", "")
 
         with patch("mcp_lab.docker_worker.launch", side_effect=spy):
-            result = _handle(self.service, self.start_request())
+            result = _handle(self.service, self.start_request(expected_tree=staged_tree))
         self.assertEqual(result["state"], "done")
         self.assertTrue(captured["is_symlink"])
 
@@ -883,12 +896,15 @@ class BrokerBindingForgeryTests(_BrokerTestCase):
             _handle(self.service, self.start_request(checkout=str(checkout)))
 
     def test_a_deliberately_staged_forgery_is_the_documented_boundary(self):
-        # Structural checks cannot distinguish a deliberately staged forgery
-        # with an authentic HEAD from a legitimate candidate: the intended
-        # patch is known only to the Core. Containment is the isolated
-        # worker plus the frozen verified copy. This test pins the boundary.
+        # The intended candidate is known only to the Core: a compromised
+        # Core can declare a forged tree, and the structural checks cannot
+        # distinguish it from a legitimate candidate. Containment is the
+        # isolated worker, the frozen verified copy and the audited
+        # declaration. This test pins that boundary.
         (self.checkout / "value.txt").write_text("staged forgery\n")
         subprocess.run(["git", "-C", str(self.checkout), "add", "-A"], check=True, timeout=30)
+        forged_tree = subprocess.check_output(
+            ["git", "-C", str(self.checkout), "write-tree"], text=True, timeout=30).strip()
         captured: dict = {}
 
         def spy(image, argv, workspace, home, variables, **kwargs):
@@ -896,9 +912,98 @@ class BrokerBindingForgeryTests(_BrokerTestCase):
             return ProcessResult(0, "checked\n", "")
 
         with patch("mcp_lab.docker_worker.launch", side_effect=spy):
-            result = _handle(self.service, self.start_request())
+            result = _handle(self.service, self.start_request(expected_tree=forged_tree))
         self.assertEqual(result["state"], "done")
         self.assertEqual(captured["value"], "staged forgery\n")
+
+
+class BrokerAttemptTreeTests(_BrokerTestCase):
+    """Binding of worker content to the per-attempt verified tree."""
+
+    def setUp(self):
+        super().setUp()
+        self.service = BrokerService(self.config, home=self.root / "home")
+        self.addCleanup(self.service.close)
+
+    def _write_tree(self, path: Path) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(path), "write-tree"], text=True, timeout=30).strip()
+
+    def test_a_missing_expected_tree_is_refused(self):
+        request = self.start_request()
+        del request["expected_tree"]
+        with self.assertRaisesRegex(BrokerError, "expected_tree"):
+            _handle(self.service, request)
+
+    def test_a_malformed_expected_tree_is_refused(self):
+        with self.assertRaisesRegex(BrokerError, "expected_tree"):
+            _handle(self.service, self.start_request(expected_tree="not-a-sha"))
+
+    def test_a_patch_changed_after_fixation_is_refused(self):
+        # The candidate changed after its tree was verified: the index tree
+        # no longer matches the verified declaration.
+        (self.checkout / "value.txt").write_text("changed-after-verification\n")
+        subprocess.run(["git", "-C", str(self.checkout), "add", "value.txt"],
+                       check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "does not match the tree verified"):
+            _handle(self.service, self.start_request())
+
+    def test_a_forged_expected_tree_is_refused(self):
+        with self.assertRaisesRegex(BrokerError, "does not match the tree verified"):
+            _handle(self.service, self.start_request(expected_tree="f" * 40))
+
+    def test_reusing_another_attempt_checkout_is_refused(self):
+        # A second attempt checkout with its own verified tree cannot be
+        # presented under the first attempt's declaration.
+        second = self.execution_root / "attempt-2"
+        subprocess.run(["git", "init", "-q", str(second)], check=True, timeout=30)
+        base = subprocess.check_output(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+        subprocess.run(
+            ["git", "-C", str(second), "fetch", "-q", "--depth=1", "--no-tags",
+             "--no-recurse-submodules", "--", str(self.repo), base],
+            check=True, timeout=30)
+        subprocess.run(["git", "-C", str(second), "checkout", "-q", "--detach", base],
+                       check=True, timeout=30)
+        (second / "value.txt").write_text("attempt-two-content\n")
+        subprocess.run(["git", "-C", str(second), "add", "value.txt"], check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "does not match the tree verified"):
+            _handle(self.service, self.start_request(checkout=str(second)))
+
+    def test_a_foreign_workspace_with_an_authentic_head_is_refused(self):
+        sibling = self.root / "sibling"
+        subprocess.run(["git", "clone", "-q", str(self.repo), str(sibling)],
+                       check=True, timeout=60)
+        checkout = self.execution_root / "sibling-checkout"
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=30)
+        shared = subprocess.check_output(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+        subprocess.run(
+            ["git", "-C", str(checkout), "fetch", "-q", "--depth=1", "--no-tags",
+             "--no-recurse-submodules", "--", str(sibling), shared],
+            check=True, timeout=30)
+        subprocess.run(["git", "-C", str(checkout), "checkout", "-q", "--detach", shared],
+                       check=True, timeout=30)
+        # The provenance (fetch source) refuses it even though the commit
+        # and tree are authentic for this workspace.
+        with self.assertRaisesRegex(BrokerError, "not fetched from the registered workspace"):
+            _handle(self.service, self.start_request(checkout=str(checkout)))
+
+    def test_a_mutation_in_the_probe_to_copy_window_is_refused(self):
+        service = self.service
+        original_stage = service._stage_checkout  # noqa: SLF001
+
+        def stage_after_mutation(checkout, worker_id, expected_tree):
+            # Simulate a staging mutation landing after the binding probe
+            # but before the broker-owned copy: copy and original agree,
+            # yet the copy violates the staged-only invariant.
+            (checkout / "stray.txt").write_text("mutated-in-window\n")
+            return original_stage(checkout, worker_id, expected_tree)
+
+        with patch.object(  # noqa: SLF001
+            service, "_stage_checkout", side_effect=stage_after_mutation):
+            with self.assertRaisesRegex(BrokerError, "unstaged or untracked"):
+                _handle(service, self.start_request())
 
 
 class BrokerAdmissionRaceTests(_BrokerTestCase):

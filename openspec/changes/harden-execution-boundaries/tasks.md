@@ -44,3 +44,10 @@
 - [x] 6.2 Minimal fix: require the depth-1 staging shape (shallow, no remotes, no alternates), a recorded fetch commit equal to HEAD, the HEAD object present in the checkout's own store, and staged-only differences from HEAD.
 - [x] 6.3 Regression tests per attack class plus a boundary test pinning the documented residual (deliberately staged forgery).
 - [x] 6.4 Re-run the real-runtime qualifications (worker, hardening, end-to-end topology) after the fix.
+
+## 7. Per-attempt tree authorization (attack #7 closure)
+
+- [x] 7.1 Establish the exact cause and threat model: staged content is Core-created; no MCP tool exposes a checkout or staging path; attack #7 requires Core compromise or host access at the Core/broker uid.
+- [x] 7.2 Mandatory `expected_tree` declaration per attempt; the broker verifies the checkout tree against it and re-verifies the staging copy.
+- [x] 7.3 Re-check the staged-only invariant on the broker-owned copy so probe-to-copy mutations fail closed.
+- [x] 7.4 Negative/positive tests for the brief's ten scenarios plus regression updates; re-run the real-runtime qualifications.

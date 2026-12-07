@@ -246,6 +246,49 @@ tests pass (2 environment-gated skips), worker/broker real-runtime 19/19,
 hardening 11/11, end-to-end hardened topology 15/15, OpenSpec strict
 validation unchanged in scope.
 
+### Attack #7 closure: per-attempt verified tree authorization (2026-12-07, sixth round)
+
+The final provenance review required that the deliberately staged forgery
+(attack #7) not be dismissed as a structural limitation without analysis.
+The exact cause and threat model are now established and documented: staged
+content is created only by the Core (attempt staging directories are
+Core-owned), and no MCP tool exposes a checkout or staging path to a
+client — `dev_submit` carries a patch or an executor the Core applies
+itself to the run's own workspace checkout — so attack #7 requires Core
+compromise or host access at the Core/broker uid, a host-level compromise
+outside the boundary. Untrusted candidate content reaching the worker is
+contained by the isolated worker by design.
+
+Minimal hardening implemented without new subsystems, databases, schedulers
+or cryptographic mechanisms:
+
+- every `worker.start` must declare the per-attempt verified Git tree
+  (`expected_tree`, mandatory, full SHA, part of the audited request
+  digest); the Core declares the tree it verified after applying the
+  candidate (`git apply --index`) at all three container launch points
+  (executor base tree, check tree, review tree);
+- the broker verifies the checkout tree against the declaration and
+  re-verifies the broker-owned staging copy against it, re-checking the
+  staged-only invariant on the copy — so a patch changed after fixation, a
+  swapped index/tree, another attempt's checkout under a different
+  declaration, and a staging mutation in the probe-to-copy window all fail
+  closed;
+- the adversarial probe now refuses every attack class including missing
+  or malformed declarations; the single remaining acceptance is the
+  explicitly bounded case of a compromised Core declaring a forged tree,
+  contained by the isolated worker, the frozen verified copy and the
+  audited per-attempt declaration (pinned by a regression test).
+
+Re-qualification after the change: full unit suite 575 tests pass (2
+environment-gated skips), worker/broker real-runtime 19/19, hardening
+11/11, end-to-end hardened topology 15/15 after rebuilding the Core image
+from the same revision (the first E2E run correctly failed closed when the
+older image's undeclared requests met the new broker — a version-skew
+demonstration, not a defect), OpenSpec strict 13/13 on the local CLI and
+the pinned 2.3.0 binary. Performance: the declaration check reuses the
+tree already pinned by the binding probe (no additional Git subprocess on
+the probe path; one extra bounded call only for the executor base tree).
+
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.

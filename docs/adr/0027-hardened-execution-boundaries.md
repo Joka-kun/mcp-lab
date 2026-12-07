@@ -34,20 +34,29 @@ deployment must not depend on the coordinator behaving correctly.
   recorded commit must equal HEAD; the HEAD commit must exist both in the
   checkout's own store and in the registered workspace object store; and
   every difference from HEAD must be a staged index change (the candidate
-  is applied with `git apply --index`). An adversarial probe confirmed
-  refusals for forged fetch provenance, recorded-commit mismatch, tampered
-  HEAD metadata, borrowed object stores, forged worktree content and
-  cross-project content under rewritten provenance. The workspace ID alone
-  is never sufficient proof. Content is then pinned by a broker-private
-  staging copy whose HEAD/tree/status triple must equal the original at
-  staging time; the worker mounts the frozen copy, so substitution between
-  probe and Docker bind mount fails closed. A deliberately staged forgery
-  with an authentic HEAD remains the documented structural boundary: the
-  intended candidate is known only to the Core, and containment is the
-  isolated worker plus the frozen verified copy; a compromised coordinator
-  sharing the broker's uid is a host-level compromise outside this
-  boundary. No snapshot or versioning system is added; Git remains the
-  foundation.
+  is applied with `git apply --index`); and the checkout's tree must equal
+  the per-attempt verified tree the Core declares in the request
+  (`expected_tree`, mandatory — the declaration is part of the audited
+  request digest). An adversarial probe confirmed refusals for forged fetch
+  provenance, recorded-commit mismatch, tampered HEAD metadata, borrowed
+  object stores, forged worktree content, cross-project content under
+  rewritten provenance, missing or malformed tree declarations, patches
+  changed after fixation, another attempt's checkout under a different
+  declaration, and staging mutations in the probe-to-copy window. The
+  workspace ID alone is never sufficient proof. Content is then pinned by a
+  broker-private staging copy whose HEAD/tree/status triple must equal the
+  original at staging time, match the declared tree and satisfy the
+  staged-only invariant; the worker mounts the frozen copy, so substitution
+  between probe and Docker bind mount fails closed.
+  **Trust boundary:** staged content is created only by the Core, and no MCP
+  tool exposes a checkout or staging path to a client — reaching a staging
+  directory requires Core compromise or host access at the Core/broker uid,
+  which is a host-level compromise outside this boundary. The remaining
+  structural limit is correspondingly narrow: a compromised Core can
+  declare a forged tree, because the intended candidate is known only to
+  the Core; the declaration is audited per attempt, and containment is the
+  isolated worker plus the frozen verified copy. No snapshot or versioning
+  system is added; Git remains the foundation.
 - **Host broker service, identical-path convention.** Worker bind mounts must
   resolve to the same paths on the host and inside the Core container, which
   a containerized broker cannot guarantee. The broker therefore runs as a

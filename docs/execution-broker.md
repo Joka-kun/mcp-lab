@@ -54,27 +54,41 @@ Threats and the controls that answer them:
      the registered workspace object store;
   4. every difference from HEAD is a staged index change — the legitimate
      candidate is applied with `git apply --index`, so unstaged worktree
-     modifications and untracked files mark hand-forged content.
+     modifications and untracked files mark hand-forged content;
+  5. the checkout's tree equals the **per-attempt verified tree** the Core
+     declares in the request (`expected_tree`, mandatory): the worker only
+     ever executes the content authorized for that workspace and attempt,
+     and the declaration is part of the audited request digest.
   An adversarial probe confirmed refusals for: forged FETCH_HEAD under a
   foreign HEAD, recorded-commit/HEAD mismatch, tampered HEAD metadata, a
   borrowed object store via alternates, forged worktree content under a
-  valid HEAD, same-commit foreign content, and workspace-B content under a
-  workspace-A identity with rewritten provenance.
+  valid HEAD, same-commit foreign content, workspace-B content under a
+  workspace-A identity with rewritten provenance, a missing or malformed
+  tree declaration, a patch changed after fixation, another attempt's
+  checkout under a different declaration, and a staging mutation landing
+  in the probe-to-copy window.
   Content beyond these signals is pinned by a broker-private staging copy:
   before the Docker bind mount the checkout is copied into broker-owned
-  storage and the copy's pinned Git state (HEAD commit, tree, working
-  status) must equal the original read at staging time; the worker then
-  mounts the frozen copy, never the coordinator-owned staging directory, so
-  substitution between probe and mount fails closed. Symlinked `.git`,
-  foreign fetch sources, non-repositories and escaping paths are refused;
-  content symlinks are preserved as symlinks and resolve only inside the
-  isolated container filesystem.
-  **Documented residual boundary:** a deliberately staged forgery with an
-  authentic HEAD is structurally indistinguishable from a legitimate
-  candidate — the intended patch is known only to the Core. Containment is
-  the isolated worker, the frozen verified copy and Core-owned staging; a
-  coordinator compromised at the broker's own uid is a host-level
-  compromise outside this boundary.
+  storage; the copy's pinned Git state (HEAD commit, tree, working status)
+  must equal the original read at staging time, must match the declared
+  verified tree, and must satisfy the staged-only invariant — so any
+  mutation between probe and mount fails closed. The worker then mounts the
+  frozen copy, never the coordinator-owned staging directory. Symlinked
+  `.git`, foreign fetch sources, non-repositories and escaping paths are
+  refused; content symlinks are preserved as symlinks and resolve only
+  inside the isolated container filesystem.
+  **Trust boundary and threat model.** The staged content is created only by
+  the Core (attempt staging directories are Core-owned); no MCP tool exposes
+  a checkout or staging path to a client — `dev_submit` carries a patch or an
+  executor the Core applies itself to the run's own workspace checkout, and
+  untrusted candidate content is contained by the isolated worker by design.
+  Reaching a staging directory therefore requires Core compromise or host
+  access at the Core/broker uid, which is a host-level compromise outside
+  this boundary. The remaining structural limit is correspondingly narrow:
+  a compromised Core can declare a forged `expected_tree`, because the
+  intended candidate is known only to the Core; the declaration is audited
+  per attempt, and containment remains the isolated worker, the frozen
+  verified copy and Core-owned staging.
 - **OS-level client identity.** The socket is created owner-only (`0600`), so
   access is gated before any request is read. `SO_PEERCRED` identifies the
   connecting process (uid/pid); the broker records it on every audit row and

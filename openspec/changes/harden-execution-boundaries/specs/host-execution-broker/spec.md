@@ -100,6 +100,28 @@ content and MUST be refused with a typed error.
 - **WHEN** the checkout was staged from the registered workspace root with the candidate applied to the index
 - **THEN** the binding check passes and execution proceeds under the normal admission path
 
+### Requirement: Per-attempt verified tree authorization
+
+Every worker start MUST declare the full SHA of the Git tree verified for
+that execution attempt (`expected_tree`), and the broker MUST refuse any
+request without a well-formed declaration. The worker checkout's tree and
+the tree of the broker-owned staging copy MUST equal the declared tree, so
+the worker only ever executes the content authorized for the specific
+workspace and attempt. The declaration is part of the audited request
+digest.
+
+#### Scenario: Missing or malformed declaration
+
+- **WHEN** a worker start request omits `expected_tree` or carries a malformed value
+- **THEN** the broker refuses the request with a typed error
+- **AND** no container is launched
+
+#### Scenario: Content differs from the authorized tree
+
+- **WHEN** the checkout or the staged copy does not match the declared verified tree
+- **THEN** the broker refuses the request with a binding error
+- **AND** no container is launched
+
 ### Requirement: Broker-private staging of worker sources
 
 Before the Docker bind mount the broker MUST copy the verified checkout

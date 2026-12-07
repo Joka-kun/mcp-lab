@@ -86,6 +86,7 @@ class HardenedLaunchTests(unittest.TestCase):
                     _launch(
                         ["/usr/local/bin/python"], self.root, self.root,
                         image="fixture:latest", workspace_id="w", idempotency_key="k",
+                        expected_tree="0" * 40,
                     )
                 launch.assert_not_called()
 

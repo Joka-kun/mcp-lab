@@ -230,7 +230,9 @@ def _require_staged_only_differences(status: str) -> None:
                 code="binding")
 
 
-def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
+def _verify_checkout_binding(
+    checkout: Path, workspace_root: Path, expected_tree: str,
+) -> None:
     """Prove the worker checkout was derived from the registered workspace.
 
     Required signals, all bounded fixed-argv Git probes:
@@ -241,16 +243,19 @@ def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
        registered workspace root and its recorded commit equals HEAD;
     3. the HEAD commit exists both in the checkout's own object store and in
        the registered workspace object store;
-    4. every difference from HEAD is a staged index change.
+    4. every difference from HEAD is a staged index change;
+    5. the checkout's tree equals the tree the Core verified and declared
+       for this execution attempt (`expected_tree`).
 
     The supplied workspace ID alone is never sufficient proof, and a checkout
     staged from another project fails even when both repositories share
     commits. Content beyond these signals is pinned by the broker-owned
     staging copy (`_stage_checkout`): the worker bind mount never observes
-    the coordinator-owned staging directory again. A deliberately staged
-    forgery with an authentic HEAD remains the documented boundary: the
-    intended candidate is known only to the Core, and containment is the
-    isolated worker plus the frozen verified copy.
+    the coordinator-owned staging directory again, and the copy is re-checked
+    against the declared verified tree. The remaining trust boundary is the
+    Core itself: the intended candidate is known only to the Core, so a
+    compromised Core can declare a forged tree; containment is the isolated
+    worker, the frozen verified copy and the audited declaration.
     """
     git_dir = checkout / ".git"
     if git_dir.is_symlink() or not git_dir.is_dir():
@@ -276,10 +281,14 @@ def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
         raise BrokerError(
             "the worker checkout was not fetched from the registered workspace",
             code="binding")
-    head, _tree, status = _checkout_git_state(checkout)
+    head, tree, status = _checkout_git_state(checkout)
     if recorded and recorded != head:
         raise BrokerError(
             "the recorded fetch commit does not match the worker checkout HEAD",
+            code="binding")
+    if tree != expected_tree:
+        raise BrokerError(
+            "the worker checkout does not match the tree verified for this attempt",
             code="binding")
     from mcp_lab._process import ProcessRunnerError
 
@@ -751,13 +760,20 @@ class BrokerService:
         argv = _validate_argv(request.get("argv"))
         image = _validate_image(request.get("image"), self.config.image_allowlist)
         limits = _validate_limits(request.get("limits"), self.config)
+        expected_tree = request.get("expected_tree")
+        if not isinstance(expected_tree, str) or not _COMMIT_SHA.fullmatch(expected_tree):
+            raise BrokerError(
+                "expected_tree must be the full SHA of the tree verified for "
+                "this execution attempt",
+                code="binding")
         workspace_id, workspace_root = self._require_workspace(request.get("workspace_id"))
         checkout = _confine(request.get("checkout"), self.config.execution_root, name="checkout")
         inputs = _validate_inputs(request.get("inputs"), self.config.execution_root)
         digest = _digest(request)
         # Provenance binding: the checkout must belong to the registered
-        # workspace object store, verified before anything is recorded.
-        _verify_checkout_binding(checkout, workspace_root)
+        # workspace object store and match the tree verified for this
+        # attempt, verified before anything is recorded.
+        _verify_checkout_binding(checkout, workspace_root, expected_tree)
 
         # The idempotency check, the aggregate reservation, the intent
         # recording and the worker registration are atomic under the service
@@ -821,7 +837,7 @@ class BrokerService:
             # copied into broker-private storage and the copy's pinned Git
             # state (HEAD, tree, working status) must equal the original
             # read at staging time, so substituted content fails closed.
-            staged = self._stage_checkout(checkout, worker.worker_id)
+            staged = self._stage_checkout(checkout, worker.worker_id, expected_tree)
             result = docker_worker.launch(
                 image, argv, staged, self._home, variables,
                 memory_bytes=limits["memory_bytes"], cpus=limits["cpus"],
@@ -856,15 +872,17 @@ class BrokerService:
         self._store.finish_intent(worker)
         return self._result_payload(worker)
 
-    def _stage_checkout(self, checkout: Path, worker_id: str) -> Path:
+    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
         """Copy the verified checkout into broker-private storage.
 
         The copy and a fresh reading of the original must agree on the
-        pinned Git state (HEAD commit, tree, working status): any
-        substitution between the binding probe and the Docker bind mount
-        fails closed. The staging directory is broker-private (0700) and
-        removed after the worker finishes; it is transient execution
-        staging, not a snapshot or versioning system.
+        pinned Git state (HEAD commit, tree, working status), the copy must
+        match the tree verified for this attempt, and the copy must satisfy
+        the staged-only-differences invariant: a mutation in the window
+        between the binding probe and the copy fails closed. The staging
+        directory is broker-private (0700) and removed after the worker
+        finishes; it is transient execution staging, not a snapshot or
+        versioning system.
         """
         import shutil
 
@@ -879,6 +897,17 @@ class BrokerService:
             raise BrokerError(
                 "the worker checkout changed during staging and was refused",
                 code="binding")
+        _copied_head, copied_tree, copied_status = copied_state
+        if copied_tree != expected_tree:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise BrokerError(
+                "the staged copy does not match the tree verified for this attempt",
+                code="binding")
+        try:
+            _require_staged_only_differences(copied_status)
+        except BrokerError:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise
         return destination
 
 
