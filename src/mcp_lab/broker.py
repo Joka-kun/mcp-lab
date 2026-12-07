@@ -70,6 +70,12 @@ class BrokerConfig:
     max_cpus: float = 8.0
     max_timeout_seconds: int = 3600
     max_pids_limit: int = 256
+    # Independent aggregate admission: the broker protects its own total
+    # resource budget even against an unbounded or misbehaving coordinator.
+    max_concurrent_workers: int = 8
+    max_total_cpus: float = 8.0
+    max_total_memory_bytes: int = 8 * 1024 * 1024 * 1024
+    max_total_pids: int = 256
     allowed_peer_uids: tuple[int, ...] = ()  # empty = any peer that can reach the socket
 
 
@@ -146,6 +152,49 @@ def _validate_image(image: Any, allowlist: tuple[str, ...]) -> str:
     return image
 
 
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}\Z|[0-9a-f]{64}\Z")
+_PROBE_ENVIRONMENT = {
+    "PATH": os.defpath, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
+    """Prove the worker checkout was derived from the registered workspace.
+
+    The coordinator stages attempt checkouts with `git init` plus a depth-1
+    fetch from the registered workspace root, without configuring a remote.
+    The broker therefore requires a standalone Git repository whose HEAD
+    commit exists in the registered workspace object store: a checkout
+    staged from another project cannot satisfy this unless both repositories
+    share the exact same commits. The supplied workspace ID alone is never
+    sufficient proof. Path confinement and symlink refusal are enforced
+    separately by _confine and resolve_workspace.
+    """
+    from mcp_lab._process import ProcessRunnerError
+
+    git_dir = checkout / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        raise BrokerError(
+            "the worker checkout must be a standalone Git repository", code="binding")
+    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    try:
+        head = run_bounded_process(
+            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+            cwd=checkout, environment=environment, timeout_seconds=15,
+            max_total_output_bytes=4096,
+        ).stdout.strip()
+        commit_exists = run_bounded_process(
+            ["git", "-C", str(workspace_root), "cat-file", "-e", f"{head}^{{commit}}"],
+            cwd=workspace_root, environment=environment, timeout_seconds=30,
+            max_total_output_bytes=4096,
+        ).returncode == 0
+    except (ProcessRunnerError, OSError) as exc:
+        raise BrokerError(
+            f"the worker checkout binding probe failed: {exc}", code="binding") from exc
+    if not _COMMIT_SHA.fullmatch(head) or not commit_exists:
+        raise BrokerError(
+            "the worker checkout does not belong to the registered workspace",
+            code="binding")
 def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
     if limits is None:
         limits = {}
@@ -237,6 +286,13 @@ class BrokerStore:
                     detail TEXT,
                     duration_ms REAL
                 );
+                CREATE TABLE IF NOT EXISTS broker_reservations (
+                    worker_id TEXT PRIMARY KEY,
+                    cpus REAL NOT NULL,
+                    memory_bytes INTEGER NOT NULL,
+                    pids INTEGER NOT NULL,
+                    reserved_at REAL NOT NULL
+                );
                 """
             )
 
@@ -304,6 +360,65 @@ class BrokerStore:
                 (time.time(), worker_id),
             )
 
+    def try_reserve(
+        self, worker_id: str, *, cpus: float, memory_bytes: int, pids: int,
+        max_concurrent_workers: int, max_total_cpus: float,
+        max_total_memory_bytes: int, max_total_pids: int,
+    ) -> str | None:
+        """Atomically reserve one worker's share of the aggregate budgets.
+
+        Returns a refusal reason, or None when the reservation was recorded.
+        The budget check and the insert share one IMMEDIATE transaction, so
+        parallel starts can never jointly oversubscribe the broker budgets.
+        """
+        with self._lock, self._connect() as connection:
+            connection.isolation_level = None
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                totals = connection.execute(
+                    "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
+                    " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
+                    " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
+                ).fetchone()
+                refusal = None
+                if totals["workers"] >= max_concurrent_workers:
+                    refusal = f"the broker already runs {totals['workers']} workers"
+                elif totals["cpus"] + cpus > max_total_cpus:
+                    refusal = "the worker CPU budget would exceed the broker total"
+                elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
+                    refusal = "the worker memory budget would exceed the broker total"
+                elif totals["pids"] + pids > max_total_pids:
+                    refusal = "the worker PIDs budget would exceed the broker total"
+                if refusal is None:
+                    connection.execute(
+                        "INSERT INTO broker_reservations"
+                        " (worker_id, cpus, memory_bytes, pids, reserved_at)"
+                        " VALUES (?, ?, ?, ?, ?)",
+                        (worker_id, cpus, memory_bytes, pids, time.time()),
+                    )
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+            return refusal
+
+    def release(self, worker_id: str) -> int:
+        """Release one reservation; a repeated release is a safe no-op."""
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM broker_reservations WHERE worker_id = ?", (worker_id,))
+            return cursor.rowcount
+
+    def release_all(self) -> int:
+        """Drop every persisted reservation.
+
+        A restarted broker has no in-memory workers, so every stored
+        reservation is orphaned by definition and must never leak budget.
+        """
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute("DELETE FROM broker_reservations")
+            return cursor.rowcount
+
     def audit(
         self, *, peer_uid: int | None, peer_pid: int | None, operation: str,
         digest: str | None, workspace_id: str | None, image: str | None,
@@ -346,7 +461,11 @@ class BrokerService:
 
     # -- recovery ---------------------------------------------------------
     def reconcile(self) -> int:
-        """Remove orphaned containers from a previous life and mark them interrupted."""
+        """Recover from a previous life: drop orphaned reservations, remove
+        orphaned containers and mark their intents interrupted. A restarted
+        broker has no in-memory workers, so every stored reservation is an
+        orphan by definition (crash-safe budget restoration)."""
+        self._store.release_all()
         recovered = 0
         for intent in self._store.running_intents():
             container = intent.get("container")
@@ -412,16 +531,16 @@ class BrokerService:
         if allowed and peer_uid not in allowed:
             raise BrokerError(f"peer uid {peer_uid} is not allowed", code="forbidden")
 
-    def _require_workspace(self, workspace_id: Any) -> str:
+    def _require_workspace(self, workspace_id: Any) -> tuple[str, Path]:
         from mcp_lab.state import resolve_workspace
 
         if not isinstance(workspace_id, str) or not workspace_id:
             raise BrokerError("workspace_id is required")
         try:
-            resolved, _ = resolve_workspace(workspace_id)
+            resolved, root = resolve_workspace(workspace_id)
         except Exception as exc:  # WorkspaceResolutionError and friends
             raise BrokerError(f"workspace is not registered: {workspace_id}", code="forbidden") from exc
-        return str(resolved)
+        return str(resolved), root
 
     # -- operations -------------------------------------------------------
     def handle(self, request: dict[str, Any], *, peer_uid: int | None, peer_pid: int | None) -> dict[str, Any]:
@@ -515,15 +634,18 @@ class BrokerService:
         argv = _validate_argv(request.get("argv"))
         image = _validate_image(request.get("image"), self.config.image_allowlist)
         limits = _validate_limits(request.get("limits"), self.config)
-        workspace_id = self._require_workspace(request.get("workspace_id"))
+        workspace_id, workspace_root = self._require_workspace(request.get("workspace_id"))
         checkout = _confine(request.get("checkout"), self.config.execution_root, name="checkout")
         inputs = _validate_inputs(request.get("inputs"), self.config.execution_root)
         digest = _digest(request)
+        # Provenance binding: the checkout must belong to the registered
+        # workspace object store, verified before anything is recorded.
+        _verify_checkout_binding(checkout, workspace_root)
 
-        # The idempotency check, intent recording and worker registration are
-        # atomic under the service lock, so two concurrent starts sharing a key
-        # can never both launch: the loser observes the registered running or
-        # completed worker instead of creating a second container.
+        # The idempotency check, the aggregate reservation, the intent
+        # recording and the worker registration are atomic under the service
+        # lock, so two concurrent starts sharing a key can never both launch
+        # and parallel starts can never jointly oversubscribe the budgets.
         with self._lock:
             existing = self._store.find_intent(key, digest)
             if existing is None and self._store.find_intent_by_key(key) is not None:
@@ -548,10 +670,30 @@ class BrokerService:
                 container=f"mcp-lab-broker-{secrets.token_hex(8)}", workspace_id=workspace_id,
                 image=image,
             )
-            # Fail closed: the intent is persisted before the container is
-            # created, so a crash mid-launch is recoverable and a duplicate
-            # start is visible.
-            self._store.record_intent(worker)
+            # Independent aggregate admission: the validated budget is
+            # reserved before any intent is recorded, so an over-budget
+            # request is refused without leaving state behind and the broker
+            # protects itself even against an unbounded coordinator.
+            refusal = self._store.try_reserve(
+                worker.worker_id,
+                cpus=float(limits["cpus"]),
+                memory_bytes=int(limits["memory_bytes"]),
+                pids=int(limits["pids_limit"]),
+                max_concurrent_workers=self.config.max_concurrent_workers,
+                max_total_cpus=self.config.max_total_cpus,
+                max_total_memory_bytes=self.config.max_total_memory_bytes,
+                max_total_pids=self.config.max_total_pids,
+            )
+            if refusal is not None:
+                raise BrokerError(refusal, code="admission")
+            try:
+                # Fail closed: the intent is persisted before the container is
+                # created, so a crash mid-launch is recoverable and a
+                # duplicate start is visible.
+                self._store.record_intent(worker)
+            except Exception:
+                self._store.release(worker.worker_id)
+                raise
             self._workers[worker.worker_id] = worker
 
         variables = {name: str(path) for name, path in inputs.items()}
@@ -571,6 +713,11 @@ class BrokerService:
                 worker.stderr = f"{type(exc).__name__}: {exc}"
             self._store.finish_intent(worker)
             raise BrokerError(f"worker launch failed: {exc}", code="launch") from exc
+        finally:
+            # The budget is held only while the worker runs; completion,
+            # launch failure, cancellation and timeout all release it exactly
+            # once (a repeated release is a safe no-op).
+            self._store.release(worker.worker_id)
 
         with worker.lock:
             if worker.state != "cancelled":

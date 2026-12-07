@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -31,6 +33,11 @@ def _git(repo: Path) -> None:
     )
 
 
+def _handle(service, request):
+    """Call the broker service with the peer identity the tests authorize."""
+    return service.handle(request, peer_uid=None, peer_pid=4242)
+
+
 class _BrokerTestCase(unittest.TestCase):
     """Shared fixture: a registered workspace, an execution root and a config."""
 
@@ -50,8 +57,21 @@ class _BrokerTestCase(unittest.TestCase):
         self.execution_root = self.root / "execution"
         self.execution_root.mkdir()
         self.checkout = self.execution_root / "checkout"
-        self.checkout.mkdir()
-        (self.checkout / "value.txt").write_text("before\n")
+        # The coordinator stages attempt checkouts with `git init` plus a
+        # depth-1 fetch from the registered workspace root; the broker
+        # binding probe requires exactly that shape.
+        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True, timeout=30)
+        base = subprocess.check_output(
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+        subprocess.run(
+            ["git", "-C", str(self.checkout), "fetch", "--depth=1", "--no-tags",
+             "--no-recurse-submodules", "--", str(self.repo), base],
+            check=True, timeout=30,
+        )
+        subprocess.run(
+            ["git", "-C", str(self.checkout), "checkout", "--detach", base],
+            check=True, timeout=30,
+        )
         self.config = BrokerConfig(
             socket_path=self.root / "broker.sock",
             execution_root=self.execution_root,
@@ -68,9 +88,18 @@ class _BrokerTestCase(unittest.TestCase):
         self.launch_patch = patch("mcp_lab.docker_worker.launch", side_effect=fake_launch)
         self.launch_patch.start()
         self.addCleanup(self.launch_patch.stop)
-        self.remove_patch = patch(
-            "mcp_lab.broker.run_bounded_process", return_value=ProcessResult(0, "", ""),
-        )
+        # The fixture mocks the broker's Docker-side bounded calls but lets
+        # the Git binding probes run for real against the fixture repository.
+        from mcp_lab import broker as broker_module
+
+        real_runner = broker_module.run_bounded_process
+
+        def bounded(argv, **kwargs):
+            if argv and argv[0] == "git":
+                return real_runner(argv, **kwargs)
+            return ProcessResult(0, "", "")
+
+        self.remove_patch = patch("mcp_lab.broker.run_bounded_process", side_effect=bounded)
         self.remove_patch.start()
         self.addCleanup(self.remove_patch.stop)
 
@@ -422,9 +451,238 @@ class CoreHasNoDockerSocketTests(unittest.TestCase):
         compose = (root / "compose.yaml").read_text()
         override_path = root / "compose.override.yaml"
         override = override_path.read_text() if override_path.exists() else ""
+        # The hardened Core never reaches the Docker daemon: the Compose
+        # templates must not mount the socket anywhere. The Host Execution
+        # Broker is a separate deployment-host service (deploy/) and owns
+        # the only Docker access in the topology.
         for name, text in (("compose.yaml", compose), ("compose.override.yaml", override)):
             self.assertNotIn("docker.sock", text, f"{name} must not mount the Docker socket into Core")
             self.assertNotRegex(text, re.compile(r"/var/run/docker"))
+        self.assertIn("MCP_LAB_EXECUTION_MODE: broker", compose,
+                      "the deployment template must select hardened broker execution")
+
+
+class BrokerAdmissionTests(_BrokerTestCase):
+    """Independent aggregate admission: the broker protects its own budgets."""
+
+    def setUp(self):
+        super().setUp()
+        self.gate = threading.Event()
+
+    def _service(self, **budgets):
+        from dataclasses import replace
+
+        config = replace(self.config, **budgets)
+        service = BrokerService(config, home=self.root / "home")
+        self.addCleanup(service.close)
+        return service
+
+    def _blocking_launch(self):
+        def blocking(image, argv, workspace, home, variables, **kwargs):
+            self.launches.append(kwargs)
+            self.gate.wait(10)
+            return ProcessResult(0, "checked\n", "")
+
+        return patch("mcp_lab.docker_worker.launch", side_effect=blocking)
+
+    def _reservation_count(self, service):
+        with service._store._connect() as connection:  # noqa: SLF001
+            return connection.execute(
+                "SELECT COUNT(*) FROM broker_reservations").fetchone()[0]
+
+    def test_extra_concurrent_worker_is_refused_and_budget_recovers(self):
+        import threading
+
+        service = self._service(max_concurrent_workers=1)
+        completed: list = []
+        with self._blocking_launch():
+            worker = threading.Thread(
+                target=lambda: completed.append(
+                    _handle(service, self.start_request(idempotency_key="adm-1"))),
+                daemon=True,
+            )
+            worker.start()
+            deadline = time.monotonic() + 5
+            while len(self.launches) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(self.launches), 1)
+            with self.assertRaises(BrokerError) as raised:
+                _handle(service, self.start_request(idempotency_key="adm-2"))
+            self.assertEqual(raised.exception.code, "admission")
+            # A refused request leaves no intent and no reservation behind.
+            self.assertIsNone(service._store.find_intent_by_key("adm-2"))  # noqa: SLF001
+            self.assertEqual(self._reservation_count(service), 1)
+            self.gate.set()
+            worker.join(timeout=10)
+        self.assertEqual(completed[0]["state"], "done")
+        self.assertEqual(self._reservation_count(service), 0)
+        result = _handle(service, self.start_request(idempotency_key="adm-3"))
+        self.assertEqual(result["state"], "done")
+
+    def test_total_memory_budget_refuses_an_oversized_worker(self):
+        import threading
+
+        service = self._service(max_total_memory_bytes=3 * 1024 * 1024 * 1024)
+        with self._blocking_launch():
+            worker = threading.Thread(
+                target=lambda: _handle(service, self.start_request(
+                    idempotency_key="mem-1",
+                    limits={"memory_bytes": 2 * 1024 * 1024 * 1024})),
+                daemon=True,
+            )
+            worker.start()
+            deadline = time.monotonic() + 5
+            while len(self.launches) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            with self.assertRaisesRegex(BrokerError, "memory budget"):
+                _handle(service, self.start_request(
+                    idempotency_key="mem-2",
+                    limits={"memory_bytes": 2 * 1024 * 1024 * 1024}))
+            self.gate.set()
+            worker.join(timeout=10)
+
+    def test_total_cpu_and_pids_budgets_refuse_oversized_workers(self):
+        import threading
+
+        cpu_service = self._service(max_total_cpus=1.5)
+        with self._blocking_launch():
+            worker = threading.Thread(
+                target=lambda: _handle(cpu_service, self.start_request(
+                    idempotency_key="cpu-1", limits={"cpus": 1})),
+                daemon=True,
+            )
+            worker.start()
+            deadline = time.monotonic() + 5
+            while len(self.launches) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            with self.assertRaisesRegex(BrokerError, "CPU budget"):
+                _handle(cpu_service, self.start_request(
+                    idempotency_key="cpu-2", limits={"cpus": 1}))
+            self.gate.set()
+            worker.join(timeout=10)
+
+        pids_service = self._service(max_total_pids=100)
+        self.launches.clear()
+        # The CPU phase released the shared gate: this phase needs a fresh
+        # one so the first worker really holds its reservation.
+        self.gate = threading.Event()
+        with self._blocking_launch():
+            worker = threading.Thread(
+                target=lambda: _handle(pids_service, self.start_request(
+                    idempotency_key="pid-1", limits={"pids_limit": 64})),
+                daemon=True,
+            )
+            worker.start()
+            deadline = time.monotonic() + 5
+            while len(self.launches) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            with self.assertRaisesRegex(BrokerError, "PIDs budget"):
+                _handle(pids_service, self.start_request(
+                    idempotency_key="pid-2", limits={"pids_limit": 64}))
+            self.gate.set()
+            worker.join(timeout=10)
+
+    def test_reservation_is_released_after_a_launch_failure(self):
+        service = self._service()
+        with patch("mcp_lab.docker_worker.launch", side_effect=RuntimeError("boom")):
+            with self.assertRaises(BrokerError):
+                _handle(service, self.start_request())
+        self.assertEqual(self._reservation_count(service), 0)
+
+    def test_restart_reconciles_orphan_reservations(self):
+        from dataclasses import replace
+
+        service = self._service()
+        refusal = service._store.try_reserve(  # noqa: SLF001
+            "orphan-worker", cpus=2.0, memory_bytes=1024 * 1024 * 1024, pids=64,
+            max_concurrent_workers=8, max_total_cpus=8.0,
+            max_total_memory_bytes=8 * 1024 * 1024 * 1024, max_total_pids=256,
+        )
+        self.assertIsNone(refusal)
+        self.assertEqual(self._reservation_count(service), 1)
+        service.close()
+        restarted = BrokerService(replace(self.config), home=self.root / "home")
+        self.addCleanup(restarted.close)
+        self.assertEqual(self._reservation_count(restarted), 0)
+
+    def test_repeated_release_is_a_safe_no_op(self):
+        service = self._service()
+        refusal = service._store.try_reserve(  # noqa: SLF001
+            "double-worker", cpus=1.0, memory_bytes=1024 * 1024 * 1024, pids=64,
+            max_concurrent_workers=8, max_total_cpus=8.0,
+            max_total_memory_bytes=8 * 1024 * 1024 * 1024, max_total_pids=256,
+        )
+        self.assertIsNone(refusal)
+        self.assertEqual(service._store.release("double-worker"), 1)  # noqa: SLF001
+        self.assertEqual(service._store.release("double-worker"), 0)  # noqa: SLF001
+
+
+class BrokerBindingTests(_BrokerTestCase):
+    """Workspace-to-checkout provenance binding."""
+
+    def setUp(self):
+        super().setUp()
+        self.service = BrokerService(self.config, home=self.root / "home")
+        self.addCleanup(self.service.close)
+
+    def _stage(self, source: Path, name: str) -> Path:
+        checkout = self.execution_root / name
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=30)
+        base = subprocess.check_output(
+            ["git", "-C", str(source), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+        subprocess.run(
+            ["git", "-C", str(checkout), "fetch", "--depth=1", "--no-tags",
+             "--no-recurse-submodules", "--", str(source), base],
+            check=True, timeout=30,
+        )
+        subprocess.run(
+            ["git", "-C", str(checkout), "checkout", "--detach", base],
+            check=True, timeout=30,
+        )
+        return checkout
+
+    def test_a_checkout_staged_from_the_workspace_is_accepted(self):
+        result = _handle(self.service, self.start_request())
+        self.assertEqual(result["state"], "done")
+
+    def test_a_checkout_from_another_repository_is_refused(self):
+        other = self.root / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=other, check=True, timeout=30)
+        (other / "foreign.txt").write_text("foreign project\n")
+        subprocess.run(["git", "add", "foreign.txt"], cwd=other, check=True, timeout=30)
+        subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "foreign"],
+            cwd=other, check=True, timeout=30,
+        )
+        checkout = self._stage(other, "foreign-checkout")
+        with self.assertRaises(BrokerError) as raised:
+            _handle(self.service, self.start_request(checkout=str(checkout)))
+        self.assertEqual(raised.exception.code, "binding")
+
+    def test_a_non_git_checkout_is_refused(self):
+        plain = self.execution_root / "plain"
+        plain.mkdir()
+        (plain / "value.txt").write_text("not a repository\n")
+        with self.assertRaisesRegex(BrokerError, "standalone Git repository"):
+            _handle(self.service, self.start_request(checkout=str(plain)))
+
+    def test_a_symlinked_git_directory_is_refused(self):
+        real = self.root / "real-git"
+        real.mkdir()
+        checkout = self.execution_root / "linked"
+        checkout.mkdir()
+        (checkout / ".git").symlink_to(real, target_is_directory=True)
+        with self.assertRaisesRegex(BrokerError, "standalone Git repository"):
+            _handle(self.service, self.start_request(checkout=str(checkout)))
+
+    def test_an_escaping_checkout_is_refused(self):
+        outside = self.root / "outside"
+        _git(outside)
+        link = self.execution_root / "escape"
+        link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(BrokerError):
+            _handle(self.service, self.start_request(checkout=str(link)))
 
 
 if __name__ == "__main__":

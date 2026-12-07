@@ -137,6 +137,10 @@ class DeveloperServiceTests(unittest.TestCase):
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(self.root / "state"),
             "MCP_LAB_ROOT": str(self.root),
+            # These tests exercise the explicitly selected local development
+            # mode (mocked Docker backend); hardened broker execution has its
+            # own regression coverage in tests/test_execution_mode.py.
+            "MCP_LAB_EXECUTION_MODE": "direct",
         })
         environment.start()
         self.addCleanup(environment.stop)

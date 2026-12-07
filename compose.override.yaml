@@ -3,6 +3,16 @@ services:
   mcp:
     restart: unless-stopped
     volumes:
+      # Identical-path binds are a requirement of the broker topology: the
+      # Host Execution Broker runs on the deployment host and resolves the
+      # worker bind-mount paths exactly as the Core container sees them.
+      # The host state directory must therefore exist at
+      # /var/lib/mcp-lab/.state (shared with the broker via
+      # deploy/mcp-lab-broker.service), and the broker socket directory at
+      # /run/mcp-lab.
       - type: bind
-        source: ./.state
+        source: /var/lib/mcp-lab/.state
         target: /var/lib/mcp-lab/.state
+      - type: bind
+        source: /run/mcp-lab
+        target: /run/mcp-lab

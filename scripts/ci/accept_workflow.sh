@@ -10,6 +10,10 @@ root="$(mktemp -d)"
 trap 'rm -rf -- "$root"' EXIT
 export PYTHONPATH="$source_root/src" PYTHONDONTWRITEBYTECODE=1
 export MCP_LAB_STATE_DIR="$root/state" CI=true BD_DISABLE_METRICS=1
+# This host acceptance fixture drives real Docker workers directly: select
+# the explicit local development execution mode (hardened deployments run
+# through the Host Execution Broker instead).
+export MCP_LAB_EXECUTION_MODE=direct
 cli() { python3 -m mcp_lab.cli --root "$source_root" "$@"; }
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 

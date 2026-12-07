@@ -12,6 +12,13 @@ services:
     network_mode: none
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    environment:
+      # Hardened execution: every container worker goes through the Host
+      # Execution Broker running on the deployment host. There is no
+      # fallback to direct Docker execution; a missing or unavailable
+      # broker is an explicit failure.
+      MCP_LAB_EXECUTION_MODE: broker
+      MCP_LAB_BROKER_SOCKET: /run/mcp-lab/broker.sock
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:

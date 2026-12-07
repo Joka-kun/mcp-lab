@@ -264,6 +264,34 @@ def _workflow_executable(value: str, image: str | None) -> str:
     return value
 
 
+EXECUTION_MODE_ENV = "MCP_LAB_EXECUTION_MODE"
+EXECUTION_MODE_BROKER = "broker"
+EXECUTION_MODE_DIRECT = "direct"
+
+
+class ExecutionModeError(RuntimeError):
+    """The configured execution mode cannot be honoured; never falls back."""
+
+
+def execution_mode() -> str:
+    """Resolve the execution mode from unambiguous configuration.
+
+    Hardened broker execution is the default and the only production mode.
+    Direct Docker execution exists only for an explicitly selected local
+    development environment; there is no implicit transition between the
+    two modes and an invalid value is a hard configuration error.
+    """
+    configured = os.environ.get(EXECUTION_MODE_ENV)
+    if configured is None or not configured.strip():
+        return EXECUTION_MODE_BROKER
+    mode = configured.strip().lower()
+    if mode not in (EXECUTION_MODE_BROKER, EXECUTION_MODE_DIRECT):
+        raise ExecutionModeError(
+            f"{EXECUTION_MODE_ENV} must be 'broker' or 'direct'; got {configured!r}"
+        )
+    return mode
+
+
 def _launch(
     argv: list[str], workspace: Path, home: Path, *, image: str | None = None,
     memory_bytes: int | None = None, cpus: float | None = None,
@@ -271,20 +299,29 @@ def _launch(
     idempotency_key: str | None = None, **variables: str,
 ) -> ProcessResult:
     if image is not None:
+        mode = execution_mode()
+        if mode == EXECUTION_MODE_DIRECT:
+            # Explicit local development mode only: hardened deployments
+            # never reach this branch.
+            from mcp_lab.docker_worker import launch
+
+            return launch(
+                image, argv, workspace, home, variables,
+                memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
+            )
         from mcp_lab.broker import broker_socket_from_environment
 
         broker_socket = broker_socket_from_environment()
-        if broker_socket is not None:
-            return _launch_via_broker(
-                broker_socket, image, argv, workspace, variables,
-                memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
-                workspace_id=workspace_id, idempotency_key=idempotency_key,
+        if broker_socket is None:
+            raise ExecutionModeError(
+                "hardened execution requires the Host Execution Broker: point "
+                "MCP_LAB_BROKER_SOCKET at the broker socket, or explicitly select "
+                "the local development mode with MCP_LAB_EXECUTION_MODE=direct"
             )
-        from mcp_lab.docker_worker import launch
-
-        return launch(
-            image, argv, workspace, home, variables,
+        return _launch_via_broker(
+            broker_socket, image, argv, workspace, variables,
             memory_bytes=memory_bytes, cpus=cpus, timeout_seconds=timeout_seconds,
+            workspace_id=workspace_id, idempotency_key=idempotency_key,
         )
     return run_bounded_process(
         argv, cwd=workspace, environment=git_environment(home) | variables,
@@ -320,16 +357,23 @@ def _launch_via_broker(
     # seconds) plus a fixed margin for container startup and teardown, so a
     # stalled broker fails the attempt instead of blocking the coordinator.
     client_timeout = float(limits.get("timeout_seconds") or 180) + 120.0
-    result = BrokerClient(socket_path, timeout=client_timeout).call({
-        "operation": "worker.start",
-        "idempotency_key": idempotency_key,
-        "workspace_id": workspace_id,
-        "image": image,
-        "argv": argv,
-        "checkout": str(workspace),
-        "inputs": {name: str(path) for name, path in variables.items()},
-        "limits": limits,
-    })
+    try:
+        result = BrokerClient(socket_path, timeout=client_timeout).call({
+            "operation": "worker.start",
+            "idempotency_key": idempotency_key,
+            "workspace_id": workspace_id,
+            "image": image,
+            "argv": argv,
+            "checkout": str(workspace),
+            "inputs": {name: str(path) for name, path in variables.items()},
+            "limits": limits,
+        })
+    except OSError as exc:
+        # A transport failure is an explicit attempt failure: the broker is
+        # the only production execution path and there is no fallback.
+        raise ExecutionModeError(
+            f"the Host Execution Broker is unavailable at {socket_path}: {exc}"
+        ) from exc
     exit_code = result.get("exit_code")
     returncode = exit_code if isinstance(exit_code, int) else 1
     return ProcessResult(returncode, result.get("stdout", ""), result.get("stderr", ""))

@@ -1,0 +1,49 @@
+# MCP Lab Host Execution Broker — systemd service template.
+#
+# The broker is the only Docker-privileged component of the hardened
+# topology and runs directly on the deployment host (not inside a
+# container): worker bind mounts must resolve to paths that are identical
+# on the host and inside the Core container, which a containerized broker
+# cannot guarantee. The Core container reaches the broker through the
+# broker socket directory bind-mounted at the identical path
+# (see compose.override.yaml).
+#
+# Deployment-host prerequisites:
+#   - The host state directory exists at /var/lib/mcp-lab/.state and is
+#     shared with the Core container through identical-path binds.
+#   - The service user exists with UID 65532 (matching the image user) and
+#     is a member of the host docker group: the broker socket is created
+#     0600 and the Core container connects as UID 65532.
+#   - The mcp-lab CLI is installed for the service user.
+#   - MCP_LAB_STATE_DIR for the broker resolves to the shared registry
+#     (the image default is /var/lib/mcp-lab/.state/registry).
+#
+# Aggregate admission budgets default to 8 concurrent workers / 8 CPUs /
+# 8 GiB memory / 256 PIDs; override them with the broker run flags below
+# if the deployment host requires different totals.
+[Unit]
+Description=MCP Lab Host Execution Broker
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=65532
+Group=65532
+Environment=MCP_LAB_IMAGE=mcp-lab:local
+Environment=MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry
+ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE}
+Restart=on-failure
+RestartSec=2
+RuntimeDirectory=mcp-lab
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/mcp-lab/.state
+
+[Install]
+WantedBy=multi-user.target

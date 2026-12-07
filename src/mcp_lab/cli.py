@@ -298,6 +298,10 @@ def _parser() -> argparse.ArgumentParser:
     broker_run.add_argument("--docker-endpoint", default="unix:///var/run/docker.sock", help="Docker endpoint the broker drives")
     broker_run.add_argument("--image", action="append", default=[], help="allowlisted worker image (repeatable)")
     broker_run.add_argument("--allow-peer-uid", action="append", default=[], type=int, help="allowed client uid (repeatable; default: any peer that can reach the socket)")
+    broker_run.add_argument("--max-concurrent-workers", default=8, type=int, help="aggregate limit on simultaneously running workers")
+    broker_run.add_argument("--max-total-cpus", default=8.0, type=float, help="aggregate CPU budget shared by all running workers")
+    broker_run.add_argument("--max-total-memory-mib", default=8192, type=int, help="aggregate memory budget shared by all running workers")
+    broker_run.add_argument("--max-total-pids", default=256, type=int, help="aggregate PIDs budget shared by all running workers")
     broker_run.set_defaults(handler="broker_run")
     return parser
 
@@ -686,6 +690,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             from mcp_lab.broker import BrokerConfig, BrokerServer, BrokerService
 
+            budgets = {
+                "max_concurrent_workers": args.max_concurrent_workers,
+                "max_total_cpus": args.max_total_cpus,
+                "max_total_memory_mib": args.max_total_memory_mib,
+                "max_total_pids": args.max_total_pids,
+            }
+            if any(value < 1 for value in budgets.values()):
+                raise SystemExit("broker admission budgets must be positive")
             config = BrokerConfig(
                 socket_path=Path(args.socket),
                 execution_root=Path(args.execution_root),
@@ -693,6 +705,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 docker_endpoint=args.docker_endpoint,
                 image_allowlist=tuple(args.image),
                 allowed_peer_uids=tuple(args.allow_peer_uid),
+                max_concurrent_workers=budgets["max_concurrent_workers"],
+                max_total_cpus=budgets["max_total_cpus"],
+                max_total_memory_bytes=budgets["max_total_memory_mib"] * 1024 * 1024,
+                max_total_pids=budgets["max_total_pids"],
             )
             service = BrokerService(config)
             server = BrokerServer(service, config)

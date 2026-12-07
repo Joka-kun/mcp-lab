@@ -35,7 +35,13 @@ class LocalWorkflowTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.root / "state")})
+        # These tests exercise the explicitly selected local development
+        # mode (mocked Docker backend); hardened broker execution has its
+        # own regression coverage in tests/test_execution_mode.py.
+        environment = patch.dict(os.environ, {
+            "MCP_LAB_STATE_DIR": str(self.root / "state"),
+            "MCP_LAB_EXECUTION_MODE": "direct",
+        })
         environment.start()
         self.addCleanup(environment.stop)
         self.repo = self.root / "repo"
