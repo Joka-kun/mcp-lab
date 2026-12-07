@@ -44,6 +44,7 @@ _MAX_INPUTS = 32
 _MAX_LINE = 1 << 20  # 1 MiB per request/response line
 _MAX_RESULT_BYTES = 2 * 1024 * 1024
 _OPERATIONS = frozenset({"worker.start", "worker.status", "worker.cancel", "worker.result", "health"})
+_STATE_CHANGING_OPERATIONS = frozenset({"worker.start", "worker.cancel"})
 _TERMINAL_STATES = frozenset({"done", "failed", "cancelled", "interrupted"})
 
 
@@ -138,7 +139,8 @@ def _validate_argv(argv: Any) -> list[str]:
 def _validate_image(image: Any, allowlist: tuple[str, ...]) -> str:
     if not isinstance(image, str) or not _IMAGE.fullmatch(image):
         raise BrokerError("invalid Docker worker image reference")
-    if allowlist and image not in allowlist:
+    # Fail closed: an empty allowlist permits nothing.
+    if image not in allowlist:
         raise BrokerError(f"image is not allowlisted: {image}")
     return image
 
@@ -248,6 +250,14 @@ class BrokerStore:
             row = connection.execute(
                 "SELECT * FROM broker_intents WHERE idempotency_key = ? AND request_digest = ?",
                 (idempotency_key, digest),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def find_intent_by_key(self, idempotency_key: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM broker_intents WHERE idempotency_key = ?",
+                (idempotency_key,),
             ).fetchone()
         return dict(row) if row else None
 
@@ -440,8 +450,16 @@ class BrokerService:
                     digest=digest, workspace_id=workspace_id, image=image,
                     outcome=outcome, detail=detail, duration_ms=duration_ms,
                 )
-            except Exception:  # noqa: BLE001 - audit failure on a read is non-fatal
-                pass
+            except Exception as exc:  # noqa: BLE001
+                if outcome == "ok" and operation in _STATE_CHANGING_OPERATIONS:
+                    # Fail closed: a successful state-changing operation must
+                    # never go unrecorded. The caller sees the audit failure;
+                    # crash recovery reconciles any worker already launched.
+                    raise BrokerError(
+                        f"state-changing operation could not be audited: {exc}",
+                        code="error",
+                    ) from exc
+                # An audit failure on a read or a refused operation is non-fatal.
         return result
 
     def _dispatch(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -507,6 +525,10 @@ class BrokerService:
         # completed worker instead of creating a second container.
         with self._lock:
             existing = self._store.find_intent(key, digest)
+            if existing is None and self._store.find_intent_by_key(key) is not None:
+                # A key reused for a different payload is refused: the key is
+                # the attempt identity, not a free-form label.
+                raise BrokerError("the idempotency key was already used for a different request")
             if existing is not None:
                 state = existing["state"]
                 if state == "running":
@@ -616,6 +638,11 @@ class BrokerServer:
                     if not chunk:
                         break
                     buffer += chunk
+                    # Bound the incomplete buffer before parsing: a peer that
+                    # never sends a newline must not grow memory unboundedly.
+                    if b"\n" not in buffer and len(buffer) > _MAX_LINE:
+                        self._respond(connection, {"ok": False, "error": {"code": "denied", "message": "request too large"}})
+                        break
                     while b"\n" in buffer:
                         line, buffer = buffer.split(b"\n", 1)
                         if not line.strip():

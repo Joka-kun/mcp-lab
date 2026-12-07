@@ -226,6 +226,37 @@ class BrokerServiceTests(_BrokerTestCase):
         self.addCleanup(service.close)
         self.assertFalse(service._rootless)  # noqa: SLF001
 
+    def test_an_empty_image_allowlist_permits_nothing(self):
+        # Fail closed: an empty allowlist is a deployment misconfiguration,
+        # not an open door.
+        from mcp_lab.broker import _validate_image
+        with self.assertRaisesRegex(BrokerError, "not allowlisted"):
+            _validate_image("fixture:latest", ())
+
+    def test_a_service_without_an_allowlist_refuses_start(self):
+        import dataclasses
+        config = dataclasses.replace(self.config, image_allowlist=())
+        service = BrokerService(config, home=self.root / "home-empty-allowlist")
+        self.addCleanup(service.close)
+        with self.assertRaisesRegex(BrokerError, "not allowlisted"):
+            service.handle(self.start_request(), peer_uid=None, peer_pid=1)
+
+    def test_reusing_an_idempotency_key_for_a_different_payload_is_refused(self):
+        # The key is the attempt identity: reusing it for a changed payload
+        # is refused instead of launching a second worker under the same key.
+        first = self.handle(self.start_request())
+        self.assertEqual(first["state"], "done")
+        with self.assertRaisesRegex(BrokerError, "already used for a different request"):
+            self.handle(self.start_request(argv=["/usr/local/bin/python", "-c", "print('other')"]))
+
+    def test_an_unauditable_state_change_fails_closed_but_reads_survive(self):
+        # A successful state-changing operation must never go unrecorded.
+        with patch.object(self.service._store, "audit", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(BrokerError, "could not be audited"):
+                self.handle(self.start_request())
+            health = self.handle({"operation": "health"})
+        self.assertEqual(health["status"], "ok")
+
 
 class BrokerSocketTests(_BrokerTestCase):
     def setUp(self):
@@ -267,6 +298,24 @@ class BrokerSocketTests(_BrokerTestCase):
         payload = json.loads(buffer)
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["error"]["code"], "invalid")
+
+    def test_an_oversized_incomplete_request_is_refused_and_bounded(self):
+        # The IPC buffer is bounded before parsing: a peer that never sends
+        # a newline must not grow broker memory unboundedly.
+        import socket as _socket
+        from mcp_lab.broker import _MAX_LINE
+
+        connection = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        connection.connect(str(self.config.socket_path))
+        connection.sendall(b"x" * (_MAX_LINE + 4096))
+        buffer = b""
+        while b"\n" not in buffer:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            buffer += chunk
+        connection.close()
+        self.assertIn(b"request too large", buffer)
 
 
 class OrchestratorBrokerIntegrationTests(_BrokerTestCase):
