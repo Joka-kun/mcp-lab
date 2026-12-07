@@ -215,6 +215,17 @@ class BrokerServiceTests(_BrokerTestCase):
         # The shared fixture answers every probe with empty stdout.
         self.assertFalse(self.service._rootless)  # noqa: SLF001
 
+    def test_a_null_security_options_response_degrades_to_rootful(self):
+        def probe(argv, **kwargs):
+            if "info" in argv:
+                return ProcessResult(0, "null", "")
+            return ProcessResult(0, "", "")
+
+        with patch("mcp_lab.broker.run_bounded_process", side_effect=probe):
+            service = BrokerService(self.config, home=self.root / "home-null")
+        self.addCleanup(service.close)
+        self.assertFalse(service._rootless)  # noqa: SLF001
+
 
 class BrokerSocketTests(_BrokerTestCase):
     def setUp(self):

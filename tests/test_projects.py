@@ -79,6 +79,14 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(code, 0, projects)
         self.assertEqual(projects, [])
 
+    def test_a_git_failure_that_is_not_about_repos_propagates(self):
+        with patch("mcp_lab.projects._git",
+                   side_effect=RuntimeError("Git rev-parse failed: timed out")):
+            code, error = self.cli("project", "attach", "Timeout", "--path", str(self.repo))
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", error)
+        self.assertNotIn("Git repository", error)
+
     def test_a_git_worktree_attaches_as_a_local_project(self):
         worktree = self.repo.parent / "worktree"
         subprocess.check_output(

@@ -1103,6 +1103,35 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         self.assertEqual((code, queued["status"]), (0, "queued"))
         self.assertEqual(queued["executor"], "/opt/fixture")
 
+    def test_queued_start_forwards_the_request_key(self):
+        # Regression: the CLI handler used to drop --request-key, so queued
+        # submissions silently lost their dedup identity and a repeated
+        # submission created a duplicate run instead of replaying.
+        arguments = (
+            "start", "--workspace-id", self.workspace, "--request", "Update the value",
+            "--patch", str(self.patch), "--worker-image", "fixture", "--queue",
+            "--request-key", "fixture-request-key",
+            "--check", "/usr/local/bin/python", "-c", "print('checked')",
+        )
+        code, first = self.call(*arguments)
+        self.assertEqual(code, 0, first)
+        self.assertEqual(first["status"], "queued")
+        code, replay = self.call(*arguments)
+        self.assertEqual((code, replay["id"]), (0, first["id"]))
+
+    def test_start_rejects_patch_and_executor_together(self):
+        # The CLI parser already rejects the combination; this is the
+        # defense-in-depth check for direct start_run callers (e.g. MCP tool
+        # surfaces), so a stray awaiting_candidate run can never be persisted
+        # before resume_run would reject it.
+        from mcp_lab.orchestrator import start_run
+        with self.assertRaisesRegex(ValueError, "choose either a patch or an executor"):
+            start_run(
+                self.workspace, "Update the value",
+                [sys.executable, "-c", "print('checked')"],
+                patch=self.patch, executor="/opt/fixture",
+            )
+
     def test_crashed_review_keeps_logs_and_discards_checkout(self):
         from mcp_lab.backup import create_backup, verify_backup
         from mcp_lab.state import WORKFLOW_SCRATCH

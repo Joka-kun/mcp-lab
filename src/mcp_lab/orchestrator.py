@@ -118,6 +118,8 @@ def start_run(
     if not check or any("\0" in argument for argument in check):
         raise ValueError("a verification executable and optional arguments are required")
     check = [_workflow_executable(check[0], worker_image), *check[1:]]
+    if patch is not None and executor is not None:
+        raise ValueError("choose either a patch or an executor")
     if queue and (not worker_image or (patch is None) == (executor is None)):
         raise ValueError("--queue requires --worker-image and exactly one patch or executor")
     if beads_task is not None:

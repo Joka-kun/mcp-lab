@@ -389,9 +389,11 @@ class BrokerService:
                 max_total_output_bytes=4096,
             )
             options = json.loads(result.stdout or "[]")
+            if not isinstance(options, list):
+                return False
+            return any("rootless" in str(option) for option in options)
         except Exception:  # noqa: BLE001 - undetectable degrades to rootful default
             return False
-        return any("rootless" in str(option) for option in options)
 
     # -- authorization ----------------------------------------------------
     def _authorize_peer(self, peer_uid: int | None, peer_pid: int | None) -> None:

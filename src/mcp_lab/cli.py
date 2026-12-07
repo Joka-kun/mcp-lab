@@ -412,7 +412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run = start_run(
                     workspace_id, request, args.check, project_id=args.project_id,
                     worker_image=args.worker_image, queue=args.queue, patch=args.patch,
-                    executor=args.executor,
+                    executor=args.executor, request_key=args.request_key,
                     beads_task=args.beads_task, spec_change=args.spec_change,
                     beads_root=project_root if args.from_beads else None,
                     beads_manifest=manifest_path,

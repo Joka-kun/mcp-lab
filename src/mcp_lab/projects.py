@@ -81,7 +81,12 @@ def attach_project(
     if root is not None:
         try:
             toplevel = Path(_git(root, private_state_dir(), "rev-parse", "--show-toplevel"))
-        except RuntimeError:
+        except RuntimeError as exc:
+            # Only the genuine "not a repository" report becomes guidance;
+            # other Git failures (timeouts, permissions) propagate with
+            # their own message instead of a misleading project statement.
+            if "not a git repository" not in str(exc):
+                raise
             raise ValueError(
                 "every MCP Lab project must be a Git repository; this directory is not "
                 "one. Initialize it explicitly (for example, git init) or attach an "
