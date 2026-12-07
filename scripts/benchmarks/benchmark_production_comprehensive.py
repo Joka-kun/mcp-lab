@@ -209,39 +209,55 @@ def store_run_details(state: Path) -> list[dict[str, Any]]:
              except Exception as exc:
                  # Log the error but continue sampling
                  print(f"ResourceSampler error: {exc}", file=sys.stderr)
-            # CPU and memory from /proc
-            with open("/proc/stat", encoding="ascii") as handle:
-                fields = [int(value) for value in handle.readline().split()[1:]]
-            busy = sum(fields[:3]) + sum(fields[5:8]) if len(fields) > 7 else sum(fields[:3])
-            idle = (fields[3] + fields[4]) if len(fields) > 4 else 0
-            
-            with open("/proc/meminfo", encoding="ascii") as handle:
-                meminfo = {}
-                for line in handle:
-                    parts = line.split()
-                    if len(parts) >= 2:
-                        meminfo[parts[0].rstrip(":")] = int(parts[1])
-            
-            # PSI pressure from /proc/pressure
-            pressure = {}
-            for psi_type in ["cpu", "memory", "io"]:
-                try:
-                    with open(f"/proc/pressure/{psi_type}", encoding="ascii") as handle:
-                        for line in handle:
-                            if line.startswith("some"):
-                                # Format: some avg10=0.00 avg60=0.00 avg300=0.00 total=0
-                                parts = line.split()
-                                for part in parts[1:]:
-                                    key, val = part.split("=")
-                                    pressure[f"psi_{psi_type}_{key}"] = float(val)
-                                break
-                except (FileNotFoundError, ValueError):
-                    pass
-            
-            # PIDs from system
-            with open("/proc/sys/kernel/pid_max", encoding="ascii") as handle:
-                pid_max = int(handle.read().strip())
-            
+     def _sample(self) -> dict[str, float] | None:
+         try:
+             # CPU and memory from /proc
+             with open("/proc/stat", encoding="ascii") as handle:
+                 fields = [int(value for value in handle.readline().split()[1:])]
+             busy = sum(fields[:3]) + sum(fields[5:8]) if len(fields) > 7 else sum(fields[:3])
+             idle = (fields[3] + fields[4]) if len(fields) > 4 else 0
+             
+             with open("/proc/meminfo", encoding="ascii") as handle:
+                 meminfo = {}
+                 for line in handle:
+                     parts = line.split()
+                     if len(parts) >= 2:
+                         meminfo[parts[0].rstrip(":")] = int(parts[1])
+             
+             # PSI pressure from /proc/pressure
+             pressure = {}
+             for psi_type in ["cpu", "memory", "io"]:
+                 try:
+                     with open(f"/proc/pressure/{psi_type}", encoding="ascii") as handle:
+                         for line in handle:
+                             if line.startswith("some"):
+                                 # Format: some avg10=0.00 avg60=0.00 avg300=0.00 total=0
+                                 parts = line.split()
+                                 for part in parts[1:]:
+                                     key, val = part.split("=")
+                                     pressure[f"psi_{psi_type}_{key}"] = float(val)
+                                 break
+                 except (FileNotFoundError, ValueError):
+                     pass
+             
+             # PIDs from system
+             with open("/proc/sys/kernel/pid_max", encoding="ascii") as handle:
+                 pid_max = int(handle.read().strip())
+             
+             # Count actual processes
+             pid_count = len(list(Path("/proc").glob("[0-9]*")))
+             
+             return {
+                 "busy": float(busy),
+                 "idle": float(idle),
+                 "mem_available_mb": meminfo.get("MemAvailable", 0) / 1024,
+                 "mem_total_mb": meminfo.get("MemTotal", 0) / 1024,
+                 "pids_current": float(pid_count),
+                 "pids_max": float(pid_max),
+                 **pressure,
+             }
+         except (OSError, ValueError, IndexError):
+             return None
             # Count actual processes
             pid_count = len(list(Path("/proc").glob("[0-9]*")))
             
