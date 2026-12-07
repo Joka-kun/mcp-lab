@@ -1132,6 +1132,31 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 patch=self.patch, executor="/opt/fixture",
             )
 
+    def test_a_conflicting_patch_fails_typed_and_the_run_stays_recoverable(self):
+        # Qualification (brief §10 "Git-конфликты"): a candidate patch that
+        # does not apply to the recorded base fails the attempt with the
+        # Git error, leaves the original worktree untouched, and the run
+        # stays recoverable with a correct candidate patch.
+        run_id = self.start("print('checked')")
+        conflicting = self.root / "conflicting.patch"
+        conflicting.write_text(
+            "diff --git a/value.txt b/value.txt\n"
+            "--- a/value.txt\n"
+            "+++ b/value.txt\n"
+            "@@ -1 +1 @@\n"
+            "-wrong-context\n"
+            "+after\n",
+        )
+        code, run = self.call("resume", run_id, "--patch", str(conflicting))
+        self.assertEqual(code, 1)
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("patch does not apply", run["attempts"][-1]["error"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual((self.repo / "value.txt").read_text(), "before\n")
+        code, result = self.call("resume", run_id, "--patch", str(self.patch))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["status"], "verified")
+
     def test_crashed_review_keeps_logs_and_discards_checkout(self):
         from mcp_lab.backup import create_backup, verify_backup
         from mcp_lab.state import WORKFLOW_SCRATCH
