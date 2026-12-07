@@ -1091,6 +1091,18 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         self.assertEqual(code, 0, run)
         self.assertEqual(Path(run["result_patch"]).read_text(), _PATCH)
 
+    def test_queued_start_forwards_the_executor(self):
+        # Regression: the CLI handler used to drop --executor from the
+        # start_run call, so every --queue --executor submission failed with
+        # "--queue requires --worker-image and exactly one patch or executor".
+        code, queued = self.call(
+            "start", "--workspace-id", self.workspace, "--request", "Update the value",
+            "--worker-image", "fixture", "--queue", "--executor", "/opt/fixture",
+            "--check", "/usr/local/bin/python", "-c", "print('checked')",
+        )
+        self.assertEqual((code, queued["status"]), (0, "queued"))
+        self.assertEqual(queued["executor"], "/opt/fixture")
+
     def test_crashed_review_keeps_logs_and_discards_checkout(self):
         from mcp_lab.backup import create_backup, verify_backup
         from mcp_lab.state import WORKFLOW_SCRATCH
