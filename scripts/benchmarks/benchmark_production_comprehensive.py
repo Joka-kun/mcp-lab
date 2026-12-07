@@ -259,12 +259,6 @@ def store_run_details(state: Path) -> list[dict[str, Any]]:
              }
          except (OSError, ValueError, IndexError):
              return None
-            # Count actual processes
-            pid_count = len(list(Path("/proc").glob("[0-9]*")))
-            
-            return {
-                "busy": float(busy),
-                "idle": float(idle),
                 "mem_available_mb": meminfo.get("MemAvailable", 0) / 1024,
                 "mem_total_mb": meminfo.get("MemTotal", 0) / 1024,
                 "pids_current": float(pid_count),
