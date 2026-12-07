@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +61,15 @@ class DockerWorkerLaunchTests(unittest.TestCase):
             self._launch(cpus=0)
         with self.assertRaisesRegex(ValueError, "positive integer"):
             self._launch(timeout_seconds=0)
+    def test_rootful_worker_pins_the_explicit_host_user(self):
+        argv = self._launch()["argv"]
+        self.assertIn("--user", argv)
+        index = argv.index("--user")
+        self.assertEqual(argv[index + 1], f"{os.getuid()}:{os.getgid()}")
+
+    def test_rootless_worker_runs_as_the_daemon_default_user(self):
+        argv = self._launch(rootless=True)["argv"]
+        self.assertNotIn("--user", argv)
 
 
 if __name__ == "__main__":

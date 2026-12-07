@@ -65,6 +65,7 @@ def launch(
     cpus: float | None = None, timeout_seconds: int | None = None,
     docker_host: str = "unix:///var/run/docker.sock",
     container: str | None = None,
+    rootless: bool = False,
 ) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
@@ -91,12 +92,18 @@ def launch(
             shutil.copyfile(path, inputs / key)
         if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
             raise ValueError("Docker worker bind source contains unsupported characters")
+        # Rootless workers run as the daemon's default user (namespace root,
+        # which maps to the host user and remains non-root on the host); passing
+        # the host uid there would map to a subuid that cannot read the
+        # host-owned execution root. Rootful workers keep an explicit non-root
+        # host user.
+        user_flag = [] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
             f"--memory={memory // (1024 * 1024)}m", f"--cpus={cpu_budget:g}",
             f"--pids-limit={RUN_PIDS_LIMIT}",
-            "--user", f"{os.getuid()}:{os.getgid()}",
+            *user_flag,
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",
             "--mount", f"type=bind,source={inputs},target=/inputs,readonly",

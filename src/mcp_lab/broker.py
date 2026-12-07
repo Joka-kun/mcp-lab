@@ -324,6 +324,7 @@ class BrokerService:
             self._home = Path(tempfile.mkdtemp(prefix="mcp-lab-broker-"))
         self._workers: dict[str, _Worker] = {}
         self._lock = threading.Lock()
+        self._rootless = self._detect_rootless()
         self.reconcile()
 
     def close(self) -> None:
@@ -368,6 +369,28 @@ class BrokerService:
 
     def _environment(self) -> dict[str, str]:
         return {"PATH": os.defpath, "HOME": str(self._home), "DOCKER_CONFIG": str(self._home)}
+
+    def _detect_rootless(self) -> bool:
+        """One-time structured probe: is the configured Docker daemon rootless?
+
+        A rootless worker must run as the daemon's default user (namespace root,
+        which maps to the host user and is still non-root on the host): passing
+        the host uid there maps to a subuid that cannot read the host-owned
+        execution root. Rootful workers keep the explicit non-root host user.
+        The signal is structured (SecurityOptions), never text-scraped, and an
+        undetectable daemon degrades to the rootful default.
+        """
+        try:
+            result = run_bounded_process(
+                [self._docker_cli(), "--host", self.config.docker_endpoint, "info",
+                 "--format", "{{json .SecurityOptions}}"],
+                cwd=self._home, environment=self._environment(), timeout_seconds=15,
+                max_total_output_bytes=4096,
+            )
+            options = json.loads(result.stdout or "[]")
+        except Exception:  # noqa: BLE001 - undetectable degrades to rootful default
+            return False
+        return any("rootless" in str(option) for option in options)
 
     # -- authorization ----------------------------------------------------
     def _authorize_peer(self, peer_uid: int | None, peer_pid: int | None) -> None:
@@ -512,6 +535,7 @@ class BrokerService:
                 memory_bytes=limits["memory_bytes"], cpus=limits["cpus"],
                 timeout_seconds=limits["timeout_seconds"],
                 docker_host=self.config.docker_endpoint, container=worker.container,
+                rootless=self._rootless,
             )
         except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
             with worker.lock:

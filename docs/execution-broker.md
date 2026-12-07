@@ -109,22 +109,30 @@ execution-root files under rootless, because the container uid maps to a subuid
 rather than the host user. A focused diagnosis confirmed the cause and the fix
 direction: a rootless container running as the namespace root (which maps to
 the host user and is still non-root on the host) reads those files, while
-`--user 1000:1000` does not. The fix is a mode-aware container user in the
-worker launcher (rootless runs as the identity that maps to the host user);
-this is bounded integration work tracked as a next step, not a reason rootless
-is infeasible.
+`--user 1000:1000` does not.
+
+The fix is implemented and unit-tested (2026-12-07): the broker runs a
+one-time structured probe (`docker info --format '{{json .SecurityOptions}}`,
+bounded output, never text-scraped) at startup and selects the container user
+per mode. Rootless workers run as the daemon's default user (namespace root,
+maps to the host user, non-root on the host); rootful workers keep the
+explicit non-root host user. An undetectable daemon degrades to the rootful
+default. Container hardening is unchanged in both modes (read-only root,
+`--cap-drop=ALL`, `no-new-privileges`, `--network=none`, PID/memory/CPU
+limits). A real rootless-daemon container qualification on the verification
+host remains the tracked next step.
 
 Execution-model decision: rootful Docker remains the qualified production
 execution path (broker qualification passed on rootful: bounded result,
 no-network isolation, audit trail, cancellation of a live worker). Rootless is
-fully qualified at the infrastructure level and its worker uid integration is
-a known, diagnosed, bounded fix. Production is not switched to rootless until
-that integration is implemented, qualified, and an operator makes the deployment
-decision. The residual risk of the rootful path (Docker-group access is
-host-root-equivalent) is mitigated by the broker's narrow fixed-argv surface,
-per-request authorization, path confinement, audit, and the absence of
-privileged containers; rootless (or daemon `userns-remap`) is the documented
-path to remove that equivalence.
+fully qualified at the infrastructure level; its worker uid integration is
+implemented and unit-tested, with real-container qualification pending.
+Production is not switched to rootless until that qualification passes and an
+operator makes the deployment decision. The residual risk of the rootful path
+(Docker-group access is host-root-equivalent) is mitigated by the broker's
+narrow fixed-argv surface, per-request authorization, path confinement, audit,
+and the absence of privileged containers; rootless (or daemon `userns-remap`)
+is the documented path to remove that equivalence.
 
 ## Performance
 

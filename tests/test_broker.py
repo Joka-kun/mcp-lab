@@ -198,6 +198,23 @@ class BrokerServiceTests(_BrokerTestCase):
         intent = self.service._store.find_intent("k", "d")  # noqa: SLF001
         self.assertEqual(intent["state"], "interrupted")
 
+    def test_a_rootless_daemon_lets_workers_run_as_the_default_user(self):
+        def probe(argv, **kwargs):
+            if "info" in argv:
+                return ProcessResult(0, json.dumps(["name=rootless", "rootless"]), "")
+            return ProcessResult(0, "", "")
+
+        with patch("mcp_lab.broker.run_bounded_process", side_effect=probe):
+            service = BrokerService(self.config, home=self.root / "home-rootless")
+        self.addCleanup(service.close)
+        self.assertTrue(service._rootless)  # noqa: SLF001
+        service.handle(self.start_request(idempotency_key="run-2:attempt-1"), peer_uid=None, peer_pid=1)
+        self.assertTrue(self.launches[-1]["rootless"])
+
+    def test_an_undetectable_daemon_degrades_to_the_rootful_default(self):
+        # The shared fixture answers every probe with empty stdout.
+        self.assertFalse(self.service._rootless)  # noqa: SLF001
+
 
 class BrokerSocketTests(_BrokerTestCase):
     def setUp(self):
