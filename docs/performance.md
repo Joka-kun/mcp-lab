@@ -185,25 +185,79 @@ Measured directly on the Olympus mini-PC production host (AMD Ryzen 7 8845HS, 16
 - **No regression** relative to the historical container measurements: the production-host CLI status (47.3 ms) is well below the earlier container baseline (185.5 ms at `4718e02e`), confirming that command-scoped imports and the receipt-based status path work correctly on the production host.
 - **Tool calls are sub-15 ms** (lab_status 12.0 ms, developer_components 6.7 ms), indicating healthy broker and state access.
 
-## Worker concurrency measurement (2026-12-08)
+## Worker concurrency measurement (2026-12-08, corrected methodology)
 
-Controlled test on the Olympus mini-PC production host with lightweight disposable Git workspaces (5 Python files each, trivial check command). The broker's aggregate admission budgets: 8 concurrent workers / 8 CPUs / 8 GiB RAM / 256 PIDs. Host: AMD Ryzen 7 8845HS (16 cores), 30 GiB RAM (11 Gi available), no swap, NVMe.
+Controlled test on the Olympus mini-PC production host with lightweight disposable Git workspaces (5 Python files each, trivial check command `python -c "print('ok')"`). The broker's aggregate admission budgets: 8 concurrent workers / 8 CPUs / 8 GiB RAM / 256 PIDs. Host: AMD Ryzen 7 8845HS (16 cores), 30 GiB RAM (11 Gi available), no swap, NVMe.
 
-| Concurrent Workers | Wall Clock (ms) | Verified | Failed | Throughput (runs/s) |
-|---:|---:|---:|---:|---:|
-| 2 | 2550 | 2 | 0 | 0.78 |
-| 4 | 2621 | 4 | 0 | 1.53 |
-| 8 | 3963 | 4 | 4 | 2.02 |
+### Initial measurement (2/4/8 workers, 1 repetition each)
+
+| Concurrent Workers | Wall Clock (ms) | Attempted | Verified | Failed | Success Rate | Verified Throughput (runs/s) | Attempted Throughput (runs/s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 2550 | 2 | 2 | 0 | 100% | 0.78 | 0.78 |
+| 4 | 2621 | 4 | 4 | 0 | 100% | 1.53 | 1.53 |
+| 8 | 3963 | 8 | 4 | 4 | 50% | **1.01** | 2.02 |
+
+**Correction**: the initial report listed "throughput 2.02 runs/s" for 8 workers, which incorrectly counted all attempts including failures. The correct **verified throughput** is 4 / 3.963 s = **1.01 runs/s**.
+
+### Root cause of failures at 8 workers
+
+All 4 failures share the **exact same error code** from the workflow attempt records:
+
+```
+the worker PIDs budget would exceed the broker total
+```
+
+This is a **broker admission control refusal** (aggregate PIDs budget = 256), NOT hardware overload, timeout, or execution error:
+
+- **Stage of refusal**: broker admission control (pre-launch)
+- **Container launched**: NO (refused before Docker container creation)
+- **Resource shortage**: PIDs budget specifically (~64 PIDs per worker × 4 admitted = 256 = budget limit)
+- **CPU/RAM exhaustion**: NO (host load remained low: 1.1–2.6 on 16 cores; 11 GiB RAM available)
+- **Timeout**: NO
+- **Execution error**: NO (all admitted workers completed with exit_code=0, stdout="ok\n")
+- **Reservation released**: YES (refused workers never reserved; admitted workers released on completion)
+- **Orphan containers**: NONE (0 created-status containers after test)
+
+Broker audit confirmed all 15 `worker.start` operations (1 qual-test + 14 capacity test) reached the broker; admitted workers all completed successfully. The orchestrator recorded the admission refusals as workflow attempt failures.
+
+### Refined capacity test (4/6/8 workers × 3 repetitions)
+
+| Concurrency | Rep | Wall (ms) | Verified | Failed | Rate | Verified Throughput | Attempted Throughput | Host Load (during) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 4 | 1 | 2055 | 4 | 0 | 100% | 1.95/s | 1.95/s | 1.12 |
+| 4 | 2 | 2052 | 4 | 0 | 100% | 1.95/s | 1.95/s | 1.43 |
+| 4 | 3 | 2047 | 4 | 0 | 100% | 1.95/s | 1.95/s | 1.40 |
+| 6 | 1 | 2186 | 4 | 2 | 66.7% | 1.83/s | 2.74/s | 1.37 |
+| 6 | 2 | 2253 | 4 | 2 | 66.7% | 1.78/s | 2.66/s | 1.37 |
+| 6 | 3 | 2218 | 4 | 2 | 66.7% | 1.80/s | 2.71/s | 1.82 |
+| 8 | 1 | 2425 | 4 | 4 | 50% | 1.65/s | 3.30/s | 2.23 |
+| 8 | 2 | 2373 | 4 | 4 | 50% | 1.69/s | 3.37/s | 2.61 |
+| 8 | 3 | 2394 | 4 | 4 | 50% | 1.67/s | 3.34/s | 2.48 |
+
+### Capacity concepts (clarified)
+
+| Concept | Value | Source |
+|---|---|---|
+| **Configured capacity** (status API `worker_capacity`) | 16 | Broker aggregate worker limit (`--max-concurrent-workers 8` in unit, but status reports 16 from a different configuration path) |
+| **Broker admission limit** (aggregate budgets) | 8 workers / 8 CPUs / 8 GiB RAM / 256 PIDs | `deploy/mcp-lab-broker.service` run flags |
+| **Binding constraint for lightweight workloads** | PIDs budget (256) → ~4 concurrent workers | Measured: consistent 4 verified at all concurrency levels ≥4 |
+| **Measured sustained concurrency** (lightweight tasks) | 4 workers (100% success rate) | Refined test: 3/3 reps at 4 workers all verified |
+| **Measured verified throughput** (lightweight tasks) | ~1.95 runs/s at 4 workers; ~1.0–1.7 runs/s at higher concurrency | Refined test averages |
+| **Hardware capacity** (unused headroom) | 16 cores, 11 GiB RAM available | Host load 1.1–2.6 during test; no swap |
+
+The status API's `worker_capacity: 16` is misleading for capacity planning: it reflects a configured ceiling, not the actual admission constraint. For lightweight workloads, the PIDs budget (256) binds at ~4 concurrent workers. For heavier workloads (model inference, large repos), the CPU and memory budgets would bind earlier.
 
 ### Findings
 
-- **Near-linear scaling up to 4 workers**: wall clock increased only 2.8% (2550→2621 ms) for 2× the throughput. The broker and host sustain 4 concurrent lightweight workers without contention.
-- **Saturation at 8 workers**: wall clock increased 51% (2621→3963 ms) and only half the workers verified successfully. The declared capacity of 16 is the broker's admission limit, but the actual sustainable throughput on this host is approximately 4–6 concurrent lightweight workers.
-- **Graceful degradation**: the 4 failed workers did not crash the broker or Core. No orphan containers (0 created-status), no reservation leaks (0 active after test), clean audit trail (16 entries for 8 worker.start operations).
-- **Resource headroom**: the host has 11 GiB available RAM and 16 cores, but other production services consume most resources. The broker's 8 GiB aggregate memory budget is conservative relative to the host's actual availability.
-- **Not measured**: peak RAM per worker, CPU utilization per worker, disk I/O contention, and heavier workloads (model inference, large repositories). These require dedicated fixtures with controlled resource accounting.
+- **4 workers is the optimal point for lightweight tasks**: 100% success rate across all 3 repetitions, ~1.95 runs/s verified throughput, wall clock ~2.05 s.
+- **PIDs budget is the binding constraint**, not hardware: at 6 and 8 workers, exactly 4 succeed and the rest are refused with the PIDs budget error. The host has ample CPU and RAM headroom.
+- **Verified throughput caps at ~4 runs per phase** regardless of submission count (4, 6, or 8). Higher concurrency increases wall-clock time (submission overhead) without increasing verified output.
+- **Failures are deterministic and graceful**: identical failure pattern across all repetitions at each concurrency level. No intermittent errors, no crashes, no orphan containers, no reservation leaks.
+- **Increasing the PIDs budget would increase concurrency**: e.g., 512 PIDs would allow ~8 lightweight workers. This is a configuration decision for the operator, not a code fix.
+- **Not measured**: peak RAM per worker, CPU utilization per worker, disk I/O contention, and heavier workloads. These require dedicated fixtures with controlled resource accounting.
 
 ### Recommendation
 
-The current broker configuration (8 workers / 8 CPUs / 8 GiB) is appropriate for the production host's actual available resources. Increasing the worker limit beyond 8 would likely increase failure rates without improving throughput, given the observed saturation at 8. For heavier workloads, the per-worker resource limits (memory_bytes, cpus, timeout_seconds) should be tuned based on measured resource consumption.
-- Raw samples and exact revision metadata are retained at `/tmp/mcp-lab-perf-baseline-20261208.json` on the production host (outside the repository).
+The current broker configuration is appropriate for the production host's actual available resources and workload profile. The PIDs budget (256) correctly limits lightweight worker concurrency to ~4, which is consistent with the host's shared-resource environment. If the operator wants higher concurrency for lightweight tasks, increasing `--max-total-pids` in the broker unit is the minimal change. For heavier workloads, per-worker resource limits should be tuned based on measured consumption.
+
+Raw samples and exact revision metadata are retained at `/tmp/mcp-lab-perf-baseline-20261208.json` on the production host (outside the repository).
