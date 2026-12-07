@@ -301,8 +301,8 @@ def measure_scenario(
     os.environ["MCP_LAB_STATE_DIR"] = str(state)
     
      # Use consistent simple workspaces across all task types
-     # (patch is designed for simple workspace structure with value.txt)
-     workspace, patch = make_workspace(root, f"repo-{scenario_name}", "simple")
+    # (patch is designed for simple workspace structure with value.txt)
+    workspace, patch = make_workspace(root, f"repo-{scenario_name}", "simple")
     
     # Submit runs
     runs_submitted = jobs
