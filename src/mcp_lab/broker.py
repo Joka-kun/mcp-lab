@@ -373,10 +373,11 @@ class BrokerService:
     def _detect_rootless(self) -> bool:
         """One-time structured probe: is the configured Docker daemon rootless?
 
-        A rootless worker must run as the daemon's default user (namespace root,
-        which maps to the host user and is still non-root on the host): passing
-        the host uid there maps to a subuid that cannot read the host-owned
-        execution root. Rootful workers keep the explicit non-root host user.
+        A rootless worker must run as namespace root (--user 0:0): uid 0 maps
+        to the host user and stays non-root on the host, while the image's
+        non-root default USER would map to a subuid that cannot read the
+        host-owned execution areas. Rootful workers keep the explicit
+        non-root host user.
         The signal is structured (SecurityOptions), never text-scraped, and an
         undetectable daemon degrades to the rootful default.
         """

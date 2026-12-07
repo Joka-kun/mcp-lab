@@ -92,12 +92,12 @@ def launch(
             shutil.copyfile(path, inputs / key)
         if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
             raise ValueError("Docker worker bind source contains unsupported characters")
-        # Rootless workers run as the daemon's default user (namespace root,
-        # which maps to the host user and remains non-root on the host); passing
-        # the host uid there would map to a subuid that cannot read the
-        # host-owned execution root. Rootful workers keep an explicit non-root
-        # host user.
-        user_flag = [] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        # The worker image pins a non-root default USER (65532), which under a
+        # rootless daemon maps to a subuid that cannot read the host user's
+        # execution areas. Rootless workers therefore run as namespace root
+        # (--user 0:0): uid 0 maps to the host user and stays non-root on the
+        # host. Rootful workers keep the explicit non-root host user.
+        user_flag = ["--user", "0:0"] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",

@@ -111,24 +111,27 @@ direction: a rootless container running as the namespace root (which maps to
 the host user and is still non-root on the host) reads those files, while
 `--user 1000:1000` does not.
 
-The fix is implemented and unit-tested (2026-12-07): the broker runs a
-one-time structured probe (`docker info --format '{{json .SecurityOptions}}`,
-bounded output, never text-scraped) at startup and selects the container user
-per mode. Rootless workers run as the daemon's default user (namespace root,
-maps to the host user, non-root on the host); rootful workers keep the
-explicit non-root host user. An undetectable daemon degrades to the rootful
-default. Container hardening is unchanged in both modes (read-only root,
-`--cap-drop=ALL`, `no-new-privileges`, `--network=none`, PID/memory/CPU
-limits). A real rootless-daemon container qualification on the verification
-host remains the tracked next step.
+
+The fix has been implemented and unit-tested (2026-12-07), and refined by a
+real rootless-daemon container qualification: the broker runs a one-time
+structured probe (`docker info --format '{{json .SecurityOptions}}`, bounded
+output, never text-scraped) at startup and selects the container user per
+mode. The qualification showed the worker image pins a non-root default USER
+(65532), which under a rootless daemon maps to a subuid that cannot read the
+host user's execution areas; rootless workers therefore run as namespace root
+(`--user 0:0`), where uid 0 maps to the host user and stays non-root on the
+host. Rootful workers keep the explicit non-root host user. An undetectable
+daemon degrades to the rootful default. Container hardening is unchanged in
+both modes (read-only root, `--cap-drop=ALL`, `no-new-privileges`,
+`--network=none`, PID/memory/CPU limits).
 
 Execution-model decision: rootful Docker remains the qualified production
 execution path (broker qualification passed on rootful: bounded result,
 no-network isolation, audit trail, cancellation of a live worker). Rootless is
 fully qualified at the infrastructure level; its worker uid integration is
-implemented and unit-tested, with real-container qualification pending.
-Production is not switched to rootless until that qualification passes and an
-operator makes the deployment decision. The residual risk of the rootful path
+implemented, unit-tested and qualified against a real rootless daemon
+(2026-12-07). Production is not switched to rootless until an operator makes
+the deployment decision. The residual risk of the rootful path
 (Docker-group access is host-root-equivalent) is mitigated by the broker's
 narrow fixed-argv surface, per-request authorization, path confinement, audit,
 and the absence of privileged containers; rootless (or daemon `userns-remap`)
@@ -144,9 +147,14 @@ The broker is threaded (one connection per client, a thread per in-flight
 worker), so concurrent workers do not serialize on the control channel. The
 audit and intent writes are SQLite in WAL mode behind a short lock.
 
-A load/before-after CPU/RAM/time benchmark against the direct-launch baseline
-is recorded as future work; the qualification below exercises correctness and
-isolation rather than throughput.
+Load and before/after overhead were measured on 2026-12-07 against the local
+rootful daemon (8 concurrent workers, each a 3-second check under a 128 MiB /
+1 CPU budget): 8/8 workers done in 6.09 s wall (1.31 runs/s) with uniform
+per-worker latency (p50 6.07 s, p95 6.08 s — no control-channel serialization),
+health responsive during the run and one audit row per start. The same worker
+through the broker versus a direct launch measured a median delta of +0.01 s
+(3.77 s vs 3.76 s): container startup dominates the worker lifetime, so the
+authorization, audit and IPC layer costs roughly 10 ms per worker.
 
 ## Qualification evidence (2026-12-06)
 
@@ -164,15 +172,21 @@ isolation rather than throughput.
   (`1234+5678` → `6912`); a network probe inside a worker failed (no network,
   exit 1); the audit trail recorded the operations; and cancelling a live
   worker terminated it (`state: cancelled`). `ALL_QUALIFICATION_CHECKS_PASSED`.
+- 2026-12-07 real-container re-qualification on both daemon modes with the
+  worker image: rootful (coordinator host) and rootless (mini-PC user daemon)
+  each passed 13/13 checks — bounded result, mode-aware container user
+  (rootful: explicit host uid; rootless: `--user 0:0`, namespace root mapping
+  to the host user), host-user-owned execution root readable under rootless,
+  empty capability set, memory limit enforced, network isolated, idempotent
+  duplicate start, live cancellation with container removal, audit trail and
+  allowlist refusal.
 
 ## Remaining work
 
-- Load/before-after CPU/RAM/time benchmark vs the direct-launch baseline.
 - Connecting the production Compose topology to the broker (a shared
   execution-root volume and the broker service) — prepared, not connected,
-  until qualification and an operator deployment decision.
-- Rootless worker uid integration: the mode-aware container user fix that lets
-  a rootless broker-launched worker read the host-user-owned execution root
-  (diagnosed, bounded), after which rootless can replace the rootful path and
-  remove the Docker-group equivalence, subject to an operator deployment
-  decision.
+  until an operator deployment decision.
+- Rootless worker integration is implemented, unit-tested and qualified
+  against a real rootless daemon (2026-12-07). Switching production to
+  rootless — which removes the Docker-group equivalence — remains an
+  operator deployment decision.
