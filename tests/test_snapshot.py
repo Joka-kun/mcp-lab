@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from mcp_lab import snapshot
@@ -123,6 +124,109 @@ class SnapshotTests(unittest.TestCase):
     def test_mirror_refuses_a_non_directory_source(self):
         with self.assertRaisesRegex(SnapshotError, "source must be an existing directory"):
             snapshot.mirror(self.root / "missing", self.root / "target")
+
+    def test_snapshot_refuses_nested_destination_before_creation(self):
+        target = self.project / "nested" / "snapshot"
+        with self.assertRaisesRegex(SnapshotError, "disjoint"):
+            snapshot.create_snapshot(self.project, target)
+        self.assertFalse(target.parent.exists())
+
+    def test_mirror_refuses_overlapping_trees(self):
+        with self.assertRaisesRegex(SnapshotError, "disjoint"):
+            snapshot.mirror(self.project, self.project)
+        with self.assertRaisesRegex(SnapshotError, "disjoint"):
+            snapshot.mirror(self.project, self.project / "copy")
+
+    def test_snapshot_refuses_managed_symlink_without_partial_copy(self):
+        outside = self.root / "outside"
+        outside.write_text("outside")
+        (self.project / "link").symlink_to(outside)
+        target = self.root / "snapshot"
+        with self.assertRaisesRegex(SnapshotError, "unsupported file entry"):
+            snapshot.create_snapshot(self.project, target)
+        self.assertFalse(target.exists())
+
+    def test_mirror_refuses_target_directory_symlink_before_mutation(self):
+        work = self.root / "work"
+        snapshot.create_snapshot(self.project, work)
+        (work / "README.md").unlink()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "app.py").write_text("outside")
+        (self.project / "src" / "app.py").unlink()
+        (self.project / "src").rmdir()
+        (self.project / "src").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(SnapshotError, "unsupported directory entry"):
+            snapshot.mirror(work, self.project)
+        self.assertEqual((outside / "app.py").read_text(), "outside")
+        self.assertTrue((self.project / "README.md").is_file())
+
+    def test_mirror_refuses_target_file_symlink(self):
+        work = self.root / "work"
+        snapshot.create_snapshot(self.project, work)
+        outside = self.root / "outside"
+        outside.write_text("outside")
+        target = self.project / "README.md"
+        target.unlink()
+        target.symlink_to(outside)
+        with self.assertRaisesRegex(SnapshotError, "unsupported file entry"):
+            snapshot.mirror(work, self.project)
+        self.assertEqual(outside.read_text(), "outside")
+
+    def test_mirror_replaces_hardlinked_file_without_changing_external_inode(self):
+        work = self.root / "work"
+        snapshot.create_snapshot(self.project, work)
+        outside = self.root / "outside"
+        outside.write_text("old")
+        target = self.project / "README.md"
+        target.unlink()
+        os.link(outside, target)
+        (work / "README.md").write_text("new")
+        snapshot.mirror(work, self.project)
+        self.assertEqual(outside.read_text(), "old")
+        self.assertEqual(target.read_text(), "new")
+
+    def test_mirror_does_not_report_failed_removal_as_success(self):
+        work = self.root / "work"
+        snapshot.create_snapshot(self.project, work)
+        (work / "README.md").unlink()
+        with patch.object(Path, "unlink", side_effect=PermissionError("denied")):
+            with self.assertRaises(PermissionError):
+                snapshot.mirror(work, self.project)
+        self.assertTrue((self.project / "README.md").exists())
+
+    def test_mirror_preflights_file_directory_conflict(self):
+        work = self.root / "work"
+        snapshot.create_snapshot(self.project, work)
+        (work / "README.md").unlink()
+        (work / "README.md").mkdir()
+        (work / "README.md" / "nested").write_text("new")
+        with self.assertRaisesRegex(SnapshotError, "file/directory conflict"):
+            snapshot.mirror(work, self.project)
+        self.assertTrue((self.project / "README.md").is_file())
+
+    def test_diff_refuses_missing_tree(self):
+        with self.assertRaisesRegex(SnapshotError, "existing directory"):
+            snapshot.diff_trees(self.root / "missing", self.project)
+
+    def test_diff_omits_oversized_text_content(self):
+        before = self.root / "before"
+        (self.project / "large.txt").write_text("a" * 65537)
+        snapshot.create_snapshot(self.project, before)
+        (self.project / "large.txt").write_text("b" * 65537)
+        diff = snapshot.diff_trees(before, self.project)
+        self.assertIn("large.txt", diff.modified)
+        self.assertNotIn("large.txt", diff.contents)
+
+    def test_mode_only_change_is_detected_and_applied(self):
+        work = self.root / "work"
+        snapshot.create_snapshot(self.project, work)
+        target = self.project / "src" / "app.py"
+        target.chmod(0o644)
+        (work / "src" / "app.py").chmod(0o755)
+        self.assertIn(os.path.join("src", "app.py"), snapshot.diff_trees(self.project, work).modified)
+        snapshot.mirror(work, self.project)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
 
 
 if __name__ == "__main__":

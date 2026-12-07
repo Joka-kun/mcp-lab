@@ -6,9 +6,9 @@ type A). A snapshot is a recoverable state point created before any change;
 area to the project or rolls the project back to a snapshot. No Git, remote,
 commit or PR is required at any step.
 
-The copy strategy prefers an efficient reflink/CoW copy where the filesystem
-supports it and falls back to ordinary copying — the verified mechanism on the
-qualified ext4 verification host, where reflink is unavailable. Exclusions keep
+The implemented copy strategy is ordinary copying — the verified mechanism
+on the qualified ext4 verification host, where reflink is unavailable.
+Reflink/CoW is a possible future optimization. Exclusions keep
 caches, build artifacts and dependencies out of snapshots without excluding
 project sources; size and file-count bounds avoid pointless full copies of
 large projects.
@@ -19,6 +19,8 @@ import difflib
 import hashlib
 import os
 import shutil
+import stat
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -34,23 +36,51 @@ DEFAULT_EXCLUDES: tuple[str, ...] = (
     ".DS_Store", "Thumbs.db",
 )
 _MAX_DIFF_CHARS = 64 * 1024  # per-file content diff cap in diff_trees
-_BINARY_SNIFF = 8192
+_MAX_TEXT_BYTES = 64 * 1024
+_MAX_TOTAL_DIFF_CHARS = 256 * 1024
 
 
 class SnapshotError(ValueError):
     """A snapshot/diff/apply/rollback operation was refused."""
 
 
+def _tree_root(value: str | Path, *, name: str, allow_missing: bool = False) -> Path:
+    path = Path(value)
+    if path.is_symlink():
+        raise SnapshotError(f"{name} must not be a symbolic link")
+    if not path.is_dir() and not (allow_missing and not path.exists()):
+        raise SnapshotError(f"{name} must be an existing directory")
+    return path.resolve()
+
+
+def _separate_roots(source: Path, destination: Path) -> None:
+    if source.is_relative_to(destination) or destination.is_relative_to(source):
+        raise SnapshotError("source and destination must be disjoint trees")
+
+
+def _walk_error(error: OSError) -> None:
+    raise SnapshotError(f"cannot enumerate snapshot tree: {error}") from error
+
+
 def _iter_files(root: Path, excludes: tuple[str, ...]) -> Iterator[Path]:
-    """Yield every regular file under *root* that is not excluded."""
-    for dirpath, dirnames, filenames in os.walk(root):
+    """Enumerate regular files; unsupported managed entries fail closed.
+
+    The caller must keep both trees quiescent. This static preflight is not
+    protection against concurrent adversarial path replacement.
+    """
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_walk_error):
         dirnames[:] = [d for d in dirnames if not _matches(d, excludes)]
+        for name in dirnames:
+            path = Path(dirpath) / name
+            if not stat.S_ISDIR(path.lstat().st_mode):
+                raise SnapshotError(f"unsupported directory entry: {path}")
         for name in filenames:
             if _matches(name, excludes):
                 continue
             path = Path(dirpath) / name
-            if path.is_file() and not path.is_symlink():
-                yield path
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise SnapshotError(f"unsupported file entry: {path}")
+            yield path
 
 
 def _matches(name: str, patterns: tuple[str, ...]) -> bool:
@@ -86,10 +116,9 @@ def create_snapshot(
     unbounded full copy; exceeding a bound is a typed refusal, not a silent
     partial snapshot. The destination must not already exist.
     """
-    source = Path(source)
-    destination = Path(destination)
-    if not source.is_dir():
-        raise SnapshotError("snapshot source must be an existing directory")
+    source = _tree_root(source, name="snapshot source")
+    destination = _tree_root(destination, name="snapshot destination", allow_missing=True)
+    _separate_roots(source, destination)
     if destination.exists():
         raise SnapshotError("snapshot destination already exists; choose a fresh path")
     total_bytes = 0
@@ -134,25 +163,27 @@ class FileDiff:
         }
 
 
-def _file_map(root: Path, excludes: tuple[str, ...]) -> dict[str, str]:
-    """Map relative path -> sha256 for every non-excluded regular file."""
-    result: dict[str, str] = {}
+def _file_map(root: Path, excludes: tuple[str, ...]) -> dict[str, tuple[str, int]]:
+    """Map relative path to content digest and permission bits."""
+    result: dict[str, tuple[str, int]] = {}
     for path in _iter_files(root, excludes):
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(65536), b""):
                 digest.update(chunk)
-        result[_relative(root, path)] = digest.hexdigest()
+        result[_relative(root, path)] = (digest.hexdigest(), stat.S_IMODE(path.stat().st_mode))
     return result
 
 
 def _read_text_limited(path: Path) -> str | None:
     try:
-        with path.open("rb") as stream:
-            head = stream.read(_BINARY_SNIFF)
-        if b"\0" in head:
+        if path.stat().st_size > _MAX_TEXT_BYTES:
             return None
-        return path.read_text(encoding="utf-8")
+        with path.open("rb") as stream:
+            content = stream.read(_MAX_TEXT_BYTES + 1)
+        if len(content) > _MAX_TEXT_BYTES or b"\0" in content:
+            return None
+        return content.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -169,8 +200,10 @@ def diff_trees(
     text files additionally carry a bounded unified diff. Binary or oversized
     files are reported as modified without an inline diff.
     """
-    before_map = _file_map(Path(before), excludes)
-    after_map = _file_map(Path(after), excludes)
+    before = _tree_root(before, name="diff before")
+    after = _tree_root(after, name="diff after")
+    before_map = _file_map(before, excludes)
+    after_map = _file_map(after, excludes)
     diff = FileDiff()
     for relative in sorted(after_map):
         if relative not in before_map:
@@ -180,7 +213,10 @@ def diff_trees(
     for relative in sorted(before_map):
         if relative not in after_map:
             diff.removed.append(relative)
+    remaining = _MAX_TOTAL_DIFF_CHARS
     for relative in diff.modified:
+        if remaining <= 0:
+            break
         old_text = _read_text_limited(Path(before) / relative)
         new_text = _read_text_limited(Path(after) / relative)
         if old_text is None or new_text is None:
@@ -191,10 +227,25 @@ def diff_trees(
             fromfile=f"a/{relative}", tofile=f"b/{relative}",
         )
         text = "".join(unified)
-        if len(text) > _MAX_DIFF_CHARS:
-            text = text[:_MAX_DIFF_CHARS] + "\n... diff truncated ...\n"
-        diff.contents[relative] = text
+        limit = min(_MAX_DIFF_CHARS, remaining)
+        if len(text) > limit:
+            marker = "\n... diff truncated ...\n"
+            text = text[:limit - len(marker)] + marker if limit >= len(marker) else ""
+        if text:
+            diff.contents[relative] = text
+            remaining -= len(text)
     return diff
+
+
+def _copy_atomic(source: Path, destination: Path) -> None:
+    """Replace a regular file, rather than writing through an existing inode."""
+    fd, temporary = tempfile.mkstemp(prefix=".mcp-lab-copy-", dir=destination.parent)
+    os.close(fd)
+    try:
+        shutil.copy2(source, temporary)
+        os.replace(temporary, destination)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def mirror(
@@ -212,33 +263,35 @@ def mirror(
     removed; files in *source* are copied over. Returns the file-level diff
     that was applied.
     """
-    source = Path(source)
-    target = Path(target)
-    if not source.is_dir():
-        raise SnapshotError("mirror source must be an existing directory")
-    if not target.exists():
-        target.mkdir(parents=True, mode=0o700)
-    if not target.is_dir():
-        raise SnapshotError("mirror target must be a directory")
-    before = _file_map(target, excludes)
+    source = _tree_root(source, name="mirror source")
+    target = _tree_root(target, name="mirror target", allow_missing=True)
+    _separate_roots(source, target)
+    before = _file_map(target, excludes) if target.exists() else {}
     after = _file_map(source, excludes)
+    # Preflight shape conflicts and unsupported entries before touching either
+    # tree. File/directory conversions require a separate explicit operation.
+    for relative in after:
+        destination = target / relative
+        if destination.exists() and not destination.is_file():
+            raise SnapshotError(f"file/directory conflict: {relative}")
+        for parent in destination.parents:
+            if parent == target:
+                break
+            if parent.exists() and not parent.is_dir():
+                raise SnapshotError(f"file/directory conflict: {relative}")
+    target.mkdir(parents=True, mode=0o700, exist_ok=True)
     applied = FileDiff()
-    # Remove target files that the source no longer has (never excluded ones).
-    for relative in sorted(before):
-        if relative not in after:
-            victim = target / relative
-            try:
-                victim.unlink()
-            except OSError:
-                pass
-            applied.removed.append(relative)
-    # Copy every source file over the target.
-    for path in _iter_files(source, excludes):
-        relative = _relative(source, path)
+    # Copy first: a failed replacement must not also remove unrelated files.
+    # This is per-file atomic, not an all-or-nothing transaction. The caller
+    # must keep a recoverable snapshot and implement crash reconciliation.
+    for relative, fingerprint in sorted(after.items()):
+        if before.get(relative) == fingerprint:
+            continue
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if relative in before and before[relative] == after[relative]:
-            continue  # unchanged
-        shutil.copy2(path, destination)
+        _copy_atomic(source / relative, destination)
         (applied.added if relative not in before else applied.modified).append(relative)
+    for relative in sorted(before.keys() - after.keys()):
+        (target / relative).unlink()
+        applied.removed.append(relative)
     return applied
