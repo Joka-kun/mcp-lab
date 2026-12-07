@@ -172,28 +172,50 @@ class ResourceSampler(threading.Thread):
         super().__init__(daemon=True)
         self._interval = interval
         self._stop = threading.Event()
-        self.samples: list[dict[str, float]] = []
+ class ResourceSampler(threading.Thread):
+     """Sample host resources during a scenario with extensive metrics."""
+ 
+     def __init__(self, interval: float = 0.25):
+         super().__init__(daemon=True)
+         self._interval = interval
+         self._stop_event = threading.Event()
+         self.samples: list[dict[str, float]] = []
+         self._lock = threading.Lock()
 
-    def stop(self) -> None:
-        self._stop.set()
+     def stop(self) -> None:
+         """Signal the sampler to stop."""
+         self._stop_event.set()
 
-    def run(self) -> None:
-        previous_stat = None
-        while not self._stop.is_set():
-            time.sleep(self._interval)
-            sample = self._sample()
-            if sample is not None:
-                if previous_stat is not None:
-                    # Calculate CPU delta
-                    busy_delta = (sample["busy"] - previous_stat["busy"]) / max(
-                        1, (sample["busy"] + sample["idle"]) - (previous_stat["busy"] + previous_stat["idle"])
-                    )
-                    sample["cpu_fraction"] = round(busy_delta, 4)
-                else:
-                    sample["cpu_fraction"] = 0.0
-                self.samples.append(sample)
-                previous_stat = sample
-
+     def run(self) -> None:
+         """Sample resources at regular intervals."""
+         previous_stat = None
+         while not self._stop_event.is_set():
+             try:
+                 # Sleep in small increments to allow quick shutdown
+                 for _ in range(int(self._interval / 0.1)):
+                     if self._stop_event.is_set():
+                         break
+                     time.sleep(0.1)
+                 
+                 if self._stop_event.is_set():
+                     break
+                 
+                 sample = self._sample()
+                 if sample is not None:
+                     if previous_stat is not None:
+                         # Calculate CPU delta
+                         busy_delta = (sample["busy"] - previous_stat["busy"]) / max(
+                             1, (sample["busy"] + sample["idle"]) - (previous_stat["busy"] + previous_stat["idle"])
+                         )
+                         sample["cpu_fraction"] = round(busy_delta, 4)
+                     else:
+                         sample["cpu_fraction"] = 0.0
+                     with self._lock:
+                         self.samples.append(sample)
+                     previous_stat = sample
+             except Exception as exc:
+                 # Log the error but continue sampling
+                 print(f"ResourceSampler error: {exc}", file=sys.stderr)
     def _sample(self) -> dict[str, float] | None:
         try:
             # CPU and memory from /proc
