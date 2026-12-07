@@ -1430,3 +1430,37 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         # Exact peak concurrency varies with thread scheduling under full-suite
         # load; the bound above and the executed assertion below are the guarantees.
         self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])
+
+    def test_work_queue_falls_back_when_broker_does_not_report_capacity(self):
+        # A pre-capacity broker returns health as {"status": "ok"} without
+        # effective_worker_slots. The coordinator must NOT treat this as zero
+        # capacity; it falls back to host-derived capacity and dispatches runs.
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        state = {"active": 0, "peak": 0, "executed": []}
+        lock = Lock()
+
+        def resume(run_id, *_args, **_kwargs):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.03)
+            with lock:
+                state["active"] -= 1
+                state["executed"].append(run_id)
+            return {"status": "verified"}
+
+        capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        old_broker_health = {"status": "ok"}  # no effective_worker_slots key
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=old_broker_health),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
+        self.assertLessEqual(state["peak"], 2)
+        self.assertGreaterEqual(state["peak"], 1)  # runs dispatched, not zeroed out
+        self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])

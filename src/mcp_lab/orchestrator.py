@@ -1046,8 +1046,13 @@ def work_queue(
                     # not configured, fall back to host-derived capacity alone.
                     broker_slots: int | None = None
                     snapshot = query_broker_capacity()
+                    # A pre-capacity broker returns health as {"status": "ok"}
+                    # without effective_worker_slots; treat that as "no advisory"
+                    # and preserve the host-derived fallback instead of zeroing out.
                     if snapshot is not None and snapshot.get("status") == "ok":
-                        broker_slots = max(0, int(snapshot.get("effective_worker_slots", 0)))
+                        slots = snapshot.get("effective_worker_slots")
+                        if isinstance(slots, int) and slots >= 0:
+                            broker_slots = slots
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
