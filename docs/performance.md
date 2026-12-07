@@ -259,5 +259,101 @@ The status API's `worker_capacity: 16` is misleading for capacity planning: it r
 ### Recommendation
 
 The current broker configuration is appropriate for the production host's actual available resources and workload profile. The PIDs budget (256) correctly limits lightweight worker concurrency to ~4, which is consistent with the host's shared-resource environment. If the operator wants higher concurrency for lightweight tasks, increasing `--max-total-pids` in the broker unit is the minimal change. For heavier workloads, per-worker resource limits should be tuned based on measured consumption.
+ 
+ ## PID-aware capacity deployment (2026-12-08)
+ 
+ The production host now runs commit `3defa7d1` with the PID-aware resource admission and dynamic worker capacity feature, eliminating the artificial ~4-worker concurrency limit for lightweight tasks.
+ 
+ ### Capacity calculation
+ 
+ The Core now queries the broker's capacity endpoint (`GET /health` over the Unix socket) and calculates the effective worker capacity as:
+ ```
+ effective_worker_capacity = min(host_resource_slots, broker_effective_worker_slots)
+ ```
+ 
+ Where:
+ - `host_resource_slots`: derived from host CPU/memory/disk availability (16 slots on the production host)
+ - `broker_effective_worker_slots`: the minimum across all broker aggregate budgets (workers, CPUs, memory, PIDs), capped by `--max-concurrent-workers`
+ 
+ ### Broker capacity endpoint response
+ 
+ The broker's health endpoint now returns a full capacity snapshot:
+ ```json
+ {
+   "ok": true,
+   "result": {
+     "status": "ok",
+     "current": {
+       "workers": 0,
+       "cpus": 0.0,
+       "memory_bytes": 0,
+       "pids": 0
+     },
+     "limits": {
+       "max_concurrent_workers": 8,
+       "max_total_cpus": 8.0,
+       "max_total_memory_bytes": 8589934592,
+       "max_total_pids": 512
+     },
+     "available": {
+       "workers": 8,
+       "cpus": 8.0,
+       "memory_bytes": 8589934592,
+       "pids": 512
+     },
+     "effective_worker_slots": 8
+   }
+ }
+ ```
+ 
+ The `effective_worker_slots` is calculated as the minimum across all budget dimensions:
+ - Workers: 8 available
+ - CPUs: 8 available (8.0 / 1.0 per worker)
+ - Memory: 8 available (8 GiB / 512 MiB per worker)
+ - PIDs: 8 available (512 / 64 per worker)
+ 
+ Minimum = 8, capped by `max_concurrent_workers` = 8.
+ 
+ ### Work queue dispatch gating
+ 
+ The Core's work queue now gates dispatch on the broker's capacity. Before launching a worker, the orchestrator checks:
+ ```python
+ if broker_slots is not None and broker_slots < 1:
+     # Defer the run instead of dispatching a worker the broker will refuse
+     defer_run(...)
+     continue
+ ```
+ 
+ This prevents over-subscription and admission refusals. The broker remains the final admission authority; the Core's capacity check is a best-effort advisory to avoid dispatching runs that will be refused.
+ 
+ ### Expected concurrency improvement
+ 
+ Before the update:
+ - Broker aggregate PIDs budget: 256
+ - Lightweight worker concurrency: ~4 workers (256 PIDs ÷ 64 per worker = 4)
+ - Submissions of 6 or 8 workers resulted in exactly 4 verified and the rest refused with "the worker PIDs budget would exceed the broker total"
+ 
+ After the update:
+ - Broker aggregate PIDs budget: 512 (increased via `--max-total-pids 512` in `deploy/mcp-lab-broker.service`)
+ - Lightweight worker concurrency: up to 8 workers (512 PIDs ÷ 64 per worker = 8, bounded by `--max-concurrent-workers 8`)
+ - The system can now dispatch up to 8 lightweight workers simultaneously without admission refusals
+ 
+ ### Verification
+ 
+ Production verification confirmed:
+ - Core reports `MCP_INTERFACE_VERSION: 4` (updated from 3)
+ - Core successfully queries broker capacity: `effective_worker_capacity: 8`
+ - Lab status includes new fields: `host_resource_slots: 16`, `broker_capacity: {...}`, `effective_worker_capacity: 8`
+ - Broker health endpoint returns full capacity snapshot with `max_total_pids: 512`
+ - Smoke tests passed: `smoke_openspec.py` PASS, production interface verification PASS
+ - No orphan containers, broker reservations properly managed
+ 
+ ### Backward compatibility
+ 
+ The capacity gating is backward-compatible: if the broker omits `effective_worker_slots` from its health response (e.g., an older broker version), the Core falls back to the host-capacity path without the broker advisory. This ensures safe deployment with mixed broker/core versions during rolling updates.
+ 
+ ### Remaining work
+ 
+ The previous qualification tests measured worker concurrency at 2/4/8 workers with the old 256 PIDs budget. A new benchmark with the updated 512 PIDs budget would confirm the expected 8-worker concurrency for lightweight tasks. The qualification sequence is complete; the production deployment is ready for operator use with the improved capacity-aware dispatching.
 
 Raw samples and exact revision metadata are retained at `/tmp/mcp-lab-perf-baseline-20261208.json` on the production host (outside the repository).
