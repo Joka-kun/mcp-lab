@@ -300,15 +300,9 @@ def measure_scenario(
     state = root / f"state-{scenario_name}"
     os.environ["MCP_LAB_STATE_DIR"] = str(state)
     
-    # Create workspace with appropriate complexity
-    complexity_map = {
-        "lightweight": "simple",
-        "git_checkout": "simple",
-        "python_testing": "medium",
-        "build_subprocesses": "complex",
-        "mixed": "medium",
-    }
-    workspace, patch = make_workspace(root, f"repo-{scenario_name}", complexity_map[task_key])
+     # Use consistent simple workspaces across all task types
+     # (patch is designed for simple workspace structure with value.txt)
+     workspace, patch = make_workspace(root, f"repo-{scenario_name}", "simple")
     
     # Submit runs
     runs_submitted = jobs
