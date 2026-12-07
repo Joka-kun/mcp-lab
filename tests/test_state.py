@@ -118,6 +118,52 @@ with maintenance_lock(exclusive=True):
         with maintenance_lock(exclusive=True):
             pass
 
+
+    def test_nested_shared_state_access_under_the_exclusive_barrier_succeeds(self):
+        # Regression: a nested shared request on another descriptor used to
+        # self-conflict with the exclusive hold and report a misleading busy
+        # state (the backup barrier around a component-activation read).
+        from mcp_lab.state import maintenance_lock
+        with maintenance_lock(exclusive=True):
+            with maintenance_lock():
+                pass
+            with maintenance_lock():
+                pass
+        # The hold registry is cleaned up: independent acquisitions still work.
+        with maintenance_lock():
+            pass
+        with maintenance_lock(exclusive=True):
+            pass
+
+    def test_a_shared_request_from_another_thread_still_respects_the_hold(self):
+        # Reentrancy is per thread: another thread never inherits the hold.
+        import threading
+        from mcp_lab.state import maintenance_lock
+        outcome: dict[str, str] = {}
+
+        def reader():
+            try:
+                with maintenance_lock():
+                    outcome["ok"] = "true"
+            except RuntimeError as exc:
+                outcome["error"] = str(exc)
+
+        with maintenance_lock(exclusive=True):
+            thread = threading.Thread(target=reader)
+            thread.start()
+            thread.join(timeout=5)
+        self.assertIn("error", outcome)
+        self.assertIn("busy", outcome["error"])
+
+    def test_a_nested_exclusive_request_still_requires_the_real_lock(self):
+        # Only nested shared requests are served from the hold registry; an
+        # exclusive request keeps the cross-process flock semantics.
+        from mcp_lab.state import maintenance_lock
+        with maintenance_lock():
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                with maintenance_lock(exclusive=True):
+                    pass
+
     def test_register_and_list_store_canonical_workspace_metadata(self):
         workspace = self.make_workspace()
         registered = register_workspace("  example  ", workspace)
