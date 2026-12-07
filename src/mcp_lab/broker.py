@@ -540,6 +540,26 @@ class BrokerStore:
             cursor = connection.execute("DELETE FROM broker_reservations")
             return cursor.rowcount
 
+    def current_totals(self) -> dict[str, int | float]:
+        """Read-only snapshot of aggregate reservations for capacity reporting.
+
+        Returns the current count and summed resource usage across all active
+        reservations. This is a lightweight read that never mutates state and
+        is safe to call from the health endpoint.
+        """
+        with self._lock, self._connect() as connection:
+            totals = connection.execute(
+                "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
+                " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
+                " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
+            ).fetchone()
+        return {
+            "workers": totals["workers"],
+            "cpus": float(totals["cpus"]),
+            "memory_bytes": totals["memory_bytes"],
+            "pids": totals["pids"],
+        }
+
     def audit(
         self, *, peer_uid: int | None, peer_pid: int | None, operation: str,
         digest: str | None, workspace_id: str | None, image: str | None,
@@ -708,9 +728,43 @@ class BrokerService:
                 # An audit failure on a read or a refused operation is non-fatal.
         return result
 
+    def capacity(self) -> dict[str, Any]:
+        """Read-only capacity snapshot for coordinator synchronization.
+
+        Returns current aggregate reservations alongside configured limits and
+        the remaining available slots for each budget dimension. The coordinator
+        uses this to avoid dispatching workers the broker will refuse, without
+        ever replacing the broker's own admission control.
+        """
+        totals = self._store.current_totals()
+        config = self.config
+        available = {
+            "workers": max(0, config.max_concurrent_workers - totals["workers"]),
+            "cpus": max(0.0, config.max_total_cpus - totals["cpus"]),
+            "memory_bytes": max(0, config.max_total_memory_bytes - totals["memory_bytes"]),
+            "pids": max(0, config.max_total_pids - totals["pids"]),
+        }
+        return {
+            "status": "ok",
+            "current": totals,
+            "limits": {
+                "max_concurrent_workers": config.max_concurrent_workers,
+                "max_total_cpus": config.max_total_cpus,
+                "max_total_memory_bytes": config.max_total_memory_bytes,
+                "max_total_pids": config.max_total_pids,
+            },
+            "available": available,
+            "effective_worker_slots": min(
+                available["workers"],
+                int(available["cpus"]),
+                int(available["memory_bytes"] // max(1, RUN_MEMORY_BYTES)),
+                int(available["pids"] // max(1, RUN_PIDS_LIMIT)),
+            ),
+        }
+
     def _dispatch(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
         if operation == "health":
-            return {"status": "ok"}
+            return self.capacity()
         if operation == "worker.start":
             return self._start_worker(request)
         if operation in {"worker.status", "worker.result", "worker.cancel"}:
@@ -1075,3 +1129,22 @@ def broker_socket_from_environment() -> Path | None:
     """The broker endpoint the Core connects to, when one is configured."""
     value = os.environ.get("MCP_LAB_BROKER_SOCKET")
     return Path(value) if value else None
+
+
+def query_broker_capacity(*, timeout: float = 5.0) -> dict[str, Any] | None:
+    """Query the broker for its current capacity snapshot over the Unix socket.
+
+    Returns the broker's capacity dict (status, current, limits, available,
+    effective_worker_slots) or ``None`` when the broker socket is not configured
+    or the broker is unreachable. The coordinator uses this to synchronize
+    dispatch decisions with the broker's actual admission state. The broker
+    remains the final admission authority; this is a best-effort advisory.
+    """
+    socket_path = broker_socket_from_environment()
+    if socket_path is None:
+        return None
+    try:
+        client = BrokerClient(socket_path, timeout=timeout)
+        return client.call({"operation": "health"})
+    except (OSError, BrokerError, TimeoutError):
+        return None

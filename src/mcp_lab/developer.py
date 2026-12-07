@@ -368,14 +368,33 @@ def queue_view() -> dict[str, Any]:
         ):
             counts[status] = total
     try:
-        capacity = budget_slots(report(default_state_dir()), RUN_MEMORY_BYTES)
+        host_capacity = budget_slots(report(default_state_dir()), RUN_MEMORY_BYTES)
     except (OSError, ValueError):
-        capacity = 1
+        host_capacity = 1
+    # Broker capacity is advisory: query it lazily so this read-only view does
+    # not pay the cost when the broker is not configured or unreachable.
+    broker_capacity: dict[str, Any] | None = None
+    broker_effective: int | None = None
+    try:
+        from mcp_lab.broker import query_broker_capacity
+
+        broker_capacity = query_broker_capacity(timeout=3.0)
+        if broker_capacity is not None:
+            broker_effective = broker_capacity.get("effective_worker_slots")
+    except (OSError, ValueError, ImportError):
+        pass
+    if broker_effective is not None:
+        capacity = min(host_capacity, broker_effective)
+    else:
+        capacity = host_capacity
     return {
         "counts": counts,
         "queued": counts.get("queued", 0),
         "running": counts.get("running", 0),
         "worker_capacity": capacity,
+        "host_resource_slots": host_capacity,
+        "broker_capacity": broker_capacity,
+        "effective_worker_capacity": capacity,
         "recent_runs": run_store.recent_runs(RECENT_RUN_LIMIT),
     }
 

@@ -1340,3 +1340,93 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
                 self.assertIn("base branch moved" if conflict == "base" else "different commit", stderr.getvalue())
                 self.assertTrue(all(call.args[2] != "push" for call in git.call_args_list))
                 self.assertTrue(all("POST" not in call.args for call in github.call_args_list))
+
+    def test_admission_refusal_defers_run_instead_of_failing(self):
+        # A broker admission refusal must defer the run (bounded backoff) rather
+        # than consume an attempt or permanently fail it.
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run
+
+        run_id = self.start("print('checked')")
+        with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
+            "the worker PIDs budget would exceed the broker total", code="admission"
+        )):
+            result = resume_run(run_id, self.patch, None)
+        self.assertEqual(result["status"], "queued")
+        self.assertIn("dispatch_wait", result)
+        self.assertEqual(result["dispatch_wait"]["reason"], "broker_admission")
+        self.assertIsInstance(result["dispatch_wait"]["retry_after"], int)
+        # The attempt was rolled back: the run has no attempts after deferral.
+        self.assertEqual(len(result["attempts"]), 0)
+        # A second refusal defers again without accumulating attempts.
+        with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
+            "refused again", code="admission"
+        )):
+            result2 = resume_run(run_id, self.patch, None)
+        self.assertEqual(result2["status"], "queued")
+        self.assertEqual(len(result2["attempts"]), 0)
+        self.assertEqual(result2["dispatch_wait"]["reason"], "broker_admission")
+
+    def test_work_queue_gates_dispatch_on_broker_capacity(self):
+        # Broker capacity is the binding constraint: dispatch stops at it even
+        # when host resources would allow more concurrent runs.
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        state = {"active": 0, "peak": 0}
+        lock = Lock()
+
+        def resume(run_id, *_args, **_kwargs):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.03)
+            with lock:
+                state["active"] -= 1
+            return {"status": "verified"}
+
+        capacity = ResourceReport(cpu_slots=8, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        broker_snapshot = {"status": "ok", "effective_worker_slots": 2}
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=broker_snapshot),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
+        self.assertLessEqual(state["peak"], 2)
+        self.assertEqual(state["peak"], 2)  # broker capacity is the binding constraint
+
+    def test_work_queue_falls_back_to_host_capacity_when_broker_unavailable(self):
+        # When the broker is unreachable, the coordinator falls back to host
+        # capacity alone and still dispatches runs.
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        state = {"active": 0, "peak": 0, "executed": []}
+        lock = Lock()
+
+        def resume(run_id, *_args, **_kwargs):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.03)
+            with lock:
+                state["active"] -= 1
+                state["executed"].append(run_id)
+            return {"status": "verified"}
+
+        capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
+        self.assertLessEqual(state["peak"], 2)
+        # Exact peak concurrency varies with thread scheduling under full-suite
+        # load; the bound above and the executed assertion below are the guarantees.
+        self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])

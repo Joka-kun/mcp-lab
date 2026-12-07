@@ -11,12 +11,12 @@ from typing import Any
 
 from mcp_lab import __version__
 
+
 # Version of the MCP tool interface contract; bump when tool signatures or
-# their typed results change in a way clients must account for. Version 3:
-# the state-changing dev tools moved behind the read-only boundary, the
-# attempt token became mandatory for them, dev_heartbeat was added, and
-# dev_context/dev_results became pure reads.
-MCP_INTERFACE_VERSION = 3
+# their typed results change in a way clients must account for. Version 4:
+# lab_status now includes broker-aware capacity fields (broker_capacity,
+# effective_worker_capacity) alongside the legacy worker_capacity.
+MCP_INTERFACE_VERSION = 4
 
 
 def current_project_root() -> Path:
@@ -62,9 +62,28 @@ def lab_status_snapshot() -> dict[str, Any]:
         workspace_count = 0
         state_status = "unavailable"
     try:
-        worker_capacity = budget_slots(report(default_state_dir()), RUN_MEMORY_BYTES)
+        host_capacity = budget_slots(report(default_state_dir()), RUN_MEMORY_BYTES)
     except (OSError, ValueError):
-        worker_capacity = 1
+        host_capacity = 1
+    # Broker capacity is advisory: query it lazily so CLI startup does not pay
+    # the cost when the broker is not configured or unreachable.
+    broker_capacity: dict[str, Any] | None = None
+    broker_effective: int | None = None
+    try:
+        from mcp_lab.broker import query_broker_capacity
+
+        broker_capacity = query_broker_capacity(timeout=3.0)
+        if broker_capacity is not None:
+            broker_effective = broker_capacity.get("effective_worker_slots")
+    except (OSError, ValueError, ImportError):
+        pass
+    # Effective capacity is the minimum of host and broker constraints. When
+    # the broker is unavailable, fall back to host capacity alone (the broker
+    # remains the final admission authority at dispatch time).
+    if broker_effective is not None:
+        worker_capacity = min(host_capacity, broker_effective)
+    else:
+        worker_capacity = host_capacity
 
     return {
         "product": "MCP Lab",
@@ -85,4 +104,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "workflow_queued_runs": queued,
         "workflow_running_runs": running,
         "worker_capacity": worker_capacity,
+        "host_resource_slots": host_capacity,
+        "broker_capacity": broker_capacity,
+        "effective_worker_capacity": worker_capacity,
     }

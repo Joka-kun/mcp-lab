@@ -313,7 +313,11 @@ class BrokerSocketTests(_BrokerTestCase):
 
     def test_health_and_start_over_a_real_socket(self):
         client = BrokerClient(self.config.socket_path)
-        self.assertEqual(client.call({"operation": "health"}), {"status": "ok"})
+        health = client.call({"operation": "health"})
+        self.assertEqual(health["status"], "ok")
+        self.assertIn("effective_worker_slots", health)
+        self.assertIn("available", health)
+        self.assertIn("limits", health)
         result = client.call({
             "operation": "worker.start", "idempotency_key": "sock-1",
             "workspace_id": self.workspace_id, "image": "fixture:latest",
@@ -1075,6 +1079,125 @@ class BrokerAdmissionRaceTests(_BrokerTestCase):
                 thread.join(timeout=15)
         self.assertEqual(len(admitted), 1, f"admitted={admitted} refused={refused}")
         self.assertEqual(len(refused), 3, f"admitted={admitted} refused={refused}")
+
+
+class BrokerCapacityTests(_BrokerTestCase):
+    """Capacity reporting keeps the coordinator synchronized with broker admission."""
+
+    def setUp(self):
+        super().setUp()
+        self.service = BrokerService(self.config, home=self.root / "home-cap")
+        self.addCleanup(self.service.close)
+
+    def test_capacity_reports_zero_usage_with_full_available_slots(self):
+        capacity = self.service.capacity()
+        self.assertEqual(capacity["status"], "ok")
+        self.assertEqual(
+            capacity["current"], {"workers": 0, "cpus": 0.0, "memory_bytes": 0, "pids": 0}
+        )
+        self.assertEqual(capacity["limits"]["max_concurrent_workers"], 8)
+        self.assertEqual(capacity["limits"]["max_total_pids"], 256)
+        self.assertEqual(capacity["available"]["workers"], 8)
+        self.assertEqual(capacity["available"]["pids"], 256)
+        # 256 PIDs / 64 per worker = 4 slots; workers and cpus allow 8, so PIDs bind.
+        self.assertEqual(capacity["effective_worker_slots"], 4)
+
+    def test_capacity_reflects_active_reservations(self):
+        # Reserve a worker's budget directly so the reservation persists (the
+        # fixture's mocked launch completes synchronously and would otherwise
+        # release it before the capacity check).
+        refusal = self.service._store.try_reserve(
+            "cap-worker-1", cpus=1.0, memory_bytes=64 * 1024 * 1024, pids=64,
+            max_concurrent_workers=self.config.max_concurrent_workers,
+            max_total_cpus=self.config.max_total_cpus,
+            max_total_memory_bytes=self.config.max_total_memory_bytes,
+            max_total_pids=self.config.max_total_pids,
+        )
+        self.assertIsNone(refusal)
+        capacity = self.service.capacity()
+        self.assertEqual(capacity["current"]["workers"], 1)
+        self.assertEqual(capacity["current"]["pids"], 64)
+        self.assertEqual(capacity["available"]["workers"], 7)
+        self.assertEqual(capacity["available"]["pids"], 192)
+        # 192 PIDs / 64 = 3 slots remain by PIDs; workers=7 and cpus=7 allow more.
+        self.assertEqual(capacity["effective_worker_slots"], 3)
+
+    def test_capacity_pids_budget_is_the_binding_constraint(self):
+        # Production budget: 512 aggregate PIDs / 64 per worker = 8 slots, matching
+        # max_concurrent_workers. Verify the capacity query reflects this exactly.
+        config = BrokerConfig(
+            socket_path=self.root / "broker-pids.sock",
+            execution_root=self.execution_root,
+            data_dir=self.root / "broker-pids-data",
+            image_allowlist=("fixture:latest",),
+            max_total_pids=512,
+        )
+        service = BrokerService(config, home=self.root / "home-pids")
+        self.addCleanup(service.close)
+        capacity = service.capacity()
+        self.assertEqual(capacity["available"]["pids"], 512)
+        self.assertEqual(capacity["effective_worker_slots"], 8)
+        # Saturate the aggregate PIDs budget with eight workers (direct reservation
+        # so the budget persists past the fixture's synchronous launch).
+        for index in range(8):
+            refusal = service._store.try_reserve(
+                f"pids-sat-{index}", cpus=1.0, memory_bytes=64 * 1024 * 1024, pids=64,
+                max_concurrent_workers=config.max_concurrent_workers,
+                max_total_cpus=config.max_total_cpus,
+                max_total_memory_bytes=config.max_total_memory_bytes,
+                max_total_pids=config.max_total_pids,
+            )
+            self.assertIsNone(refusal)
+        capacity = service.capacity()
+        self.assertEqual(capacity["current"]["workers"], 8)
+        self.assertEqual(capacity["current"]["pids"], 512)
+        self.assertEqual(capacity["available"]["pids"], 0)
+        self.assertEqual(capacity["effective_worker_slots"], 0)
+
+    def test_capacity_recovers_when_a_reservation_is_released(self):
+        refusal = self.service._store.try_reserve(
+            "cap-release-worker", cpus=1.0, memory_bytes=64 * 1024 * 1024, pids=64,
+            max_concurrent_workers=self.config.max_concurrent_workers,
+            max_total_cpus=self.config.max_total_cpus,
+            max_total_memory_bytes=self.config.max_total_memory_bytes,
+            max_total_pids=self.config.max_total_pids,
+        )
+        self.assertIsNone(refusal)
+        self.assertEqual(self.service.capacity()["current"]["workers"], 1)
+        # Release the reservation and verify capacity recovers.
+        self.service._store.release("cap-release-worker")
+        capacity = self.service.capacity()
+        self.assertEqual(capacity["current"]["workers"], 0)
+        self.assertEqual(capacity["current"]["pids"], 0)
+        self.assertEqual(capacity["effective_worker_slots"], 4)
+
+
+class BrokerQueryCapacityTests(_BrokerTestCase):
+    """The coordinator-facing capacity query is advisory and fails safe."""
+
+    def test_returns_none_when_broker_socket_is_not_configured(self):
+        from mcp_lab.broker import query_broker_capacity
+        # The fixture environment does not set MCP_LAB_BROKER_SOCKET.
+        self.assertIsNone(query_broker_capacity())
+
+    def test_returns_none_when_broker_socket_is_unreachable(self):
+        from mcp_lab.broker import query_broker_capacity
+        with patch.dict(os.environ, {"MCP_LAB_BROKER_SOCKET": str(self.root / "gone.sock")}):
+            self.assertIsNone(query_broker_capacity(timeout=0.5))
+
+    def test_returns_capacity_when_broker_is_reachable(self):
+        from mcp_lab.broker import BrokerServer, query_broker_capacity
+        service = BrokerService(self.config, home=self.root / "home-query")
+        self.addCleanup(service.close)
+        server = BrokerServer(service, self.config)
+        server.start()
+        self.addCleanup(server.stop)
+        with patch.dict(os.environ, {"MCP_LAB_BROKER_SOCKET": str(self.config.socket_path)}):
+            capacity = query_broker_capacity(timeout=2.0)
+        self.assertIsNotNone(capacity)
+        self.assertEqual(capacity["status"], "ok")
+        self.assertEqual(capacity["current"]["workers"], 0)
+        self.assertIn("effective_worker_slots", capacity)
 
 
 if __name__ == "__main__":

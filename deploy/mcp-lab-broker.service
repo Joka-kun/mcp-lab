@@ -25,6 +25,10 @@
 # Aggregate admission budgets default to 8 concurrent workers / 8 CPUs /
 # 8 GiB memory / 256 PIDs; override them with the broker run flags below
 # if the deployment host requires different totals.
+#
+# This deployment raises the aggregate PIDs budget to 512 (8 workers x 64
+# PIDs/worker) after verifying host cgroup/Docker/systemd limits and actual
+# consumption (~2 PIDs per worker, pid_max=4194304, system.slice unlimited).
 [Unit]
 Description=MCP Lab Host Execution Broker
 After=docker.service
@@ -39,7 +43,7 @@ Group=65532
 SupplementaryGroups=docker
 Environment=MCP_LAB_IMAGE=mcp-lab:local
 Environment=MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry
-ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE}
+ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE} --max-total-pids 512
 Restart=on-failure
 RestartSec=2
 RuntimeDirectory=mcp-lab

@@ -38,6 +38,9 @@ _BEADS_RECHECK_SECONDS = 30
 # Bounded window during which a freshly dispatched run's reservation is
 # subtracted from a resource report that cannot yet reflect its container.
 _REPORT_LAG_SECONDS = 5.0
+# Broker admission refusal retry interval: defer the run and retry after this
+# bounded backoff instead of consuming an attempt on a refused admission.
+_ADMISSION_RETRY_SECONDS = 10
 _SHELLS = {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 
 
@@ -604,6 +607,7 @@ def resume_run(
     run_id: str, patch: Path | None, executor: str | None, *,
     recover: bool = False, require_beads_attempt: str | None = None,
 ) -> dict[str, Any]:
+    from mcp_lab.broker import BrokerError
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None:
             current = run.get("beads_attempt")
@@ -675,6 +679,22 @@ def resume_run(
         try:
             with tempfile.TemporaryDirectory(prefix="checkout-", dir=attempt_dir) as scratch:
                 _verify(root, directory, attempt_dir, Path(scratch), run, attempt, candidate, selected_executor)
+        except BrokerError as exc:
+            watch.stop()
+            if exc.code == "admission":
+                # The broker refused admission: defer the run instead of
+                # consuming an attempt. Roll back the staged attempt so the
+                # next cycle retries the same inputs after a bounded backoff.
+                attempts.pop()
+                shutil.rmtree(attempt_dir, ignore_errors=True)
+                run["status"] = "queued"
+                run["dispatch_wait"] = {
+                    "reason": "broker_admission",
+                    "retry_after": int(time.time()) + _ADMISSION_RETRY_SECONDS,
+                }
+                _save(directory, run)
+                return run
+            attempt.update(status="failed", error=str(exc))
         except (OSError, ValueError, RuntimeError) as exc:
             attempt.update(status="failed", error=str(exc))
         if watch.stop() and attempt["status"] == "verified":
@@ -912,6 +932,7 @@ def work_queue(
     import sys
     import threading
     from itertools import chain
+    from mcp_lab.broker import query_broker_capacity
 
     desired = _validate_slot_count(jobs)
     probe = capacity if capacity is not None else (lambda: report(private_state_dir()))
@@ -1019,12 +1040,22 @@ def work_queue(
                                 cpu -= cpus
                                 memory -= budget
                                 disk -= RUN_DISK_BYTES
+                    # Broker admission is authoritative: query its live capacity
+                    # once per cycle so the coordinator never dispatches workers
+                    # the broker will refuse. When the broker is unreachable or
+                    # not configured, fall back to host-derived capacity alone.
+                    broker_slots: int | None = None
+                    snapshot = query_broker_capacity()
+                    if snapshot is not None and snapshot.get("status") == "ok":
+                        broker_slots = max(0, int(snapshot.get("effective_worker_slots", 0)))
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
                     skipped: list[str] = []
                     while not stopping:
                         if desired and len(active) >= desired:
+                            break
+                        if broker_slots is not None and len(active) >= broker_slots:
                             break
                         if deferred:
                             # Skipped runs regain priority before new ones,
