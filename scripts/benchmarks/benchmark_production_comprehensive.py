@@ -165,13 +165,6 @@ def store_run_details(state: Path) -> list[dict[str, Any]]:
         database.close()
 
 
-class ResourceSampler(threading.Thread):
-    """Sample host resources during a scenario with extensive metrics."""
-    
-    def __init__(self, interval: float = 0.25):
-        super().__init__(daemon=True)
-        self._interval = interval
-        self._stop = threading.Event()
  class ResourceSampler(threading.Thread):
      """Sample host resources during a scenario with extensive metrics."""
  
@@ -181,11 +174,11 @@ class ResourceSampler(threading.Thread):
          self._stop_event = threading.Event()
          self.samples: list[dict[str, float]] = []
          self._lock = threading.Lock()
-
+ 
      def stop(self) -> None:
          """Signal the sampler to stop."""
          self._stop_event.set()
-
+ 
      def run(self) -> None:
          """Sample resources at regular intervals."""
          previous_stat = None
@@ -216,8 +209,6 @@ class ResourceSampler(threading.Thread):
              except Exception as exc:
                  # Log the error but continue sampling
                  print(f"ResourceSampler error: {exc}", file=sys.stderr)
-    def _sample(self) -> dict[str, float] | None:
-        try:
             # CPU and memory from /proc
             with open("/proc/stat", encoding="ascii") as handle:
                 fields = [int(value) for value in handle.readline().split()[1:]]
