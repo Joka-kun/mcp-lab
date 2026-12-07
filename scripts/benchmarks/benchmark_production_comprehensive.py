@@ -209,11 +209,12 @@ def store_run_details(state: Path) -> list[dict[str, Any]]:
              except Exception as exc:
                  # Log the error but continue sampling
                  print(f"ResourceSampler error: {exc}", file=sys.stderr)
+ 
      def _sample(self) -> dict[str, float] | None:
          try:
              # CPU and memory from /proc
              with open("/proc/stat", encoding="ascii") as handle:
-                 fields = [int(value for value in handle.readline().split()[1:])]
+                 fields = [int(value) for value in handle.readline().split()[1:]]
              busy = sum(fields[:3]) + sum(fields[5:8]) if len(fields) > 7 else sum(fields[:3])
              idle = (fields[3] + fields[4]) if len(fields) > 4 else 0
              
