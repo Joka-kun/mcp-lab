@@ -20,7 +20,9 @@ git -C "$repo" config user.email "fixture@example.invalid"
 printf 'before\n' > "$repo/value"
 mkdir -p "$repo/openspec/changes"
 cp "$source_root/openspec/config.yaml" "$repo/openspec/"
-cp -R "$source_root/openspec/changes/recover-local-runs" "$repo/openspec/changes/"
+# The change is archived; the fixture keeps the pre-archive name the execution
+# path and the validation step reference.
+cp -R "$source_root/openspec/changes/archive/2026-12-06-recover-local-runs" "$repo/openspec/changes/recover-local-runs"
 cat > "$repo/executor" <<'PY'
 #!/usr/local/bin/python
 import os
