@@ -38,6 +38,12 @@ MUST be refused without leaving intent or reservation state behind.
 - **THEN** the broker refuses the excess requests with a typed admission error
 - **AND** the coordinator's own admission state is irrelevant to the refusal
 
+#### Scenario: Parallel requests racing for the budget
+
+- **WHEN** parallel worker requests arrive while the aggregate budget is exhausted
+- **THEN** exactly the budget-sized subset is admitted
+- **AND** the remaining requests are refused without partial state
+
 #### Scenario: Broker crash with held reservations
 
 - **WHEN** the broker is killed while reservations are held
@@ -46,7 +52,8 @@ MUST be refused without leaving intent or reservation state behind.
 ### Requirement: Worker checkout provenance binding
 
 The broker MUST verify that every worker checkout belongs to the registered
-workspace: the checkout MUST be a standalone Git repository whose HEAD commit
+workspace: the checkout MUST be a standalone Git repository whose recorded
+fetch source references the registered workspace root and whose HEAD commit
 exists in the registered workspace object store. The supplied workspace ID
 MUST NOT alone be treated as sufficient proof, and foreign, non-repository or
 symlink-substituted checkouts MUST be refused with a typed error.
@@ -61,3 +68,28 @@ symlink-substituted checkouts MUST be refused with a typed error.
 
 - **WHEN** the checkout was staged from the registered workspace root
 - **THEN** the binding check passes and execution proceeds under the normal admission path
+
+### Requirement: Broker-private staging of worker sources
+
+Before the Docker bind mount the broker MUST copy the verified checkout
+into broker-private storage, and the copy's pinned Git state (HEAD commit,
+tree and working-tree status, covering tracked modifications, index changes
+and untracked files) MUST equal the original checkout read at staging time.
+
+#### Scenario: Content substituted during staging
+
+- **WHEN** the staged copy and the original checkout disagree at staging time
+- **THEN** the broker refuses the attempt with a typed binding error
+- **AND** no container is launched
+
+### Requirement: Frozen worker source mount
+
+The worker MUST mount the frozen broker-private copy and never the
+coordinator-owned staging directory, so a mutation after staging cannot
+reach the worker filesystem.
+
+#### Scenario: Original mutated after staging
+
+- **WHEN** the coordinator-owned staging directory is mutated after the copy was verified
+- **THEN** the worker still executes the frozen verified copy
+- **AND** the mutation never reaches the worker filesystem

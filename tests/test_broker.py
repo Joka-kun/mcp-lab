@@ -685,5 +685,175 @@ class BrokerBindingTests(_BrokerTestCase):
             _handle(self.service, self.start_request(checkout=str(link)))
 
 
+class BrokerBindingStrengtheningTests(_BrokerTestCase):
+    """Content-level binding: fetch provenance, staged-copy verification."""
+
+    def setUp(self):
+        super().setUp()
+        self.service = BrokerService(self.config, home=self.root / "home")
+        self.addCleanup(self.service.close)
+
+    def test_a_checkout_not_fetched_from_the_workspace_is_refused(self):
+        fetch_head = self.checkout / ".git" / "FETCH_HEAD"
+        fetch_head.write_text(
+            "0000000000000000000000000000000000000000\t\t'x' of /somewhere/else\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BrokerError, "not fetched from the registered workspace"):
+            _handle(self.service, self.start_request())
+
+    def test_the_worker_receives_a_verified_copy_of_a_dirty_checkout(self):
+        # A dirty checkout is legitimate: the coordinator applies the
+        # candidate before verification. The worker must receive exactly
+        # that content, from the broker-private staged copy.
+        (self.checkout / "value.txt").write_text("modified\n")
+        (self.checkout / "extra.txt").write_text("untracked\n")
+        captured: dict = {}
+
+        def spy(image, argv, workspace, home, variables, **kwargs):
+            captured["workspace"] = Path(workspace)
+            captured["value"] = (Path(workspace) / "value.txt").read_text()
+            captured["extra"] = (Path(workspace) / "extra.txt").read_text()
+            return ProcessResult(0, "checked\n", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=spy):
+            result = _handle(self.service, self.start_request())
+        self.assertEqual(result["state"], "done")
+        self.assertNotEqual(captured["workspace"], self.checkout)
+        self.assertIn("staged", str(captured["workspace"]))
+        self.assertEqual(captured["value"], "modified\n")
+        self.assertEqual(captured["extra"], "untracked\n")
+        # The broker-private staging copy is removed after the worker ends.
+        self.assertFalse(captured["workspace"].exists())
+
+    def test_content_substituted_during_staging_is_refused(self):
+        import shutil as shutil_module
+
+        real_copytree = shutil_module.copytree
+
+        def substitute(source, destination, *args, **kwargs):
+            result = real_copytree(source, destination, *args, **kwargs)
+            # Only the broker's top-level copy of the fixture checkout is
+            # substituted; internal recursive copy calls pass untouched.
+            if Path(source) == self.checkout:
+                (Path(destination) / "value.txt").write_text("substituted\n")
+            return result
+
+        with patch.object(shutil_module, "copytree", side_effect=substitute):
+            with self.assertRaisesRegex(BrokerError, "changed during staging"):
+                _handle(self.service, self.start_request())
+        self.assertEqual(self.launches, [])
+
+    def test_a_staged_copy_substituted_before_mount_never_reaches_the_worker(self):
+        # The substitution window between the binding probe and the Docker
+        # bind mount: mutate the original checkout after the probe ran.
+        service = self.service
+        original_stage = service._stage_checkout  # noqa: SLF001
+
+        def stage_then_mutate(checkout, worker_id):
+            staged = original_stage(checkout, worker_id)
+            (self.checkout / "value.txt").write_text("mutated-after-staging\n")
+            return staged
+
+        captured: dict = {}
+
+        def spy(image, argv, workspace, home, variables, **kwargs):
+            captured["value"] = (Path(workspace) / "value.txt").read_text()
+            return ProcessResult(0, "checked\n", "")
+
+        with patch.object(service, "_stage_checkout", side_effect=stage_then_mutate):  # noqa: SLF001
+            with patch("mcp_lab.docker_worker.launch", side_effect=spy):
+                result = _handle(service, self.start_request())
+        self.assertEqual(result["state"], "done")
+        # The worker sees the frozen staged copy, not the mutated original.
+        self.assertEqual(captured["value"], "before\n")
+
+    def test_symlinked_content_is_preserved_in_the_staged_copy(self):
+        target = self.root / "target.txt"
+        target.write_text("linked\n")
+        (self.checkout / "link.txt").symlink_to(target)
+        captured: dict = {}
+
+        def spy(image, argv, workspace, home, variables, **kwargs):
+            captured["is_symlink"] = (Path(workspace) / "link.txt").is_symlink()
+            return ProcessResult(0, "checked\n", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=spy):
+            result = _handle(self.service, self.start_request())
+        self.assertEqual(result["state"], "done")
+        self.assertTrue(captured["is_symlink"])
+
+
+class BrokerAdmissionRaceTests(_BrokerTestCase):
+    """Parallel requests cannot oversubscribe the aggregate budgets."""
+
+    def setUp(self):
+        super().setUp()
+        self.gate = threading.Event()
+
+    def test_parallel_requests_cannot_oversubscribe_the_concurrency_budget(self):
+        from dataclasses import replace
+
+        config = replace(self.config, max_concurrent_workers=1)
+        service = BrokerService(config, home=self.root / "home")
+        self.addCleanup(service.close)
+        admitted: list[int] = []
+        refused: list[int] = []
+        barrier = threading.Barrier(4)
+
+        def blocking(image, argv, workspace, home, variables, **kwargs):
+            self.launches.append(kwargs)
+            self.gate.wait(10)
+            return ProcessResult(0, "checked\n", "")
+
+        # Each parallel attempt owns its own staging checkout, exactly like
+        # concurrent runs of the real coordinator: sharing one checkout
+        # between threads would only race the Git index lock.
+        def stage(name: str) -> Path:
+            destination = self.execution_root / name
+            subprocess.run(["git", "init", "-q", str(destination)], check=True, timeout=30)
+            base = subprocess.check_output(
+                ["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True, timeout=30).strip()
+            subprocess.run(
+                ["git", "-C", str(destination), "fetch", "--depth=1", "--no-tags",
+                 "--no-recurse-submodules", "--", str(self.repo), base],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "-C", str(destination), "checkout", "--detach", base],
+                check=True, timeout=30,
+            )
+            return destination
+
+        checkouts = [stage(f"race-checkout-{index}") for index in range(4)]
+
+        def run_index(index: int) -> None:
+            barrier.wait(timeout=10)
+            try:
+                _handle(service, self.start_request(
+                    idempotency_key=f"race-{index}", checkout=str(checkouts[index])))
+                admitted.append(index)
+            except BrokerError as exc:
+                if exc.code != "admission":
+                    raise
+                refused.append(index)
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=blocking):
+            threads = [
+                threading.Thread(target=run_index, args=(index,), daemon=True)
+                for index in range(4)
+            ]
+            for thread in threads:
+                thread.start()
+            deadline = time.monotonic() + 5
+            while len(self.launches) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.gate.set()
+            for thread in threads:
+                thread.join(timeout=15)
+        self.assertEqual(len(admitted), 1, f"admitted={admitted} refused={refused}")
+        self.assertEqual(len(refused), 3, f"admitted={admitted} refused={refused}")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -28,3 +28,12 @@
 - [x] 4.1 Select broker execution in the Compose template and bind the broker socket directory.
 - [x] 4.2 Document and template the identical-path host layout requirement and the host broker service unit.
 - [x] 4.3 Keep the Core container free of any Docker socket mount (asserted by tests).
+
+## 5. Binding strengthening (final security closure)
+
+- [x] 5.1 Verify the recorded fetch source (`.git/FETCH_HEAD`) references the registered workspace root.
+- [x] 5.2 Pin worker source content through a broker-private staging copy verified by the HEAD/tree/status triple.
+- [x] 5.3 Refuse substitution detected during staging; the worker never mounts the coordinator-owned directory.
+- [x] 5.4 Clean orphaned staging copies during broker reconciliation.
+- [x] 5.5 Add parallel-request budget race and TOCTOU regression tests.
+- [x] 5.6 Qualify the hardened topology end to end without root (host broker + Core container, identical-path binds).

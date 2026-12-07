@@ -180,6 +180,50 @@ startup; no CLI/MCP hot path changed, so no before/after comparison is
 claimed. Rootless execution remains NOT RUN on this host (no rootless
 daemon); hosted GitHub CI and Secret Scan remain payment-blocked.
 
+### Final security closure (2026-12-07, fourth round)
+
+The binding gap flagged after the third round is closed with stronger,
+content-level guarantees (OpenSpec `harden-execution-boundaries` section 5,
+ADR 0027):
+
+- **Fetch provenance:** every worker checkout must record the registered
+  workspace root as its fetch source (`.git/FETCH_HEAD`) in addition to the
+  standalone-repository and object-store-membership checks.
+- **Frozen staging copy (TOCTOU closure):** before the Docker bind mount the
+  checkout is copied into broker-private storage (0700) and the copy's pinned
+  Git state — HEAD commit, tree and working-tree status, covering tracked
+  modifications, index changes and untracked files — must equal the original
+  read at staging time; substitution fails closed. The worker mounts the
+  frozen copy, never the coordinator-owned staging directory, so mutations
+  after staging cannot reach the worker. Orphaned staging copies are cleaned
+  during broker reconciliation.
+- **Parallel-budget race:** concurrent requests cannot oversubscribe the
+  aggregate budgets (atomic `BEGIN IMMEDIATE` reservation; four parallel
+  requests against a budget of one admit exactly one). Per-attempt checkouts
+  keep concurrent binding probes off a shared Git index lock; a probe on a
+  shared checkout fails closed rather than racing.
+- **End-to-end hardened topology without root:** host broker process plus
+  Core container with identical-path binds qualified 15/15 — UDS 0600,
+  no Docker socket or direct daemon access inside Core, workspace
+  registration, a real workflow run whose worker executed the registered
+  project's sources through the broker (status verified), SO_PEERCRED uid in
+  the audit trail, full cleanup, and the negative paths (broker stopped,
+  missing socket) failing explicitly with no direct-Docker fallback.
+- **Systemd unit qualified:** `deploy/mcp-lab-broker.service` passes
+  `systemd-analyze verify` (only deployment-host prerequisites remain: the
+  service user, CLI installation and host paths); docker-group socket access,
+  NoNewPrivileges, empty capability bounding set, ProtectSystem/ReadWritePaths
+  and RuntimeDirectory were reviewed against real worker execution.
+
+Re-qualification after these changes: full unit suite 560 tests pass (2
+environment-gated skips), worker/broker real-runtime 19/19, hardening
+11/11, OpenSpec strict validation 13/13 on both the local CLI and the pinned
+2.3.0 binary, compose config, shell syntax, uv lock check, component
+manifest validation and pinned Gitleaks directory scans all pass. Rootless
+execution remains NOT RUN on this host; hosted GitHub CI and Secret Scan
+remain payment-blocked. Engineering readiness is qualified; the production
+deployment migration remains an operator decision.
+
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.

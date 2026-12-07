@@ -42,16 +42,21 @@ Threats and the controls that answer them:
 
 - **Compromised or malicious Core client.** The broker does not trust the
   client. Every request is authorized: the operation must be allowed, the
-  workspace must resolve through `resolve_workspace` (a registered workspace,
-  never an arbitrary path), the worker image must be on the configured
-  allowlist, argv must be a list of strings without NUL, every path must be
   Refusals are typed and audited. In addition, every worker checkout must
   **prove its provenance**: it has to be a standalone Git repository whose
-  HEAD commit exists in the registered workspace object store, so a checkout
-  staged from another project cannot be substituted under a permitted
-  workspace ID (the coordinator stages attempt checkouts with `git init`
-  plus a depth-1 fetch from the workspace root; the binding probe verifies
-  the object-store membership with bounded fixed-argv Git calls).
+  recorded fetch source (`.git/FETCH_HEAD`) references the registered
+  workspace root and whose HEAD commit exists in the registered workspace
+  object store, so a checkout staged from another project cannot be
+  substituted under a permitted workspace ID. Content beyond these signals
+  is pinned by a broker-private staging copy: before the Docker bind mount
+  the checkout is copied into broker-owned storage and the copy's pinned
+  Git state (HEAD commit, tree, working status — covering tracked changes,
+  index changes and untracked files) must equal the original read at staging
+  time; the worker then mounts the frozen copy, never the coordinator-owned
+  staging directory, so substitution between probe and mount fails closed.
+  Symlinked `.git`, foreign fetch sources, non-repositories and escaping
+  paths are refused; content symlinks are preserved as symlinks and resolve
+  only inside the isolated container filesystem.
 - **OS-level client identity.** The socket is created owner-only (`0600`), so
   access is gated before any request is read. `SO_PEERCRED` identifies the
   connecting process (uid/pid); the broker records it on every audit row and
@@ -235,3 +240,33 @@ interrupted), and a four-worker mass parallel launch completing within the
 concurrency budget with no leftovers. Full unit suite: 554 tests pass (2
 environment-gated skips), including the execution-mode, admission and
 binding regression coverage.
+## Final security closure (2026-12-07, fourth round)
+
+The binding was strengthened from object-store membership to content-level
+guarantees: every checkout must also record the registered workspace root as
+its fetch source (`.git/FETCH_HEAD`), and before the Docker bind mount the
+broker copies the checkout into private 0700 storage whose pinned Git state
+(HEAD commit, tree, working-tree status — tracked modifications, index
+changes, untracked files) must equal the original read at staging time. The
+worker mounts the frozen copy, never the coordinator-owned staging directory,
+so substitution between probe and mount fails closed; orphaned staging copies
+are cleaned during reconciliation. Parallel requests cannot oversubscribe the
+aggregate budgets (four concurrent requests against a budget of one admit
+exactly one); concurrent binding probes use per-attempt checkouts, matching
+the coordinator's staging model, and fail closed on a shared-checkout index
+lock instead of racing.
+
+Real-runtime results after these changes: hardened topology end to end
+**without root** (host broker process + Core container with identical-path
+binds) passed 15/15 — UDS 0600, no Docker socket or direct daemon access
+inside Core, a real workflow run whose worker executed the registered
+project's sources through the broker (status verified), SO_PEERCRED uid in
+the audit trail, complete cleanup, and both negative paths (broker stopped,
+missing socket) failing explicitly with no direct-Docker fallback. Worker/
+broker real-runtime regression re-passed 19/19 and hardening checks 11/11;
+the full unit suite passes 560 tests (2 environment-gated skips).
+`deploy/mcp-lab-broker.service` passes `systemd-analyze verify`; its only
+outstanding items are deployment-host prerequisites (service user, CLI
+installation, host paths). Residual risk, documented: a coordinator
+compromised at the broker's own uid is a host-level compromise outside this
+boundary, and production topology migration remains an operator decision.

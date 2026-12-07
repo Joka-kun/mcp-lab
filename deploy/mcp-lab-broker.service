@@ -30,6 +30,9 @@ Wants=docker.service
 Type=simple
 User=65532
 Group=65532
+# Docker socket access is granted through the host docker group only; the
+# broker never runs with elevated capabilities.
+SupplementaryGroups=docker
 Environment=MCP_LAB_IMAGE=mcp-lab:local
 Environment=MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry
 ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE}

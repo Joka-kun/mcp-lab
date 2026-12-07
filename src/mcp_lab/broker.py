@@ -158,31 +158,87 @@ _PROBE_ENVIRONMENT = {
 }
 
 
+def _git_probe(path: Path, environment: dict[str, str], *arguments: str) -> str:
+    from mcp_lab._process import ProcessRunnerError
+
+    try:
+        result = run_bounded_process(
+            ["git", "-C", str(path), *arguments],
+            cwd=path, environment=environment, timeout_seconds=30,
+            max_total_output_bytes=65536,
+        )
+    except (ProcessRunnerError, OSError) as exc:
+        raise BrokerError(f"the Git binding probe failed: {exc}", code="binding") from exc
+    if result.returncode != 0:
+        raise BrokerError(
+            f"the Git binding probe failed ({arguments[0]}): exit {result.returncode}",
+            code="binding")
+    return result.stdout
+
+
+def _checkout_git_state(checkout: Path) -> tuple[str, str, str]:
+    """Pin the exact Git state of a checkout: HEAD commit, tree and status.
+
+    The triple covers tracked modifications, index changes and untracked or
+    ignored files: any difference between two readings is a substitution.
+    """
+    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    head = _git_probe(checkout, environment, "rev-parse", "HEAD").strip()
+    tree = _git_probe(checkout, environment, "write-tree").strip()
+    status = _git_probe(
+        checkout, environment, "status", "--porcelain", "--untracked-files=normal")
+    if not _COMMIT_SHA.fullmatch(head):
+        raise BrokerError(
+            "the worker checkout does not belong to the registered workspace",
+            code="binding")
+    return head, tree, status
+
+
+def _fetch_source(checkout: Path) -> str | None:
+    """The source recorded by the staging fetch, when Git recorded one."""
+    fetch_head = checkout / ".git" / "FETCH_HEAD"
+    if fetch_head.is_symlink() or not fetch_head.is_file():
+        return None
+    try:
+        content = fetch_head.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in content.splitlines():
+        if " of " in line:
+            return line.rsplit(" of ", 1)[-1].strip().strip("'\"")
+    return None
+
+
 def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
     """Prove the worker checkout was derived from the registered workspace.
 
-    The coordinator stages attempt checkouts with `git init` plus a depth-1
-    fetch from the registered workspace root, without configuring a remote.
-    The broker therefore requires a standalone Git repository whose HEAD
-    commit exists in the registered workspace object store: a checkout
-    staged from another project cannot satisfy this unless both repositories
-    share the exact same commits. The supplied workspace ID alone is never
-    sufficient proof. Path confinement and symlink refusal are enforced
-    separately by _confine and resolve_workspace.
-    """
-    from mcp_lab._process import ProcessRunnerError
+    Three independent signals are required:
+    1. a standalone Git repository (no symlinked `.git`);
+    2. the fetch source recorded in `.git/FETCH_HEAD` references the
+       registered workspace root — the coordinator stages attempt checkouts
+       with `git init` plus a depth-1 fetch from that root;
+    3. the HEAD commit exists in the registered workspace object store.
 
+    The supplied workspace ID alone is never sufficient proof, and a
+    checkout staged from another project fails even when both repositories
+    share commits. Content beyond these signals is pinned by the
+    broker-owned staging copy (`_stage_checkout`): the worker bind mount
+    never observes the coordinator-owned staging directory again.
+    """
     git_dir = checkout / ".git"
     if git_dir.is_symlink() or not git_dir.is_dir():
         raise BrokerError(
             "the worker checkout must be a standalone Git repository", code="binding")
+    source = _fetch_source(checkout)
+    if source is None or Path(source).resolve() != workspace_root.resolve():
+        raise BrokerError(
+            "the worker checkout was not fetched from the registered workspace",
+            code="binding")
+    head, _tree, _status = _checkout_git_state(checkout)
     environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    from mcp_lab._process import ProcessRunnerError
+
     try:
-        head = run_bounded_process(
-            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-            cwd=checkout, environment=environment, timeout_seconds=15,
-            max_total_output_bytes=4096,
-        ).stdout.strip()
         commit_exists = run_bounded_process(
             ["git", "-C", str(workspace_root), "cat-file", "-e", f"{head}^{{commit}}"],
             cwd=workspace_root, environment=environment, timeout_seconds=30,
@@ -191,10 +247,11 @@ def _verify_checkout_binding(checkout: Path, workspace_root: Path) -> None:
     except (ProcessRunnerError, OSError) as exc:
         raise BrokerError(
             f"the worker checkout binding probe failed: {exc}", code="binding") from exc
-    if not _COMMIT_SHA.fullmatch(head) or not commit_exists:
+    if not commit_exists:
         raise BrokerError(
             "the worker checkout does not belong to the registered workspace",
             code="binding")
+
 def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
     if limits is None:
         limits = {}
@@ -466,6 +523,11 @@ class BrokerService:
         broker has no in-memory workers, so every stored reservation is an
         orphan by definition (crash-safe budget restoration)."""
         self._store.release_all()
+        # A previous life may have left staging copies behind; the broker
+        # private storage is only ever written by this service.
+        import shutil
+
+        shutil.rmtree(self._home / "staged", ignore_errors=True)
         recovered = 0
         for intent in self._store.running_intents():
             container = intent.get("container")
@@ -697,9 +759,16 @@ class BrokerService:
             self._workers[worker.worker_id] = worker
 
         variables = {name: str(path) for name, path in inputs.items()}
+        staged: Path | None = None
         try:
+            # TOCTOU closure: the worker bind mount never observes the
+            # coordinator-owned staging directory again. The checkout is
+            # copied into broker-private storage and the copy's pinned Git
+            # state (HEAD, tree, working status) must equal the original
+            # read at staging time, so substituted content fails closed.
+            staged = self._stage_checkout(checkout, worker.worker_id)
             result = docker_worker.launch(
-                image, argv, checkout, self._home, variables,
+                image, argv, staged, self._home, variables,
                 memory_bytes=limits["memory_bytes"], cpus=limits["cpus"],
                 timeout_seconds=limits["timeout_seconds"],
                 pids_limit=limits["pids_limit"],
@@ -714,6 +783,10 @@ class BrokerService:
             self._store.finish_intent(worker)
             raise BrokerError(f"worker launch failed: {exc}", code="launch") from exc
         finally:
+            if staged is not None:
+                import shutil
+
+                shutil.rmtree(staged, ignore_errors=True)
             # The budget is held only while the worker runs; completion,
             # launch failure, cancellation and timeout all release it exactly
             # once (a repeated release is a safe no-op).
@@ -727,6 +800,31 @@ class BrokerService:
             worker.stderr = result.stderr
         self._store.finish_intent(worker)
         return self._result_payload(worker)
+
+    def _stage_checkout(self, checkout: Path, worker_id: str) -> Path:
+        """Copy the verified checkout into broker-private storage.
+
+        The copy and a fresh reading of the original must agree on the
+        pinned Git state (HEAD commit, tree, working status): any
+        substitution between the binding probe and the Docker bind mount
+        fails closed. The staging directory is broker-private (0700) and
+        removed after the worker finishes; it is transient execution
+        staging, not a snapshot or versioning system.
+        """
+        import shutil
+
+        stage_root = self._home / "staged"
+        stage_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        destination = stage_root / worker_id
+        shutil.copytree(checkout, destination, symlinks=True)
+        copied_state = _checkout_git_state(destination)
+        original_state = _checkout_git_state(checkout)
+        if copied_state != original_state:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise BrokerError(
+                "the worker checkout changed during staging and was refused",
+                code="binding")
+        return destination
 
 
 class BrokerServer:
