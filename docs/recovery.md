@@ -2,6 +2,14 @@
 
 MCP Lab stores its workspace registry, workflow records and attempt history in SQLite. The files under the same state directory include queued inputs, patches, logs and review receipts. Back them up together. Beads keeps task and dependency state in the registered repository's Dolt database. Use the bundled `bd backup` commands for that database. Retain the Git revisions and worker image referenced by pending runs. Keep deployment credentials in their existing separate secret store.
 
+The Host Execution Broker persists its worker intents, aggregate resource
+reservations and audit rows in its own SQLite store under the broker data
+directory (separate from the Core state database). A restarted broker
+reconciles without replaying work: orphaned containers are removed, in-flight
+intents are marked interrupted, and every persisted reservation is dropped as
+orphaned, so no aggregate budget leaks after a crash. See
+[docs/execution-broker.md](execution-broker.md).
+
 ## Execution state
 
 Run `mcp-lab backup create /absolute/new-bundle` to capture SQLite and workflow

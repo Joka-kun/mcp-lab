@@ -140,3 +140,16 @@ The overlapping sequential comparison hit a 150-second limit, so these runs
 do not establish a controlled speedup. The parallel build passed the offline
 upgrade and rollback rehearsal. Its component directory held only the three
 executables and their receipts.
+
+### Hardened execution overhead (2026-12-07)
+
+The hardening round added two per-worker-start controls inside the broker:
+the checkout provenance probe (two bounded fixed-argv Git calls) and the
+aggregate reservation round-trip (one SQLite IMMEDIATE transaction). Measured
+on the qualification workstation (Python 3.12.14, local disk): binding probe
+median 1.3 ms (p95 1.4 ms, n=20); reserve+release median 0.09 ms (p95 0.20 ms,
+n=200). Against the previously recorded broker delta of roughly +0.01 s per
+worker (container startup dominating at seconds), the added controls are
+below measurement noise on the worker path and do not change any CLI or MCP
+hot path. No comparable before/after suite was run because no hot path was
+modified; the figures above are direct measurements of the new code only.

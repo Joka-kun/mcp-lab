@@ -109,6 +109,7 @@ Priority: first native Beads fixture and failure/authorization tests; then compa
 | `beads-ownership-hardening` (archived `2026-12-06`) | 7/7 | Corrective change for the twelve defects an independent source review found in the native-ownership application layer (PR #177): the attempt token is mandatory for every agent state change and verified under the same lock as the mutation (missing token is an explicit failure, never a bypass; the CLI stays the separately authorized operator path); the state-changing `dev_*` tools move behind the read-only flag and `dev_context`/`dev_results` become pure reads that never renew the lease or disclose the token, with a new explicit `dev_heartbeat` renewal (`MCP_INTERFACE_VERSION` 3; the surface is 24 tools, 13 read-only); completion closes the task with the native CAS update (`--if-assignee`/`--if-status`, exit 13 → "the task ownership was transferred before completion") instead of an unconditional close; losing claimants neither create nor mutate the execution record and never observe the owner's token; a claim without inputs creates an `awaiting_candidate` run for the external-agent workflow (fixing the `KeyError: 'request_key'` crash); a transferred ownership is reported explicitly instead of "missing or not ready"; dispatch resolves both budgets from a single store read; the previously flaky growing-capacity test is deterministic (5/5). New real-stack integration test drives the in-process MCP server, the pinned `bd` 1.3.4 binary and the real SQLite store end to end (dev_tasks → dev_claim → dev_submit → dev_heartbeat → dev_complete with the CAS close confirmed through `bd show`); it skips without `MCP_LAB_TEST_BEADS_BIN` and passes on the mini-PC (11.6 s). Full suite: 490 passed plus 2 skipped and 101 subtests locally, 492 passed plus 101 subtests on the mini-PC with the integration test executing; `openspec validate --all --strict` 11/11, archived 14/14. Remaining external blockers: hosted GitHub CI and Secret Scan (account payment/spending-limit check); the live deployment still runs the previous interface and needs a rebuild for the v3 surface. |
 | `host-execution-broker` (archived `2026-12-07`) | 7/7 | Secure execution loop: a separate non-root Host Execution Broker (`mcp_lab.broker`) sits between the hardened Core and isolated Docker Workers over a local Unix Domain Socket (owner-only `0600`, `SO_PEERCRED` peer identity). Minimal typed API (`worker.start/status/cancel/result`, `health`) with per-request authorization (registered workspace via `resolve_workspace`, image allowlist, argv-only with no shell, paths confined to the execution root with traversal/symlink-escape refusal, bounded limits), idempotent starts (atomic check-record-register), a fail-closed SQLite audit trail, cancellation of live workers (process-group termination + container removal), and crash recovery (persisted intents reconciled on startup, orphaned containers removed, never blindly replayed). The Core's Docker path (`orchestrator._launch`) delegates to the broker client when `MCP_LAB_BROKER_SOCKET` is set; `docker_worker` is the broker's execution backend (hardened flags unchanged), not a parallel launcher; `mcp-lab broker run` starts the service. Rootless Docker was re-qualified with the official tooling (docker-ce-rootless-extras + dockerd-rootless-setuptool.sh + systemd user service + linger): the infrastructure qualification PASSES (userns/subuid/cgroup delegation, network isolation, CPU/memory/PID limits, auto-start and recovery), and the setuptool's default-context switch was reverted to protect the rootful live deployment. A real worker-uid integration gap was diagnosed and the mode-aware container-user fix is implemented, unit-tested and qualified against real daemons: the broker runs a one-time structured rootless probe (`docker info` SecurityOptions) at startup and selects the container user — rootless workers run as `--user 0:0` (namespace root maps to the host user and stays non-root on the host; the qualification showed the image's default USER 65532 would map to a subuid unable to read the host user's execution areas), while rootful workers keep the explicit non-root host user; an undetectable daemon degrades to the rootful default. Real-container qualification passed 13/13 in both modes on 2026-12-07 (rootful coordinator host and the mini-PC rootless user daemon: bounded result, host-user-owned execution root readable under rootless, empty capability set, enforced memory limit, network isolation, idempotent start, live cancellation with container removal, audit trail, allowlist refusal). Load/before-after benchmark: 8 concurrent workers completed 8/8 in 6.09 s (1.31 runs/s, uniform p50 6.07 s — no control-channel serialization) with a broker delta of +0.01 s median versus direct launch (~10 ms per worker). 17 broker tests plus an orchestrator→broker integration test; full suite 507 passed + 2 skipped + 101 subtests locally, 509 passed + 101 subtests on the mini-PC; real-container mini-PC qualification passed (bounded result, no-network isolation, audit trail, cancellation of a live worker). Security/performance report: `docs/execution-broker.md`. Remaining: connecting the production Compose topology (shared execution-root volume + broker service) and switching the production execution path to rootless both await an operator deployment decision. |
 | `local-only-projects` (retired 2026-12-07) | — | Retired without full implementation per [ADR 0025](docs/adr/0025-git-based-project-foundation.md): Git is now the mandatory foundation of every registered project, so the no-Git execution backend is cancelled. The duplicated file-versioning foundation `mcp_lab.snapshot` (implemented and tested, but never wired into any product path — imported only by its own tests) and its tests are removed; Git natively provides base SHA, worktrees, diffs and recovery for all project types. The broker/worker isolation and recovery machinery is kept (Git-based, qualified under `host-execution-broker`). The change directory is removed; its delta requirements were never synced into the main specs. The transferred remaining work — end-to-end qualification of the three Git variants (Local/Remote/Hybrid) with concurrency, cancellation, ownership loss and crash recovery — is tracked in the Qualification table. |
+| `harden-execution-boundaries` | 17/17 | Mandatory hardened execution mode (broker is the fail-closed default; no implicit fallback to direct Docker), independent broker aggregate admission with atomic reservations and crash reconciliation, workspace-to-checkout Git provenance binding, and the hardened production topology templates (host broker service unit, identical-path binds). Local qualification: full 554-test suite passes (2 environment-gated skips), 11/11 hardening checks and 19/19 regression checks against the real rootful daemon, measured admission/binding overhead ~1.4 ms per worker start (below noise). Remaining: the production topology migration (operator deployment decision) and hosted CI/Secret Scan re-runs (payment-blocked). |
 
 ### Independent architecture review — 2026-12-07
 
@@ -133,6 +134,51 @@ An independent build-vs-adopt audit re-verified the fourteen previously reported
 ### Final qualification (2026-12-07, second round, real runtime)
 
 Real-runtime qualification against the local Docker daemon (rootful, Engine 29.10.1, cgroup v2) and the image rebuilt from this checkout (`mcp-lab:local`, 1.14 GB): 19/19 checks pass — worker basics, cgroup limits visible inside the container (512 MiB / 1 CPU / 64 PIDs) and actually enforced (committed-page allocation killed at the limit; forks stop at the PID cap), network isolation, read-only rootfs with writable tmpfs, zero effective capabilities, non-root container user, no leftover containers; broker health, the 16-connection cap with a typed denial for the 17th peer, finished-thread pruning, the client deadline error, `pids_limit` forwarding verified inside the container, the audit trail, registered-workspace and execution-root refusal, and crash recovery: a SIGKILLed broker mid-flight leaves the orphan container to be removed and the intent marked `interrupted` on restart, and the same idempotency key retries to completion afterwards. Aggregate admission was functionally confirmed (`resources.report` derives 16 CPU slots / bounded memory / disk from the host, and the coordinator ledger consumes it once). Rootless worker execution was not run on this host (no rootless daemon); it remains qualified on the mini-PC as recorded above. Hosted GitHub CI and Secret Scan remain payment-blocked.
+
+### Engineering closure: hardened execution boundaries (2026-12-07, third round)
+
+The three P1 security gaps from the second-round review are implemented and
+qualified in-repo (OpenSpec change `harden-execution-boundaries`, ADR 0027):
+
+- **Mandatory broker in hardened mode.** `MCP_LAB_EXECUTION_MODE` resolves
+  container execution with broker as the fail-closed default; a missing
+  socket or an unreachable broker is an explicit typed failure and never a
+  fallback to direct Docker. Direct execution requires the explicitly
+  selected local development mode. The single container dispatch point
+  (`orchestrator._launch`) is the only Core path into Docker; the broker's
+  own backend launch is the privilege boundary itself. Regression coverage:
+  `tests/test_execution_mode.py`.
+- **Independent aggregate admission in the broker.** Atomic `BEGIN IMMEDIATE`
+  reservations against broker-owned totals (concurrent workers, CPU, memory,
+  PIDs) in `broker_reservations`; refusal leaves no intent or reservation
+  behind; release is exactly-once across completion, launch failure,
+  cancellation and timeout; a restarted broker reconciles every persisted
+  reservation as orphaned. The broker refuses over-budget requests even
+  against an unbounded coordinator. No second scheduler: queues and task
+  selection stay with the Core coordinator.
+- **Workspace-to-checkout provenance binding.** Every worker checkout must
+  be a standalone Git repository whose HEAD commit exists in the registered
+  workspace object store (bounded fixed-argv probes); foreign, non-repository
+  and symlink-substituted checkouts are refused with a typed `binding` error.
+  Local/Remote/Hybrid compatibility is preserved (all attempt checkouts are
+  staged from the registered root).
+- **Production topology templates.** `compose.yaml` selects broker execution
+  for the Core container and binds the broker socket directory; the
+  identical-path host layout and the host broker service unit are templated
+  in `compose.override.yaml` and `deploy/mcp-lab-broker.service`. The live
+  production deployment is untouched; migrating it is an operator decision.
+
+Real-runtime qualification on the local rootful daemon: 11/11 hardening
+checks (admission refusal with budget recovery and no leaks, foreign and
+non-git checkout refusal with a positive control, SIGKILL with a held
+reservation reconciled on restart, four-worker mass parallel launch with no
+leftovers) plus the 19/19 second-round regression suite re-run clean. Full
+unit suite: 554 tests pass (2 environment-gated skips). Measured overhead of
+the new controls: binding probe 1.3 ms median, reservation round-trip
+0.09 ms median per worker start — below noise against second-scale container
+startup; no CLI/MCP hot path changed, so no before/after comparison is
+claimed. Rootless execution remains NOT RUN on this host (no rootless
+daemon); hosted GitHub CI and Secret Scan remain payment-blocked.
 
 ## Release gate
 

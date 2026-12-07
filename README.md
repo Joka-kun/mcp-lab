@@ -28,6 +28,20 @@ The full MCP surface serves 24 tools; read-only mode serves 13. They are the sta
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
+Container execution is governed by one unambiguous mode configuration.
+Hardened deployments run the Host Execution Broker as a deployment-host
+service ([deploy/mcp-lab-broker.service](deploy/mcp-lab-broker.service)) and
+the Core container with `MCP_LAB_EXECUTION_MODE=broker` plus the broker
+socket mount. Broker execution is also the fail-closed default: a missing or
+unreachable broker fails the attempt explicitly, with no fallback to direct
+Docker. Direct Docker execution exists only in an explicitly selected local
+development mode (`MCP_LAB_EXECUTION_MODE=direct`). The broker enforces its
+own aggregate budgets (concurrent workers, CPU, memory, PIDs) independently
+of the coordinator and verifies that every worker checkout originates from
+the registered workspace's Git object store. See
+[docs/execution-broker.md](docs/execution-broker.md) and
+[ADR 0027](docs/adr/0027-hardened-execution-boundaries.md).
+
 Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
 
 The CLI provides explicit Codebase Memory index/status commands. The Core exposes only read-only Scout graph search/trace tools: each call resolves an explicitly registered workspace and verifies the exact Git revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to those verified files. Trace is navigation-only; resolve source citations through codebase_search. The Core never indexes automatically and never exposes upstream maintenance or mutation tools.

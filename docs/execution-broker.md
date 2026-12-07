@@ -1,10 +1,11 @@
 # Host Execution Broker — security and performance
 
-This document records the secure execution loop added on the PR #177 branch:
-a separate **Host Execution Broker** between the hardened MCP Lab Core and
-isolated **Docker Workers**, reached over a local Unix Domain Socket. It is
-the security and performance report for that change; work status stays in
-`ROADMAP.md` and requirements in the OpenSpec specs.
+This document records the secure execution loop merged with PR #177 and
+hardened further on 2026-12-07: a separate **Host Execution Broker** between
+the hardened MCP Lab Core and isolated **Docker Workers**, reached over a
+local Unix Domain Socket. It is the security and performance report for that
+change; work status stays in `ROADMAP.md` and requirements in the OpenSpec
+specs.
 
 ## Architecture
 
@@ -25,10 +26,15 @@ Three levels, one responsibility each:
   qualified hardening in `mcp_lab.docker_worker` (no network, read-only root,
   dropped capabilities, non-root user, resource limits, disposable work area).
 
-The Core's Docker path (`orchestrator._launch`) delegates to the broker client
-when `MCP_LAB_BROKER_SOCKET` is set; `docker_worker` is the broker's execution
-backend, not a parallel launcher. The bounded local (non-Docker) check path is
-a separate, already-bounded mechanism inside the Core and is unchanged.
+Execution modes are unambiguous and fail closed. The deployment template
+selects hardened broker execution (`MCP_LAB_EXECUTION_MODE=broker` plus
+`MCP_LAB_BROKER_SOCKET`); broker mode is also the default, so a missing
+socket is an explicit configuration error and there is **no fallback** to
+direct Docker execution. Direct Docker execution exists only in an
+explicitly selected local development mode
+(`MCP_LAB_EXECUTION_MODE=direct`). `docker_worker` is the broker's execution
+backend, not a parallel launcher; the bounded local (non-Docker) check path
+is a separate, already-bounded mechanism inside the Core and is unchanged.
 
 ## Security model
 
@@ -39,8 +45,13 @@ Threats and the controls that answer them:
   workspace must resolve through `resolve_workspace` (a registered workspace,
   never an arbitrary path), the worker image must be on the configured
   allowlist, argv must be a list of strings without NUL, every path must be
-  confined to the execution root, and limits must be inside configured bounds.
-  Refusals are typed and audited.
+  Refusals are typed and audited. In addition, every worker checkout must
+  **prove its provenance**: it has to be a standalone Git repository whose
+  HEAD commit exists in the registered workspace object store, so a checkout
+  staged from another project cannot be substituted under a permitted
+  workspace ID (the coordinator stages attempt checkouts with `git init`
+  plus a depth-1 fetch from the workspace root; the binding probe verifies
+  the object-store membership with bounded fixed-argv Git calls).
 - **OS-level client identity.** The socket is created owner-only (`0600`), so
   access is gated before any request is read. `SO_PEERCRED` identifies the
   connecting process (uid/pid); the broker records it on every audit row and
@@ -54,7 +65,15 @@ Threats and the controls that answer them:
   validated parts; check commands run inside the isolated container, where the
   container is the security boundary.
 - **Resource exhaustion.** Per-worker memory, CPU, process-count and timeout
-  limits and output caps, on top of the existing admission control.
+  limits, plus an **independent aggregate admission** inside the broker:
+  atomic reservations against broker-owned totals for concurrent workers,
+  CPU, memory and PIDs (`broker_reservations` in the broker SQLite store).
+  The broker refuses over-budget requests even against an unbounded
+  coordinator; reservations are released exactly once on completion,
+  launch failure, cancellation and timeout, and a restarted broker
+  reconciles every persisted reservation as orphaned (no budget leak after
+  SIGKILL). Concurrent connections are bounded (16) with dead-thread
+  pruning, and the coordinator's broker client carries a finite deadline.
 - **Leaked or orphaned containers.** Workers run with `--rm`; the broker removes
   the container on the failure and cancel paths, and reconciles persisted
   in-flight intents on startup (removing orphaned containers and marking them
@@ -183,10 +202,36 @@ authorization, audit and IPC layer costs roughly 10 ms per worker.
 
 ## Remaining work
 
-- Connecting the production Compose topology to the broker (a shared
-  execution-root volume and the broker service) — prepared, not connected,
-  until an operator deployment decision.
+- Production topology migration: the repository templates now define the
+  hardened topology — Core container in `MCP_LAB_EXECUTION_MODE=broker`
+  (`compose.yaml`), identical-path state and socket-directory binds
+  (`compose.override.yaml`), and the broker as a deployment-host service
+  (`deploy/mcp-lab-broker.service`). The identical-path convention is a
+  requirement: worker bind mounts must resolve to the same paths on the host
+  and inside the Core container, which a containerized broker cannot
+  guarantee. The live production deployment still runs the previous layout;
+  switching it is an operator deployment decision (a future
+  `scripts/compose-update.sh --confirm` cycle plus host preparation of
+  `/var/lib/mcp-lab/.state`, `/run/mcp-lab` and the broker service user).
 - Rootless worker integration is implemented, unit-tested and qualified
   against a real rootless daemon (2026-12-07). Switching production to
   rootless — which removes the Docker-group equivalence — remains an
   operator deployment decision.
+
+## Hardening qualification (2026-12-07, second round)
+
+Real-runtime qualification against the local rootful daemon (Engine 29.10.1,
+cgroup v2) and the image rebuilt from the checkout: 19/19 worker/broker
+checks (limits visible and enforced with committed pages, PID cap enforced,
+network isolation, read-only rootfs, zero capabilities, non-root user,
+cleanup, connection cap with typed denial, thread pruning, client deadline,
+`pids_limit` forwarding, audit trail, workspace/checkout refusals, SIGKILL
+crash recovery with orphan-container removal and idempotent retry). The
+hardening round added: aggregate admission refusal of an extra concurrent
+worker with budget recovery and no reservation leak, foreign and non-git
+checkout refusal with a positive control, SIGKILL with a held reservation
+reconciled on restart (container removed, reservations cleared, intent
+interrupted), and a four-worker mass parallel launch completing within the
+concurrency budget with no leftovers. Full unit suite: 554 tests pass (2
+environment-gated skips), including the execution-mode, admission and
+binding regression coverage.
