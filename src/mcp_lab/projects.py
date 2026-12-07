@@ -79,7 +79,15 @@ def attach_project(
     root = _canonical_workspace_path(path) if path is not None else None
     remote = (remote or "origin") if root is not None and repository is not None else None
     if root is not None:
-        if Path(_git(root, private_state_dir(), "rev-parse", "--show-toplevel")) != root:
+        try:
+            toplevel = Path(_git(root, private_state_dir(), "rev-parse", "--show-toplevel"))
+        except RuntimeError:
+            raise ValueError(
+                "every MCP Lab project must be a Git repository; this directory is not "
+                "one. Initialize it explicitly (for example, git init) or attach an "
+                "existing repository root"
+            ) from None
+        if toplevel != root:
             raise ValueError("attach the Git repository root")
         if remote is not None:
             _validate_remote(root, repository, remote)
