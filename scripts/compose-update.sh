@@ -2,9 +2,19 @@
 # Build, snapshot, verify and roll back the standalone Compose deployment.
 set -Eeuo pipefail
 
-if [[ "${1:-}" != "--confirm" || $# -ne 1 ]]; then
-    echo "Usage: scripts/compose-update.sh --confirm" >&2
+INCLUDE_BROKER=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --confirm) CONFIRM=true ;;
+        --include-broker) INCLUDE_BROKER=true ;;
+        *) echo "Unknown argument: $1" >&2; echo "Usage: scripts/compose-update.sh --confirm [--include-broker]" >&2; exit 2 ;;
+    esac
+    shift
+done
+if [[ "${CONFIRM:-}" != true ]]; then
+    echo "Usage: scripts/compose-update.sh --confirm [--include-broker]" >&2
     echo "Builds the local Compose image, verifies it on disposable state, snapshots the active state, then updates or restores the previous image and state." >&2
+    echo "With --include-broker: also updates the Host Execution Broker source and restarts its service." >&2
     exit 2
 fi
 
@@ -32,6 +42,79 @@ rollback_ref="mcp-lab:rollback"
 backup_path="/var/lib/mcp-lab/.state/upgrade-backup-$stamp"
 baseline_tagged=false
 snapshot_ready=false
+broker_backup_path="/var/lib/mcp-lab/.state/broker-backup-$stamp"
+broker_source="$root/src/mcp_lab"
+broker_target="/var/lib/mcp-lab/broker/src/mcp_lab"
+broker_updated=false
+
+update_broker() {
+    if [[ "$INCLUDE_BROKER" != true ]]; then
+        return 0
+    fi
+    echo "Updating Host Execution Broker source..."
+    # Verify sudo access is available for broker operations
+    if ! sudo -n true 2>/dev/null; then
+        echo "ERROR: --include-broker requires passwordless sudo access." >&2
+        echo "Configure sudoers or run without --include-broker for Core-only update." >&2
+        exit 1
+    fi
+    # Backup current broker source
+    if [[ -d "$broker_target" ]]; then
+        sudo cp -a "$broker_target" "$broker_backup_path"
+    else
+        echo "WARNING: Broker source directory does not exist at $broker_target" >&2
+        return 1
+    fi
+    # Update broker source (rsync with --delete to match repo exactly)
+    sudo rsync -a --delete "$broker_source/" "$broker_target/"
+    # Ensure correct ownership
+    sudo chown -R 65532:65532 "$broker_target"
+    # Restart broker service
+    sudo systemctl restart mcp-lab-broker.service
+    # Wait for broker to be ready
+    sleep 2
+    # Verify broker health via socket
+    if ! sudo -u mcp-lab-broker python3 -c "
+import socket, json, sys
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5)
+        s.connect('/run/mcp-lab/broker.sock')
+        s.sendall(b'{\"operation\": \"health\"}\n')
+        data = s.recv(65536)
+        result = json.loads(data.decode().strip())
+        if result.get('ok') and result.get('result', {}).get('status') == 'ok':
+            print('Broker health: OK')
+            sys.exit(0)
+        print(f'Broker health check failed: {result}')
+        sys.exit(1)
+except Exception as e:
+    print(f'Broker health check error: {e}')
+    sys.exit(1)
+" 2>&1; then
+        echo "ERROR: Broker health verification failed after update." >&2
+        return 1
+    fi
+    broker_updated=true
+    echo "Broker updated and verified successfully."
+}
+
+rollback_broker() {
+    if [[ "$broker_updated" != true ]]; then
+        return 0
+    fi
+    echo "Rolling back Broker source..."
+    if [[ -d "$broker_backup_path" ]]; then
+        sudo rm -rf "$broker_target"
+        sudo cp -a "$broker_backup_path" "$broker_target"
+        sudo chown -R 65532:65532 "$broker_target"
+        sudo systemctl restart mcp-lab-broker.service
+        sleep 2
+        echo "Broker rolled back successfully."
+    else
+        echo "ERROR: Broker backup not found at $broker_backup_path. Manual intervention required." >&2
+    fi
+}
 
 record_audit() {
     local outcome="$1"
@@ -84,12 +167,14 @@ recover_on_error() {
     trap - ERR
     if [[ "$snapshot_ready" == true ]]; then
         if ! rollback_state; then
-            echo "Automatic rollback failed. Retained baseline image: $rollback_ref; state snapshot: $backup_path" >&2
+            echo "Automatic Core rollback failed. Retained baseline image: $rollback_ref; state snapshot: $backup_path" >&2
         fi
     elif [[ "$baseline_tagged" == true ]]; then
         docker tag "$baseline_id" "$image_ref" || true
         "${compose[@]}" up -d --no-deps mcp || true
     fi
+    # Rollback broker if it was updated
+    rollback_broker || echo "WARNING: Broker rollback failed. Manual intervention may be required." >&2
     exit "$code"
 }
 trap recover_on_error ERR INT TERM
@@ -115,6 +200,10 @@ MCP_LAB_CANDIDATE_IMAGE="$candidate_id" \
 "${compose[@]}" run --rm --no-deps mcp backup verify "$backup_path" >/dev/null
 snapshot_ready=true
 
+# Update broker BEFORE updating Core (Core is stopped at this point,
+# broker is independent and can be safely restarted).
+update_broker
+
 "${compose[@]}" up -d --no-deps --force-recreate mcp
 "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
 "${compose[@]}" exec -T mcp mcp-lab components health >/dev/null
@@ -122,5 +211,11 @@ snapshot_ready=true
 record_audit updated || echo "warning: update succeeded but its local audit entry could not be written" >&2
 
 trap - ERR
-printf 'Updated %s -> %s\nRollback image: %s\nState backup: %s\n' \
-    "$baseline_id" "$candidate_id" "$rollback_ref" "$backup_path"
+printf 'Updated Core: %s -> %s\n' "$baseline_id" "$candidate_id"
+if [[ "$INCLUDE_BROKER" == true ]]; then
+    printf 'Updated Broker source: %s -> %s\n' "$broker_target" "$broker_source"
+fi
+printf 'Rollback image: %s\nState backup: %s\n' "$rollback_ref" "$backup_path"
+if [[ "$INCLUDE_BROKER" == true ]]; then
+    printf 'Broker backup: %s\n' "$broker_backup_path"
+fi
