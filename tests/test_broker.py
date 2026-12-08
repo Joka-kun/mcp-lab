@@ -604,8 +604,8 @@ class BrokerAdmissionTests(_BrokerTestCase):
         from dataclasses import replace
 
         service = self._service()
-        refusal = service._store.try_reserve(  # noqa: SLF001
-            "orphan-worker", cpus=2.0, memory_bytes=1024 * 1024 * 1024, pids=64,
+        refusal, _ = service._store.try_reserve(  # noqa: SLF001
+            "restarted-worker", cpus=1.0, memory_bytes=1024 * 1024 * 1024, pids=64,
             max_concurrent_workers=8, max_total_cpus=8.0,
             max_total_memory_bytes=8 * 1024 * 1024 * 1024, max_total_pids=256,
         )
@@ -618,7 +618,7 @@ class BrokerAdmissionTests(_BrokerTestCase):
 
     def test_repeated_release_is_a_safe_no_op(self):
         service = self._service()
-        refusal = service._store.try_reserve(  # noqa: SLF001
+        refusal, _ = service._store.try_reserve(  # noqa: SLF001
             "double-worker", cpus=1.0, memory_bytes=1024 * 1024 * 1024, pids=64,
             max_concurrent_workers=8, max_total_cpus=8.0,
             max_total_memory_bytes=8 * 1024 * 1024 * 1024, max_total_pids=256,
@@ -1106,7 +1106,7 @@ class BrokerCapacityTests(_BrokerTestCase):
         # Reserve a worker's budget directly so the reservation persists (the
         # fixture's mocked launch completes synchronously and would otherwise
         # release it before the capacity check).
-        refusal = self.service._store.try_reserve(
+        refusal, _ = self.service._store.try_reserve(
             "cap-worker-1", cpus=1.0, memory_bytes=64 * 1024 * 1024, pids=64,
             max_concurrent_workers=self.config.max_concurrent_workers,
             max_total_cpus=self.config.max_total_cpus,
@@ -1140,7 +1140,7 @@ class BrokerCapacityTests(_BrokerTestCase):
         # Saturate the aggregate PIDs budget with eight workers (direct reservation
         # so the budget persists past the fixture's synchronous launch).
         for index in range(8):
-            refusal = service._store.try_reserve(
+            refusal, _ = service._store.try_reserve(
                 f"pids-sat-{index}", cpus=1.0, memory_bytes=64 * 1024 * 1024, pids=64,
                 max_concurrent_workers=config.max_concurrent_workers,
                 max_total_cpus=config.max_total_cpus,
@@ -1155,7 +1155,7 @@ class BrokerCapacityTests(_BrokerTestCase):
         self.assertEqual(capacity["effective_worker_slots"], 0)
 
     def test_capacity_recovers_when_a_reservation_is_released(self):
-        refusal = self.service._store.try_reserve(
+        refusal, _ = self.service._store.try_reserve(
             "cap-release-worker", cpus=1.0, memory_bytes=64 * 1024 * 1024, pids=64,
             max_concurrent_workers=self.config.max_concurrent_workers,
             max_total_cpus=self.config.max_total_cpus,
@@ -1222,7 +1222,7 @@ class BrokerImpossibleResourceTests(_BrokerTestCase):
             limits={"memory_bytes": 64 * 1024 * 1024, "cpus": 100.0, "timeout_seconds": 60},
         )
         with self.assertRaises(BrokerError) as raised:
-        service = self._service()
+            service = self._service()
             _handle(service, request)
         self.assertEqual(raised.exception.code, "resource_impossible")
         self.assertIn("can never be satisfied", str(raised.exception))
