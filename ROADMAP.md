@@ -717,3 +717,9 @@ This section supersedes earlier entries saying Olympus could not be reached from
 - Verify `systemd-networkd-wait-online` during the next planned reboot; current post-fix service start passed, but the boot-time path itself has not yet been exercised with the new rule.
 - Workspace cleanup needs a supported unregister lifecycle: registry contains nine benchmark entries (`capacity-test`, `conc-1..8`, `qual-test`); only `capacity-test-ws` still exists on disk (272 KiB), while the other test paths are already missing. MCP Lab currently exposes `workspace list/add` only. Keep the registry intact; do not delete rows by direct database surgery. Add a guarded unregister/retention path before removing these entries.
 - Keep private/local image source-admission gates for Agent Machine and Tyan/AIRI; update only after their source and acceptance evidence is reviewed.
+
+### Live recheck — 2026-12-08 22:45 MSK
+
+- FCC/Hermes catalog consumer timer and broker/Hermes compose units are active; the latest sync receipt is an idempotent no-op with config SHA256 `601b15b1d9d1a51ea78abd8c833d6e71a9be819615506350712b6d14dff01ec8`. FCC publisher and Home Music Hub containers report healthy. The timer has a future next-run entry; no systemd units are failed.
+- Inspected 23 dangling Docker image objects. They include recent MCP Lab builds and historical Hermes/service images; their rollback retention is not established, so no image objects were removed. Continue targeted image-retention review before cleanup; do not use broad prune.
+- Workspace registry cleanup remains gated on a supported unregister/retention lifecycle. No registry rows or workspace paths were changed.
