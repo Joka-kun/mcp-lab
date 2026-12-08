@@ -65,6 +65,12 @@ def git_environment(home: Path) -> dict[str, str]:
     Targeted ``safe.directory`` settings from the process environment are
     preserved so Git can operate on workspaces owned by a different user than
     the Core, without weakening the rest of the isolation.
+
+    ``GIT_CONFIG_GLOBAL`` is respected when a deployment sets it: a local
+    ``git fetch`` spawns ``git-upload-pack``, which does not inherit the
+    ``GIT_CONFIG_COUNT`` environment variables, so a global config file
+    carrying the same targeted ``safe.directory`` entries is what reaches that
+    helper. The system config stays disabled (``GIT_CONFIG_NOSYSTEM=1``).
     """
     environment = {
         "PATH": os.defpath,
@@ -72,7 +78,7 @@ def git_environment(home: Path) -> dict[str, str]:
         "TMPDIR": str(home),
         "LC_ALL": "C.UTF-8",
         "GIT_ALLOW_PROTOCOL": "file",
-        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_GLOBAL": os.environ.get("GIT_CONFIG_GLOBAL", os.devnull),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
     }
