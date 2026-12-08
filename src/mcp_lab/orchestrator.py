@@ -16,7 +16,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from mcp_lab.broker import broker_socket_from_environment
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.git import run_git as _git
@@ -853,7 +852,6 @@ def _verify(
             workspace_id=run["workspace_id"],
             idempotency_key=f"{run['id']}:{attempt['id']}:executor",
             expected_tree=base_tree,
-            MCP_LAB_BROKER_SOCKET=broker_socket_from_environment(),
             MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
         )
         _write(attempt_dir / "executor.stderr.txt", generated.stderr.encode())
@@ -880,7 +878,6 @@ def _verify(
         workspace_id=run["workspace_id"],
         idempotency_key=f"{run['id']}:{attempt['id']}:check",
         expected_tree=expected_tree,
-        MCP_LAB_BROKER_SOCKET=broker_socket_from_environment(),
     )
     _write(attempt_dir / "check.stdout.txt", result.stdout.encode())
     _write(attempt_dir / "check.stderr.txt", result.stderr.encode())
