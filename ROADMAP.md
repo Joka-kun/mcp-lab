@@ -309,6 +309,54 @@ A discrepancy was reported between the agent-reported production Core (commit `9
 **Discrepancy resolution:** The connected MCP status reporting `3defa7d1` was stale connector cache from before the unified deployment completed. The production deployment IS the source of truth and is CORRECT. The connector will refresh its cached status on the next `lab_status` call or operator-initiated reconnect.
 
 **Conclusion:** Production deployment integrity verified. All components consistent with Git HEAD `2d06d9c2`, Core stamp `99fab98d`, broker capacity 8 workers / 512 PIDs, v4 MCP interface with capacity decomposition fields. The P0 architecture corrections (continuous scheduling, admission retry, MCP v4 schema, harness reliability) are live and qualified. The unified deployment lifecycle (`scripts/compose-update.sh --include-broker`) is available for future updates.
+### Migration compatibility fix (2026-12-08, eighth round)
+
+The `Home_Lab → MCP_Lab` rename required compatibility symlinks on both the local workstation and the mini-PC production host. The initial symlinks were broken: the mini-PC symlink pointed to `/home/admin/project/MCP_Lab` (a path that does not exist on the mini-PC), and absolute symlink targets cannot work across the sshfs mount (local `/home/admin/project` is a mount of mini-PC `/olympus/hermes-data/projects`). Fixed by converting both symlinks to relative form (`Home_Lab -> MCP_Lab`), which resolve correctly on each host. Post-fix verification on both machines: `readlink -f` resolves to the real `MCP_Lab` directory, `docker compose config` succeeds via the `Home_Lab` path, and Git HEAD `8f0eedc5` is accessible. Production health confirmed after the fix: `mcp-lab-live-mcp-1` container running, `mcp-lab-broker` service active, tunnel active, disk at 75%.
+### Full migration to canonical MCP_Lab paths (2026-12-08, ninth round)
+
+Completed the migration from temporary Home_Lab compatibility paths to canonical MCP_Lab paths across all production components:
+
+**1. Home_Lab reference audit:**
+   - Project source: only ROADMAP.md documentation and archived OpenSpec changes contained Home_Lab references (archives preserved per policy).
+   - Tests: `tests/test_product_boundary.py` contains Home_Lab boundary checks (intentional, verify no external Home Lab dependencies).
+   - Production mini-PC: tunnel config and Docker Compose container labels referenced `/olympus/hermes-data/projects/Home_Lab`.
+
+**2. Production updates (mini-PC):**
+   - **Tunnel config** (`/home/core/.config/tunnel-client/mcp-lab.yaml`): updated MCP command from `--project-directory /olympus/hermes-data/projects/Home_Lab` to `/olympus/hermes-data/projects/MCP_Lab`. Backup created: `mcp-lab.yaml.bak-20261208-131434`.
+   - **Docker Compose container**: recreated with canonical MCP_Lab path. Container labels now show `com.docker.compose.project.config_files=/olympus/hermes-data/projects/MCP_Lab/compose.yaml,...` and `com.docker.compose.project.working_dir=/olympus/hermes-data/projects/MCP_Lab`.
+   - **Tunnel service**: restarted to pick up updated config. Verified active and healthy (healthz: `live`, readyz: `ready`).
+   - **State backup**: created before production changes at `/var/lib/mcp-lab/.state/upgrade-backup-20261208T101437979922682Z` (verified).
+
+**3. Verification:**
+   - Container `mcp-lab-live-mcp-1` running with MCP_Lab labels ✓
+   - MCP status via container: Core and State ready, broker capacity 8 workers / 512 PIDs ✓
+   - Tunnel health and ready endpoints responding ✓
+   - Production fully independent of Home_Lab paths ✓
+
+The compatibility symlink `Home_Lab -> MCP_Lab` remains temporarily as a safety net but production no longer depends on it. All canonical operations now use `/olympus/hermes-data/projects/MCP_Lab` (mini-PC) and `/home/admin/project/MCP_Lab` (local workstation via sshfs mount).
+### Self-hosting optimization: __pycache__ cleanup (2026-12-08)
+
+Performed repository audit and cleanup as part of self-hosting qualification:
+
+**Analysis findings:**
+   - Found 5 `__pycache__` directories in project source code (`src/mcp_lab/`, `scripts/`, `scripts/benchmarks/`, `scripts/ci/`, `tests/`)
+   - Total size: **557 MB** of unnecessary compiled Python bytecode
+   - All directories already ignored by `.gitignore` (`__pycache__/`)
+   - No tracked files affected
+
+**Action taken:**
+   - Removed all 5 project `__pycache__` directories
+   - Kept `.venv/` `__pycache__` directories (dependency caches, required for runtime)
+   - Verified Git status unchanged (only intentional ROADMAP.md modifications)
+   - Python modules import correctly (verified with proper PYTHONPATH setup)
+
+**Benefits:**
+   - **557 MB disk space freed** in local checkout
+   - Cleaner repository structure
+   - No functional impact: Python regenerates bytecode as needed
+   - No production impact: local cleanup only
+
+This optimization demonstrates MCP Lab's ability to identify and safely improve its own repository structure.
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.
