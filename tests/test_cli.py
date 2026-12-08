@@ -17,15 +17,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CLITests(unittest.TestCase):
-    def run_cli(self, arguments: list[str]) -> tuple[int, str]:
+    def run_cli(self, arguments: list[str], *, clean_root: bool = False) -> tuple[int, str]:
         output = StringIO()
         with tempfile.TemporaryDirectory() as state_dir:
-            with patch.dict(
-                os.environ,
-                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
-                clear=False,
-            ), redirect_stdout(output):
-                code = main(arguments)
+            if clean_root:
+                with tempfile.TemporaryDirectory() as root_dir:
+                    root = Path(root_dir)
+                    (root / "versions").mkdir(parents=True)
+                    (root / "versions" / "components.lock.json").write_text(
+                        (ROOT / "versions" / "components.lock.json").read_text(encoding="utf-8"),
+                        encoding="utf-8",
+                    )
+                    with patch.dict(
+                        os.environ,
+                        {"MCP_LAB_ROOT": str(root), "MCP_LAB_STATE_DIR": state_dir},
+                        clear=False,
+                    ), redirect_stdout(output):
+                        code = main(arguments)
+            else:
+                with patch.dict(
+                    os.environ,
+                    {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                    clear=False,
+                ), redirect_stdout(output):
+                    code = main(arguments)
         return code, output.getvalue()
 
     def test_status_outputs_canonical_json(self):
@@ -117,7 +132,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(json.loads(output), result)
 
     def test_components_list_reports_installation_and_qualification(self):
-        code, output = self.run_cli(["components", "list"])
+        code, output = self.run_cli(["components", "list"], clean_root=True)
         payload = json.loads(output)
         self.assertEqual(code, 0)
         self.assertEqual(len(payload), 4)

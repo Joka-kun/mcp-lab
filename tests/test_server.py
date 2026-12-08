@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import subprocess
 import sys
@@ -60,10 +61,23 @@ def unwrap_result(result):
     return data.get("result", data) if isinstance(data, dict) else data
 
 
+
+@contextlib.contextmanager
+def _clean_root_with_manifest():
+    """Create a temporary project root with just the manifest, no pre-existing components."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+        (root / "versions").mkdir(parents=True)
+        (root / "versions" / "components.lock.json").write_text(
+            (ROOT / "versions" / "components.lock.json").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        yield root
+
 class MCPServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_in_process_initialize_list_and_calls(self):
-        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
-            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": state_dir}, clear=False):
+        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace, _clean_root_with_manifest() as root:
+            with patch.dict(os.environ, {"MCP_LAB_ROOT": str(root), "MCP_LAB_STATE_DIR": state_dir}, clear=False):
                 async with Client(create_server()) as client:
                     listed = await client.list_tools()
                     names = {tool.name for tool in listed.tools}
@@ -329,10 +343,10 @@ if eager:
         self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_real_stdio_initialize_list_and_call(self):
-        with tempfile.TemporaryDirectory() as state_dir:
+        with tempfile.TemporaryDirectory() as state_dir, _clean_root_with_manifest() as root:
             env = dict(os.environ)
             env["PYTHONPATH"] = str(ROOT / "src")
-            env["MCP_LAB_ROOT"] = str(ROOT)
+            env["MCP_LAB_ROOT"] = str(root)
             env["MCP_LAB_STATE_DIR"] = state_dir
             params = StdioServerParameters(
                 command=sys.executable,
