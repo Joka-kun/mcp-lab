@@ -1,6 +1,7 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -56,6 +57,19 @@ class WorkspaceInfo(BaseModel):
     name: str
     path: str
     created_at: str
+
+
+class WorkspaceUnregisterPreviewInfo(BaseModel):
+    id: str
+    found: bool
+    name: str | None = None
+    path: str | None = None
+    path_available: bool | None = None
+    project_references: int = 0
+    queued_workflows: int = 0
+    running_workflows: int = 0
+    awaiting_candidate_workflows: int = 0
+    can_unregister: bool = False
 
 
 class TargetInfo(BaseModel):
@@ -314,6 +328,13 @@ def create_server(*, read_only: bool = False) -> MCPServer:
 
         return [_workspace_info(item) for item in list_workspaces()]
 
+    @server.tool()
+    def workspace_unregister_preview(workspace_id: str) -> WorkspaceUnregisterPreviewInfo:
+        """Preview workspace dependencies; this never changes registry or filesystem state."""
+        from mcp_lab.state import preview_workspace_unregister
+
+        return WorkspaceUnregisterPreviewInfo(**asdict(preview_workspace_unregister(workspace_id)))
+
     if not read_only:
         @server.tool()
         def workspace_register(name: str, path: str) -> WorkspaceInfo:
@@ -321,6 +342,16 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             from mcp_lab.state import register_workspace
 
             return _workspace_info(register_workspace(name, path))
+
+        @server.tool()
+        def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
+            """Unregister metadata only after exact-name confirmation and dependency checks."""
+            from mcp_lab.state import unregister_workspace
+
+            workspace = unregister_workspace(workspace_id, confirm_name)
+            if workspace is None:
+                raise ValueError("workspace is not registered")
+            return _workspace_info(workspace)
 
     @server.tool()
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:

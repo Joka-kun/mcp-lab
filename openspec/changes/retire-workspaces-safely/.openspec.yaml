@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-08
+goal: Provide a guarded lifecycle for removing explicitly registered workspaces
+  after proving they have no live dependencies.

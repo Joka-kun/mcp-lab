@@ -212,6 +212,39 @@ class CLITests(unittest.TestCase):
             self.assertEqual(len(listed), 1)
             self.assertEqual(listed[0]["id"], added["id"])
 
+    def test_workspace_remove_defaults_to_preview_and_requires_name_for_metadata_only_removal(self):
+        from mcp_lab.state import get_workspace
+
+        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
+            environment = {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir}
+            with patch.dict(os.environ, environment, clear=False):
+                add_output = StringIO()
+                with redirect_stdout(add_output):
+                    self.assertEqual(main(["workspace", "add", "example", workspace]), 0)
+                added = json.loads(add_output.getvalue())
+                preview_output = StringIO()
+                with redirect_stdout(preview_output):
+                    self.assertEqual(main(["workspace", "remove", added["id"]]), 0)
+                preview = json.loads(preview_output.getvalue())
+                self.assertTrue(preview["can_unregister"])
+                self.assertIsNotNone(get_workspace(added["id"]))
+                self.assertTrue(Path(workspace).is_dir())
+
+                remove_output = StringIO()
+                with redirect_stdout(remove_output):
+                    self.assertEqual(main([
+                        "workspace", "remove", added["id"], "--confirm-name", "example",
+                    ]), 0)
+                result = json.loads(remove_output.getvalue())
+                self.assertTrue(result["removed"])
+                self.assertEqual(get_workspace(added["id"]), None)
+                self.assertTrue(Path(workspace).is_dir())
+
+    def test_workspace_remove_unknown_preview_is_structured_not_found(self):
+        code, output = self.run_cli(["workspace", "remove", "missing"])
+        self.assertEqual(code, 2)
+        self.assertFalse(json.loads(output)["found"])
+
     def test_workspace_list_does_not_probe_component_manifest(self):
         with patch.object(Path, "is_file", autospec=True) as is_file:
             code, output = self.run_cli(["workspace", "list"])

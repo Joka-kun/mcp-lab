@@ -144,6 +144,14 @@ def _parser() -> argparse.ArgumentParser:
     workspace_add.add_argument("name")
     workspace_add.add_argument("path", type=Path)
     workspace_add.set_defaults(handler="workspace_add")
+    workspace_remove = workspace_commands.add_parser(
+        "remove", help="preview metadata-only unregister; pass --confirm-name to apply",
+    )
+    workspace_remove.add_argument("workspace_id", help="registered workspace ID")
+    workspace_remove.add_argument(
+        "--confirm-name", help="exact current workspace name; required to unregister metadata",
+    )
+    workspace_remove.set_defaults(handler="workspace_remove")
 
     project = commands.add_parser("project", help="attach and inspect an explicit Git project")
     project.set_defaults(handler="project")
@@ -607,6 +615,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             from mcp_lab.state import register_workspace
 
             _print_json(asdict(register_workspace(args.name, args.path)))
+            return 0
+        if args.handler == "workspace_remove":
+            from mcp_lab.state import (
+                WorkspaceDependencyError,
+                preview_workspace_unregister,
+                unregister_workspace,
+            )
+
+            if args.confirm_name is None:
+                preview = preview_workspace_unregister(args.workspace_id)
+                _print_json(asdict(preview))
+                return 0 if preview.found else 2
+            try:
+                removed = unregister_workspace(args.workspace_id, args.confirm_name)
+            except WorkspaceDependencyError as exc:
+                _print_json({"removed": False, "error": str(exc), "preview": asdict(exc.preview)})
+                return 2
+            if removed is None:
+                _print_json({"removed": False, "error": "workspace is not registered"})
+                return 2
+            _print_json({"removed": True, "workspace": asdict(removed)})
             return 0
         if args.handler == "codebase_index":
             from mcp_lab.codebase import index_workspace

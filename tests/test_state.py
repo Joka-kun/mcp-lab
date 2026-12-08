@@ -1,20 +1,27 @@
 from __future__ import annotations
 
 import os
+import json
 import sqlite3
 import stat
 import tempfile
+import threading
 import unittest
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab.state import (
+    WorkspaceDependencyError,
     WorkspaceResolutionError,
+    _database,
     get_workspace,
     list_workspaces,
+    preview_workspace_unregister,
     register_workspace,
     resolve_workspace,
+    unregister_workspace,
     activate_component_version,
     get_component_activation,
 )
@@ -38,6 +45,124 @@ class WorkspaceRegistryTests(unittest.TestCase):
         workspace = self.root / name
         workspace.mkdir()
         return workspace
+
+    def insert_run(self, workspace_id: str, status: str) -> str:
+        run_id = uuid.uuid4().hex
+        payload = json.dumps({
+            "id": run_id, "workspace_id": workspace_id,
+            "status": status, "attempts": [],
+        })
+        with _database() as connection:
+            connection.execute(
+                "INSERT INTO workflow_runs (id, status, attempt_id, payload) VALUES (?, ?, NULL, ?)",
+                (run_id, status, payload),
+            )
+        return run_id
+
+    def test_workspace_unregister_preview_is_read_only_and_reports_missing_path(self):
+        workspace_path = self.make_workspace()
+        workspace = register_workspace("example", workspace_path)
+        existing = preview_workspace_unregister(workspace.id)
+        self.assertTrue(existing.found)
+        self.assertTrue(existing.path_available)
+        self.assertTrue(existing.can_unregister)
+
+        workspace_path.rmdir()
+        missing = preview_workspace_unregister(workspace.id)
+        self.assertFalse(missing.path_available)
+        self.assertEqual(list_workspaces(), [workspace])
+        self.assertFalse(preview_workspace_unregister("missing").found)
+
+    def test_workspace_unregister_requires_exact_confirmation_and_preserves_history_and_files(self):
+        workspace_path = self.make_workspace()
+        marker = workspace_path / "keep.txt"
+        marker.write_text("preserve", encoding="utf-8")
+        workspace = register_workspace("example", workspace_path)
+        with self.assertRaisesRegex(ValueError, "does not match exactly"):
+            unregister_workspace(workspace.id, "Example")
+        self.assertEqual(get_workspace(workspace.id), workspace)
+
+        from mcp_lab.run_store import save
+        run_id = uuid.uuid4().hex
+        save({"id": run_id, "status": "verified", "attempts": [], "workspace_id": workspace.id})
+        removed = unregister_workspace(workspace.id, "example")
+        self.assertEqual(removed, workspace)
+        self.assertIsNone(get_workspace(workspace.id))
+        self.assertEqual(marker.read_text(encoding="utf-8"), "preserve")
+        with _database() as connection:
+            self.assertIsNotNone(connection.execute(
+                "SELECT 1 FROM workflow_runs WHERE id = ?", (run_id,),
+            ).fetchone())
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM workflow_events WHERE run_id = ?", (run_id,),
+            ).fetchone()[0], 1)
+
+    def test_workspace_unregister_refuses_project_and_active_workflow_dependencies(self):
+        workspace = register_workspace("example", self.make_workspace())
+        with _database() as connection:
+            connection.execute(
+                "INSERT INTO projects (id, name, workspace_id) VALUES ('project-1', 'project', ?)",
+                (workspace.id,),
+            )
+        preview = preview_workspace_unregister(workspace.id)
+        self.assertEqual(preview.project_references, 1)
+        with self.assertRaisesRegex(WorkspaceDependencyError, "projects=1"):
+            unregister_workspace(workspace.id, "example")
+        with _database() as connection:
+            connection.execute("DELETE FROM projects WHERE id = 'project-1'")
+
+        for status in ("queued", "running", "awaiting_candidate"):
+            self.insert_run(workspace.id, status)
+            preview = preview_workspace_unregister(workspace.id)
+            self.assertFalse(preview.can_unregister)
+            with self.assertRaises(WorkspaceDependencyError):
+                unregister_workspace(workspace.id, "example")
+        self.assertEqual(get_workspace(workspace.id), workspace)
+
+    def test_concurrent_active_run_save_and_unregister_cannot_orphan_the_run(self):
+        workspace = register_workspace("example", self.make_workspace())
+        run_id = uuid.uuid4().hex
+        run = {"id": run_id, "status": "queued", "attempts": [], "workspace_id": workspace.id}
+        barrier = threading.Barrier(2)
+
+        def save_run():
+            from mcp_lab.run_store import save
+            barrier.wait()
+            try:
+                save(run)
+                return "saved"
+            except ValueError:
+                return "rejected"
+
+        def remove_workspace():
+            barrier.wait()
+            try:
+                unregister_workspace(workspace.id, "example")
+                return "removed"
+            except WorkspaceDependencyError:
+                return "blocked"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = {pool.submit(save_run), pool.submit(remove_workspace)}
+            results = {future.result(timeout=5) for future in outcomes}
+        self.assertIn(results, ({"saved", "blocked"}, {"rejected", "removed"}))
+        registered = get_workspace(workspace.id)
+        with _database() as connection:
+            recorded = connection.execute(
+                "SELECT status, payload FROM workflow_runs WHERE id = ?", (run_id,),
+            ).fetchone()
+        if "removed" in results:
+            self.assertIsNone(recorded)
+            self.assertIsNone(registered)
+        else:
+            self.assertIsNotNone(recorded)
+            self.assertIsNotNone(registered)
+
+    def test_active_run_save_requires_a_registered_workspace_id(self):
+        from mcp_lab.run_store import save
+
+        with self.assertRaisesRegex(ValueError, "requires a registered workspace ID"):
+            save({"id": uuid.uuid4().hex, "status": "queued", "attempts": []})
 
     def test_checkout_state_defaults_locally_and_preserves_legacy_database(self):
         from mcp_lab.state import default_state_dir
