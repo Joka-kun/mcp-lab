@@ -488,7 +488,13 @@ class BrokerStore:
     ) -> str | None:
         """Atomically reserve one worker's share of the aggregate budgets.
 
-        Returns a refusal reason, or None when the reservation was recorded.
+        Returns (refusal_reason, refusal_type) where:
+        - refusal_reason is None and refusal_type is None when the reservation was recorded
+        - refusal_type is "impossible" when the requested resources exceed the broker's maximum budget
+          (this will NEVER succeed regardless of current usage)
+        - refusal_type is "temporary" when the requested resources fit the maximum but current usage
+          + requested exceeds it (this MIGHT succeed later when other workers complete)
+
         The budget check and the insert share one IMMEDIATE transaction, so
         parallel starts can never jointly oversubscribe the broker budgets.
         """
@@ -496,20 +502,51 @@ class BrokerStore:
             connection.isolation_level = None
             connection.execute("BEGIN IMMEDIATE")
             try:
-                totals = connection.execute(
-                    "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
-                    " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
-                    " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
-                ).fetchone()
+                # First check if the request is IMPOSSIBLE (exceeds max budget)
+                # This is a hard failure that will never succeed, even if all current workers complete
                 refusal = None
-                if totals["workers"] >= max_concurrent_workers:
-                    refusal = f"the broker already runs {totals['workers']} workers"
-                elif totals["cpus"] + cpus > max_total_cpus:
-                    refusal = "the worker CPU budget would exceed the broker total"
-                elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
-                    refusal = "the worker memory budget would exceed the broker total"
-                elif totals["pids"] + pids > max_total_pids:
-                    refusal = "the worker PIDs budget would exceed the broker total"
+                refusal_type = None
+
+                if cpus > max_total_cpus:
+                    refusal = (
+                        f"the worker requests {cpus:.1f} CPUs but the broker's maximum is "
+                        f"{max_total_cpus:.1f} CPUs — this request can never be satisfied"
+                    )
+                    refusal_type = "impossible"
+                elif memory_bytes > max_total_memory_bytes:
+                    refusal = (
+                        f"the worker requests {memory_bytes} bytes of memory but the broker's "
+                        f"maximum is {max_total_memory_bytes} bytes — this request can never be satisfied"
+                    )
+                    refusal_type = "impossible"
+                elif pids > max_total_pids:
+                    refusal = (
+                        f"the worker requests {pids} PIDs but the broker's maximum is "
+                        f"{max_total_pids} PIDs — this request can never be satisfied"
+                    )
+                    refusal_type = "impossible"
+
+                # If the request is possible, check current usage
+                if refusal is None:
+                    totals = connection.execute(
+                        "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
+                        " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
+                        " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
+                    ).fetchone()
+
+                    if totals["workers"] >= max_concurrent_workers:
+                        refusal = f"the broker already runs {totals['workers']} workers"
+                        refusal_type = "temporary"
+                    elif totals["cpus"] + cpus > max_total_cpus:
+                        refusal = "the worker CPU budget would exceed the broker total"
+                        refusal_type = "temporary"
+                    elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
+                        refusal = "the worker memory budget would exceed the broker total"
+                        refusal_type = "temporary"
+                    elif totals["pids"] + pids > max_total_pids:
+                        refusal = "the worker PIDs budget would exceed the broker total"
+                        refusal_type = "temporary"
+
                 if refusal is None:
                     connection.execute(
                         "INSERT INTO broker_reservations"
@@ -521,7 +558,7 @@ class BrokerStore:
             except BaseException:
                 connection.execute("ROLLBACK")
                 raise
-            return refusal
+            return (refusal, refusal_type)
 
     def release(self, worker_id: str) -> int:
         """Release one reservation; a repeated release is a safe no-op."""
@@ -861,7 +898,7 @@ class BrokerService:
             # reserved before any intent is recorded, so an over-budget
             # request is refused without leaving state behind and the broker
             # protects itself even against an unbounded coordinator.
-            refusal = self._store.try_reserve(
+            refusal, refusal_type = self._store.try_reserve(
                 worker.worker_id,
                 cpus=float(limits["cpus"]),
                 memory_bytes=int(limits["memory_bytes"]),
@@ -872,7 +909,11 @@ class BrokerService:
                 max_total_pids=self.config.max_total_pids,
             )
             if refusal is not None:
-                raise BrokerError(refusal, code="admission")
+                # Distinguish between impossible requests (hard failure) and
+                # temporary shortages (retryable). The caller can then decide
+                # whether to retry or fail immediately.
+                code = "resource_impossible" if refusal_type == "impossible" else "admission"
+                raise BrokerError(refusal, code=code)
             try:
                 # Fail closed: the intent is persisted before the container is
                 # created, so a crash mid-launch is recoverable and a

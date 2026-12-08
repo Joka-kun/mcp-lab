@@ -1200,5 +1200,111 @@ class BrokerQueryCapacityTests(_BrokerTestCase):
         self.assertIn("effective_worker_slots", capacity)
 
 
+class BrokerImpossibleResourceTests(_BrokerTestCase):
+
+    def _service(self, **budgets):
+        from dataclasses import replace
+        config = replace(self.config, **budgets)
+        service = BrokerService(config, home=self.root / "home")
+        self.addCleanup(service.close)
+        return service
+
+    def _reservation_count(self, service):
+        with service._store._connect() as connection:  # noqa: SLF001
+            return connection.execute(
+                "SELECT COUNT(*) FROM broker_reservations").fetchone()[0]
+
+    def test_impossible_cpu_request_is_refused_as_impossible(self):
+        """A worker requesting more CPUs than the broker's maximum is a hard failure."""
+        """A worker requesting more CPUs than the broker's maximum is a hard failure."""
+        request = self.start_request(
+            idempotency_key="impossible-cpu",
+            limits={"memory_bytes": 64 * 1024 * 1024, "cpus": 100.0, "timeout_seconds": 60},
+        )
+        with self.assertRaises(BrokerError) as raised:
+        service = self._service()
+            _handle(service, request)
+        self.assertEqual(raised.exception.code, "resource_impossible")
+        self.assertIn("can never be satisfied", str(raised.exception))
+        self.assertIn("100.0 CPUs", str(raised.exception))
+        self.assertIn("8.0 CPUs", str(raised.exception))
+        # No reservation should be created for an impossible request.
+        self.assertEqual(self._reservation_count(service), 0)
+
+    def test_impossible_memory_request_is_refused_as_impossible(self):
+        """A worker requesting more memory than the broker's maximum is a hard failure."""
+        service = self._service()
+        request = self.start_request(
+            idempotency_key="impossible-memory",
+            limits={"memory_bytes": 100 * 1024 * 1024 * 1024, "cpus": 1, "timeout_seconds": 60},
+        )
+        with self.assertRaises(BrokerError) as raised:
+            _handle(service, request)
+        self.assertEqual(raised.exception.code, "resource_impossible")
+        self.assertIn("can never be satisfied", str(raised.exception))
+        self.assertIn("107374182400 bytes", str(raised.exception))  # 100 GB in bytes
+        self.assertIn("8589934592 bytes", str(raised.exception))  # 8 GB in bytes
+        self.assertEqual(self._reservation_count(service), 0)
+
+    def test_impossible_pids_request_is_refused_as_impossible(self):
+        """A worker requesting more PIDs than the broker's maximum is a hard failure."""
+        service = self._service()
+        request = self.start_request(
+            idempotency_key="impossible-pids",
+            limits={"memory_bytes": 64 * 1024 * 1024, "cpus": 1, "timeout_seconds": 60, "pids_limit": 1000},
+        )
+        with self.assertRaises(BrokerError) as raised:
+            _handle(service, request)
+        self.assertEqual(raised.exception.code, "resource_impossible")
+        self.assertIn("can never be satisfied", str(raised.exception))
+        self.assertIn("1000 PIDs", str(raised.exception))
+        self.assertIn("256 PIDs", str(raised.exception))
+        self.assertEqual(self._reservation_count(service), 0)
+
+    def test_temporary_shortage_is_refused_as_admission_not_impossible(self):
+        """A worker whose request fits the max but current usage exceeds it is temporary."""
+        # Use max_concurrent_workers=1 so a second worker is temporarily refused
+        service = self._service(max_concurrent_workers=1)
+        completed: list = []
+        gate = threading.Event()
+
+        def blocking(image, argv, workspace, home, variables, **kwargs):
+            self.launches.append(kwargs)
+            gate.wait(10)
+            return ProcessResult(0, "checked\n", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=blocking):
+            worker = threading.Thread(
+                target=lambda: completed.append(
+                    _handle(service, self.start_request(idempotency_key="temp-1"))
+                ),
+                daemon=True,
+            )
+            worker.start()
+            # Wait for the first worker to start
+            deadline = time.monotonic() + 5
+            while len(self.launches) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            # Second worker should be refused as TEMPORARY, not impossible
+            with self.assertRaises(BrokerError) as raised:
+                _handle(service, self.start_request(idempotency_key="temp-2"))
+            self.assertEqual(raised.exception.code, "admission")  # NOT "resource_impossible"
+            self.assertIn("broker already runs 1 workers", str(raised.exception))
+            # Release the first worker
+            gate.set()
+            worker.join(timeout=10)
+
+    def test_impossible_request_takes_precedence_over_temporary_shortage(self):
+        """Even if current usage would allow admission, an impossible request is refused."""
+        service = self._service(max_concurrent_workers=8)  # Plenty of slots available
+        # But request 100 CPUs when max is 8
+        request = self.start_request(
+            idempotency_key="impossible-with-slots",
+            limits={"memory_bytes": 64 * 1024 * 1024, "cpus": 100.0, "timeout_seconds": 60},
+        )
+        with self.assertRaises(BrokerError) as raised:
+            _handle(service, request)
+        self.assertEqual(raised.exception.code, "resource_impossible")  # Impossible wins
+        self.assertEqual(self._reservation_count(service), 0)
 if __name__ == "__main__":
     unittest.main()

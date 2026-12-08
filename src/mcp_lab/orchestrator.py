@@ -685,7 +685,23 @@ def resume_run(
                 _verify(root, directory, attempt_dir, Path(scratch), run, attempt, candidate, selected_executor)
         except BrokerError as exc:
             watch.stop()
-            if exc.code == "admission":
+            if exc.code == "resource_impossible":
+                # The requested resources exceed the broker's maximum budget.
+                # This is a HARD FAILURE that will never succeed regardless of
+                # current usage. Mark as failed immediately without retrying.
+                attempts.pop()
+                shutil.rmtree(attempt_dir, ignore_errors=True)
+                attempt.update(status="failed", error=(
+                    f"resource request is impossible: {exc}. "
+                    f"The worker's requested resources exceed the broker's maximum budget. "
+                    f"Reduce the worker's CPU/memory/PID request or increase the broker's limits."
+                ))
+                run["status"] = "failed"
+                run["error"] = attempt["error"]
+                run.pop("dispatch_wait", None)
+                _save(directory, run)
+                return run
+            elif exc.code == "admission":
                 # The broker refused admission: this is a TEMPORARY resource
                 # shortage (other workers occupy the budget). Roll back the
                 # staged attempt and defer with a bounded retry counter.

@@ -1578,3 +1578,62 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         self.assertLessEqual(state["peak"], 2)
         self.assertGreaterEqual(state["peak"], 1)  # runs dispatched, not zeroed out
         self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(4)])
+
+    def test_resource_impossible_fails_immediately_without_retry(self):
+        """A resource_impossible error must fail immediately without retrying."""
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run
+
+        run_id = self.start("print('checked')")
+        # Simulate the broker refusing with resource_impossible (hard failure)
+        with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
+            "the worker requests 100.0 CPUs but the broker's maximum is 8.0 CPUs — this request can never be satisfied",
+            code="resource_impossible"
+        )):
+            result = resume_run(run_id, self.patch, None)
+        # Must fail immediately, not defer or retry
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("resource request is impossible", result["error"])
+        self.assertIn("can never be satisfied", result["error"])
+        # No dispatch_wait should be present (no retry scheduled)
+        self.assertNotIn("dispatch_wait", result)
+        # The attempt was rolled back
+        self.assertEqual(len(result["attempts"]), 0)
+
+    def test_temporary_admission_refusal_still_retries(self):
+        """A temporary admission refusal must still use the existing retry logic."""
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run, _MAX_ADMISSION_RETRIES
+
+        run_id = self.start("print('checked')")
+        # First refusal: should defer with retry
+        with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
+            "the worker PIDs budget would exceed the broker total", code="admission"
+        )):
+            result = resume_run(run_id, self.patch, None)
+        self.assertEqual(result["status"], "queued")
+        self.assertIn("dispatch_wait", result)
+        self.assertEqual(result["dispatch_wait"]["reason"], "broker_admission")
+        self.assertEqual(result["dispatch_wait"]["retry_count"], 1)
+
+        # Second refusal: should defer again with incremented retry count
+        with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
+            "refused again", code="admission"
+        )):
+            result2 = resume_run(run_id, self.patch, None)
+        self.assertEqual(result2["status"], "queued")
+        self.assertEqual(result2["dispatch_wait"]["retry_count"], 2)
+
+        # Exhaust the retry limit: should fail after _MAX_ADMISSION_RETRIES
+        for i in range(2, _MAX_ADMISSION_RETRIES):
+            with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
+                f"refused {i+1}", code="admission"
+            )):
+                result = resume_run(run_id, self.patch, None)
+            if i < _MAX_ADMISSION_RETRIES - 1:
+                self.assertEqual(result["status"], "queued")
+            else:
+                # Final refusal should fail the run
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("admission refused", result["error"])
+                self.assertNotIn("dispatch_wait", result)
