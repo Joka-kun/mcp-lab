@@ -331,14 +331,24 @@ def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
         ("timeout_seconds", timeout, config.max_timeout_seconds),
         ("pids_limit", pids, config.max_pids_limit),
     ):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or value > upper:
-            raise BrokerError(f"{name} must be positive and at most {upper}")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise BrokerError(f"{name} must be positive and numeric", code="invalid")
+        if value > upper:
+            # Format the message consistently with the reservation function
+            if name == "cpus":
+                msg = f"cpus: the worker requests {value:.1f} CPUs but the broker's maximum is {upper:.1f} CPUs — this request can never be satisfied"
+            elif name == "memory_bytes":
+                msg = f"memory_bytes: the worker requests {value} bytes of memory but the broker's maximum is {upper} bytes — this request can never be satisfied"
+            elif name == "pids_limit":
+                msg = f"pids_limit: the worker requests {value} PIDs but the broker's maximum is {upper} PIDs — this request can never be satisfied"
+            else:
+                msg = f"{name}: must be at most {upper} but request is {value} — this request can never be satisfied"
     if not isinstance(memory, int):
-        raise BrokerError("memory_bytes must be an integer")
+        raise BrokerError("memory_bytes must be an integer", code="invalid")
     if not isinstance(timeout, int):
-        raise BrokerError("timeout_seconds must be an integer")
+        raise BrokerError("timeout_seconds must be an integer", code="invalid")
     if not isinstance(pids, int):
-        raise BrokerError("pids_limit must be an integer")
+        raise BrokerError("pids_limit must be an integer", code="invalid")
     return {
         "memory_bytes": memory,
         "cpus": cpus,
@@ -509,21 +519,22 @@ class BrokerStore:
 
                 if cpus > max_total_cpus:
                     refusal = (
-                        f"the worker requests {cpus:.1f} CPUs but the broker's maximum is "
+                        f"cpus: the worker requests {cpus:.1f} CPUs but the broker's maximum is "
                         f"{max_total_cpus:.1f} CPUs — this request can never be satisfied"
                     )
                     refusal_type = "impossible"
                 elif memory_bytes > max_total_memory_bytes:
                     refusal = (
-                        f"the worker requests {memory_bytes} bytes of memory but the broker's "
+                        f"memory_bytes: the worker requests {memory_bytes} bytes of memory but the broker's "
                         f"maximum is {max_total_memory_bytes} bytes — this request can never be satisfied"
                     )
                     refusal_type = "impossible"
                 elif pids > max_total_pids:
                     refusal = (
-                        f"the worker requests {pids} PIDs but the broker's maximum is "
+                        f"pids_limit: the worker requests {pids} PIDs but the broker's maximum is "
                         f"{max_total_pids} PIDs — this request can never be satisfied"
                     )
+                    refusal_type = "impossible"
                     refusal_type = "impossible"
 
                 # If the request is possible, check current usage
