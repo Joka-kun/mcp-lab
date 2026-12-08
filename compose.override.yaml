@@ -9,6 +9,7 @@ services:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /olympus/hermes-data/projects/MCP_Lab
+      GIT_CONFIG_GLOBAL: /var/lib/mcp-lab/.state/git-safe-directory.conf
     volumes:
       # Identical-path binds are a requirement of the broker topology: the
       # Host Execution Broker runs on the deployment host and resolves the
