@@ -41,6 +41,10 @@ _REPORT_LAG_SECONDS = 5.0
 # Broker admission refusal retry interval: defer the run and retry after this
 # bounded backoff instead of consuming an attempt on a refused admission.
 _ADMISSION_RETRY_SECONDS = 10
+# Maximum number of admission deferrals before a run is marked as failed.
+# Temporary resource shortages resolve within a few cycles; persistent refusal
+# indicates either a stuck broker or a permanently impossible resource request.
+_MAX_ADMISSION_RETRIES = 5
 _SHELLS = {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 
 
@@ -682,15 +686,33 @@ def resume_run(
         except BrokerError as exc:
             watch.stop()
             if exc.code == "admission":
-                # The broker refused admission: defer the run instead of
-                # consuming an attempt. Roll back the staged attempt so the
-                # next cycle retries the same inputs after a bounded backoff.
+                # The broker refused admission: this is a TEMPORARY resource
+                # shortage (other workers occupy the budget). Roll back the
+                # staged attempt and defer with a bounded retry counter.
+                # After _MAX_ADMISSION_RETRIES deferrals, the run is marked
+                # as failed to prevent infinite retry loops against a stuck
+                # broker or a permanently impossible resource request.
                 attempts.pop()
                 shutil.rmtree(attempt_dir, ignore_errors=True)
+                prior_wait = run.get("dispatch_wait") or {}
+                retry_count = prior_wait.get("retry_count", 0) + 1
+                if retry_count >= _MAX_ADMISSION_RETRIES:
+                    attempt.update(status="failed", error=(
+                        f"admission refused {_MAX_ADMISSION_RETRIES} consecutive times: "
+                        f"{exc}. The run's resource request may exceed the broker's "
+                        f"maximum budget or the broker is unresponsive."
+                    ))
+                    run["status"] = "failed"
+                    run["error"] = attempt["error"]
+                    run.pop("dispatch_wait", None)
+                    _save(directory, run)
+                    return run
                 run["status"] = "queued"
                 run["dispatch_wait"] = {
                     "reason": "broker_admission",
                     "retry_after": int(time.time()) + _ADMISSION_RETRY_SECONDS,
+                    "retry_count": retry_count,
+                    "detail": str(exc),
                 }
                 _save(directory, run)
                 return run
@@ -1053,6 +1075,16 @@ def work_queue(
                         slots = snapshot.get("effective_worker_slots")
                         if isinstance(slots, int) and slots >= 0:
                             broker_slots = slots
+                    # Broker slots represent the number of NEW workers the broker
+                    # can accept RIGHT NOW (already reduced by ALL current
+                    # reservations, including this coordinator's own active
+                    # workers). We dispatch up to broker_slots NEW workers per
+                    # cycle — NOT up to broker_slots TOTAL active workers.
+                    # The previous check (len(active) >= broker_slots) was wrong:
+                    # if the coordinator had 4 workers active and broker reported
+                    # 4 available slots (total capacity 8), it would stop instead
+                    # of dispatching 4 MORE workers that the broker can accept.
+                    dispatched_this_cycle = 0
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
@@ -1060,7 +1092,7 @@ def work_queue(
                     while not stopping:
                         if desired and len(active) >= desired:
                             break
-                        if broker_slots is not None and len(active) >= broker_slots:
+                        if broker_slots is not None and dispatched_this_cycle >= broker_slots:
                             break
                         if deferred:
                             # Skipped runs regain priority before new ones,
@@ -1083,6 +1115,7 @@ def work_queue(
                             cpu -= cpus
                             memory -= budget
                             disk -= RUN_DISK_BYTES
+                            dispatched_this_cycle += 1
                             thread = threading.Thread(
                                 target=worker, args=(run_id,),
                                 name=f"mcp-lab-run-{run_id[:8]}",

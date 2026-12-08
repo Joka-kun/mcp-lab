@@ -1367,37 +1367,151 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         self.assertEqual(len(result2["attempts"]), 0)
         self.assertEqual(result2["dispatch_wait"]["reason"], "broker_admission")
 
-    def test_work_queue_gates_dispatch_on_broker_capacity(self):
-        # Broker capacity is the binding constraint: dispatch stops at it even
-        # when host resources would allow more concurrent runs.
+    def test_work_queue_uses_broker_capacity_per_cycle(self):
+        """Verify the coordinator dispatches up to broker_slots NEW workers per
+        cycle, not limited by total active count. The broker's effective_worker_slots
+        already accounts for the coordinator's own reservations."""
+        import threading
         import time as _time
 
         from mcp_lab.orchestrator import work_queue
         from mcp_lab.resources import ResourceReport
 
-        state = {"active": 0, "peak": 0}
+        # Gate: workers block until released, allowing the coordinator to
+        # dispatch multiple cycles deterministically.
+        gate = threading.Event()
+        state = {"active": 0, "peak": 0, "dispatched": []}
         lock = Lock()
 
         def resume(run_id, *_args, **_kwargs):
             with lock:
                 state["active"] += 1
                 state["peak"] = max(state["peak"], state["active"])
-            _time.sleep(0.03)
+                state["dispatched"].append(run_id)
+            gate.wait(timeout=5)  # Block until released
+            with lock:
+                state["active"] -= 1
+            return {"status": "verified"}
+
+        capacity = ResourceReport(cpu_slots=8, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
+        # Broker consistently reports 2 available slots per cycle
+        broker_snapshot = {"status": "ok", "effective_worker_slots": 2}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=broker_snapshot),
+        ):
+            result_holder = []
+
+            def run_wq():
+                result_holder.append(work_queue(once=True, capacity=lambda: capacity))
+
+            wq_thread = threading.Thread(target=run_wq)
+            wq_thread.start()
+
+            # Wait for first cycle to dispatch (2 workers blocked on gate)
+            _time.sleep(0.3)
+            with lock:
+                first_cycle_count = len(state["dispatched"])
+            # Should have dispatched exactly 2 (broker_slots per cycle)
+            self.assertEqual(first_cycle_count, 2, "First cycle should dispatch broker_slots workers")
+
+            # Release the gate to let workers complete
+            gate.set()
+            wq_thread.join(timeout=10)
+
+        # All 6 runs should complete successfully
+        self.assertEqual(result_holder, [0])
+        with lock:
+            self.assertEqual(len(state["dispatched"]), 6, "All runs should be dispatched")
+            self.assertGreaterEqual(state["peak"], 2, "Should use at least broker_slots capacity")
+
+    def test_work_queue_continuous_dispatches_all_runs(self):
+        """Verify that with broker_slots=2 and 8 queued runs, the coordinator
+        dispatches ALL runs across multiple cycles (not just 2 total). This
+        proves the per-cycle dispatch counter works correctly: each cycle
+        dispatches up to broker_slots NEW workers regardless of how many are
+        already active from previous cycles."""
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        state = {"active": 0, "peak": 0, "dispatched": []}
+        lock = Lock()
+
+        def resume(run_id, *_args, **_kwargs):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+                state["dispatched"].append(run_id)
+            _time.sleep(0.01)  # Brief execution to allow overlap
             with lock:
                 state["active"] -= 1
             return {"status": "verified"}
 
         capacity = ResourceReport(cpu_slots=8, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         broker_snapshot = {"status": "ok", "effective_worker_slots": 2}
+
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(8)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=broker_snapshot),
+        ):
+            result = work_queue(once=True, capacity=lambda: capacity)
+
+        self.assertEqual(result, 0, "All runs should complete successfully")
+        with lock:
+            # CRITICAL: all 8 runs must be dispatched, not just 2.
+            # The old bug (len(active) >= broker_slots) would stop after 2.
+            self.assertEqual(len(state["dispatched"]), 8,
+                             "All 8 runs should be dispatched across multiple cycles")
+            # Peak should be >= 2 (efficient use of broker_slots per cycle)
+            self.assertGreaterEqual(state["peak"], 2,
+                                    "Should use at least broker_slots capacity per cycle")
+            # Peak should not be absurdly high (broker bounds it)
+            self.assertLess(state["peak"], 8,
+                            "Broker should bound concurrency below total queue size")
+
+    def test_work_queue_no_oversubscription_with_broker(self):
+        """Verify the coordinator never dispatches more than broker_slots per
+        cycle, even when host resources would allow more."""
+        import time as _time
+
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        state = {"active": 0, "peak": 0, "completed": []}
+        lock = Lock()
+
+        def resume(run_id, *_args, **_kwargs):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            _time.sleep(0.05)  # Longer sleep ensures cycle overlap registers
+            with lock:
+                state["active"] -= 1
+                state["completed"].append(run_id)
+            return {"status": "verified"}
+
+        capacity = ResourceReport(cpu_slots=16, memory_bytes=16 * 1024**3, disk_bytes=16 * 1024**3)
+        # Broker limits to 3 slots per cycle despite generous host resources
+        broker_snapshot = {"status": "ok", "effective_worker_slots": 3}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(9)]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             patch("mcp_lab.broker.query_broker_capacity", return_value=broker_snapshot),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
-        self.assertLessEqual(state["peak"], 2)
-        self.assertEqual(state["peak"], 2)  # broker capacity is the binding constraint
 
+        # Peak should be bounded by broker_slots * cycles_overlap, not host resources
+        # With 9 runs and broker_slots=3, peak could be ~4-6 with overlap
+        self.assertLess(state["peak"], 7, "Broker should bound concurrency below host capacity")
+        self.assertGreaterEqual(state["peak"], 3, "Should use at least broker_slots capacity")
+        with lock:
+            self.assertEqual(len(state["completed"]), 9, "All runs should complete")
     def test_work_queue_falls_back_to_host_capacity_when_broker_unavailable(self):
         # When the broker is unreachable, the coordinator falls back to host
         # capacity alone and still dispatches runs.

@@ -31,6 +31,11 @@ class LabStatus(BaseModel):
     workflow_queued_runs: int | None
     workflow_running_runs: int | None
     worker_capacity: int
+    # Capacity decomposition (v4): exposes the host/broker breakdown that
+    # status.py computes. worker_capacity == effective_worker_capacity.
+    host_resource_slots: int
+    broker_capacity: dict[str, Any] | None
+    effective_worker_capacity: int
 
 
 class DeveloperComponent(BaseModel):

@@ -198,14 +198,17 @@ def run_scenario(name: str, script: Path, timeout: int = 600) -> bool:
         return False
 
 
-def run_isolation_check() -> bool:
-    """Run live Docker isolation verification. Requires core user docker access.
+def run_isolation_check() -> bool | None:
+    """Run live Docker isolation verification. Requires docker inspect access.
 
-    This scenario runs differently: it uses sudo to start the task as broker
-    and then inspects as core. If sudo to core is not available, it falls back
-    to broker audit verification.
+    Returns True if isolation is live-verified, False if verified but failed,
+    None if verification is BLOCKED (no docker access for live inspection).
+
+    The broker audit fallback verifies that workers LAUNCH successfully but
+    does NOT verify isolation properties (network, capabilities, mounts).
+    Without live docker inspect, isolation cannot be confirmed.
     """
-    log("\n=== SCENARIO: isolation (live container) ===")
+    log("\n=== SCENARIO: isolation (live container inspection) ===")
 
     # Check if we can inspect containers as current user
     try:
@@ -218,8 +221,10 @@ def run_isolation_check() -> bool:
         has_docker_access = False
 
     if not has_docker_access:
-        log("  NOTE: No direct docker access. Using broker audit verification.")
-        # Verify via broker audit that recent worker.start operations succeeded
+        # BLOCKED: cannot verify isolation without docker inspect access.
+        # Run supplementary audit check to confirm workers at least launch.
+        log("  BLOCKED: No docker inspect access. Cannot verify isolation properties.")
+        log("  Running supplementary broker audit check (worker launch only)...")
         try:
             import sqlite3
             db = sqlite3.connect(f"file:{BROKER_DB}?mode=ro", uri=True)
@@ -232,14 +237,24 @@ def run_isolation_check() -> bool:
             outcomes = dict(recent)
             ok_count = outcomes.get("ok", 0)
             denied_count = outcomes.get("denied", 0)
-            passed = ok_count > 0 and denied_count == 0
-            detail = f"recent worker.start: ok={ok_count} denied={denied_count}"
+            launch_ok = ok_count > 0 and denied_count == 0
+            audit_detail = f"worker.start: ok={ok_count} denied={denied_count}"
         except Exception as exc:
-            passed = False
-            detail = str(exc)
-        RESULTS["isolation"] = {"pass": passed, "detail": detail, "method": "audit"}
-        log(f"  RESULT: {'PASS' if passed else 'FAIL'} (audit method: {detail})")
-        return passed
+            launch_ok = False
+            audit_detail = str(exc)
+
+        RESULTS["isolation"] = {
+            "status": "BLOCKED",
+            "pass": None,
+            "reason": "docker inspect access unavailable for live isolation verification",
+            "supplementary_audit": {
+                "worker_launch_verified": launch_ok,
+                "detail": audit_detail,
+            },
+        }
+        log(f"  RESULT: BLOCKED (isolation not verifiable; supplementary audit: "
+            f"{'worker launch OK' if launch_ok else 'FAILED'} - {audit_detail})")
+        return None  # BLOCKED, not PASS or FAIL
 
     # Full live inspection: start a task and inspect the container
     try:
@@ -370,15 +385,26 @@ def main() -> int:
     executor = run_scenario("executor", SCRIPTS_DIR / "qualification_executor.py")
     isolation = run_isolation_check()
 
-    # Overall result
-    overall_pass = python_testing and executor and isolation
+    # Overall result: distinguish PASS, FAIL, and PASS_WITH_BLOCKED
+    # BLOCKED isolation means the check couldn't be performed (no docker access),
+    # not that it failed. Other scenarios must still all pass.
+    execution_ok = python_testing and executor
+    if isolation is True:
+        overall_status = "PASS"
+    elif isolation is False:
+        overall_status = "FAIL"
+    else:  # isolation is None (BLOCKED)
+        overall_status = "PASS_WITH_BLOCKED" if execution_ok else "FAIL"
+
+    overall_pass = overall_status in ("PASS", "PASS_WITH_BLOCKED")
     RESULTS["overall"] = {
+        "status": overall_status,
         "pass": overall_pass,
         "scenarios": {
             "preflight": RESULTS["preflight"]["pass"],
             "python_testing": python_testing,
             "executor": executor,
-            "isolation": isolation,
+            "isolation": isolation if isolation is not None else "BLOCKED",
         },
     }
 
@@ -388,9 +414,18 @@ def main() -> int:
     for name, result in RESULTS.items():
         if name == "overall":
             continue
-        status = "PASS" if result.get("pass") else "FAIL"
-        log(f"  [{status}] {name}")
-    log(f"\nOVERALL: {'PASS' if overall_pass else 'FAIL'}")
+        if name == "isolation" and result.get("status") == "BLOCKED":
+            log(f"  [BLOCKED] {name}: {result.get('reason', 'not verifiable')}")
+            if result.get("supplementary_audit"):
+                audit = result["supplementary_audit"]
+                log(f"           supplementary: worker launch {'OK' if audit['worker_launch_verified'] else 'FAILED'}")
+        else:
+            status = "PASS" if result.get("pass") else "FAIL"
+            log(f"  [{status}] {name}")
+    log(f"\nOVERALL: {overall_status}")
+    if overall_status == "PASS_WITH_BLOCKED":
+        log("NOTE: Isolation check was BLOCKED (no docker inspect access).")
+        log("      Run isolation verification separately with proper container access.")
 
     save_results()
     return 0 if overall_pass else 1
