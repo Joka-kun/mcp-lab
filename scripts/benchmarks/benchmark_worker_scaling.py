@@ -95,15 +95,15 @@ class ResourceSampler(threading.Thread):
     def __init__(self, interval: float = 0.5):
         super().__init__(daemon=True)
         self._interval = interval
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
         self.samples: list[dict[str, float]] = []
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     def run(self) -> None:
         previous = _read_proc_stat()
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             time.sleep(self._interval)
             current = _read_proc_stat()
             if current is None or previous is None:
@@ -235,6 +235,7 @@ def measure_adaptive(runs: int, image: str, root: Path) -> dict:
             time.sleep(0.5)
     finally:
         sampler.stop()
+        sampler.join(timeout=15)
         coordinator.join(timeout=15)
     wall = time.perf_counter() - started
     counts = store_counts(state)
