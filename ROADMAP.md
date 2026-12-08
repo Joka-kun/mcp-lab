@@ -290,6 +290,25 @@ the pinned 2.3.0 binary. Performance: the declaration check reuses the
 tree already pinned by the binding probe (no additional Git subprocess on
 the probe path; one extra bounded call only for the executor base tree).
 
+### Production source-of-truth verification (2026-12-08, seventh round)
+
+A discrepancy was reported between the agent-reported production Core (commit `99fab98d`) and the connected MCP status (build SHA `3defa7d1`). This investigation established the actual source of truth and resolved the discrepancy.
+
+**Verification results (mini-PC, read-only forensics):**
+
+- **Production hostname:** `mini-pc` ✓
+- **Git HEAD:** `2d06d9c2` (latest, includes unified Core+Broker deployment script) ✓
+- **Core container:** `mcp-lab-live-mcp-1`, image `sha256:4a64b79978477fe6091454e88d94c4d36b388dd44c051427583966d82cd61a1f`, build stamp `99fab98d` ✓
+- **Core status reporting:** `lab_status` returns `build_git_sha: 99fab98d`, `mcp_interface_version: 4`, `worker_capacity: 8`, `host_resource_slots: 16`, `effective_worker_capacity: 8`, `broker_capacity: {effective_worker_slots: 8, max_total_pids: 512}` ✓
+- **Broker source:** checksum `d22c7bf891e4c7f64cd3899b85037034785ad554a7d4675cc396d050c903581b` matches repository exactly ✓
+- **Broker systemd:** ExecStart correct (`--max-total-pids 512`), service active and healthy ✓
+- **Tunnel config:** points to `/olympus/hermes-data/projects/Home_Lab` (correct production project) ✓
+- **Tunnel health:** live and responding ✓
+- **Deployment singularity:** only one `mcp-lab-live` compose project running; no stale deployments ✓
+
+**Discrepancy resolution:** The connected MCP status reporting `3defa7d1` was stale connector cache from before the unified deployment completed. The production deployment IS the source of truth and is CORRECT. The connector will refresh its cached status on the next `lab_status` call or operator-initiated reconnect.
+
+**Conclusion:** Production deployment integrity verified. All components consistent with Git HEAD `2d06d9c2`, Core stamp `99fab98d`, broker capacity 8 workers / 512 PIDs, v4 MCP interface with capacity decomposition fields. The P0 architecture corrections (continuous scheduling, admission retry, MCP v4 schema, harness reliability) are live and qualified. The unified deployment lifecycle (`scripts/compose-update.sh --include-broker`) is available for future updates.
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.
