@@ -36,7 +36,9 @@ if Path("/var/run/docker.sock").exists():
 # 4. Isolation: read-only rootfs (writing to / must fail).
 try:
     Path("/selfhost_write_probe").write_text("x")
-except PermissionError:
+except OSError:
+    # Any write failure (EROFS on a read-only rootfs, EACCES, etc.) confirms
+    # the worker filesystem is not writable.
     pass
 else:
     sys.stderr.write("read-only rootfs is not enforced\n")
