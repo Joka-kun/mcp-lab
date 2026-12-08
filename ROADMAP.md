@@ -681,3 +681,11 @@ Blocked by external factors:
 **Production status remains: STABLE and OPERATIONAL** (as previously verified on mini-pc)
 
 **Local development status: COMPONENTS INSTALLED AND FUNCTIONAL** (beads and codebase-memory verified)
+
+### Image rollout and verification follow-up
+
+- Refreshed FCC Nginx image passed nginx -t, was recreated, and all five /v1/N/models routes returned HTTP 200 with counts 11/4/8/8/385. Existing FCC config was backed up before recreation.
+- LiteLLM LTS candidate ghcr.io/berriai/litellm:v1.108.27 was downloaded (digest sha256:6cd4664d...), runtime version checked and official keyless cosign verification passed (release workflow identity, issuer, Rekor transparency log). Startup refused to serve because the existing config and consumers have no master key. The proxy was immediately rolled back to pinned 1.92.0; readiness returned HTTP 200. Exact backups of the config and image-pin override are under /olympus/backups with timestamp 20261208T182310Z. Before retrying, inventory every client, establish secret distribution and enable master-key auth consistently; do not bypass the new startup guard.
+- Production tunnel stdio completed lab_status successfully: Core and State ready, broker capacity 8, 11 workspaces, tunnel active with zero restarts. This did not verify external hosted ingress.
+- Final state: Home Assistant 2026.12.1, Music Assistant 2.10.15, FCC publisher, FCC Nginx, Piper, Chromium, ESPHome, MCP Core and LiteLLM are running. FCC publisher and Piper/ESPHome report healthy; all catalog routes and LiteLLM readiness returned success.
+
