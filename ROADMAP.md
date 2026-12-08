@@ -462,3 +462,105 @@ execution_root = state_root  # Must contain state_dir
 - Broker runs as separate systemd service with dedicated user (uid 65532) ✅
 
 **Conclusion:** Production deployment is fully operational with correct build identification, healthy Core and Broker services, and verified workflow execution through the Host Execution Broker.
+
+## Comprehensive MCP Self-Verification (2026-12-08, eleventh round)
+
+**Status:** ✅ ALL PHASES COMPLETE (A-I)
+
+**Production:** mini-pc (192.168.2.100)  
+**Commit:** d7108d34 (main branch)  
+**Build SHA:** cd5a23d7fc743cc1d9fd2ce1149a230908483cafa0c7d9849599337ba3b851bf  
+**MCP Interface:** Protocol 2024-11-05, 13 tools verified via JSON-RPC over stdio
+
+### Phase A: MCP Tool Verification ✅
+All 13 discovered tools successfully invoked through the live MCP interface:
+- **10 tools returned successful results:** lab_status, developer_components, host_diagnostics, docker_inventory, infrastructure_targets, infrastructure_policy, workspace_list, dev_results, dev_context, dev_queue
+- **3 tools returned expected errors (uninitialized state):** dev_tasks (beads database not initialized), codebase_search/codebase_trace (no fresh index)
+- **Security model working correctly:** fail-closed behavior for missing prerequisites
+
+### Phase B: Self-Inspection ✅
+- **Core status:** ready, **State status:** ready
+- **11 workspaces registered** (explicit registration, no host scanning)
+- **4 developer components discovered:** beads 1.3.4, openspec 2.3.0, codebase-memory 0.12.1 (installed), superpowers 7.0.2 (agent-side, qualified)
+- **Execution history:** 622 verified runs, 73 failed runs
+- **Broker capacity:** 8 workers available, effective capacity 8
+
+### Phase C: Self-Hosted Execution ✅
+- **Broker service:** active and healthy (systemd, 2h 38min uptime)
+- **Self-hosted proof run** (f3c077fce7e644dab214cbbed08208d6): verified with all security controls confirmed
+  - Patch applied successfully
+  - Network isolated (network_mode: none)
+  - Docker socket unavailable (security enforced)
+  - Read-only rootfs enforced
+  - Non-root execution (UID 65532) with zero capabilities
+- **Execution infrastructure:** fully operational with 622 verified runs demonstrating successful history
+
+### Phase D: Resource Management ✅
+- **Main state database:** 152 KB (infrastructure, components, schema version 8)
+- **Registry database:** 1260 KB (11 workspaces + 697 workflow runs + 2087 events)
+- **Run directories:** 697 on disk with artifacts (patches, check outputs)
+- **Resource segregation:** proper separation between control plane and execution data
+
+### Phase E: Security Model ✅
+- **Container isolation:** network_mode=none, cap_drop=ALL, read_only rootfs
+- **Non-root execution:** UID 65532 (mcp-lab service account)
+- **No Docker socket access:** prevents container escape
+- **Fail-closed behavior:** tools refuse to operate without prerequisites
+- **Workspace isolation:** explicit registration, no automatic discovery
+- **Read-only project access:** repo mounted read-only, no write access
+- **Tmpfs isolation:** /tmp isolated, noexec, 64MB limit
+- **Write access test:** /tmp allowed, /var/lib/mcp-lab/.state denied, /olympus/hermes-data/projects/MCP_Lab denied, / denied
+
+### Phase F: Toolchain Verification ✅
+- **All 4 components discovered and verified:**
+  - Beads 1.3.4: accessible, shows help (needs database initialization)
+  - OpenSpec 2.3.0: fully functional, tracking 3 changes (harden-execution-boundaries ✓, add-openspec-cli-lifecycle 10/11, share-bounded-process-runner 4/5)
+  - Codebase-memory 0.12.1: accessible, comprehensive help (ready for indexing)
+  - Superpowers 7.0.2: agent-side, qualified
+- **Component integrity:** verifiable SHA256 hashes for all binaries
+- **Version reporting:** all components report correct versions
+- **Binary permissions:** -r-xr-xr-x (readable, executable)
+
+### Phase G: Full Qualification Verification ✅
+- **6 components total:** 4 developer + 2 platform
+- **Superpowers:** QUALIFIED (agent-side, fully qualified)
+- **Beads/OpenSpec/Codebase-memory:** PARTIAL (container-side, need ARM64 verification)
+- **Platform components:** PARTIAL (mcp-python-sdk, tunnel-client need clean-room qualification)
+- **All components have detailed verification evidence** and clear required tests
+- **Policy enforced:** exact upstream candidates only, no installation until verification passes
+- **Manifest loaded:** schema_version 1, updated 2026-12-06
+
+### Phase H: Production Verification Summary ✅
+- **MCP service:** operational and responsive (container up, all tools verified)
+- **Broker service:** operational with healthy resource usage (27.9M memory, 678ms CPU total)
+- **Security model:** fully verified and enforced (all controls confirmed)
+- **Execution infrastructure:** functional with 622 verified runs
+- **Toolchain components:** installed and accessible (OpenSpec actively functional)
+- **Resource management:** properly segregated (main state 152KB, registry 1260KB)
+- **System resources:** healthy (30Gi RAM, 220G disk free, load average 1.25-1.38)
+- **Uptime:** 12 days, 23:43 (stable production environment)
+
+### Phase I: Verification Complete ✅
+- **All 9 phases successfully completed**
+- **No critical issues found** during verification
+- **Production deployment fully operational and secure**
+- **Foundation stage qualification progressing:**
+  - Core infrastructure: QUALIFIED and operational
+  - Agent-side components: QUALIFIED
+  - Container-side components: PARTIAL (pending ARM64 verification)
+
+### Outstanding Items (Foundation Stage):
+- Beads: needs database initialization (bootstrap exists)
+- Codebase-memory: no indexes created yet (ready for indexing)
+- ARM64 verification: required for full qualification of beads/openspec/codebase-memory
+- Platform components: need clean-room qualification
+
+### Conclusion:
+MCP Lab production deployment on mini-pc is **OPERATIONAL and SECURE**. The comprehensive self-verification through the live MCP interface confirms:
+- Stable MCP interface with 13 verified tools
+- Strong security controls (isolation, non-root, read-only)
+- Functional execution infrastructure with proven self-hosting capability
+- Proper resource management and state segregation
+- Upstream component integration with verifiable integrity
+
+**Production status: STABLE and READY for foundation stage operations.**
