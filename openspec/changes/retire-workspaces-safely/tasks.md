@@ -17,7 +17,7 @@
 
 ## 4. Qualification and guarded cleanup
 
-- [ ] 4.1 Run strict OpenSpec validation and build the candidate image; verify validation succeeds and the image reports the expected build identity.
-- [ ] 4.2 Deploy the candidate with rollback image retained; verify health, workspace list, read-only preview and broker status.
-- [ ] 4.3 Preview all 10 test registrations; unregister only the nine stale generated entries after reviewing exact IDs, names and blockers, retain capacity-test unless reviewed, then verify workspace counts and confirm source directories and historical runs remain unchanged.
-- [ ] 4.4 Update ROADMAP.md with implementation, test, deployment and cleanup evidence; verify the working tree is clean after commit.
+- [x] 4.1 Run strict OpenSpec validation and build the candidate image; verify validation succeeds and the image reports the expected build identity.
+- [x] 4.2 Deploy the candidate with rollback image retained; verify health, workspace list, read-only preview and broker status.
+- [x] 4.3 Preview all 10 test registrations; unregister only the nine stale generated entries after reviewing exact IDs, names and blockers, retain capacity-test unless reviewed, then verify workspace counts and confirm source directories and historical runs remain unchanged.
+- [x] 4.4 Update ROADMAP.md with implementation, test, deployment and cleanup evidence; verify the working tree is clean after commit.
