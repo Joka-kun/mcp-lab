@@ -57,7 +57,7 @@ update_broker() {
     if ! sudo -n true 2>/dev/null; then
         echo "ERROR: --include-broker requires passwordless sudo access." >&2
         echo "Configure sudoers or run without --include-broker for Core-only update." >&2
-        exit 1
+        return 1
     fi
     # Backup current broker source
     if [[ -d "$broker_target" ]]; then
@@ -107,10 +107,10 @@ rollback_broker() {
     fi
     echo "Rolling back Broker source (update was started)..."
     if [[ -d "$broker_backup_path" ]]; then
-        sudo rm -rf "$broker_target"
-        sudo cp -a "$broker_backup_path" "$broker_target"
-        sudo chown -R 65532:65532 "$broker_target"
-        sudo systemctl restart mcp-lab-broker.service
+        sudo rm -rf "$broker_target" || return
+        sudo cp -a "$broker_backup_path" "$broker_target" || return
+        sudo chown -R 65532:65532 "$broker_target" || return
+        sudo systemctl restart mcp-lab-broker.service || return
         sleep 2
         # Verify rollback health
         if ! sudo -u mcp-lab-broker python3 -c "
@@ -169,9 +169,9 @@ finally:
 
 rollback_state() {
     "${compose[@]}" stop mcp >/dev/null 2>&1 || true
-    docker tag "$baseline_id" "$image_ref"
+    docker tag "$baseline_id" "$image_ref" || return
     "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
-        backup=$1
+        backup=$2
         failed="${MCP_LAB_STATE_DIR}-candidate-failed-$1"
         if [ -e "$failed" ] || [ -L "$failed" ]; then
             echo "refusing to overwrite retained failed candidate state: $failed" >&2
@@ -179,9 +179,9 @@ rollback_state() {
         fi
         mv "$MCP_LAB_STATE_DIR" "$failed"
         mcp-lab backup restore "$backup"
-    ' sh "$stamp" "$backup_path"
-    "${compose[@]}" up -d --no-deps --force-recreate mcp
-    "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
+    ' sh "$stamp" "$backup_path" || return
+    "${compose[@]}" up -d --no-deps --force-recreate mcp || return
+    "${compose[@]}" exec -T mcp mcp-lab status >/dev/null || return
     record_audit rolled_back || echo "warning: rollback succeeded but its local audit entry could not be written" >&2
     printf 'Restored baseline image %s and state snapshot %s\n' "$baseline_id" "$backup_path"
 }
@@ -226,10 +226,7 @@ snapshot_ready=true
 
 # Update broker BEFORE updating Core (Core is stopped at this point,
 # broker is independent and can be safely restarted).
-if ! update_broker; then
-    echo "ERROR: Broker update failed. Aborting Core update to maintain compatibility." >&2
-    exit 1
-fi
+update_broker
 
 "${compose[@]}" up -d --no-deps --force-recreate mcp
 "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
