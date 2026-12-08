@@ -42,6 +42,8 @@ rollback_ref="mcp-lab:rollback"
 backup_path="/var/lib/mcp-lab/.state/upgrade-backup-$stamp"
 baseline_tagged=false
 snapshot_ready=false
+stop_attempted=false
+core_stopped=false
 broker_backup_path="/var/lib/mcp-lab/.state/broker-backup-$stamp"
 broker_source="$root/src/mcp_lab"
 broker_target="/var/lib/mcp-lab/broker/src/mcp_lab"
@@ -167,8 +169,21 @@ finally:
 ' "$outcome" "$baseline_id" "$candidate_id" "$backup_path"
 }
 
+stop_core() {
+    local containers container status
+    "${compose[@]}" stop mcp || return
+    containers="$("${compose[@]}" ps --all -q mcp)" || return
+    for container in $containers; do
+        status="$(docker inspect --format '{{.State.Status}}' "$container")" || return
+        case "$status" in
+            created|exited|dead) ;;
+            *) echo "Core is not stopped ($status); refusing to modify its state" >&2; return 1 ;;
+        esac
+    done
+}
+
 rollback_state() {
-    "${compose[@]}" stop mcp >/dev/null 2>&1 || true
+    stop_core || return
     docker tag "$baseline_id" "$image_ref" || return
     "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
         backup=$2
@@ -195,7 +210,11 @@ recover_on_error() {
         fi
     elif [[ "$baseline_tagged" == true ]]; then
         docker tag "$baseline_id" "$image_ref" || true
-        "${compose[@]}" up -d --no-deps mcp || true
+        if [[ "$stop_attempted" != true || "$core_stopped" == true ]]; then
+            "${compose[@]}" up -d --no-deps mcp || true
+        else
+            echo "Core stop could not be verified; refusing automatic restart or state changes" >&2
+        fi
     fi
     # Rollback broker if it was updated
     rollback_broker || echo "WARNING: Broker rollback failed. Manual intervention may be required." >&2
@@ -219,7 +238,9 @@ MCP_LAB_CANDIDATE_IMAGE="$candidate_id" \
 
 # A Compose one-shot uses the persistent named volume, so it remains mounted
 # even when the long-lived MCP service has no connected stdio client.
-"${compose[@]}" stop mcp >/dev/null 2>&1 || true
+stop_attempted=true
+stop_core
+core_stopped=true
 "${compose[@]}" run --rm --no-deps mcp backup create "$backup_path"
 "${compose[@]}" run --rm --no-deps mcp backup verify "$backup_path" >/dev/null
 snapshot_ready=true
