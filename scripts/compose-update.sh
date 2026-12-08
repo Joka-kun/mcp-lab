@@ -46,6 +46,7 @@ broker_backup_path="/var/lib/mcp-lab/.state/broker-backup-$stamp"
 broker_source="$root/src/mcp_lab"
 broker_target="/var/lib/mcp-lab/broker/src/mcp_lab"
 broker_updated=false
+broker_update_started=false
 
 update_broker() {
     if [[ "$INCLUDE_BROKER" != true ]]; then
@@ -61,6 +62,7 @@ update_broker() {
     # Backup current broker source
     if [[ -d "$broker_target" ]]; then
         sudo cp -a "$broker_target" "$broker_backup_path"
+        broker_update_started=true
     else
         echo "WARNING: Broker source directory does not exist at $broker_target" >&2
         return 1
@@ -100,17 +102,39 @@ except Exception as e:
 }
 
 rollback_broker() {
-    if [[ "$broker_updated" != true ]]; then
+    if [[ "$broker_update_started" != true ]]; then
         return 0
     fi
-    echo "Rolling back Broker source..."
+    echo "Rolling back Broker source (update was started)..."
     if [[ -d "$broker_backup_path" ]]; then
         sudo rm -rf "$broker_target"
         sudo cp -a "$broker_backup_path" "$broker_target"
         sudo chown -R 65532:65532 "$broker_target"
         sudo systemctl restart mcp-lab-broker.service
         sleep 2
-        echo "Broker rolled back successfully."
+        # Verify rollback health
+        if ! sudo -u mcp-lab-broker python3 -c "
+import socket, json, sys
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5)
+        s.connect('/run/mcp-lab/broker.sock')
+        s.sendall(b'{\"operation\": \"health\"}\n')
+        data = s.recv(65536)
+        result = json.loads(data.decode().strip())
+        if result.get('ok') and result.get('result', {}).get('status') == 'ok':
+            print('Broker rollback health: OK')
+            sys.exit(0)
+        print(f'Broker rollback health check failed: {result}')
+        sys.exit(1)
+except Exception as e:
+    print(f'Broker rollback health check error: {e}')
+    sys.exit(1)
+" 2>&1; then
+            echo "WARNING: Broker rollback completed but health verification failed." >&2
+        else
+            echo "Broker rolled back and verified successfully."
+        fi
     else
         echo "ERROR: Broker backup not found at $broker_backup_path. Manual intervention required." >&2
     fi
@@ -202,7 +226,10 @@ snapshot_ready=true
 
 # Update broker BEFORE updating Core (Core is stopped at this point,
 # broker is independent and can be safely restarted).
-update_broker
+if ! update_broker; then
+    echo "ERROR: Broker update failed. Aborting Core update to maintain compatibility." >&2
+    exit 1
+fi
 
 "${compose[@]}" up -d --no-deps --force-recreate mcp
 "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
