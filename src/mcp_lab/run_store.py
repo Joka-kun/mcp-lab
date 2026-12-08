@@ -103,13 +103,13 @@ def submitted_keys(workspace_id: str, keys: list[str]) -> set[str]:
     with _database() as db:
         return {
             row["key"] for row in db.execute(
-                """SELECT requested.value AS key
-                   FROM json_each(?) AS requested
-                   CROSS JOIN workflow_runs AS runs
-                   WHERE json_extract(runs.payload, '$.workspace_id') = ?
-                     AND json_extract(runs.payload, '$.request_key') = requested.value
-                     AND json_type(runs.payload, '$.request_key') = 'text'""",
-                (json.dumps(keys), workspace_id),
+                """SELECT DISTINCT json_extract(payload, '$.request_key') AS key
+                   FROM workflow_runs
+                   WHERE json_extract(payload, '$.workspace_id') = ?
+                     AND json_type(payload, '$.request_key') = 'text'
+                     AND json_extract(payload, '$.request_key') IN
+                         (SELECT value FROM json_each(?))""",
+                (workspace_id, json.dumps(keys)),
             )
         }
 
