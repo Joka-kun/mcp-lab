@@ -31,9 +31,42 @@ class ProcessRunnerError(RuntimeError):
         self.kind = kind
 
 
+def _safe_directory_environment() -> dict[str, str]:
+    """Targeted ``safe.directory`` settings declared in the process environment.
+
+    A deployment whose workspace repositories are owned by a different user than
+    the Core/broker declares ``GIT_CONFIG_COUNT``/``GIT_CONFIG_KEY_N``/
+    ``GIT_CONFIG_VALUE_N`` so Git does not refuse the workspaces as dubious.
+    These settings are preserved here because the isolated Git environment
+    below otherwise drops them. ``GIT_CONFIG_VALUE_N`` pins exact paths, never
+    a blanket wildcard, so the exception stays scoped to the declared workspaces.
+    """
+    count = os.environ.get("GIT_CONFIG_COUNT")
+    if count is None:
+        return {}
+    try:
+        limit = int(count)
+    except ValueError:
+        return {}
+    settings: dict[str, str] = {"GIT_CONFIG_COUNT": count}
+    for index in range(max(0, limit)):
+        key = os.environ.get(f"GIT_CONFIG_KEY_{index}")
+        value = os.environ.get(f"GIT_CONFIG_VALUE_{index}")
+        if key is not None:
+            settings[f"GIT_CONFIG_KEY_{index}"] = key
+        if value is not None:
+            settings[f"GIT_CONFIG_VALUE_{index}"] = value
+    return settings
+
+
 def git_environment(home: Path) -> dict[str, str]:
-    """Build the minimal isolated host environment used by local Git commands."""
-    return {
+    """Build the minimal isolated host environment used by local Git commands.
+
+    Targeted ``safe.directory`` settings from the process environment are
+    preserved so Git can operate on workspaces owned by a different user than
+    the Core, without weakening the rest of the isolation.
+    """
+    environment = {
         "PATH": os.defpath,
         "HOME": str(home),
         "TMPDIR": str(home),
@@ -43,6 +76,8 @@ def git_environment(home: Path) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
     }
+    environment.update(_safe_directory_environment())
+    return environment
 
 
 def _reap_leader(process: subprocess.Popen[bytes]) -> None:

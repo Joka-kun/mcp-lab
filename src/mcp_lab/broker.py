@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mcp_lab._process import run_bounded_process
+from mcp_lab._process import run_bounded_process, _safe_directory_environment
 from mcp_lab.resources import RUN_CPUS, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}\Z")
@@ -182,7 +182,7 @@ def _checkout_git_state(checkout: Path) -> tuple[str, str, str]:
     The triple covers tracked modifications, index changes and untracked or
     ignored files: any difference between two readings is a substitution.
     """
-    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout), **_safe_directory_environment())
     head = _git_probe(checkout, environment, "rev-parse", "HEAD").strip()
     tree = _git_probe(checkout, environment, "write-tree").strip()
     status = _git_probe(
@@ -267,7 +267,7 @@ def _verify_checkout_binding(
     if not (git_dir / "shallow").is_file():
         raise BrokerError(
             "the worker checkout must be a depth-1 staging fetch", code="binding")
-    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout))
+    environment = dict(_PROBE_ENVIRONMENT, HOME=str(checkout), **_safe_directory_environment())
     if _git_probe(checkout, environment, "remote").strip():
         raise BrokerError(
             "the worker checkout must not configure remotes", code="binding")
