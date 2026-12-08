@@ -2,6 +2,12 @@
 
 MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. This checkout currently contains only Beads seed/config files, not its live Dolt database; current Beads task statuses are therefore not inferred from the seed.
 
+## Host infrastructure audit (2026-12-08)
+
+- Mini-PC network-online previously timed out for 120 seconds because both disconnected Ethernet interfaces were mandatory while the active Wi-Fi interface was optional. Installed `/etc/systemd/systemd-networkd-wait-online.service.d/90-physical-links.conf` to wait for any of the two Ethernet links or Wi-Fi to become routable with DNS. Restarted the wait service successfully; Docker, MCP broker and SSH remained available. Boot behavior remains to be verified on a future normal restart. Roll back by removing that drop-in and running `systemctl daemon-reload`.
+- FCC publisher currently reports zero OpenAI route 4 models as current; the upstream Responses catalog also contains none. Hermes sync rejects the incomplete route and retains its configuration. Publisher deliberately treats successful empty providers as authoritative. Investigate provider availability and reconcile the policies before changing the fail-closed safeguard.
+- Initial inventory: 38 running containers, 42 exited containers, 424 Docker volumes, root filesystem 218 GiB available. Docker reports 126.2 GB build cache and 113.9 GB volumes as reclaimable; these are not verified deletion candidates. Audit ownership, active dependencies and restore capability before cleanup. Windows NVMe is excluded.
+
 ## Working today
 
 | Area | Available | Boundary |
