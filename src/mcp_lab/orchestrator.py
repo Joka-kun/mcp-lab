@@ -1052,7 +1052,10 @@ def work_queue(
                             print(f"Beads intake: {exc}", file=sys.stderr)
                         if first is None:
                             next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
-                    scan = chain((first,), remaining) if first is not None else iter(())
+                    if first is None:
+                        scan_done = True
+                    else:
+                        scan = chain((first,), remaining)
 
                 # Dispatch as far as the available resources allow; deferred
                 # runs are reconsidered even when the queue scan is exhausted.
