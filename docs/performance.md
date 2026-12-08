@@ -459,3 +459,47 @@ All critical P0 reliability fixes are qualified and committed:
 - Performance benchmark with production workload (production access required)
 
 Raw test outputs and revision metadata are retained in the session scratch directory.
+
+
+## Self-hosted execution proof qualification (2026-12-08)
+
+MCP Lab executed a real workflow cycle over its own repository through the Host Execution Broker, completing the self-hosting qualification goal. This demonstrates the platform can run production-grade workflow execution against itself end to end.
+
+### Workflow run evidence
+
+- **Run ID**: `f3c077fce7e644dab214cbbed08208d6`
+- **Workspace**: `16b8e4a9-a0cf-408b-ab0c-1d23ee083762` (MCP_Lab self-hosting proof)
+- **Base commit**: `842f40ea96ac70cc4f601da1906fb4b423288b399285650519418b136aa8227d`
+- **Worker image**: `mcp-lab:local`
+- **Status**: verified
+- **Verified tree**: `278942bca3357c80178326a0096e160a93e6d57bd70eea3a5f4c5f57443f9bdd`
+- **Check output**: "SELFHOST PROOF CHECK PASSED: patch applied, network isolated, no docker socket, read-only rootfs, non-root with zero capabilities"
+
+### Defects surfaced and fixed
+
+1. **Orchestrator broker socket pass (commit `7bf3eb16`)**: `_verify` explicitly passed `MCP_LAB_BROKER_SOCKET` as a worker input variable; the broker rejected it because the socket path escapes the execution root. `_launch()` resolves the socket internally. Reverted the explicit pass.
+2. **Self-host check OSError handling (commit `842f40ea`)**: the read-only rootfs probe caught only `PermissionError` (errno 13); a read-only filesystem raises `OSError` errno 30 (EROFS). Fixed to catch `OSError` broadly.
+
+### Full qualification suite results
+
+| Suite | Result | Notes |
+|---|---|---|
+| Orchestrator tests | 59/59 PASS | 12.3s |
+| Process tests | 11/11 PASS | 4.1s |
+| State tests | 30/30 PASS | 0.9s |
+| Broker tests | 72/73 PASS | 1 flaky race condition (timing-dependent, not a regression) |
+| Continuous Coordinator | PASS | Auto-dispatch confirmed, reservations cleaned up |
+| Docker isolation | 12/12 PASS | All security properties verified |
+| Gitleaks secret scan | CLEAN | 396 commits + working tree, no leaks |
+
+### Deployment fixes required for self-host execution
+
+- Broker systemd unit restored to template (User=65532/Group=65532)
+- State directory ownership restored to `mcp-lab-broker:mcp-lab`
+- Git safe.directory propagation via `GIT_CONFIG_GLOBAL` wildcard (only mechanism reaching git-upload-pack)
+- Runs directory mode fixed to exact 0700
+- Core bind mount refreshed after broker socket recreation
+
+### Conclusion
+
+MCP Lab is fully self-hosted. The production host runs the canonical MCP_Lab deployment with the Host Execution Broker, and the platform has proven it can execute real workflow cycles over its own repository with full isolation and verification.

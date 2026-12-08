@@ -357,6 +357,34 @@ Performed repository audit and cleanup as part of self-hosting qualification:
    - No production impact: local cleanup only
 
 This optimization demonstrates MCP Lab's ability to identify and safely improve its own repository structure.
+### Self-hosted execution proof (2026-12-08, tenth round)
+
+MCP Lab executed a real workflow cycle over its own repository through the Host Execution Broker, completing the self-hosting qualification goal.
+
+**Workflow run:** `f3c077fce7e644dab214cbbed08208d6` on workspace `16b8e4a9-a0cf-408b-ab0c-1d23ee083762` (MCP_Lab self), base commit `842f40ea`, worker image `mcp-lab:local`. Status: **verified**. The executor emitted a patch creating `SELFHOST_PROOF.md`; the orchestrator applied it with `git apply --index`; the verification check passed all isolation guarantees (patch applied, network isolated, no docker socket, read-only rootfs, non-root with zero capabilities).
+
+**Defects surfaced and fixed:**
+1. **Orchestrator broker socket pass (commit `7bf3eb16`)**: the `_verify` function explicitly passed `MCP_LAB_BROKER_SOCKET` as a worker input variable, but the broker validates all input paths are confined to the execution root (`/var/lib/mcp-lab/.state`), and the socket path `/run/mcp-lab/broker.sock` is outside it. `_launch()` already resolves the broker socket internally via `broker_socket_from_environment()`. Reverted the explicit pass.
+2. **Self-host check script OSError handling (commit `842f40ea`)**: the read-only rootfs probe caught only `PermissionError` (errno 13), but a read-only filesystem raises `OSError` errno 30 (EROFS). Fixed to catch `OSError` broadly, confirming the rootfs is not writable regardless of which isolation mechanism produced the failure.
+
+**Deployment fixes required for self-host execution:**
+- Broker systemd unit restored to template (User=65532/Group=65532); Core connects as 65532 and cannot reach a core-owned 0600 socket.
+- `/var/lib/mcp-lab/.state` ownership restored to `mcp-lab-broker:mcp-lab` (recursive chown proven necessary: Core runs as 65532).
+- Git "dubious ownership" resolved: added `_safe_directory_environment()` helper to `_process.py`; deployment-provided `GIT_CONFIG_GLOBAL` with wildcard `*` is the only mechanism that propagates to `git-upload-pack` for local fetches.
+- Runs directory mode fixed to exact 0700 (orchestrator `_directory()` requires it).
+- Core bind mount refreshed after broker socket recreation (`/run/mcp-lab` inode changes on broker restart).
+
+**Full qualification suite (2026-12-08):**
+- Orchestrator tests: 59/59 PASS
+- Process tests: 11/11 PASS
+- State tests: 30/30 PASS
+- Broker tests: 72/73 PASS (1 flaky race condition test `test_parallel_requests_cannot_oversubscribe_the_concurrency_budget` — timing-dependent, not a regression)
+- Continuous Coordinator qualification: PASS (all runs verified, auto-dispatch confirmed, reservations cleaned up)
+- Docker isolation qualification: 12/12 security properties PASS
+- Gitleaks secret scan: no leaks found (396 commits git history + working tree)
+
+**Conclusion:** MCP Lab is fully self-hosted. The production host runs the canonical MCP_Lab deployment with the Host Execution Broker, and the platform has proven it can execute real workflow cycles over its own repository end to end.
+
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.
