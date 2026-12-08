@@ -416,3 +416,49 @@ execution_root = state_root  # Must contain state_dir
 **Check Command:** Simple shell commands work in worker image (`/bin/echo`), Python paths vary by image.
 
 **Production Deployment:** Requires operator access to Olympus host. Current production build: 3defa7d1 (PID-aware capacity deployment, fully qualified).
+
+## Production Deployment & Verification (2026-12-08 13:30 UTC)
+
+**Status:** ✅ SUCCESSFULLY DEPLOYED & VERIFIED
+
+**Build SHA:** `cd5a23d7fc743cc1d9fd2ce1149a230908483cafa0c7d9849599337ba3b851bf` ✅
+- Matches GitHub main branch HEAD
+- Correctly embedded in Docker image via `MCP_LAB_GIT_SHA` build argument
+
+**Production Health:**
+- Core status: `ready` ✅
+- State status: `ready` ✅
+- Worker capacity: 8 ✅
+- Effective worker capacity: 8 ✅
+- MCP interface version: 4 ✅
+
+**Broker Infrastructure:**
+- Broker socket: `/run/mcp-lab/broker.sock` (mode 0600, owned by mcp-lab-broker:mcp-lab) ✅
+- Broker service: Active (systemd) ✅
+- Orphan containers: 0 ✅
+- Production workflows: Multiple verified runs confirmed ✅
+
+**Deployment Process:**
+- Updated via `scripts/compose-update.sh --confirm` on mini-pc
+- Image rebuilt with correct `MCP_LAB_GIT_SHA=cd5a23d7...`
+- Offline upgrade rehearsal: PASS ✅
+- State backup created: `/var/lib/mcp-lab/.state/upgrade-backup-20261208T133010396023813Z` ✅
+- Rollback image retained: `mcp-lab:rollback` ✅
+- Container recreated and started successfully ✅
+
+**Previous Issue Resolved:**
+- `build_git_sha` was `unknown` due to missing `MCP_LAB_GIT_SHA` during image build
+- Fixed by rebuilding image with correct git SHA from repository HEAD
+- Production now correctly reports `build_git_sha: cd5a23d7...`
+
+**Production Workflow Verification:**
+- Existing workflows in registry show multiple `verified` status runs ✅
+- Broker execution path confirmed operational in production ✅
+
+**Security & Isolation:**
+- Core container: read-only rootfs, no Docker socket, cap_drop: ALL ✅
+- Network isolation: network_mode: none ✅
+- Identical-path binds for `/run/mcp-lab` and `/var/lib/mcp-lab/.state` ✅
+- Broker runs as separate systemd service with dedicated user (uid 65532) ✅
+
+**Conclusion:** Production deployment is fully operational with correct build identification, healthy Core and Broker services, and verified workflow execution through the Host Execution Broker.
