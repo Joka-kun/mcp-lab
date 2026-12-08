@@ -706,6 +706,7 @@ This section supersedes earlier entries saying Olympus could not be reached from
 - **Scratch cleanup:** removed 50 generated `.pyc` files (728 KiB) from `/home/core/fcc-lab-ops/__pycache__` and the audit’s temporary probe scripts. No broad Docker prune was run.
 - **MCP production access:** SSH and the connected Home Lab MCP both work. Live status reports Core/State ready and broker capacity 8. This verifies status/interface access; hosted external connector ingress and a fresh broker worker execution are still separate acceptance checks.
 - Reapplied the Hermes systemd startup using the consolidated override successfully; LiteLLM and Hub readiness remained HTTP 200, and all three runtime containers still have the same key. No failed units remain on the mini-PC.
+- **Network-online recovery:** the current boot attempt at 20:01 timed out before the physical-link drop-in was installed at 20:31. Starting `systemd-networkd-wait-online` after the drop-in completed successfully and it is now `active (exited)`. A reboot with the new rule remains unverified; no reboot was forced because apt reported no pending updates.
 
 ### Open work and guardrails
 
@@ -713,5 +714,6 @@ This section supersedes earlier entries saying Olympus could not be reached from
 - Investigate the 14.93s real-model latency and collect a baseline over repeated requests before tuning model routing.
 - Complete component integrity receipts and qualification for Beads, OpenSpec, and Codebase Memory; native ARM64 qualification still requires an ARM64 host.
 - Complete broker worker end-to-end execution and hosted ingress verification; keep the external CI/Secret Scan billing gate documented.
+- Verify `systemd-networkd-wait-online` during the next planned reboot; current post-fix service start passed, but the boot-time path itself has not yet been exercised with the new rule.
 - Workspace cleanup needs a supported unregister lifecycle: registry contains nine benchmark entries (`capacity-test`, `conc-1..8`, `qual-test`); only `capacity-test-ws` still exists on disk (272 KiB), while the other test paths are already missing. MCP Lab currently exposes `workspace list/add` only. Keep the registry intact; do not delete rows by direct database surgery. Add a guarded unregister/retention path before removing these entries.
 - Keep private/local image source-admission gates for Agent Machine and Tyan/AIRI; update only after their source and acceptance evidence is reviewed.
