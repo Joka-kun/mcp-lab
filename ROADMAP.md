@@ -388,3 +388,31 @@ MCP Lab executed a real workflow cycle over its own repository through the Host 
 ## Release gate
 
 Release evidence includes the exact Git SHA, an offline image check with fresh state, the workflow and recovery results, and rollback instructions. Production upgrades, releases and repository merges require operator confirmation.
+
+## Broker Self-Hosted Execution Verification (2026-12-08)
+
+**Status:** ✅ VERIFIED
+
+**Root Cause Identified:** Broker correctly enforces checkout path validation. Test environment must use `execution_root = state_root` (which contains the state directory) instead of a separate execution root outside the workspace.
+
+**Verified Workflows:**
+- Single workflow: ✅ PASSED (run_id: 6dc8a0da0d38410ea6370b67024f2b88)
+- Parallel workflows (3 concurrent): ✅ ALL PASSED
+  - Run ID 1: 2ecb1dda25894929a7028a52099347e8
+  - Run ID 2: dffbc679cfd44e1991a28b4b6a09b363
+  - Run ID 3: 25d871711f5547d189a4d3c2979e20dd
+
+**Configuration:** Using correct pattern from tests/test_qualification_coordinator.py:
+```python
+state_root = root / ".state"
+state_dir = state_root / "registry"
+execution_root = state_root  # Must contain state_dir
+```
+
+**Resource Management:**
+- Reservations: 0 (all properly cleaned up)
+- Orphan containers: 0 (no leaks detected)
+
+**Check Command:** Simple shell commands work in worker image (`/bin/echo`), Python paths vary by image.
+
+**Production Deployment:** Requires operator access to Olympus host. Current production build: 3defa7d1 (PID-aware capacity deployment, fully qualified).
