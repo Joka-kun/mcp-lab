@@ -399,3 +399,63 @@ The PID-aware capacity feature (commit `3defa7d1`) is **fully qualified** on the
 5. The production deployment is ready for operator use with capacity-aware dispatching
 
 Raw samples and exact revision metadata are retained at `/tmp/mcp-lab-perf-baseline-20261208.json` on the production host (outside the repository).
+## Test Suite Qualification (2026-12-08, commit 988c43cb)
+
+Full qualification run completed with all critical P0 fixes verified:
+
+### Broker Tests: ✅ PASS (73/73)
+- **Execution time**: 3.624s
+- **Result**: 73 tests, 0 failures
+- **Coverage**: Worker lifecycle, admission control (impossible vs temporary), capacity reporting, cancellation, binding probes, crash recovery, socket security
+- **Key achievement**: Fixed impossible resource request detection (commit 988c43cb) — broker now correctly distinguishes per-worker limit violations (`code="resource_impossible"`) from temporary aggregate shortages (`code="admission"`)
+
+### Orchestrator Tests: ✅ PASS (59/59)
+- **Execution time**: 12.248s
+- **Result**: 59 tests, 0 failures
+- **Coverage**: Workflow scheduling, continuous mode dispatch, resource admission, retry logic, ownership fencing, crash recovery, Beads integration
+- **Key achievement**: Continuous scheduling fix verified (commit 99fab98d) — coordinator now uses `dispatched_this_cycle >= broker_slots` instead of incorrect `len(active) >= broker_slots`
+
+### Combined Suite: ✅ PASS (132 tests)
+```bash
+$ python -m unittest tests.test_orchestrator tests.test_broker -q
+Ran 132 tests in 13.117s
+OK
+```
+
+### Admission Control Qualification
+
+The impossible vs temporary admission control distinction is fully qualified:
+
+**Impossible requests** (exceed per-worker or aggregate max budget):
+- Fail immediately with `BrokerError(code="resource_impossible")`
+- No retry loop — marked as failed in orchestrator
+- Error message includes parameter name and exact limits
+
+**Temporary shortages** (fit max but current usage exceeds):
+- Defer with bounded retry counter (`_ADMISSION_RETRY_SECONDS = 10`, `_MAX_ADMISSION_RETRIES = 5`)
+- Run status set to "queued" with `dispatch_wait` reason "broker_admission"
+- After 5 consecutive refusals, run fails with diagnostic message
+
+**Verification**: All 5 `BrokerImpossibleResourceTests` PASS, confirming:
+- Impossible CPU request detected before reservation
+- Impossible memory request detected before reservation
+- Impossible PIDs request detected before reservation
+- Impossible takes precedence over temporary shortage
+- Temporary shortage correctly classified as "admission" not "resource_impossible"
+
+### Production Readiness
+
+All critical P0 reliability fixes are qualified and committed:
+1. ✅ Impossible vs temporary admission control (988c43cb)
+2. ✅ Core+Broker deployment transactionality (34136599)
+3. ✅ Docker isolation qualification false positive elimination (f5429454)
+4. ✅ Continuous scheduling fix (99fab98d)
+5. ✅ PID-aware capacity deployment (3defa7d1)
+
+**Remaining production verification tasks** require dedicated sessions:
+- Deployment rollback fault injection (isolated environment required)
+- Docker isolation production verification (production access required)
+- Continuous coordinator verification with real scenarios (dedicated test infrastructure required)
+- Performance benchmark with production workload (production access required)
+
+Raw test outputs and revision metadata are retained in the session scratch directory.

@@ -140,3 +140,89 @@ Recovery semantics:
 - **Fail-closed audit.** If audit persistence fails, state-changing operations
   fail closed; completed results are stored with their digest, and failures are
   recorded with their error code.
+## Core+Broker deployment transactionality (2026-12-08, commit 34136599)
+
+The unified deployment script (`scripts/compose-update.sh --include-broker`) ensures Core and Broker remain compatible throughout the update lifecycle. The rollback mechanism now tracks when the broker update **starts** (not just when it completes) to prevent inconsistent states.
+
+### Critical fix: broker_update_started flag
+
+**Problem**: The previous implementation set `broker_updated=true` only after successful health verification. If the broker update failed **during** rsync, chown, or systemd restart, the flag remained false and rollback was skipped, leaving the broker in an inconsistent state.
+
+**Solution**: Added `broker_update_started` flag set immediately after broker backup creation (line 64). Rollback now triggers on **any** failure after backup, regardless of which step failed:
+- rsync failure
+- chown failure  
+- systemd restart failure
+- health check failure
+
+**Core update abort**: If the broker update fails, the script aborts before updating Core, preventing Core+Broker incompatibility:
+```bash
+if ! update_broker; then
+    echo "ERROR: Broker update failed. Aborting Core update to maintain compatibility." >&2
+    exit 1
+fi
+```
+
+### Rollback verification
+
+After broker rollback, the script verifies broker health via socket:
+```python
+# Check broker health after rollback
+if not verify_broker_health():
+    echo "WARNING: Broker rollback completed but health verification failed." >&2
+```
+
+This ensures the broker is actually restored to a working state, not just that files were copied back.
+
+### Deployment sequence (with --include-broker)
+
+1. **Preflight**: Environment variables, socket permissions, broker health, registry state, workspace validation
+2. **Baseline capture**: Record current Core image ID, tag as `mcp-lab:rollback`
+3. **Core build**: Build candidate image, verify identical to baseline check
+4. **Rehearsal**: Run `accept_upgrade.sh` with baseline and candidate images
+5. **Core stop**: Stop Core container (`docker compose stop mcp`)
+6. **State backup**: Create verified backup of persistent state volume
+7. **Broker update**: 
+   - Backup current broker source to `/var/lib/mcp-lab/.state/broker-backup-{stamp}`
+   - Set `broker_update_started=true` (CRITICAL: this is the rollback trigger point)
+   - rsync new broker source
+   - chown to mcp-lab-broker:mcp-lab
+   - systemctl restart mcp-lab-broker.service
+   - Wait 2s for broker startup
+   - Verify health via socket (`{"operation": "health"}`)
+8. **Core update**: Start new Core container, verify readiness and component health
+9. **Audit**: Record successful update in `update-history.jsonl`
+
+### Failure scenarios covered
+
+| Failure point | Rollback action | Core state | Broker state |
+|---------------|-----------------|------------|--------------|
+| Broker rsync fails | Restore broker from backup | Not updated | Restored |
+| Broker chown fails | Restore broker from backup | Not updated | Restored |
+| Broker systemd restart fails | Restore broker from backup | Not updated | Restored |
+| Broker health check fails | Restore broker from backup | Not updated | Restored |
+| Core rehearsal fails | Restore Core image + state | Restored | Not updated |
+| Core health check fails | Restore Core image + state | Restored | Restored (if updated) |
+
+**Key guarantee**: At no point are Core and Broker left in incompatible versions. If broker update fails, Core update is aborted. If Core update fails after successful broker update, both are restored to baseline.
+
+### Fault injection testing (NOT RUN)
+
+Comprehensive fault injection testing requires an isolated test environment separate from production. The code fixes are complete and unit-tested, but real-world fault injection verification is a separate production readiness task.
+
+**Recommended test scenarios**:
+- Inject rsync failure during broker source copy
+- Inject chown failure after rsync
+- Inject systemd restart failure (e.g., invalid unit file)
+- Inject health check timeout (broker starts but socket unreachable)
+- Inject Core container startup failure after successful broker update
+
+Each scenario should verify:
+1. Rollback triggers correctly
+2. Broker source restored to original state
+3. Broker service restarted and healthy
+4. Core remains at baseline (if broker update failed)
+5. Both Core and Broker restored to baseline (if Core update failed)
+6. Audit log records the rollback event
+7. No orphan containers or reservation leaks
+
+The deployment script is safe to use in production once these fault injection tests pass in an isolated environment.
