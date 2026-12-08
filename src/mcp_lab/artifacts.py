@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mcp_lab.components import load_manifest, trusted_component_artifacts
+from mcp_lab.state import default_state_dir
 
 _ARCHITECTURES = {
     "x86_64": "linux/amd64",
@@ -434,7 +435,7 @@ def component_install_evidence(
     artifact = _artifact_for(component, architecture, selected_version)
     installed = _find_installed(_bundled_components(), component_id, selected_version, architecture, artifact)
     if installed is None:
-        local = _existing_directory_chain(root, (".state", "components"))
+        local = _existing_directory_chain(default_state_dir(), ("components",))
         installed = _find_installed(local, component_id, selected_version, architecture, artifact)
     if installed is None:
         return None
@@ -677,8 +678,8 @@ def install_component(
         return bundled[0]
 
     version_root = _safe_directory_chain(
-        root,
-        (".state", "components", component_id, selected_version),
+        default_state_dir(),
+        ("components", component_id, selected_version),
     )
     target = version_root / architecture.replace("/", "_")
     with _installation_lock(target):
@@ -745,7 +746,7 @@ def component_inventory(
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
     bundled = _bundled_components()
-    state_components_root = _existing_directory_chain(root, (".state", "components"))
+    state_components_root = _existing_directory_chain(default_state_dir(), ("components",))
     inventory: list[dict[str, Any]] = []
     for component in manifest["components"]:
         component_id = component["id"]

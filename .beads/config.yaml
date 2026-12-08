@@ -1,5 +1,7 @@
 issue-prefix: mcplab
 import:
-  path: bootstrap.jsonl
+    path: bootstrap.jsonl
 export:
-  auto: false
+    auto: false
+sync:
+    remote: "git+https://github.com/Joka-kun/mcp-lab.git"
