@@ -290,8 +290,10 @@ def run_isolation_check() -> bool | None:
             time.sleep(1)
 
         if not container_found:
-            # Fallback: verify via broker audit that worker.start succeeded
-            log("  NOTE: No container found via docker ps. Falling back to audit verification.")
+            # Container not found: cannot verify isolation without inspect.
+            # This is BLOCKED, not PASS, even if audit shows worker launch.
+            log("  BLOCKED: Container not found via docker ps. Cannot verify isolation.")
+            log("  (Audit shows worker launch, but isolation properties unverified.)")
             try:
                 import sqlite3
                 db = sqlite3.connect(f"file:{BROKER_DB}?mode=ro", uri=True)
@@ -304,14 +306,21 @@ def run_isolation_check() -> bool | None:
                 outcomes = dict(recent)
                 ok_count = outcomes.get("ok", 0)
                 denied_count = outcomes.get("denied", 0)
-                passed = ok_count > 0 and denied_count == 0
-                detail = f"audit: worker.start ok={ok_count} denied={denied_count}"
+                audit_detail = f"worker.start: ok={ok_count} denied={denied_count}"
             except Exception as exc:
-                passed = False
-                detail = str(exc)
-            RESULTS["isolation"] = {"pass": passed, "detail": detail, "method": "audit_fallback"}
-            log(f"  RESULT: {'PASS' if passed else 'FAIL'} (audit fallback: {detail})")
-            return passed
+                audit_detail = str(exc)
+
+            RESULTS["isolation"] = {
+                "status": "BLOCKED",
+                "pass": None,
+                "reason": "container not found for docker inspect",
+                "supplementary_audit": {
+                    "worker_launch_verified": ok_count > 0 and denied_count == 0,
+                    "detail": audit_detail,
+                },
+            }
+            log(f"  RESULT: BLOCKED (isolation not verifiable; supplementary audit: {audit_detail})")
+            return None  # BLOCKED, not PASS or FAIL
 
         log(f"  Found container: {container_found}")
 
