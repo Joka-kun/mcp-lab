@@ -118,7 +118,7 @@ RUN apt-get update \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
-COPY --from=docker-cli /docker-bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /docker-bin/docker /usr/bin/docker
 RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
 ENV PATH="/opt/mcp-lab/.venv/bin:${PATH}" \
     HOME=/tmp \
