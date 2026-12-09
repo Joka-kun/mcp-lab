@@ -1,6 +1,8 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
+from dataclasses import asdict
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -56,6 +58,16 @@ class WorkspaceInfo(BaseModel):
     name: str
     path: str
     created_at: str
+
+
+class ProjectInfo(BaseModel):
+    id: str
+    name: str
+    mode: str
+    workspace_id: str | None
+    path: str | None
+    repository: str | None
+    remote: str | None
 
 
 class TargetInfo(BaseModel):
@@ -208,6 +220,7 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             "It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
+            "Local Git project attachment is explicit, uses an existing visible Git root, and never initializes or modifies it. "
             "Codebase graph tools are read-only, use the upstream Scout profile, and fail closed "
             "unless the selected registered workspace has a fresh exact-revision receipt and verified "
             "coverage. Trace output is navigation-only; resolve source paths with codebase_search "
@@ -321,6 +334,23 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             from mcp_lab.state import register_workspace
 
             return _workspace_info(register_workspace(name, path))
+
+    @server.tool()
+    def project_list() -> list[ProjectInfo]:
+        """List saved project attachments from the existing registry; no filesystem scan or network access."""
+        from mcp_lab.projects import list_projects
+
+        return [ProjectInfo(**asdict(item)) for item in list_projects()]
+
+    if not read_only:
+        @server.tool()
+        def project_attach(name: str, path: str) -> ProjectInfo:
+            """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
+            from mcp_lab.projects import attach_project
+
+            return ProjectInfo(**asdict(attach_project(
+                name, path=Path(path), repository=None, remote=None,
+            )))
 
     @server.tool()
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:

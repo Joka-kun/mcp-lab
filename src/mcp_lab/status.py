@@ -16,7 +16,7 @@ from mcp_lab import __version__
 # their typed results change in a way clients must account for. Version 4:
 # lab_status now includes broker-aware capacity fields (broker_capacity,
 # effective_worker_capacity) alongside the legacy worker_capacity.
-MCP_INTERFACE_VERSION = 4
+MCP_INTERFACE_VERSION = 5
 
 
 def current_project_root() -> Path:

@@ -642,3 +642,8 @@ Blocked by external factors:
 **Production status remains: STABLE and OPERATIONAL** (as previously verified on mini-pc)
 
 **Local development status: COMPONENTS INSTALLED AND FUNCTIONAL** (beads and codebase-memory verified)
+
+
+### MCP management connection — 2026-12-09 (candidate)
+
+Base: `e05335c1d284ed80236387e1ac3db994acba5c1d5190c69ed9c1f6ac51a3d82f`. Add the canonical local Git `project_attach` operation (full mode only) and `project_list` (both modes), reusing the existing CLI attachment service and SQLite registry. Interface v5: 26 full / 14 read-only tools. Preserve the existing Broker boundary, resource budgets and explicit read-only profile. The historical tunnel command selected read-only mode and the ChatGPT catalog contained five tools; live client permissions are not proof of tool exposure. Deployment gates: reconcile the running build SHA with the selected source, run native OpenSpec and tests, configure only the operator-selected project Git root as an identical-path read-only mount with narrowly scoped Git trust if needed, explicitly opt in to full mode on the authorized tunnel and refresh the ChatGPT tool catalog, then verify registration and repeat-call idempotency through the actual connection. Production changes and VPN registration are NOT performed by this candidate. No runtime tests executed by the PR author; CI/native qualification pending.

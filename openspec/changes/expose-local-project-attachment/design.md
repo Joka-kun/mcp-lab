@@ -1,0 +1,3 @@
+# Design
+
+Reuse `projects.attach_project` with the explicit local path only and `projects.list_projects` for reads. The existing Git root validation, idempotency and transaction semantics remain authoritative. Do not extend remote or hybrid attachment over MCP in this increment. Full-mode clients are explicitly authorized by the operator; read-only mode must never register projects. Deployment exposes only separately selected existing roots via read-only binds, not arbitrary host access. Maintain the existing typed Broker and infrastructure boundaries. No new processes, dependencies or background work.
