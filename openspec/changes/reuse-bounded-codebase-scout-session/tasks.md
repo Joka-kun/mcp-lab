@@ -12,5 +12,5 @@
 - [x] 2.1 Run strict OpenSpec validation and the full unit/MCP suite on the exact branch head; record the verification result in this change.
 - [x] 2.2 On a disposable clone, run native search and trace through the new adapter and verify success, stale rejection, bounded failure cleanup, and no scoped child/daemon/socket after the cleanup grace when no other native client is active.
 - [x] 2.3 Compare the current one-shot baseline and the new end-to-end request on the same host/workspace; record p50/p95 latency and peak RSS, require at least 30% lower median latency, and verify production registry and service state are unchanged.
-- [ ] 2.4 Build and deploy only the MCP Lab Core candidate using the established state-backup, health-check and rollback-image procedure; verify build SHA, component inventory, MCP tools, queue state and failed systemd units.
-- [ ] 2.5 Update the Roadmap and session evidence, commit the implementation and artifacts, and verify the exact deployed build identity and clean source checkout.
+- [x] 2.4 Build and deploy only the MCP Lab Core candidate using the established state-backup, health-check and rollback-image procedure; verify build SHA, component inventory, MCP tools, queue state and failed systemd units.
+- [x] 2.5 Update the Roadmap and session evidence, commit the implementation and artifacts, and verify the exact deployed build identity and clean source checkout.
