@@ -50,6 +50,13 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "MCP_LAB_STATE_DIR": str(root / "state"),
             "MCP_LAB_ROOT": str(root),
             "MCP_LAB_REVIEWER": "/usr/local/bin/mcp-lab-reviewer",
+            "MCP_LAB_TEST_PROFILES_JSON": json.dumps({
+                "python-tests": {
+                    "worker_image": "fixture",
+                    "check": ["/usr/local/bin/python", "-m", "pytest"],
+                },
+            }),
+            "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -163,8 +170,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             claimed = unwrap(await client.call_tool("dev_claim", {
                 "task_id": task_id, "workspace_id": workspace_id,
-                "worker_image": "fixture",
-                "check": ["/usr/local/bin/python", "-m", "pytest"],
+                "profile_id": "python-tests",
             }))
             self.assertEqual(claimed["status"], "claimed", claimed)
             run_id, token = claimed["run_id"], claimed["attempt_id"]
