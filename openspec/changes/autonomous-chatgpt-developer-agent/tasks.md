@@ -78,5 +78,6 @@
 - [ ] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
 - [ ] Reconcile the deployed build identity with the source commit before rollout.
 - [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed local branch for local-only workspaces or GitHub-connector Draft PR for bound repositories → publication receipt → Beads completion.
-- [ ] Deploy the broker workspace-root configuration and Git metadata ACL on the mini-PC; verify local branch creation against a disposable registered workspace.
+- [ ] Design and qualify a Compose-only Broker under rootless Docker without broadening Git metadata ACLs or mounting the Docker socket into Core; preserve identical host paths for Worker bind mounts.
+- [ ] Verify local branch creation against a disposable registered workspace only after the Docker-only Broker boundary is qualified; do not install the host systemd helper without explicit acceptance of that exception.
 - [ ] Deploy the qualified build to the mini-PC and verify the hosted ChatGPT MCP tool catalog.
