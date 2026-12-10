@@ -12,13 +12,16 @@ MCP Lab MUST advertise the same tool names and schemas to full, read-only and pr
 - **THEN** it receives the same canonical tool catalog as a full connection
 - **AND** state-changing operations, source-file reads and publication handoff are denied at invocation
 - **AND** read-only status, task, specification and diagnostics operations remain available
+- **AND** bounded workspace Git status remains available
+- **AND** source-file reads remain denied at invocation
 
 #### Scenario: Project-management connection
 
 - **WHEN** a client connects with the project-management profile
 - **THEN** it receives the same canonical tool catalog
 - **AND** catalog-scoped project attachment is allowed
-- **AND** every other state-changing operation is denied
+- **AND** bounded workspace Git status remains available
+- **AND** source-file reads and every other state-changing operation are denied
 
 #### Scenario: Workspace registration boundary
 
