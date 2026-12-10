@@ -87,7 +87,7 @@ mcp-lab project list
 
 Call `project_discover(query)` to find Git roots inside the read-only directory configured by `MCP_LAB_PROJECTS_ROOT`. Search matches relative paths and existing project names. Select the desired result and pass its name and path to `project_attach(name, path)`. Discovery and listing are available in every profile. Attachment reuses the same SQLite registry as the CLI.
 
-For an authenticated client that only needs project writes, start the canonical server with `mcp-lab server run --project-management`. This profile constrains attachment to the configured catalog and denies every other state-changing operation while preserving the shared tool catalog. Catalog traversal covers two levels and skips hidden entries, symlinks and linked Git metadata. Remote-only and hybrid attachment remain CLI operations.
+For an authenticated client that only needs catalog-scoped project attachment, start the canonical server with `mcp-lab server run --project-management`. This profile permits project attachment and bounded metadata reads (including workspace Git status), but denies source-file content reads and every other write while preserving the shared tool catalog. Catalog traversal covers two levels and skips hidden entries, symlinks and linked Git metadata. Remote-only and hybrid attachment remain CLI operations.
 
 The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
 
