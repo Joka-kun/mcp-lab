@@ -26,7 +26,7 @@ ChatGPT должен самостоятельно вести обычную ин
 2. Не подтверждена конфигурация операторских профилей `MCP_LAB_TEST_PROFILES_JSON` / `MCP_LAB_DEFAULT_TEST_PROFILE` и allowlist образов в Broker.
 3. Не настроен и не квалифицирован независимый reviewer через `MCP_LAB_REVIEWER`.
 4. Для `MCP_Lab` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
-5. Полная цепочка Beads → patch → Worker → review → preview → подтверждённая публикация → completion ещё не прошла на живом каталоге v9.
+5. Полная цепочка Beads → patch → Worker → review → preview → локальная ветка или GitHub Draft PR → receipt → completion ещё не прошла на живом каталоге v9.
 
 ### Критерии приёмки
 
@@ -47,7 +47,7 @@ ChatGPT должен самостоятельно вести обычную ин
 | `mcplab-skills` | P2 | Квалифицировать Superpowers agent profile |
 | `mcplab-delivery` | P2 | Проверить GitHub delivery reconciliation |
 
-Эти ID взяты из начального backlog и не подтверждают текущие статусы в native Beads DB. Не создавать дубли; после подключения v8 проверять и обновлять их только штатными Beads MCP-инструментами.
+Эти ID взяты из начального backlog и не подтверждают текущие статусы в native Beads DB. Не создавать дубли; после подключения v9 проверять и обновлять их только штатными Beads MCP-инструментами.
 
 ## 4. Следующие этапы
 
