@@ -51,7 +51,10 @@ class OperatorTestProfileTests(unittest.TestCase):
             listed = developer.list_test_profiles()
             self.assertEqual(
                 listed["profiles"],
-                [{"id": "lint"}, {"id": "python-tests"}],
+                [
+                    {"id": "lint", "default": False},
+                    {"id": "python-tests", "default": True},
+                ],
             )
             serialized = json.dumps(listed)
             self.assertNotIn("worker_image", serialized)
