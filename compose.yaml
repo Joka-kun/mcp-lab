@@ -19,6 +19,9 @@ services:
       # broker is an explicit failure.
       MCP_LAB_EXECUTION_MODE: broker
       MCP_LAB_BROKER_SOCKET: /run/mcp-lab/broker.sock
+      # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
+      MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
+      MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
