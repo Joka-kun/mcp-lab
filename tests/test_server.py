@@ -82,7 +82,7 @@ FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
     | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
-READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_READ_TOOLS | _INFRA_READ_TOOLS
+READ_ONLY_TOOL_SET = FULL_TOOL_SET
 
 
 def unwrap_result(result):
@@ -213,7 +213,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             }):
                 async with Client(create_server(project_management=True)) as client:
                     names = {tool.name for tool in (await client.list_tools()).tools}
-                    self.assertEqual(names, READ_ONLY_TOOL_SET | {"project_attach"})
+                    self.assertEqual(names, FULL_TOOL_SET)
                     results = unwrap_result(await client.call_tool("project_discover", {}))
                     self.assertEqual(results, [{
                         "name": "team/example", "path": str(checkout),
@@ -229,6 +229,12 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     found = unwrap_result(await client.call_tool("project_discover", {"query": "my project"}))
                     self.assertEqual(found[0]["project_id"], attached["id"])
                     self.assertEqual(found[0]["workspace_id"], attached["workspace_id"])
+                    denied = await client.call_tool("dev_task_create", {
+                        "workspace_id": attached["workspace_id"],
+                        "title": "not allowed", "description": "project-management profile",
+                        "idempotency_key": "project-management-denied",
+                    })
+                    self.assertTrue(denied.is_error)
 
     async def test_workspace_rename_preserves_project_and_workspace_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -642,7 +648,7 @@ if eager:
             self.assertEqual(status["workflow_queued_runs"], 0, index)
             self.assertEqual(status["workflow_running_runs"], 0, index)
 
-    async def test_read_only_stdio_excludes_workspace_mutation_but_keeps_preview(self):
+    async def test_read_only_stdio_keeps_catalog_but_denies_mutations(self):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "mcp_lab.cli", "server", "run", "--read-only"],
@@ -654,12 +660,25 @@ if eager:
                 tools = await session.list_tools()
                 self.assertEqual(
                     {tool.name for tool in tools.tools},
-                    READ_ONLY_TOOL_SET,
+                    FULL_TOOL_SET,
                 )
                 preview = await session.call_tool(
                     "workspace_unregister_preview", {"workspace_id": "missing"},
                 )
                 self.assertFalse(unwrap_result(preview)["found"])
+                denied_unregister = await session.call_tool(
+                    "workspace_unregister", {"workspace_id": "missing", "confirm_name": "missing"},
+                )
+                denied_create = await session.call_tool("dev_task_create", {
+                    "workspace_id": "missing", "title": "blocked", "description": "blocked",
+                    "idempotency_key": "read-only-denied",
+                })
+                denied_source_read = await session.call_tool(
+                    "dev_read_file", {"workspace_id": "missing", "path": "README.md"},
+                )
+                self.assertTrue(denied_unregister.is_error)
+                self.assertTrue(denied_create.is_error)
+                self.assertTrue(denied_source_read.is_error)
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
         host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
@@ -670,11 +689,15 @@ if eager:
         ):
             async with Client(create_server(read_only=True)) as client:
                 names = {tool.name for tool in (await client.list_tools()).tools}
-                self.assertIn("host_diagnostics", names)
-                self.assertIn("docker_inventory", names)
-                self.assertFalse(any("restart" in name or "stop" in name for name in names))
+                self.assertEqual(names, FULL_TOOL_SET)
+                self.assertIn("infrastructure_plan", names)
                 host_result = await client.call_tool("host_diagnostics", {})
                 docker_result = await client.call_tool("docker_inventory", {})
+                denied_plan = await client.call_tool("infrastructure_plan", {
+                    "target_id": "missing", "operation_id": "docker.container.stop",
+                    "idempotency_key": "read-only-infra-denied", "arguments": {},
+                })
+                self.assertTrue(denied_plan.is_error)
         self.assertEqual(unwrap_result(host_result), host)
         self.assertEqual(unwrap_result(docker_result), docker)
 
