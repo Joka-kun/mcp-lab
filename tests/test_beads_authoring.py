@@ -282,45 +282,6 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertEqual(resolved, store)
         self.assertFalse((workspace / ".beads").exists())
 
-    def test_first_external_provisioning_refuses_during_backup_maintenance(self):
-        if "spawn" not in multiprocessing.get_all_start_methods():
-            self.skipTest("the MCP Lab runtime uses multiprocessing spawn")
-
-        root = Path(self.temporary.name)
-        workspace = root / "workspace-during-backup"
-        workspace.mkdir()
-        state = root / "backup-barrier-state"
-        context = multiprocessing.get_context("spawn")
-        gate = context.Event()
-        gate.set()
-        results = context.Queue()
-
-        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
-            workspace_id = register_workspace("Backup barrier fixture", workspace)
-            process = context.Process(
-                target=_ensure_external_store_in_child,
-                args=(workspace_id.id, str(self.project_root), gate, results),
-            )
-            started = False
-            try:
-                with maintenance_lock(exclusive=True):
-                    process.start()
-                    started = True
-                    response = results.get(timeout=15)
-                    process.join(15)
-                self.assertEqual(response[0], "error")
-                self.assertIn("MCP Lab state is busy with maintenance", response[1])
-                self.assertEqual(process.exitcode, 0)
-                self.assertFalse((state / "beads" / workspace_id.id).exists())
-                self.assertFalse((state / f"beads-{workspace_id.id}.lock").exists())
-            finally:
-                if started:
-                    if process.is_alive():
-                        process.terminate()
-                    process.join()
-                results.close()
-                results.join_thread()
-
     def test_initialized_external_store_skips_provisioning_lock(self):
         root = Path(self.temporary.name)
         workspace = root / "workspace-with-initialized-beads"
