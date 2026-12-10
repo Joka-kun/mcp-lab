@@ -306,7 +306,7 @@ boundary, and production topology migration remains an operator decision.
 
 ## Local Git publication
 
-The broker exposes one additional named operation, `workspace.git.publish`. It is not a shell or a general Git proxy. The Core sends a bounded base64 candidate patch, the registered `workspace_id`, the verified base/tree hashes, the run and attempt IDs, and `confirmed=true`. The broker accepts only a registered workspace below its configured `workspace_root` (the same catalog as `MCP_LAB_PROJECTS_ROOT`).
+The broker exposes one additional named operation, `workspace.git.publish`. It is not a shell or a general Git proxy. The Core sends a bounded base64 candidate patch, the registered `workspace_id`, the verified base/tree hashes, the run and attempt IDs, and `confirmed=true`. The broker accepts only a registered workspace below its configured `workspace_root` (the same catalog as `MCP_LAB_PROJECTS_ROOT`) and requires the resolved Git common directory to remain inside that catalog as well. This permits linked worktrees whose shared repository metadata is also inside the catalog, but rejects a `.git` file that redirects writes to an external repository.
 
 The operation uses a temporary `GIT_INDEX_FILE` under the broker's private data directory. It applies the patch with `git apply --cached`, enumerates candidate paths, validates repository-relative paths and regular-file modes, checks the candidate paths against dirty, untracked and ignored user files, and requires `git write-tree` to equal the independently verified tree hash. It also requires the current `HEAD` to equal the recorded base commit.
 
