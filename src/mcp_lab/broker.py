@@ -91,10 +91,13 @@ class BrokerConfig:
     max_total_memory_bytes: int = 8 * 1024 * 1024 * 1024
     max_total_pids: int = 256
     allowed_peer_uids: tuple[int, ...] = ()  # empty = any peer that can reach the socket
-    # The host adapter defaults to namespace root for rootless workers. A
-    # rootless Broker sidecar sets this to its own mapped UID/GID so workers
-    # can read the sidecar-owned staging tree without running as container root.
+    # Host adapter defaults to namespace root; the rootless sidecar uses
+    # the same non-root UID/GID as Broker and adds only the Docker socket group.
     rootless_worker_user: str = "0:0"
+    rootless_worker_groups: tuple[int, ...] = ()
+    # Group shared with rootless dockerd for bind-source traversal. The Broker
+    # must belong to it; workers receive the same supplementary group.
+    staging_gid: int | None = None
 
     def __post_init__(self) -> None:
         value = self.rootless_worker_user
@@ -104,6 +107,13 @@ class BrokerConfig:
             or any(int(part) > 65535 for part in value.split(":"))
         ):
             raise ValueError("rootless_worker_user must be a numeric UID:GID pair in the range 0..65535")
+        if any(not isinstance(group, int) or group < 0 or group > 65535
+               for group in self.rootless_worker_groups):
+            raise ValueError("rootless_worker_groups must contain numeric GIDs in the range 0..65535")
+        if self.staging_gid is not None and (
+            not isinstance(self.staging_gid, int) or self.staging_gid < 0 or self.staging_gid > 65535
+        ):
+            raise ValueError("staging_gid must be a numeric GID in the range 0..65535")
 
 
 @dataclass
@@ -665,7 +675,7 @@ class BrokerService:
         execution_info = self._execution_root.lstat()
         if (
             not stat.S_ISDIR(execution_info.st_mode)
-            or execution_info.st_gid != os.getgid()
+            or execution_info.st_gid != self._staging_gid
             or not (stat.S_IMODE(execution_info.st_mode) & stat.S_IXGRP)
             or not os.access(self._execution_root, os.W_OK | os.X_OK)
         ):
@@ -673,7 +683,9 @@ class BrokerService:
                 "broker execution_root must be writable by Broker and group-traversable "
                 "by the Docker daemon; prepare the shared state directory first"
             )
-        self._staging_gid = os.getgid()
+        self._staging_gid = config.staging_gid if config.staging_gid is not None else os.getgid()
+        if self._staging_gid not in {os.getgid(), *os.getgroups()}:
+            raise ValueError("broker process must be a member of staging_gid for Docker bind-source access")
         if config.workspace_root is not None:
             workspace_root = config.workspace_root.resolve(strict=True)
             if not workspace_root.is_dir():
@@ -1359,6 +1371,7 @@ class BrokerService:
                 pids_limit=limits["pids_limit"],
                 docker_host=self.config.docker_endpoint, container=worker.container,
                 rootless=self._rootless, rootless_user=self.config.rootless_worker_user,
+                rootless_groups=self.config.rootless_worker_groups,
             )
         except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
             with worker.lock:
