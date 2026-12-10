@@ -16,17 +16,17 @@ source = Path("/source")
 workspace = Path(os.environ.get("MCP_LAB_ROOT", ""))
 state = Path(os.environ.get("MCP_LAB_STATE_DIR", ""))
 if workspace != Path("/tmp/work") or not workspace.is_dir():
-    sys.stderr.write("MCP_LAB_ROOT is not bound to the staged checkout\\n")
+    sys.stderr.write("MCP_LAB_ROOT is not bound to the staged checkout\n")
     sys.exit(1)
 if state != Path("/tmp/mcp-lab-state") or not state.is_dir():
-    sys.stderr.write("MCP_LAB_STATE_DIR is not bound to disposable worker state\\n")
+    sys.stderr.write("MCP_LAB_STATE_DIR is not bound to disposable worker state\n")
     sys.exit(1)
 state_probe = state / "write-probe"
 try:
     state_probe.write_text("ok", encoding="utf-8")
     state_probe.unlink()
 except OSError as exc:
-    sys.stderr.write(f"disposable worker state is not writable: {exc}\\n")
+    sys.stderr.write(f"disposable worker state is not writable: {exc}\n")
     sys.exit(1)
 
 # 1. The executor's patch must have been applied: SELFHOST_PROOF.md exists.
