@@ -416,6 +416,9 @@ def submit_patch(
     run_id: str, attempt_id: str, patch_content: str,
 ) -> dict[str, Any]:
     """Submit UTF-8 unified diff content without requiring a Core-local path."""
+    _validate_run(run_id)
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
     if not isinstance(patch_content, str):
         raise ValueError("patch must be UTF-8 unified diff text")
     try:
@@ -438,7 +441,7 @@ def submit_patch(
             os.fsync(target.fileno())
         return submit_result(
             run_id, patch_path=str(path), principal=server_principal(),
-            attempt_id=attempt_id,
+            attempt_id=token,
         )
     finally:
         try:
