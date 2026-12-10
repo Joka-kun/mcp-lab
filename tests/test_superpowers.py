@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,6 +75,12 @@ class SuperpowersSkillTests(unittest.TestCase):
     def test_manifest_cannot_redirect_a_skill_to_another_package_file(self):
         self.manifest["components"][0]["skills"][0]["path"] = "README.md"
         with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "pin"):
+            superpowers.read_skill("test-skill")
+
+    def test_fifo_skill_file_is_rejected_without_blocking(self):
+        self.skill_path.unlink()
+        os.mkfifo(self.skill_path)
+        with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "regular file"):
             superpowers.read_skill("test-skill")
 
     def test_symlinked_skill_file_is_rejected(self):
