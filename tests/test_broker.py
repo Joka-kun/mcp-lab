@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import threading
@@ -802,10 +803,40 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
             result = _handle(self.service, self.start_request(expected_tree=staged_tree))
         self.assertEqual(result["state"], "done")
         self.assertNotEqual(captured["workspace"], self.checkout)
-        self.assertIn("staged", str(captured["workspace"]))
+        self.assertIn("broker-staging", str(captured["workspace"]))
         self.assertEqual(captured["value"], "modified\n")
         self.assertEqual(captured["extra"], "added\n")
         # The broker-private staging copy is removed after the worker ends.
+        self.assertFalse(captured["workspace"].exists())
+
+    def test_staged_checkout_is_readable_by_daemon_group_but_not_group_writable(self):
+        captured: dict = {}
+
+        def inspect(image, argv, workspace, home, variables, **kwargs):
+            staged = Path(workspace)
+            staged_info = staged.stat()
+            sample_info = (staged / "value.txt").stat()
+            captured.update(
+                workspace=staged,
+                staged_gid=staged_info.st_gid,
+                staged_mode=stat.S_IMODE(staged_info.st_mode),
+                sample_gid=sample_info.st_gid,
+                sample_mode=stat.S_IMODE(sample_info.st_mode),
+            )
+            return ProcessResult(0, "checked\\n", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=inspect):
+            result = _handle(self.service, self.start_request())
+
+        self.assertEqual(result["state"], "done")
+        self.assertEqual(captured["workspace"].parent, self.service._staging_root)
+        self.assertEqual(captured["staged_gid"], os.getgid())
+        self.assertEqual(captured["sample_gid"], os.getgid())
+        self.assertTrue(captured["staged_mode"] & stat.S_IRGRP)
+        self.assertTrue(captured["staged_mode"] & stat.S_IXGRP)
+        self.assertFalse(captured["staged_mode"] & stat.S_IWGRP)
+        self.assertTrue(captured["sample_mode"] & stat.S_IRGRP)
+        self.assertFalse(captured["sample_mode"] & stat.S_IWGRP)
         self.assertFalse(captured["workspace"].exists())
 
     def test_content_substituted_during_staging_is_refused(self):
