@@ -273,6 +273,29 @@ class BrokerServiceTests(_BrokerTestCase):
         service.handle(self.start_request(idempotency_key="run-2:attempt-1"), peer_uid=None, peer_pid=1)
         self.assertTrue(self.launches[-1]["rootless"])
 
+    def test_rootless_broker_sidecar_passes_its_mapped_identity_to_workers(self):
+        config = BrokerConfig(
+            socket_path=self.root / "broker-sidecar.sock",
+            execution_root=self.execution_root,
+            data_dir=self.root / "broker-sidecar-data",
+            workspace_root=self.execution_root,
+            image_allowlist=("fixture:latest",),
+            rootless_worker_user="65532:65532",
+        )
+        with patch.object(BrokerService, "_detect_rootless", return_value=True):
+            service = BrokerService(config, home=self.root / "home-sidecar")
+        self.addCleanup(service.close)
+
+        result = service.handle(
+            self.start_request(idempotency_key="run-sidecar:attempt-1"),
+            peer_uid=65532,
+            peer_pid=2,
+        )
+
+        self.assertEqual(result["state"], "done")
+        self.assertTrue(self.launches[-1]["rootless"])
+        self.assertEqual(self.launches[-1]["rootless_user"], "65532:65532")
+
     def test_an_undetectable_daemon_degrades_to_the_rootful_default(self):
         # The shared fixture answers every probe with empty stdout.
         self.assertFalse(self.service._rootless)  # noqa: SLF001
