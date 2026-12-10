@@ -302,3 +302,26 @@ outstanding items are deployment-host prerequisites (service user, CLI
 installation, host paths). Residual risk, documented: a coordinator
 compromised at the broker's own uid is a host-level compromise outside this
 boundary, and production topology migration remains an operator decision.
+
+
+## Local Git publication
+
+The broker exposes one additional named operation, `workspace.git.publish`. It is not a shell or a general Git proxy. The Core sends a bounded base64 candidate patch, the registered `workspace_id`, the verified base/tree hashes, the run and attempt IDs, and `confirmed=true`. The broker accepts only a registered workspace below its configured `workspace_root` (the same catalog as `MCP_LAB_PROJECTS_ROOT`).
+
+The operation uses a temporary `GIT_INDEX_FILE` under the broker's private data directory. It applies the patch with `git apply --cached`, enumerates candidate paths, validates repository-relative paths and regular-file modes, checks the candidate paths against dirty, untracked and ignored user files, and requires `git write-tree` to equal the independently verified tree hash. It also requires the current `HEAD` to equal the recorded base commit.
+
+On success it creates a commit with the verified tree and the recorded base as its sole parent, then creates the deterministic branch:
+
+```text
+mcp-lab/run-<run-id>-attempt-<attempt-id>
+```
+
+Ref creation is create-only (compare-and-swap against an all-zero object ID). A retry returns the existing commit only when its parent and tree match exactly; a conflicting ref is never moved. The operation never checks out files, changes `HEAD`, writes the source worktree, or uses the user's real index. It writes Git objects plus the new branch ref/reflog and records a broker audit receipt. Candidate paths that intersect dirty, untracked or ignored local data cause a fail-closed refusal.
+
+The broker service needs a separate `workspace_root`; `execution_root` remains the private staging area for workers and is not the project catalog. Configure `MCP_LAB_PROJECTS_ROOT` in the broker service to match Core. The broker runs as UID 65532 by default and needs write access only to each repository's `.git/objects`, `.git/refs` and `.git/logs`. Prepare those ACLs once from the MCP Lab checkout:
+
+```sh
+sudo bash scripts/grant-git-publish-acl.sh /path/to/project-catalog
+```
+
+The script does not grant write access to project files or the user's index. If the broker lacks the required metadata ACLs, `workspace.git.publish` fails with a remediation message. The Core MCP tool additionally requires the current attempt lease and explicit user confirmation before calling the broker.
