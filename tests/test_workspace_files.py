@@ -102,6 +102,10 @@ class WorkspaceFileTests(unittest.TestCase):
 
     def test_fifo_paths_are_rejected_without_blocking(self):
         fifo = self.repo / "pipe.txt"
+        fifo.write_text("regular placeholder\n", encoding="utf-8")
+        self.git("add", "pipe.txt")
+        self.git("commit", "-qm", "track FIFO fixture")
+        fifo.unlink()
         os.mkfifo(fifo)
         with self.assertRaisesRegex(WorkspaceFileError, "regular"):
             read_file(self.workspace_id, "pipe.txt", "worktree")

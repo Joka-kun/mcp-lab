@@ -351,8 +351,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         resolved_profile.assert_called_once_with("python-tests")
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
-                            agent_id="agent-a", patch_path=None, executor=None,
-                            spec_change="my-change", project_id="proj",
+                            agent_id="agent-a", spec_change="my-change", project_id="proj",
                         )
 
                         # Pure reads: no agent_id, no attempt token.
@@ -566,14 +565,14 @@ if eager:
                 self.assertNotIn("dev_publish", tools)
                 self.assertIn("dev_publish_export", tools)
                 self.assertIn("dev_publish_local", tools)
-                local_properties = tools["dev_publish_local"].inputSchema["properties"]
+                local_properties = tools["dev_publish_local"].input_schema["properties"]
                 self.assertIn("run_id", local_properties)
                 self.assertIn("attempt_id", local_properties)
                 self.assertIn("confirmed", local_properties)
                 self.assertIn("dev_record_publication", tools)
-                publication_properties = tools["dev_record_publication"].inputSchema["properties"]
+                publication_properties = tools["dev_record_publication"].input_schema["properties"]
                 self.assertIn("confirmed", publication_properties)
-                properties = tools["dev_claim"].inputSchema["properties"]
+                properties = tools["dev_claim"].input_schema["properties"]
                 self.assertIn("profile_id", properties)
                 self.assertNotIn("worker_image", properties)
                 self.assertNotIn("check", properties)
