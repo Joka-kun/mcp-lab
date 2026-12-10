@@ -334,7 +334,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             component.assert_not_called()
             initialize.assert_not_called()
             marker = state / f"beads-{workspace_id.id}.ready"
-            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1\n")
+            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1")
             self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
 
         self.assertEqual(resolved, store)
@@ -363,7 +363,7 @@ class BeadsAuthoringTests(unittest.TestCase):
                 resolved = beads.ensure_workspace_store(self.project_root, workspace_id.id)
             component.assert_not_called()
             initialize.assert_not_called()
-            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1\n")
+            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1")
 
         self.assertEqual(resolved, store)
 
