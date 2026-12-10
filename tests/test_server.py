@@ -48,8 +48,8 @@ _BASE_TOOLS = {
     "developer_skills_list",
     "developer_skill_read",
 }
-# The read/authority boundary: the state-changing developer tools are
-# behind the read-only flag, the pure reads stay available in both modes.
+# The canonical catalog stays visible in every profile. Read-only calls
+# are gated at invocation when they expose source files or publication handoff.
 _DEV_READ_TOOLS = {
     "dev_git_status",
     "dev_read_file",
@@ -725,9 +725,21 @@ if eager:
                 denied_local = await session.call_tool("dev_publish_local", {
                     "run_id": "0" * 32, "attempt_id": "0" * 32, "confirmed": True,
                 })
+                denied_source_read = await session.call_tool("dev_read_file", {
+                    "workspace_id": "missing", "path": "README.md",
+                })
+                denied_preview = await session.call_tool("dev_publish_preview", {
+                    "run_id": "0" * 32,
+                })
+                denied_export = await session.call_tool("dev_publish_export", {
+                    "run_id": "0" * 32, "attempt_id": "0" * 32, "confirmed": True,
+                })
                 self.assertTrue(denied_unregister.is_error)
                 self.assertTrue(denied_create.is_error)
                 self.assertTrue(denied_local.is_error)
+                self.assertTrue(denied_source_read.is_error)
+                self.assertTrue(denied_preview.is_error)
+                self.assertTrue(denied_export.is_error)
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
         host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
