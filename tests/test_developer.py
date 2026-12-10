@@ -480,6 +480,7 @@ class DeveloperServiceTests(unittest.TestCase):
         local_branch = f"mcp-lab/run-{run_id}-attempt-{token}"
         local_commit = "a" * 40
         local_receipt = {
+            "workspace_id": verified_record["workspace_id"],
             "attempt_id": token,
             "branch": local_branch,
             "commit_sha": local_commit,
@@ -498,6 +499,16 @@ class DeveloperServiceTests(unittest.TestCase):
             }
             from mcp_lab.orchestrator import _save
 
+            _save(directory, run)
+        # A receipt from another workspace must never close this workspace's task.
+        with _locked_run(run_id) as (directory, run):
+            run["local_publication"]["workspace_id"] = "other-workspace"
+            _save(directory, run)
+        with self.assertRaisesRegex(ValueError, "local publication receipt"):
+            developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
+        self.assertFalse(self.beads.closed_reason)
+        with _locked_run(run_id) as (directory, run):
+            run["local_publication"]["workspace_id"] = verified_record["workspace_id"]
             _save(directory, run)
         # A missing or superseded token is refused, never bypassed.
         with self.assertRaisesRegex(ValueError, "required"):
