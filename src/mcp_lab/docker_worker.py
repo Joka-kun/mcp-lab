@@ -75,6 +75,7 @@ def launch(
     container: str | None = None,
     rootless: bool = False,
     rootless_user: str = "0:0",
+    rootless_groups: tuple[int, ...] = (),
 ) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
@@ -84,6 +85,13 @@ def launch(
         or any(int(part) > 65535 for part in rootless_user.split(":"))
     ):
         raise ValueError("rootless worker user must be a numeric UID:GID pair in the range 0..65535")
+    if any(
+        not isinstance(group, int) or isinstance(group, bool) or group < 0 or group > 65535
+        for group in rootless_groups
+    ):
+        raise ValueError("rootless worker supplementary groups must be numeric GIDs in the range 0..65535")
+    if rootless_groups and not rootless:
+        raise ValueError("supplementary rootless worker groups require a rootless Docker daemon")
     memory = RUN_MEMORY_BYTES if memory_bytes is None else memory_bytes
     if not isinstance(memory, int) or isinstance(memory, bool) or memory < 1024 * 1024:
         raise ValueError("the worker memory limit must be an integer of at least 1 MiB")
@@ -110,17 +118,17 @@ def launch(
             shutil.copyfile(path, inputs / key)
         if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
             raise ValueError("Docker worker bind source contains unsupported characters")
-        # A host-side rootless Broker uses namespace root by default because
-        # its staging tree belongs to the daemon user. A Broker sidecar can
-        # select its own mapped UID/GID so the worker and sidecar share access
-        # to the private staging tree without running as container root.
+        # Rootless Broker and Worker use the same non-root mapped UID/GID.
+        # The supplementary daemon group is read-only on the staged bind source
+        # and grants the rootless daemon path traversal, never source-tree writes.
         user_flag = ["--user", rootless_user] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        group_flags = [flag for group in rootless_groups for flag in ("--group-add", str(group))]
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
             f"--memory={memory // (1024 * 1024)}m", f"--cpus={cpu_budget:g}",
             f"--pids-limit={pids}",
-            *user_flag,
+            *user_flag, *group_flags,
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",
             "--mount", f"type=bind,source={inputs},target=/inputs,readonly",
