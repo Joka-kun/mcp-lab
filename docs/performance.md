@@ -185,7 +185,7 @@ Measured directly on the Olympus mini-PC production host (AMD Ryzen 7 8845HS, 16
 - **No regression** relative to the historical container measurements: the production-host CLI status (47.3 ms) is well below the earlier container baseline (185.5 ms at `4718e02e`), confirming that command-scoped imports and the receipt-based status path work correctly on the production host.
 - **Tool calls are sub-15 ms** (lab_status 12.0 ms, developer_components 6.7 ms), indicating healthy broker and state access.
 
-## Worker concurrency measurement (2026-12-08, corrected methodology)
+## Historical worker concurrency measurement (2026-12-08; before the 512-PID deployment)
 
 Controlled test on the Olympus mini-PC production host with lightweight disposable Git workspaces (5 Python files each, trivial check command `python -c "print('ok')"`). The broker's aggregate admission budgets: 8 concurrent workers / 8 CPUs / 8 GiB RAM / 256 PIDs. Host: AMD Ryzen 7 8845HS (16 cores), 30 GiB RAM (11 Gi available), no swap, NVMe.
 
@@ -258,9 +258,9 @@ The status API's `worker_capacity: 16` is misleading for capacity planning: it r
 
 ### Recommendation
 
-The current broker configuration is appropriate for the production host's actual available resources and workload profile. The PIDs budget (256) correctly limits lightweight worker concurrency to ~4, which is consistent with the host's shared-resource environment. If the operator wants higher concurrency for lightweight tasks, increasing `--max-total-pids` in the broker unit is the minimal change. For heavier workloads, per-worker resource limits should be tuned based on measured consumption.
+At the time of this initial measurement, the broker's PIDs budget was 256, limiting lightweight worker concurrency to about four. The subsequent PID-aware deployment raised the budget to 512 and qualified up to eight workers; see the following section. This earlier 256-PID recommendation is historical, not the current broker configuration. For heavier workloads, per-worker limits must be tuned from workload-specific measurements.
  
- ## PID-aware capacity deployment (2026-12-08)
+ ## Historical PID-aware capacity deployment (2026-12-08; revision `3defa7d1`)
  
  The production host now runs commit `3defa7d1` with the PID-aware resource admission and dynamic worker capacity feature, eliminating the artificial ~4-worker concurrency limit for lightweight tasks.
  
@@ -391,7 +391,7 @@ Raw benchmark results are retained at `/tmp/benchmark_scratch/benchmark_results.
 
 ### Conclusion
 
-The PID-aware capacity feature (commit `3defa7d1`) is **fully qualified** on the production host. The corrected harness confirms:
+The PID-aware capacity feature (commit `3defa7d1`) was qualified on the production host for the recorded 2026-12-08 revision. This is historical evidence for that revision; PR #179 / MCP Interface v9 requires separate qualification. The corrected harness confirmed:
 1. Worker concurrency scales correctly up to the broker's 8-worker limit (no artificial PIDs bottleneck)
 2. Throughput scales near-linearly with worker count
 3. Broker admission control is robust (no spurious refusals, proper reservation management)
@@ -399,7 +399,7 @@ The PID-aware capacity feature (commit `3defa7d1`) is **fully qualified** on the
 5. The production deployment is ready for operator use with capacity-aware dispatching
 
 Raw samples and exact revision metadata are retained at `/tmp/mcp-lab-perf-baseline-20261208.json` on the production host (outside the repository).
-## Test Suite Qualification (2026-12-08, commit 988c43cb)
+## Historical test suite qualification (2026-12-08, commit `988c43cb`)
 
 Full qualification run completed with all critical P0 fixes verified:
 
@@ -443,9 +443,9 @@ The impossible vs temporary admission control distinction is fully qualified:
 - Impossible takes precedence over temporary shortage
 - Temporary shortage correctly classified as "admission" not "resource_impossible"
 
-### Production Readiness
+### Historical production-readiness evidence for the 2026-12-08 revision
 
-All critical P0 reliability fixes are qualified and committed:
+The following P0 reliability fixes were qualified and committed for the recorded 2026-12-08 revision; this is not an acceptance claim for later changes:
 1. ✅ Impossible vs temporary admission control (988c43cb)
 2. ✅ Core+Broker deployment transactionality (34136599)
 3. ✅ Docker isolation qualification false positive elimination (f5429454)
@@ -461,7 +461,7 @@ All critical P0 reliability fixes are qualified and committed:
 Raw test outputs and revision metadata are retained in the session scratch directory.
 
 
-## Self-hosted execution proof qualification (2026-12-08)
+## Historical self-hosted execution proof (2026-12-08, recorded build)
 
 MCP Lab executed a real workflow cycle over its own repository through the Host Execution Broker, completing the self-hosting qualification goal. This demonstrates the platform can run production-grade workflow execution against itself end to end.
 
@@ -502,4 +502,4 @@ MCP Lab executed a real workflow cycle over its own repository through the Host 
 
 ### Conclusion
 
-MCP Lab is fully self-hosted. The production host runs the canonical MCP_Lab deployment with the Host Execution Broker, and the platform has proven it can execute real workflow cycles over its own repository with full isolation and verification.
+This proof qualified the recorded 2026-12-08 build only. It demonstrates that the then-current deployment could execute an isolated workflow against its own repository; it does not qualify the later PR #179 / MCP Interface v9 candidate or its current deployment and hosted acceptance.
