@@ -82,7 +82,7 @@ def _read_pinned_file(path_value: str, expected_blob_sha: str) -> tuple[str, int
         try:
             fd = os.open(
                 relative.parts[-1],
-                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
                 dir_fd=current_fd,
             )
         except OSError as exc:
