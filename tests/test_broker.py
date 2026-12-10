@@ -1629,7 +1629,7 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.assertFalse(branch_ref.exists())
 
-    def test_local_publication_refuses_symlink_and_gitlink_entries(self):
+    def test_local_publication_refuses_symlink_entries(self):
         patch, tree = self._candidate_special_entry("outside-link", symlink=True)
         with self.assertRaisesRegex(BrokerError, "symlink, submodule or non-regular"):
             _handle(self.service, self._request(patch, tree))
