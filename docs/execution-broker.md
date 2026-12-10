@@ -195,11 +195,9 @@ is the documented path to remove that equivalence.
 
 ## Why the current Broker is host-side
 
-The metadata-only Git ACL is granted to the real host UID 65532. Under rootless Docker, container UID 65532 maps into the daemon user's subordinate UID range rather than host UID 65532; the rootless daemon user itself is the identity mapped from container UID 0. A sidecar running as namespace root can access the rootless Docker socket, but it also maps to the rootless daemon owner. If that owner also owns the project checkout, a read-write project-root mount would weaken the boundary from Git-metadata-only writes to full project-tree writes.
+The metadata-only Git ACL is granted to the real host UID 65532. Under rootless Docker, container UID 65532 maps into the daemon user's subordinate UID range rather than host UID 65532; the rootless daemon user itself is the identity mapped from container UID 0. A sidecar running as namespace root can access the rootless Docker socket, but it also maps to the owner of the project checkout. Giving that process a read-write project-root mount would weaken the current boundary from Git-metadata-only writes to full project-tree writes.
 
-**Path identity is not inherently a host-process advantage.** A Compose sidecar can preserve the required host paths by bind-mounting the project catalog, execution root, state and socket directories at the same absolute paths used by Core and the Docker daemon. The current service template uses the host namespace because it already has a stable host UID 65532; the real unresolved issue is rootless identity and least-privilege Git writes, not an inability of containers to see identical paths.
-
-The current systemd unit is only a temporary, not-yet-installed host adapter and is not accepted as satisfying the strict Docker-only deployment requirement. A viable Compose design must keep the Docker socket out of Core, give Broker a dedicated host identity that can read project sources but write only Git metadata, expose only the bounded Broker UDS to Core, and preserve identical host/container paths for worker bind mounts. One candidate is a dedicated rootless Docker daemon account with read/traverse ACLs on the project catalog and write ACLs only on `.git/objects`, `.git/refs` and `.git/logs`; another is to defer local Git publication and use the explicitly confirmed GitHub handoff for repositories with a binding. Neither design is qualified yet. The deployment task remains blocked until the chosen design passes real rootless Docker, ACL, worker, publication and rollback tests on the mini-PC.
+The current systemd unit is therefore only a temporary, not-yet-installed host adapter. It preserves the least-privilege ACL and is not accepted as satisfying the user's strict Docker-only deployment requirement. A Compose replacement must solve Docker-socket access and Git-metadata-only writes without putting the socket in Core or granting Broker unrestricted worktree writes. The deployment task remains blocked until that design is tested on the rootless mini-PC.
 
 ## Performance
 
@@ -250,13 +248,11 @@ authorization, audit and IPC layer costs roughly 10 ms per worker.
 - Production topology migration: the repository templates now define the
   hardened topology — Core container in `MCP_LAB_EXECUTION_MODE=broker`
   (`compose.yaml`), identical-path state and socket-directory binds
-  (`deploy/compose.minipc.yaml`), and the broker as a deployment-host service
-  (`deploy/mcp-lab-broker.service`). Worker bind mounts must resolve to the
-  same paths on the host and inside Core and Broker; a Compose sidecar can
-  satisfy this only when every required host path is explicitly mounted at
-  the identical absolute target. The remaining sidecar blocker is the
-  rootless daemon identity and metadata-only Git ACL, not path identity by
-  itself. The live production deployment still runs the previous layout;
+  (`compose.override.yaml`), and the broker as a deployment-host service
+  (`deploy/mcp-lab-broker.service`). The identical-path convention is a
+  requirement: worker bind mounts must resolve to the same paths on the host
+  and inside the Core container, which a containerized broker cannot
+  guarantee. The live production deployment still runs the previous layout;
   switching it is an operator deployment decision (a future
   `scripts/compose-update.sh --confirm` cycle plus host preparation of
   `/var/lib/mcp-lab/.state`, `/run/mcp-lab` and the broker service user).

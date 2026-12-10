@@ -63,6 +63,27 @@ class WorkspaceFileTests(unittest.TestCase):
         states = {item["path"]: item for item in result["changed_files"]}
         self.assertTrue(states["source.py"]["unstaged"])
         self.assertTrue(states["new.py"]["untracked"])
+        self.assertEqual(result["head_sha"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(result["branch"], self.git("branch", "--show-current"))
+
+    def test_git_status_reports_no_branch_for_detached_head(self):
+        head = self.git("rev-parse", "HEAD")
+        self.git("checkout", "--detach", "-q", head)
+        result = git_status(self.workspace_id)
+        self.assertEqual(result["head_sha"], head)
+        self.assertIsNone(result["branch"])
+
+    def test_git_status_truncates_only_when_more_than_limit_entries_exist(self):
+        for index in range(500):
+            (self.repo / f"untracked-{index:03}.txt").write_text("new\\n", encoding="utf-8")
+        exact_limit = git_status(self.workspace_id)
+        self.assertEqual(len(exact_limit["changed_files"]), 500)
+        self.assertFalse(exact_limit["truncated"])
+
+        (self.repo / "untracked-500.txt").write_text("new\\n", encoding="utf-8")
+        over_limit = git_status(self.workspace_id)
+        self.assertEqual(len(over_limit["changed_files"]), 500)
+        self.assertTrue(over_limit["truncated"])
 
     def test_ignored_files_are_not_readable(self):
         (self.repo / "ignored.txt").write_text("secret\n", encoding="utf-8")

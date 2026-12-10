@@ -503,3 +503,19 @@ MCP Lab executed a real workflow cycle over its own repository through the Host 
 ### Conclusion
 
 This proof qualified the recorded 2026-12-08 build only. It demonstrates that the then-current deployment could execute an isolated workflow against its own repository; it does not qualify the later PR #179 / MCP Interface v9 candidate or its current deployment and hosted acceptance.
+
+
+## Git workspace status metadata lookup (2026-12-11)
+
+The workspace status path previously started separate Git processes for the current HEAD and branch name. It now obtains both with one git rev-parse HEAD --abbrev-ref HEAD invocation, while retaining the post-status HEAD recheck that detects a concurrent branch move.
+
+A synthetic temporary Git repository was measured with 30 warm-ups and 400 individually timed samples per variant:
+
+| Metadata lookup | p50 | p95 |
+|---|---:|---:|
+| Separate rev-parse HEAD + symbolic-ref processes | 2.6150 ms | 3.6459 ms |
+| Combined rev-parse HEAD --abbrev-ref HEAD process | 1.2921 ms | 2.1221 ms |
+
+The p50 for this two-command identity lookup fell by 50.6%. This is a subprocess microbenchmark, not an end-to-end git_status measurement or a mini-PC result.
+
+The status result also now marks the 500-entry limit as truncated only when additional NUL-delimited entries remain. Exactly 500 changed files are no longer reported as truncated; 501 still are. Regression tests cover the exact boundary and detached HEAD behavior. The full project test suite remains pending.

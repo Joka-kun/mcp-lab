@@ -1,13 +1,12 @@
 # MCP Lab Host Execution Broker — systemd service template.
 #
 # The broker is the only Docker-privileged component of the hardened
-# topology. This temporary adapter runs directly on the deployment host;
-# a Compose sidecar could preserve worker bind paths too, but only with
-# explicit identical-path mounts for the project catalog, execution root,
-# state and socket directories. The unresolved sidecar issue is rootless
-# daemon identity and metadata-only Git ACL, not path identity by itself.
-# The Core container reaches this adapter through the shared socket directory
-# (see deploy/compose.minipc.yaml).
+# topology and runs directly on the deployment host (not inside a
+# container): worker bind mounts must resolve to paths that are identical
+# on the host and inside the Core container, which a containerized broker
+# cannot guarantee. The Core container reaches the broker through the
+# broker socket directory bind-mounted at the identical path
+# (see compose.override.yaml).
 #
 # Deployment-host prerequisites:
 #   - The host state directory exists at /var/lib/mcp-lab/.state and is

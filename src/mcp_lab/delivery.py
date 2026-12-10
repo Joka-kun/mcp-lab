@@ -354,11 +354,8 @@ def publish_local_run(
         if not isinstance(expected_tree, str) or review.get("verified_tree") != expected_tree:
             raise ValueError("review does not cover the current verified tree")
         previous = run.get("local_publication")
-        if previous is not None:
-            if not isinstance(previous, dict):
-                raise ValueError("the stored local publication receipt is invalid")
-            if previous.get("attempt_id") != attempt_id:
-                raise ValueError("this run already has a local publication receipt for a different attempt")
+        if previous is not None and previous.get("attempt_id") != attempt_id:
+            raise ValueError("this run already has a local publication receipt for a different attempt")
 
         with _workflow_scratch(directory) as stage:
             _, _, patch_path, tree = _snapshot(directory, stage, run)

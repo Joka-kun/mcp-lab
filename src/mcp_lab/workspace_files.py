@@ -151,17 +151,18 @@ def _head_blob(root: Path, path: str, revision: str) -> bytes:
 def git_status(workspace_id: str) -> dict[str, Any]:
     """Return bounded tracked/staged/unstaged/untracked state without file contents."""
     root = _workspace(workspace_id)
-    head = _git(root, "rev-parse", "HEAD").strip()
+    identity = _git(root, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").splitlines()
+    if len(identity) != 2:
+        raise WorkspaceFileError("Git did not return a valid HEAD and branch identity")
+    head, branch_name = identity
     if not _SHA.fullmatch(head):
         raise WorkspaceFileError("Git did not return a valid HEAD object ID")
-    try:
-        branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
-    except WorkspaceFileError:
-        branch = None
+    branch = None if branch_name == "HEAD" else branch_name
     raw = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", max_output=65_536)
     entries = raw.split("\0")
     changes: list[dict[str, Any]] = []
     index = 0
+    truncated = False
     while index < len(entries) and entries[index]:
         entry = entries[index]
         index += 1
@@ -181,6 +182,7 @@ def git_status(workspace_id: str) -> dict[str, Any]:
             "untracked": xy == "??",
         })
         if len(changes) >= _MAX_STATUS_ENTRIES:
+            truncated = any(entries[index:])
             break
     if _git(root, "rev-parse", "HEAD").strip() != head:
         raise WorkspaceFileError("Git HEAD changed while status was being collected")
@@ -190,7 +192,7 @@ def git_status(workspace_id: str) -> dict[str, Any]:
         "branch": branch,
         "clean": not changes,
         "changed_files": changes,
-        "truncated": len(changes) >= _MAX_STATUS_ENTRIES,
+        "truncated": truncated,
         "unstaged_diff_stat": _git(root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
         "staged_diff_stat": _git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
     }
