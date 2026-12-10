@@ -4,6 +4,11 @@ services:
     restart: unless-stopped
     environment:
       MCP_LAB_PROJECTS_ROOT: /olympus/hermes-data/projects
+      # Worker images are independently constrained by the host Broker's --image allowlist.
+      # These fixed argv profiles are operator-owned; ChatGPT selects only a profile ID.
+      MCP_LAB_TEST_PROFILES_JSON: >-
+        {"python-unit":{"worker_image":"mcp-lab:local","check":["/opt/mcp-lab/.venv/bin/python","-c","import sys,unittest; sys.path.insert(0,'src'); suite=unittest.defaultTestLoader.discover('tests'); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"]},"selfhost-proof":{"worker_image":"mcp-lab:local","check":["/opt/mcp-lab/.venv/bin/python","/source/scripts/selfhost/check.py"]}}
+      MCP_LAB_DEFAULT_TEST_PROFILE: python-unit
       # The project repo is owned by core (1000); the Core runs as 65532.
       # Scoped safe.directory lets the Core fetch from the repo without
       # git refusing dubious ownership. Targeted to the single repo path.
