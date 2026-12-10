@@ -12,8 +12,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version of the MCP tool contract. Version 8 adds autonomous Beads/OpenSpec/Superpowers workflows,
-# workspace-scoped source access, profile-bound execution and confirmed external publication.
+# Version of the MCP tool contract. Version 9 adds confirmed local Git branch publication to the
+# autonomous Beads/OpenSpec/Superpowers, workspace, profile-bound execution and review workflow.
 MCP_INTERFACE_VERSION = 9
 
 
