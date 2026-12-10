@@ -328,6 +328,14 @@ def _parser() -> argparse.ArgumentParser:
         "--rootless-worker-user", default="0:0",
         help="UID:GID for workers under a rootless daemon (default 0:0 for the host Broker adapter)",
     )
+    broker_run.add_argument(
+        "--rootless-worker-group-add", action="append", type=int, default=[],
+        help="supplementary GID added to rootless Workers (repeatable)",
+    )
+    broker_run.add_argument(
+        "--staging-gid", type=int, default=None,
+        help="GID shared with the rootless Docker daemon for read-only bind-source traversal",
+    )
     broker_run.set_defaults(handler="broker_run")
     return parser
 
@@ -763,6 +771,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_total_memory_bytes=budgets["max_total_memory_mib"] * 1024 * 1024,
                 max_total_pids=budgets["max_total_pids"],
                 rootless_worker_user=args.rootless_worker_user,
+                rootless_worker_groups=tuple(args.rootless_worker_group_add),
+                staging_gid=args.staging_gid,
             )
             service = BrokerService(config)
             server = BrokerServer(service, config)
