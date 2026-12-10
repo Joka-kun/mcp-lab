@@ -271,32 +271,45 @@ class BeadsAuthoringTests(unittest.TestCase):
         maintenance.assert_called_once_with()
         lock.assert_called_once_with(workspace_id, exclusive=False, create=False)
 
-    def test_writer_holds_shared_maintenance_barrier_for_native_command(self):
+    def test_writer_holds_shared_maintenance_and_workspace_locks_for_native_command(self):
         held = []
 
         @contextmanager
-        def barrier():
-            held.append(True)
+        def maintenance_barrier():
+            held.append("maintenance")
             try:
                 yield
             finally:
-                held.pop()
+                held.remove("maintenance")
+
+        @contextmanager
+        def workspace_lock(*args, **kwargs):
+            self.assertEqual(args, (self.workspace_id,))
+            self.assertEqual(kwargs, {"exclusive": False})
+            held.append("workspace")
+            try:
+                yield
+            finally:
+                held.remove("workspace")
+
+        def run_process(*args, **kwargs):
+            self.assertEqual(held, ["maintenance", "workspace"])
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
         with (
-            patch("mcp_lab.beads.maintenance_lock", barrier),
+            patch("mcp_lab.beads.maintenance_lock", maintenance_barrier) as maintenance,
+            patch("mcp_lab.beads._workspace_store_lock", side_effect=workspace_lock) as lock,
             patch("mcp_lab.beads.ensure_workspace_store", return_value=self.workspace / ".beads") as ensure,
             patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
-            patch(
-                "mcp_lab.beads.run_bounded_process",
-                return_value=SimpleNamespace(returncode=0, stdout="{}", stderr=""),
-            ) as process,
+            patch("mcp_lab.beads.run_bounded_process", side_effect=run_process) as process,
         ):
             with beads._writer(self.project_root, self.workspace_id, None) as run:
-                self.assertEqual(held, [True])
+                self.assertEqual(held, ["maintenance", "workspace"])
                 self.assertEqual(run("status"), (0, "{}", ""))
-                self.assertEqual(held, [True])
             self.assertEqual(held, [])
 
+        maintenance.assert_called_once_with()
+        lock.assert_called_once_with(self.workspace_id, exclusive=False)
         ensure.assert_called_once_with(self.project_root, self.workspace_id, manifest_path=None)
         process.assert_called_once()
 
@@ -339,7 +352,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             store = store_root / workspace_id.id
             store.mkdir(mode=0o700)
             (store / "embeddeddolt").mkdir(mode=0o700)
-            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
             marker = state / f"beads-{workspace_id.id}.ready"
             marker.write_bytes(b"")
             marker.chmod(0o600)
@@ -350,7 +363,7 @@ class BeadsAuthoringTests(unittest.TestCase):
                 resolved = beads.ensure_workspace_store(self.project_root, workspace_id.id)
             component.assert_not_called()
             initialize.assert_not_called()
-            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1")
+            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1\n")
 
         self.assertEqual(resolved, store)
 
