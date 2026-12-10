@@ -1,6 +1,7 @@
 """Read task details from the pinned Beads CLI in one registered workspace."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -33,10 +34,15 @@ _WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
     if path.is_symlink():
         raise ValueError("MCP Lab Beads state must not contain symbolic links")
-    if not path.exists():
-        if not create:
-            return False
-        path.mkdir(mode=0o700)
+    if create:
+        # Multiple workspaces may create the shared parent concurrently.
+        # Treat the winner's mkdir as success, then verify the resulting inode.
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    elif not path.exists():
+        return False
     info = path.lstat()
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -45,8 +51,6 @@ def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
     ):
         raise ValueError("MCP Lab Beads state directories must be owned, real and mode 0700")
     return True
-
-
 def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]:
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("a canonical registered workspace ID is required for Beads storage")
@@ -71,6 +75,35 @@ def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]
     return store, True
 
 
+@contextmanager
+def _workspace_store_lock(workspace_id: str) -> Iterator[None]:
+    """Serialize first-time provisioning across threads and processes per workspace."""
+    if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+        raise ValueError("a canonical registered workspace ID is required for Beads storage")
+    lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
+    descriptor = os.open(
+        lock_path,
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+        0o600,
+    )
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise PermissionError("Beads workspace lock must be an owner-only regular file")
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
 def workspace_store_path(workspace_id: str, workspace_root: Path | None = None) -> Path:
     """Resolve the existing project-local or external per-workspace Beads store."""
     _, root = resolve_workspace(workspace_id)
@@ -88,50 +121,63 @@ def _workspace_prefix(name: str) -> str:
 def ensure_workspace_store(
     project_root: Path, workspace_id: str, *, manifest_path: Path | None = None,
 ) -> Path:
-    """Provision an external Beads store on first write without touching the source checkout."""
+    """Provision one external Beads store on first write without touching the source checkout."""
     from mcp_lab.artifacts import component_install_status
 
     workspace, root = resolve_workspace(workspace_id)
     store, external = _workspace_store_details(workspace_id, root)
     if not external:
         return store
-    if (
-        store.is_dir()
-        and not (store / "embeddeddolt").is_symlink()
-        and (store / "embeddeddolt").is_dir()
-        and not (store / "config.yaml").is_symlink()
-        and (store / "config.yaml").is_file()
-    ):
-        return store
-    if store.exists() and any(store.iterdir()):
-        raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
-    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-    if executable is None:
-        raise ValueError("pinned Beads is not installed; run components install beads")
-    _assert_private_directory(store.parent, create=True)
-    _assert_private_directory(store, create=True)
-    with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
-        environment = _beads_environment(store, temporary)
-        environment["BD_NON_INTERACTIVE"] = "1"
-        result = run_bounded_process(
-            [
-                str(executable), "init", "--sandbox", "--quiet", "--stealth",
-                "--skip-agents", "--skip-hooks", "--non-interactive",
-                "--init-if-missing", "--prefix", _workspace_prefix(workspace.name),
-            ],
-            cwd=Path(temporary),
-            environment=environment,
-            timeout_seconds=120,
-            max_total_output_bytes=1024 * 1024,
-        )
-        if result.returncode:
-            detail = (getattr(result, "stderr", "") or result.stdout)[-1000:]
-            raise ValueError(
-                f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+
+    # Re-resolve and re-check only after taking the per-workspace process lock:
+    # another Core process may have completed initialization while we waited.
+    with _workspace_store_lock(workspace_id):
+        workspace, root = resolve_workspace(workspace_id)
+        store, external = _workspace_store_details(workspace_id, root)
+        if not external:
+            return store
+        if (
+            store.is_dir()
+            and not (store / "embeddeddolt").is_symlink()
+            and (store / "embeddeddolt").is_dir()
+            and not (store / "config.yaml").is_symlink()
+            and (store / "config.yaml").is_file()
+        ):
+            return store
+        if store.exists() and any(store.iterdir()):
+            raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
+        executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+        if executable is None:
+            raise ValueError("pinned Beads is not installed; run components install beads")
+        _assert_private_directory(store.parent, create=True)
+        _assert_private_directory(store, create=True)
+        with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
+            environment = _beads_environment(store, temporary)
+            environment["BD_NON_INTERACTIVE"] = "1"
+            result = run_bounded_process(
+                [
+                    str(executable), "init", "--sandbox", "--quiet", "--stealth",
+                    "--skip-agents", "--skip-hooks", "--non-interactive",
+                    "--init-if-missing", "--prefix", _workspace_prefix(workspace.name),
+                ],
+                cwd=Path(temporary),
+                environment=environment,
+                timeout_seconds=120,
+                max_total_output_bytes=1024 * 1024,
             )
-    if not (store / "embeddeddolt").is_dir():
-        raise RuntimeError("Beads initialization completed without an embedded Dolt store")
-    return store
+            if result.returncode:
+                detail = (getattr(result, "stderr", "") or result.stdout)[-1000:]
+                raise ValueError(
+                    f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+                )
+        if (
+            (store / "embeddeddolt").is_symlink()
+            or not (store / "embeddeddolt").is_dir()
+            or (store / "config.yaml").is_symlink()
+            or not (store / "config.yaml").is_file()
+        ):
+            raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
+        return store
 
 
 @contextmanager
