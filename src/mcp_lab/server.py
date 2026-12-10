@@ -441,6 +441,15 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.publish_preview(run_id)
 
     @server.tool()
+    def dev_publish_export(
+        run_id: str, attempt_id: str, confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """Export the exact reviewed candidate for ChatGPT's GitHub connector after confirmation."""
+        from mcp_lab import developer
+
+        return developer.publish_export(run_id, attempt_id, confirmed=confirmed)
+
+    @server.tool()
     def dev_task_search(workspace_id: str, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
         """Search a bounded projection of native Beads tasks so ChatGPT can reuse existing work."""
         from mcp_lab import developer
@@ -655,11 +664,28 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             return developer.review_work(run_id, attempt_id)
 
         @server.tool()
-        def dev_publish(run_id: str, attempt_id: str, confirmed: bool = False) -> dict[str, Any]:
-            """Create a draft PR for the bound GitHub project; explicit confirmation is mandatory."""
+        def dev_record_publication(
+            run_id: str,
+            attempt_id: str,
+            repository: str,
+            base: str,
+            base_commit: str,
+            branch: str,
+            commit_sha: str,
+            tree_sha: str,
+            pull_request_url: str,
+            draft: bool,
+            confirmed: bool = False,
+        ) -> dict[str, Any]:
+            """Record a Draft PR created through ChatGPT's connected GitHub integration."""
             from mcp_lab import developer
 
-            return developer.publish_work(run_id, attempt_id, confirmed=confirmed)
+            return developer.record_publication(
+                run_id, attempt_id,
+                repository=repository, base=base, base_commit=base_commit,
+                branch=branch, commit_sha=commit_sha, tree_sha=tree_sha,
+                pull_request_url=pull_request_url, draft=draft, confirmed=confirmed,
+            )
 
 
         @server.tool()
