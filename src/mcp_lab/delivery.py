@@ -203,6 +203,8 @@ def export_run(
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
+        if run.get("local_publication"):
+            raise ValueError("this run already has a local Git publication receipt")
         review = run.get("review") or {}
         if run.get("status") != "verified" or review.get("decision") != "approved":
             raise ValueError("publication export requires a verified run and approved review")
@@ -479,6 +481,8 @@ def record_external_publication(
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
+        if run.get("local_publication"):
+            raise ValueError("this run already has a local Git publication receipt")
         review = run.get("review") or {}
         latest_tree = (run.get("attempts") or [{}])[-1].get("verified_tree")
         if (
@@ -535,6 +539,8 @@ def publish_run(
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
+        if run.get("local_publication"):
+            raise ValueError("this run already has a local Git publication receipt")
         review = run.get("review", {})
         if run["status"] != "verified" or review.get("decision") != "approved":
             raise ValueError("delivery requires a verified run and an approved independent review")
