@@ -87,8 +87,16 @@ def complete_run(
         attempts = run.get("attempts") or []
         if not attempts or attempts[-1].get("verified_tree") != tree:
             raise ValueError("the review does not match the latest verified tree")
-        reason = f"MCP Lab run {run_id} tree {tree}"
-        receipt = {"task_id": task_id, "reason": reason}
+        base_commit = run.get("base_commit")
+        if not isinstance(base_commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_commit):
+            raise ValueError("the run does not contain a valid base commit")
+        reason = f"MCP Lab run {run_id} base {base_commit} tree {tree}"
+        receipt = {
+            "task_id": task_id,
+            "reason": reason,
+            "base_commit": base_commit,
+            "verified_tree": tree,
+        }
         previous = run.get("beads_outcome")
         if previous is not None and previous != receipt:
             raise ValueError("the run already has a different Beads outcome")
