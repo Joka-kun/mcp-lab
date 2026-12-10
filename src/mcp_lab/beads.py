@@ -9,12 +9,12 @@ import re
 import stat
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import run_bounded_process
-from mcp_lab.state import default_state_dir, private_state_dir, resolve_workspace
+from mcp_lab.state import default_state_dir, maintenance_lock, private_state_dir, resolve_workspace
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
@@ -89,16 +89,25 @@ def _external_store_is_initialized(store: Path) -> bool:
 
 
 @contextmanager
-def _workspace_store_lock(workspace_id: str) -> Iterator[None]:
-    """Serialize first-time provisioning across threads and processes per workspace."""
+def _workspace_store_lock(
+    workspace_id: str, *, exclusive: bool = True, create: bool = True,
+) -> Iterator[None]:
+    """Coordinate store initialization and use across threads and local processes."""
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("a canonical registered workspace ID is required for Beads storage")
     lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
-    descriptor = os.open(
-        lock_path,
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
-        0o600,
-    )
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    if create:
+        flags |= os.O_CREAT
+    try:
+        descriptor = os.open(lock_path, flags, 0o600)
+    except FileNotFoundError:
+        if create:
+            raise
+        # Read-only callers never create persistent lock state. A missing lock
+        # means this store predates managed provisioning and cannot be mid-init.
+        yield
+        return
     try:
         info = os.fstat(descriptor)
         if (
@@ -108,7 +117,7 @@ def _workspace_store_lock(workspace_id: str) -> Iterator[None]:
             or info.st_nlink != 1
         ):
             raise PermissionError("Beads workspace lock must be an owner-only regular file")
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        fcntl.flock(descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
         try:
             yield
         finally:
@@ -150,7 +159,7 @@ def ensure_workspace_store(
 
     # Re-resolve and re-check only after taking the per-workspace process lock:
     # another Core process may have completed initialization while we waited.
-    with _workspace_store_lock(workspace_id):
+    with maintenance_lock(), _workspace_store_lock(workspace_id):
         workspace, root = resolve_workspace(workspace_id)
         store, external = _workspace_store_details(workspace_id, root)
         if not external:
@@ -195,26 +204,35 @@ def _reader(
     from mcp_lab.artifacts import component_install_status
 
     _, root = resolve_workspace(workspace_id)
-    store = workspace_store_path(workspace_id, root)
-    if store.is_symlink() or not store.is_dir():
-        raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
-    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-    if executable is None:
-        raise ValueError("pinned Beads is not installed; run components install beads")
-    with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
-        environment = _beads_environment(store, temporary)
-        def read(*arguments: str) -> Any:
-            result = run_bounded_process(
-                [str(executable), "--readonly", "--sandbox", *arguments],
-                cwd=root, environment=environment, timeout_seconds=30,
-                max_total_output_bytes=1024 * 1024,
-            )
-            if result.returncode:
-                raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
-            return json.loads(result.stdout)
+    candidate, external = _workspace_store_details(workspace_id, root)
+    lock = (
+        _workspace_store_lock(workspace_id, exclusive=False, create=False)
+        if external and candidate.exists()
+        else nullcontext()
+    )
+    # If a managed first-write is in progress, wait for its exclusive lock
+    # without creating a lock file for an otherwise read-only workspace.
+    with lock:
+        store = workspace_store_path(workspace_id, root)
+        if store.is_symlink() or not store.is_dir():
+            raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
+        executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+        if executable is None:
+            raise ValueError("pinned Beads is not installed; run components install beads")
+        with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
+            environment = _beads_environment(store, temporary)
 
-        yield read
+            def read(*arguments: str) -> Any:
+                result = run_bounded_process(
+                    [str(executable), "--readonly", "--sandbox", *arguments],
+                    cwd=root, environment=environment, timeout_seconds=30,
+                    max_total_output_bytes=1024 * 1024,
+                )
+                if result.returncode:
+                    raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
+                return json.loads(result.stdout)
 
+            yield read
 
 
 def complete_run(
@@ -439,23 +457,28 @@ def _writer(
     """A bounded sandboxed Beads command runner for native ownership writes."""
     from mcp_lab.artifacts import component_install_status
 
-    store = ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
-    _, root = resolve_workspace(workspace_id)
-    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-    if executable is None:
-        raise ValueError("pinned Beads is not installed; run components install beads")
-    with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
-        environment = _beads_environment(store, temporary)
+    # Backup/restore takes the exclusive maintenance barrier. Keep the shared
+    # barrier for the whole native mutation, and a shared workspace lock so
+    # normal writers can overlap but cannot race a first-time initialization.
+    with maintenance_lock():
+        store = ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
+        _, root = resolve_workspace(workspace_id)
+        executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+        if executable is None:
+            raise ValueError("pinned Beads is not installed; run components install beads")
+        with _workspace_store_lock(workspace_id, exclusive=False):
+            with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
 
-        def run(*arguments: str) -> tuple[int, str, str]:
-            result = run_bounded_process(
-                [str(executable), "--sandbox", *arguments],
-                cwd=root, environment=environment, timeout_seconds=30,
-                max_total_output_bytes=1024 * 1024,
-            )
-            return result.returncode, result.stdout, getattr(result, "stderr", "")
+                def run(*arguments: str) -> tuple[int, str, str]:
+                    result = run_bounded_process(
+                        [str(executable), "--sandbox", *arguments],
+                        cwd=root, environment=environment, timeout_seconds=30,
+                        max_total_output_bytes=1024 * 1024,
+                    )
+                    return result.returncode, result.stdout, getattr(result, "stderr", "")
 
-        yield run
+                yield run
 
 
 class OwnershipError(ValueError):
