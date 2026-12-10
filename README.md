@@ -30,7 +30,7 @@ The [development workflow](docs/architecture.md#12-development-workflow) can ver
 
 Container execution is governed by one unambiguous mode configuration.
 Hardened deployments run the Host Execution Broker as a deployment-host
-service ([deploy/mcp-lab-broker.service](deploy/mcp-lab-broker.service)) and
+service ([deploy/mcp-lab-broker.service](deploy/mcp-lab-broker.service)). This is a temporary host-side exception, not strict Docker-only packaging; the unit template is not installed by Compose. Do not deploy it until the rootless UID/ACL boundary and the user's Docker-only requirement are reconciled.
 the Core container with `MCP_LAB_EXECUTION_MODE=broker` plus the broker
 socket mount. Broker execution is also the fail-closed default: a missing or
 unreachable broker fails the attempt explicitly, with no fallback to direct
