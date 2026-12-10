@@ -81,6 +81,10 @@ ChatGPT должен самостоятельно вести обычную ин
 
 ## 7. Последняя инженерная проверка — 2026-12-10
 
-- PR #179 остаётся Draft на ветке `request/workspace-file-git-access`; merge и rollout не выполнялись. Актуальный HEAD фиксируется в метаданных PR, чтобы не дублировать изменяемый SHA в roadmap.
-- В PR review зафиксированы два замечания до квалификации: (1) сериализовать first-write provisioning внешнего Beads store на уровне workspace и добавить multiprocessing regression test; (2) не раскрывать `worker_image` и `check` из операторских test profiles через общий `dev_test_profiles` MCP tool.
-- Оба замечания остаются открытыми. Не закрывать `mcplab-accept` и не считать repository-to-review workflow принятым до исправления и свежей проверки.
+- PR #179 остаётся Draft на ветке `request/workspace-file-git-access`; merge и production rollout не выполнялись. HEAD отслеживается метаданными PR, без дублирования изменяемого SHA.
+- **Beads first-write race — исправлено в коде:** внешнее хранилище теперь создаётся под owner-only per-workspace `flock`; workspace/store повторно разрешаются после получения блокировки, а общий каталог безопасно переживает одновременное создание для разных workspace. Добавлен multiprocessing test с четырьмя конкурентными первыми записями и проверкой ровно одного вызова инициализации.
+- **Раскрытие Worker profiles — исправлено в коде:** `dev_test_profiles` возвращает только `id` и признак `default`. Worker image и argv остаются внутри `resolve_test_profile`. Unit и MCP regression tests проверяют full, read-only и project-management подключения.
+- Оба замечания отражены в OpenSpec: добавлены сценарии безопасного discovery и конкурентной инициализации; соответствующие implementation tasks отмечены выполненными. Review threads оставлены открытыми до выполнения тестов.
+- **Верификация ещё не завершена:** тесты добавлены, но в этой сессии не запускались; полный unit suite, package build, strict OpenSpec validation и native Beads/OpenSpec/Codebase smoke не подтверждены. Не закрывать `mcplab-accept`, не сливать PR и не развёртывать кандидата до свежей проверки.
+- **Очистка:** в Git tree не обнаружены tracked cache/build artifacts (`__pycache__`, `.pyc`, `.venv`, `dist`, `build`). Рабочий roadmap уже сокращён до 7.6 KiB; исторические performance/recovery evidence оставлены в профильных документах, чтобы не терять воспроизводимость.
+- **Следующая оптимизация:** после прохождения correctness gates повторить same-host benchmark, добавить измерения peak RSS/idle CPU и профилировать реальные горячие пути. Не дробить крупные модули и не менять scheduler/Broker на основании размера файла без измерений.
