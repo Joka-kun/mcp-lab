@@ -16,7 +16,7 @@ from mcp_lab.state import private_state_dir, resolve_workspace
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_STATUS_ENTRIES = 500
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-_PROTECTED_DIRS = {".git", ".beads", ".state", ".mcp-lab", ".ssh", ".aws", ".azure"}
+_PROTECTED_DIRS = {".git", ".beads", ".state", ".mcp-lab", ".ssh", ".aws", ".azure", ".kube"}
 _SECRET_NAMES = {
     ".env", ".envrc", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
     "credentials.json", "secrets.json", "id_rsa", "id_ed25519", "known_hosts",
@@ -111,6 +111,13 @@ def _read_worktree(root: Path, parts: tuple[str, ...]) -> bytes:
                 total += len(chunk)
                 if total > _MAX_FILE_BYTES:
                     raise WorkspaceFileError("file exceeds the 256 KiB read limit")
+            after = os.fstat(fd)
+            if (
+                (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                or total != after.st_size
+            ):
+                raise WorkspaceFileError("file changed while it was being read")
             return b"".join(chunks)
         finally:
             os.close(fd)
@@ -118,9 +125,9 @@ def _read_worktree(root: Path, parts: tuple[str, ...]) -> bytes:
         os.close(current)
 
 
-def _head_blob(root: Path, path: str) -> bytes:
+def _head_blob(root: Path, path: str, revision: str) -> bytes:
     pathspec = f":(literal){path}"
-    listing = _git(root, "ls-tree", "-z", "HEAD", "--", pathspec, max_output=16_384)
+    listing = _git(root, "ls-tree", "-z", revision, "--", pathspec, max_output=16_384)
     if not listing:
         raise WorkspaceFileError("file does not exist in the current Git HEAD")
     record = listing.split("\0", 1)[0]
@@ -171,6 +178,8 @@ def git_status(workspace_id: str) -> dict[str, Any]:
         })
         if len(changes) >= _MAX_STATUS_ENTRIES:
             break
+    if _git(root, "rev-parse", "HEAD").strip() != head:
+        raise WorkspaceFileError("Git HEAD changed while status was being collected")
     return {
         "workspace_id": workspace_id,
         "head_sha": head,
@@ -193,7 +202,7 @@ def read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str,
     if not _SHA.fullmatch(head):
         raise WorkspaceFileError("Git did not return a valid HEAD object ID")
     if revision == "head":
-        data = _head_blob(root, path)
+        data = _head_blob(root, path, head)
         source = "head"
     else:
         pathspec = f":(literal){path}"
@@ -204,6 +213,8 @@ def read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str,
                 raise WorkspaceFileError("file is not tracked or visible as a non-ignored untracked file")
         data = _read_worktree(root, parts)
         source = "worktree"
+    if _git(root, "rev-parse", "HEAD").strip() != head:
+        raise WorkspaceFileError("Git HEAD changed while the file was being read")
     if len(data) > _MAX_FILE_BYTES or b"\x00" in data:
         raise WorkspaceFileError("file is binary or exceeds the 256 KiB text limit")
     try:
