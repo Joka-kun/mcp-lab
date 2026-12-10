@@ -29,6 +29,16 @@ Core and Broker use the same image digest/revision. The Broker has no host netwo
 
 Rootless Docker maps container UIDs/GIDs into the daemon user's host namespace. Never assume that container UID 65532 equals host UID 65532. Read the active daemon's `uid_map` and `gid_map` and resolve the exact host identity for the Broker's configured UID/GID. Reject ambiguous, missing or overlapping mappings.
 
+The Worker must use the same mapped host UID/GID as Broker for the
+broker-owned staged checkout. In the proposed UID-65532 sidecar, do not reuse
+the current host-Broker rootless `--user 0:0` override: Worker namespace root
+maps to the daemon account, while Broker-created staging belongs to the
+mapped UID 65532. Prefer running Worker as the same mapped UID/GID as Broker.
+The Docker daemon process must also be able to traverse the host staging path
+to create the bind mount; qualify that access separately from the container
+process identity. Any ACL added for daemon bind resolution must not grant
+worktree or Git-index writes.
+
 The Broker must run as an unprivileged mapped identity. The project catalog is mounted at the same absolute path in Core and Broker and is writable only in the Broker mount. Host ACLs grant that mapped identity:
 
 - read/traverse access to the project catalog and repository worktrees;

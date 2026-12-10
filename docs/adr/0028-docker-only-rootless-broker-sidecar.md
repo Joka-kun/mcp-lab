@@ -32,6 +32,13 @@ development adapters, not an accepted production topology.
 - Run Broker as a non-root mapped identity inside the rootless Docker user
   namespace. Resolve its host UID/GID from the active daemon mapping tables;
   never equate container UID 65532 with host UID 65532.
+
+- The Worker must use the same mapped host UID/GID as Broker for the
+  broker-owned staged checkout. The existing host-Broker rootless
+  `--user 0:0` override is not valid by default for a UID-65532 sidecar:
+  namespace root maps to the daemon account, not Broker's subordinate UID.
+  Prefer matching Broker's container UID/GID in Worker; any alternative must
+  prove least-privilege read access to staging without broadening project ACLs.
 - Grant Broker read/traverse access to registered project trees and write
   access only to `.git/objects`, `.git/refs` and `.git/logs`. Preserve the
   temporary Git index and atomic ref publication algorithm. Worktree files,

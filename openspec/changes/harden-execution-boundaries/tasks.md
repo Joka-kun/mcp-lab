@@ -60,7 +60,7 @@
 - [ ] 8.4 Add a Broker Compose service using the same image digest/revision as Core, a fixed `mcp-lab broker run` argv, rootless socket mount, unprivileged mapped identity, read-only root and no host network/capabilities.
 - [ ] 8.5 Bind project catalog, execution/state root and Broker UDS directory at identical absolute paths in Core, Broker and the Docker host; keep the project catalog read-only in Core.
 - [ ] 8.6 Update Compose contract tests: only Broker may mount the rootless Docker socket; Core must remain socket-free; both services must share one immutable image revision and the same-path bind contract.
-- [ ] 8.7 Requalify worker start/status/result/cancel, network isolation, resource limits, audit, cleanup and crash recovery through the Compose Broker on the target rootless mini-PC.
+- [ ] 8.7 Requalify worker start/status/result/cancel through the Compose Broker; prove Broker and Worker share the same mapped host UID/GID for staged checkout access, the Docker daemon can resolve the bind source, and network isolation, resource limits, audit, cleanup and crash recovery remain intact.
 - [ ] 8.8 Requalify confirmed local Git publication with metadata-only ACLs; verify exact parent/tree/ref and byte-for-byte unchanged worktree and real index.
 - [ ] 8.9 Requalify rootless daemon restart, Broker restart, UDS recreation, orphan reconciliation, reservation release, image upgrade and rollback.
 - [ ] 8.10 Remove the temporary systemd Broker template and host ACL helper only after all Docker-only acceptance checks pass; do not install them as production services.
