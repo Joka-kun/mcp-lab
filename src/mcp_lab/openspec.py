@@ -411,7 +411,7 @@ def _open_artifact_parent(root: Path, parts: tuple[str, ...], *, create_tail: bo
 
 
 def _read_at(parent_fd: int, filename: str) -> bytes | None:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(filename, flags, dir_fd=parent_fd)
     except FileNotFoundError:
