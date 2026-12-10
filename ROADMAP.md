@@ -4,9 +4,9 @@ MCP Lab is a standalone, local-first development system. OpenSpec owns requireme
 
 ## Local project catalog (2026-12-10)
 
-- Verified and attached ten live Git projects under the explicit mini-PC catalog. `MCP_Lab` retained workspace ID `16b8e4a9-a0cf-408b-ab0c-1d23ee083762`. `VPN/Tachyon` is the project name for the existing Git root `/olympus/hermes-data/projects/VPN`. Backup verified at `/var/lib/mcp-lab/.state/project-attachments-20261210T122531Z`.
-- `Home_Music/upstream` is a private Git checkout whose directory and Git metadata are mode 0700. The Core UID cannot read it. `Shiza/strata-candidate-v0.1.40.3` failed Git root verification and remains outside the catalog.
-- The v5 candidate in the existing project-registration branch combines the local running source lineage and the PR changes. It exposes explicit discovery and a catalog-scoped project-management profile. [Change and acceptance evidence](openspec/changes/expose-local-project-attachment/verification.md)
+- MCP v5 runs on the mini-PC from local source `cc7e6a0c`. The catalog is mounted read-only. Authenticated SSH opened the project-management profile with 17 tools. The Core-only rollout saved and verified a registry backup and retained its rollback image.
+- Eleven project bindings are live. `MCP_Lab` retained workspace ID `16b8e4a9-a0cf-408b-ab0c-1d23ee083762`. `VPN/Tachyon` uses the existing Git root `/olympus/hermes-data/projects/VPN`. `Home_Music/upstream` was attached after an operator-authorized read-only service ACL. The broken worktree `Shiza/strata-candidate-v0.1.40.3` points outside the machine's catalog.
+- The persistent Codex entry `mcp_lab_projects` uses the authenticated project-management profile. A separate hosted ChatGPT tool catalog remains to be connected. [Acceptance evidence](openspec/changes/expose-local-project-attachment/verification.md)
 
 ## MCP Lab status and source alignment (2026-12-10)
 
