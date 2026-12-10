@@ -131,6 +131,8 @@ mcp-lab workflow ci <run-id> --require-check "tests"
 
 The reviewer works in a fresh checkout of the tested patch and receives `MCP_LAB_REQUEST_FILE` and `MCP_LAB_PATCH_FILE`. It returns JSON with `decision` set to `approved` or `changes_requested`, plus a non-empty `summary`. If changes are requested, submit a new patch through `resume` and run review again after it passes checks.
 
+For the MCP developer workflow, set `MCP_LAB_REVIEWER` to an absolute executable path present in the selected worker image. Compose passes this optional value through but supplies no default; the reviewer runs in the isolated review checkout with the same request/patch file inputs. `dev_review` fails closed when it is unset. Do not use a host-only path or a placeholder.
+
 Publishing requires an authenticated `gh` CLI and write access to the selected GitHub repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes a branch and draft PR. The same verified tree on the same base and destination reuses the same change branch, including across runs. Request text and reviewer logs stay in local state. Verification, review and publication remove their temporary Git checkouts after use.
 
 ## Install and run

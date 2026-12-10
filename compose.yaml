@@ -22,6 +22,8 @@ services:
       # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
       MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
+      # Optional absolute executable path inside the selected worker image; no default is supplied.
+      MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
