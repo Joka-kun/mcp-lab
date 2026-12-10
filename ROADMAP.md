@@ -2,7 +2,7 @@
 
 ## Live Beads recovery and Scout preflight (2026-12-10)
 
-- Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The hosted Beads tool call remains to be checked. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
+- Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The operator confirmed the hosted ChatGPT call returned the same four tasks without errors. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
 - Dirty-tree Scout preflight measured 184.17 → 22.60 ms median by moving binary hashing after the clean-tree check. Shared Beads process environment across all three paths. Removed six generated package metadata files.
 - GitHub Actions rejected both PR checks before running a job because of account payment or spending limits. Local Docker tests, native qualification and Gitleaks completed.
 
