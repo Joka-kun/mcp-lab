@@ -1,6 +1,6 @@
 # Backup and recovery
 
-MCP Lab stores its workspace registry, workflow records and attempt history in SQLite. The files under the same state directory include queued inputs, patches, logs and review receipts. Back them up together. Beads keeps task and dependency state in one Dolt database per registered workspace. MCP Lab reuses `<workspace>/.beads` when present; otherwise the database lives in the private external store `<MCP_LAB_STATE_DIR>/beads/<workspace-id>` selected through `BEADS_DIR`. Use the bundled `bd backup` commands for that database. Retain the Git revisions and worker image referenced by pending runs. Keep deployment credentials in their existing separate secret store.
+MCP Lab stores its workspace registry, workflow records and attempt history in SQLite. The files under the same state directory include queued inputs, patches, logs and review receipts. Back them up together. Beads keeps task and dependency state in one Dolt database per registered workspace. MCP Lab reuses `<workspace>/.beads` when present; otherwise the database lives in the private external store `beads/<workspace-id>` under MCP Lab state, selected through `BEADS_DIR`. Use the bundled `bd backup` commands for that database. Retain the Git revisions and worker image referenced by pending runs. Keep deployment credentials in their existing separate secret store.
 
 The Host Execution Broker persists its worker intents, aggregate resource
 reservations and audit rows in its own SQLite store under the broker data
