@@ -38,15 +38,18 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 11. After confirmation, call dev_publish_export with the current attempt token. Use the connected GitHub integration (not the network-isolated MCP Core) to fetch the bound repository's default branch, require its head to equal the exported base commit, create a tree from the exported file operations, require the GitHub tree SHA to equal the verified tree, create the deterministic branch and Draft PR, then record it with dev_record_publication. Stop if the base moved, tree hashes differ or a branch conflicts.
 12. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
 
-## Canonical MCP tools added in PR #179
+## Canonical MCP Interface v8
+
+PR #179 adds 28 developer capabilities to the existing catalog. The resulting 52-tool catalog is identical across full, read-only and project-management connections. Permission ceilings are enforced at invocation: read-only denies state changes, source-file reads and publication handoff; project-management allows only catalog-scoped project attachment. No tool disappears from the advertised schema when a legacy profile is selected.
 
 - Beads: dev_task_search, dev_task_create, dev_task_update, dev_task_dependency; existing dev_tasks and ownership/completion lifecycle remain.
 - Workspace/Git: dev_git_status, dev_read_file, dev_submit_patch.
 - Review/publication handoff: dev_review, dev_publish_preview, dev_publish_export, dev_record_publication. The MCP Core never performs GitHub network writes; ChatGPT's connected GitHub integration creates the Draft PR after explicit confirmation.
-- Test profiles: dev_test_profiles lists only operator-configured worker images and test argv; dev_claim accepts a profile ID, never arbitrary commands or images.
+- Test profiles: dev_test_profiles lists only operator-configured worker images and fixed argv; dev_claim accepts a profile ID, never arbitrary commands or images.
 - OpenSpec: openspec_list, openspec_show, openspec_instructions, openspec_read_artifact, openspec_validate, openspec_create_change, openspec_write_artifact, openspec_archive.
 - Superpowers: developer_skills_list, developer_skill_read.
 - Codebase Memory: codebase_status and codebase_index, alongside existing search/trace.
+- Workspace/project registration remains CLI-controlled. MCP uses catalog discovery and explicitly selected project attachment; there is no unrestricted workspace_register tool.
 
 All operations are workspace-scoped and bounded. File reads reject traversal, symlink/hardlink/FIFO escapes, ignored files, common credential directories and key files, control directories and oversized/binary files. Git inspection disables external diff/textconv drivers. OpenSpec writes use no-follow directory traversal, atomic replacement and SHA-256 compare-and-swap; artifact reads/writes reject NUL and unsupported control characters. Patch submission accepts up to 2 MiB of UTF-8 unified diff and never writes implementation changes to the original source checkout. Review, export and publication receipts are bound to the current Beads attempt. Beads completion records run ID, base commit and verified tree. Export is available only for an approved review and registered GitHub project binding, requires confirmed=true, and is bounded to UTF-8 regular text files. GitHub writes happen through ChatGPT's connected GitHub integration after explicit confirmation; MCP Lab records the exact PR/commit/tree receipt and requires confirmed=true.
 
@@ -71,13 +74,12 @@ Example shape only — replace the image and executable with values already qual
 
 ## Current qualification status
 
-- Code and unit/integration tests have been added to the PR branch.
-- The active OpenSpec change is autonomous-chatgpt-developer-agent.
-- The first GitHub Actions attempt failed before executing any job steps; logs were unavailable. This is not a test result.
+- The PR branch is not deployed. The connected live MCP endpoint reports Core/state ready, but it runs a different build and exposes an older tool schema.
+- One live self-hosted isolation proof passed, but it is not linked to a Beads task and has no independent review or publication receipt.
+- GitHub Actions CI and Secret Scan runs terminate before their first step; job step lists are empty and logs are unavailable. Rerunning earlier jobs did not start a runner. This is not a test result.
 - Full unit tests, native Beads/OpenSpec/Codebase smoke, strict OpenSpec validation and package build remain unverified.
-- No deployment to the mini-PC and no hosted ChatGPT end-to-end acceptance have been performed.
-- Operator configuration still required: approved MCP_LAB_REVIEWER executable, registered GitHub project binding, MCP_LAB_TEST_PROFILES_JSON and a matching Broker --image allowlist.
-- The Home Lab connector is not used as evidence for MCP Lab.
+- The live MCP_Lab project attachment is local-only; a GitHub repository binding is still required. The approved MCP_LAB_REVIEWER executable must also be configured and qualified.
+- The branch now defines operator-owned `python-unit` and `selfhost-proof` profiles. The candidate must be deployed and the ChatGPT tool catalog refreshed before those profiles can be exercised through the connected endpoint.
 
 ## Acceptance criteria
 
@@ -89,4 +91,5 @@ Example shape only — replace the image and executable with values already qual
 - Stale attempt/base/hash causes a conflict.
 - Review and export are for the exact verified tree; after explicit confirmation the connected GitHub integration creates a Draft PR whose tree SHA must equal the verified tree, and MCP Lab records the receipt.
 - Beads completion records run/base/verified-tree evidence.
-- Full/read-only MCP profiles, native smoke, package build, strict OpenSpec validation and hosted ChatGPT E2E all pass.
+- Full, read-only and project-management connections expose the same 52-tool catalog; runtime permission tests prove that restricted profiles cannot execute writes.
+- Native smoke, package build, strict OpenSpec validation and hosted ChatGPT E2E all pass.
