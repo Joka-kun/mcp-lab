@@ -78,7 +78,11 @@ def _beads_runner(
         ensure_workspace_store(project_root, workspace_id)
         if initialize else workspace_store_path(workspace_id, workspace)
     )
-    if store.is_symlink() or not (store / "embeddeddolt").is_dir():
+    if (
+        store.is_symlink()
+        or not (store / "embeddeddolt").is_dir()
+        or not (store / "config.yaml").is_file()
+    ):
         raise ValueError("the workspace needs an initialized embedded Beads store")
     for path in store.rglob("*"):
         info = path.lstat()
