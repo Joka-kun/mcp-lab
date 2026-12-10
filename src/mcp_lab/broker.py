@@ -885,6 +885,7 @@ class BrokerService:
         def git_run(
             arguments: list[str], *, env: dict[str, str] | None = None,
             timeout: int = 30, output_limit: int = 256 * 1024,
+            input_data: bytes | None = None,
         ):
             argv = [
                 git,
@@ -901,6 +902,7 @@ class BrokerService:
                 return run_bounded_process(
                     argv, cwd=root, environment=env or environment,
                     timeout_seconds=timeout, max_total_output_bytes=output_limit,
+                    input=input_data,
                 )
             except Exception as exc:  # noqa: BLE001 - typed broker refusal
                 raise BrokerError(f"bounded Git operation failed: {exc}", code="git_failed") from exc
@@ -942,7 +944,6 @@ class BrokerService:
         object_format = checked(["rev-parse", "--show-object-format"])
         if object_format not in {"sha1", "sha256"}:
             raise BrokerError("unsupported Git object format", code="unavailable")
-        zero_sha = "0" * (40 if object_format == "sha1" else 64)
         branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
         branch_ref = f"refs/heads/{branch}"
 
@@ -1050,7 +1051,16 @@ class BrokerService:
 
             # Do not create a branch that would overwrite a dirty, untracked
             # or ignored user file when the operator later switches to it.
-            pathspecs = [f":(literal){path}" for path in candidate_paths]
+            # Include every ancestor: an untracked file named "a" conflicts
+            # with a candidate addition at "a/b", even though the exact
+            # candidate pathspec would not report that file.
+            conflict_paths = set(candidate_paths)
+            for path in candidate_paths:
+                parts = path.split("/")
+                conflict_paths.update(
+                    "/".join(parts[:index]) for index in range(1, len(parts))
+                )
+            pathspecs = [f":(literal){path}" for path in sorted(conflict_paths)]
             conflicts = git_run(
                 [
                     "status", "--porcelain=v1", "-z", "--untracked-files=all",
@@ -1090,10 +1100,27 @@ class BrokerService:
                 ["commit-tree", tree, "-p", base_commit, "-m", message],
                 env=commit_environment,
             )
+            # Verify the source HEAD and create the new branch in one Git ref
+            # transaction. A plain HEAD check followed by update-ref leaves a
+            # race in which another process can advance HEAD between the two.
+            transaction = (
+                f"start\n"
+                f"verify HEAD {base_commit}\n"
+                f"create {branch_ref} {commit}\n"
+                "prepare\n"
+                "commit\n"
+            ).encode("ascii")
             updated = git_run(
-                ["update-ref", "-m", f"MCP Lab verified run {run_id}", branch_ref, commit, zero_sha],
+                ["update-ref", "--stdin", "-m", f"MCP Lab verified run {run_id}"],
+                input_data=transaction,
             )
             if updated.returncode:
+                detail = (updated.stderr or updated.stdout).strip()[:1000]
+                if "HEAD" in detail and "expected" in detail:
+                    raise BrokerError(
+                        "workspace HEAD changed during publication; no local branch was created",
+                        code="conflict",
+                    )
                 # A concurrent identical request may have won the ref race.
                 raced = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
                 if raced.returncode == 0:
