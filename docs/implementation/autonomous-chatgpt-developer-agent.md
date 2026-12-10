@@ -34,17 +34,18 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 7. ChatGPT lists operator-approved profiles with dev_test_profiles and claims using only a profile_id. The model never supplies a worker image, check argv, executor or local patch path.
 8. Broker/Worker applies the patch only in a disposable checkout and runs the approved check.
 9. An independent reviewer reviews the exact verified tree.
-10. ChatGPT shows the publication preview and obtains explicit user confirmation before any GitHub write.
-11. After confirmation, call dev_publish_export with the current attempt token. Use the connected GitHub integration (not the network-isolated MCP Core) to fetch the bound repository's default branch, require its head to equal the exported base commit, create a tree from the exported file operations, require the GitHub tree SHA to equal the verified tree, create the deterministic branch and Draft PR, then record it with dev_record_publication. Stop if the base moved, tree hashes differ or a branch conflicts.
+10. ChatGPT shows the publication preview and obtains explicit user confirmation before any publication write.
+12. For a local-only workspace, after the same review and preview gates, call `dev_publish_local` with the current attempt token and `confirmed=true`. The Host Execution Broker creates a deterministic branch for that run/attempt after base-HEAD CAS, exact-tree verification, path/mode validation and dirty/untracked/ignored conflict checks. It never checks out the new branch or mutates the current worktree/index; MCP Lab stores the local publication receipt. Do not combine local publication and GitHub publication for one run.
+13. After confirmation, call dev_publish_export with the current attempt token. Use the connected GitHub integration (not the network-isolated MCP Core) to fetch the bound repository's default branch, require its head to equal the exported base commit, create a tree from the exported file operations, require the GitHub tree SHA to equal the verified tree, create the deterministic branch and Draft PR, then record it with dev_record_publication. Stop if the base moved, tree hashes differ or a branch conflicts.
 12. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
 
-## Canonical MCP Interface v8
+## Canonical MCP Interface v9
 
-PR #179 adds 28 developer capabilities to the existing catalog. The resulting 52-tool catalog is identical across full, read-only and project-management connections. Permission ceilings are enforced at invocation: read-only denies state changes, source-file reads and publication handoff; project-management allows only catalog-scoped project attachment. No tool disappears from the advertised schema when a legacy profile is selected.
+PR #179 adds 29 developer capabilities to the existing catalog. The resulting 53-tool catalog is identical across full, read-only and project-management connections. Permission ceilings are enforced at invocation: read-only denies state changes, source-file reads and publication handoff; project-management allows only catalog-scoped project attachment. No tool disappears from the advertised schema when a legacy profile is selected.
 
 - Beads: dev_task_search, dev_task_create, dev_task_update, dev_task_dependency; existing dev_tasks and ownership/completion lifecycle remain. Native reads and writes hold the shared maintenance barrier and a shared per-workspace flock. Read-only lookup opens the workspace lock with `create=false`, so it waits for an active first initialization without creating lock state. First-time external provisioning takes the workspace lock exclusively and publishes an owner-only readiness receipt only after native initialization and store validation succeed. Backup/restore takes the maintenance barrier exclusively. The initialized-store fast path skips only the exclusive provisioning lock.
 - Workspace/Git: dev_git_status, dev_read_file, dev_submit_patch.
-- Review/publication handoff: dev_review, dev_publish_preview, dev_publish_export, dev_record_publication. The MCP Core never performs GitHub network writes; ChatGPT's connected GitHub integration creates the Draft PR after explicit confirmation.
+- Review/publication handoff: dev_review, dev_publish_preview, dev_publish_export, dev_publish_local, dev_record_publication. The MCP Core never performs GitHub network writes; ChatGPT's connected GitHub integration creates the Draft PR after explicit confirmation.
 - Test profiles: dev_test_profiles returns only profile IDs and default flags; worker images and fixed argv remain private to the resolver. dev_claim accepts only a profile ID, never arbitrary commands or images.
 - OpenSpec: openspec_list, openspec_show, openspec_instructions, openspec_read_artifact, openspec_validate, openspec_create_change, openspec_write_artifact, openspec_archive.
 - Superpowers: developer_skills_list, developer_skill_read.
@@ -94,5 +95,5 @@ Example shape only — replace the image and executable with values already qual
 - Stale attempt/base/hash causes a conflict.
 - Review and export are for the exact verified tree; after explicit confirmation the connected GitHub integration creates a Draft PR whose tree SHA must equal the verified tree, and MCP Lab records the receipt.
 - Beads completion records run/base/verified-tree evidence.
-- Full, read-only and project-management connections expose the same 52-tool catalog; runtime permission tests prove that restricted profiles cannot execute writes.
+- Full, read-only and project-management connections expose the same 53-tool catalog; runtime permission tests prove that restricted profiles cannot execute writes.
 - Native smoke, package build, strict OpenSpec validation and hosted ChatGPT E2E all pass.
