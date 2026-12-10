@@ -206,7 +206,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for repo in (checkout, hidden, outside):
                 repo.mkdir(parents=True)
                 subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
-            (checkout / "README.md").write_text("workspace read allowed\\n", encoding="utf-8")
+            (checkout / "README.md").write_text("workspace read allowed", encoding="utf-8")
             subprocess.run(["git", "-C", str(checkout), "config", "user.name", "MCP Lab Test"], check=True, timeout=10)
             subprocess.run(["git", "-C", str(checkout), "config", "user.email", "test@example.invalid"], check=True, timeout=10)
             subprocess.run(["git", "-C", str(checkout), "add", "README.md"], check=True, timeout=10)
@@ -246,7 +246,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                             "workspace_id": attached["workspace_id"], "path": "README.md",
                         },
                     ))
-                    self.assertEqual(source["content"], "workspace read allowed\\n")
+                    self.assertEqual(source["content"], "workspace read allowed")
                     denied = await client.call_tool("dev_task_create", {
                         "workspace_id": attached["workspace_id"],
                         "title": "not allowed", "description": "project-management profile",
