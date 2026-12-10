@@ -264,7 +264,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             def initialize_store(*args, environment, **kwargs):
                 store = Path(environment["BEADS_DIR"])
                 (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
-                (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+                (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
             with (
