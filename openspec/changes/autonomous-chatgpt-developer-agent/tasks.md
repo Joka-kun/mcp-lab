@@ -4,6 +4,7 @@
 - [x] Add deterministic idempotent task creation through native Beads.
 - [x] Add title/description/status/priority updates with native CAS guards; keep close behind verified completion.
 - [x] Add native dependency add/remove with cycle checking and retry-safe results.
+- [x] Record run ID, base commit and verified tree in the native Beads completion receipt.
 - [x] Add unit tests and native MCP integration coverage.
 - [ ] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.
 
@@ -12,8 +13,7 @@
 - [x] Add native change creation and instructions retrieval.
 - [x] Add allowlisted artifact read/write with atomic CAS and no-follow path traversal protection.
 - [x] Expose bounded OpenSpec list/show/create/read/write/instructions/validate/archive MCP tools.
-- [x] Add unit tests for symlink, stale hash and path traversal rejection.
-- [ ] Add/execute hardlink and size-limit regression cases.
+- [x] Add unit tests for symlink, hardlink, FIFO, NUL, stale hash, control-character, size-limit and path traversal rejection.
 - [ ] Extend and execute the disposable OpenSpec lifecycle smoke.
 
 ## 3. Superpowers for ChatGPT
@@ -21,7 +21,7 @@
 - [x] Vendor 15 skill documents from the exact pinned commit and preserve the upstream MIT license.
 - [x] Extend the component manifest with allowlisted skill paths and upstream Git blob SHAs.
 - [x] Add integrity-checked skill list/read service and read-only MCP tools.
-- [x] Add tests for pinned commit, invalid IDs, tampered files and read-only behavior.
+- [x] Add tests for pinned commit, invalid IDs, tampered files, symlink/FIFO substitutions and read-only behavior.
 - [ ] Verify skill discovery/read through the deployed hosted ChatGPT MCP catalog.
 
 ## 4. Codebase Memory autonomy
@@ -38,6 +38,7 @@
 - [x] Bind review and publication to the current Beads attempt.
 - [x] Add exact verified-tree publication preview and explicit-confirmation draft publication.
 - [x] Add unit/integration coverage for file safety, patch submit, review and preview.
+- [x] Disable Git external diff/textconv drivers in workspace status and candidate preview.
 - [ ] Configure and qualify the operator-owned reviewer executable.
 - [ ] Qualify the bound GitHub project publication path against a disposable repository.
 
