@@ -251,7 +251,8 @@ MCP Lab MUST expose a local publication operation for a registered workspace whe
 #### Scenario: Confirmed local branch creation
 
 - **WHEN** the user explicitly confirms the publication preview and ChatGPT calls `dev_publish_local` for the current attempt
-- **THEN** the broker creates `mcp-lab/run-<run-id>-attempt-<attempt-id>` in the registered repository
+- **THEN** the Broker requires the registered project root and resolved Git common directory, including linked-worktree metadata, to remain inside the configured project catalog
+- **AND** creates `mcp-lab/run-<run-id>-attempt-<attempt-id>` in the registered repository
 - **AND** the commit parent equals the recorded base commit and its tree equals the verified tree
 - **AND** MCP Lab stores the branch, commit, base, tree and attempt in a local publication receipt
 - **AND** the current branch, worktree files and real Git index remain unchanged
