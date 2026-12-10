@@ -455,6 +455,25 @@ class OpenSpecAdapterTests(unittest.TestCase):
                 expected_sha256=read["sha256"],
             )
 
+    def test_artifact_writer_rejects_nul_and_change_summary_allows_newlines(self):
+        with self.assertRaisesRegex(OpenSpecError, "NUL"):
+            write_artifact(
+                self.workspace_id, "add-feature", "proposal",
+                "invalid\0content",
+            )
+
+        def create(*args, **kwargs):
+            change_dir = self.changes / "multiline-summary"
+            change_dir.mkdir()
+            (change_dir / ".openspec.yaml").write_text("schema: spec-driven\n", encoding="utf-8")
+            return ProcessResult(0, "created", "")
+        with patch("mcp_lab.openspec._run", side_effect=create):
+            result = create_change(
+                self.project_root, self.workspace_id, "multiline-summary",
+                "First line\nSecond line\twith detail",
+            )
+        self.assertTrue(result["created"])
+
     def test_spec_delta_write_creates_only_allowlisted_subdirectories(self):
         result = write_artifact(
             self.workspace_id, "add-feature", "spec_delta",
