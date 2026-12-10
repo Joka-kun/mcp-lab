@@ -487,6 +487,24 @@ class OpenSpecAdapterTests(unittest.TestCase):
         )
         self.assertEqual(read["sha256"], result["sha256"])
 
+    def test_artifact_reader_rejects_hardlinks_and_oversized_files(self):
+        outside = self.root / "shared.md"
+        outside.write_text("shared content\n", encoding="utf-8")
+        (self.change / "proposal.md").hardlink_to(outside)
+        with self.assertRaisesRegex(OpenSpecError, "regular file"):
+            read_artifact(self.workspace_id, "add-feature", "proposal")
+
+        target = self.change / "proposal.md"
+        target.unlink()
+        target.write_text("x" * (256 * 1024 + 1), encoding="utf-8")
+        with self.assertRaisesRegex(OpenSpecError, "256 KiB"):
+            read_artifact(self.workspace_id, "add-feature", "proposal")
+        with self.assertRaisesRegex(OpenSpecError, "256 KiB"):
+            write_artifact(
+                self.workspace_id, "add-feature", "proposal",
+                "x" * (256 * 1024 + 1),
+            )
+
     def test_artifact_reader_rejects_fifo_without_blocking(self):
         os.mkfifo(self.change / "proposal.md")
         with self.assertRaisesRegex(OpenSpecError, "regular file"):
