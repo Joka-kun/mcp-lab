@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab import beads
+from mcp_lab import backup, beads
 from mcp_lab.state import register_workspace
 
 
@@ -140,6 +141,45 @@ class BeadsAuthoringTests(unittest.TestCase):
             workspace_id = register_workspace("Symlink fixture", workspace)
             with self.assertRaisesRegex(ValueError, "symbolic link"):
                 beads.workspace_store_path(workspace_id.id)
+
+    def test_backup_runner_uses_the_resolved_external_beads_store(self):
+        root = Path(self.temporary.name)
+        store = root / "state" / "beads" / self.workspace_id
+        (store / "embeddeddolt").mkdir(parents=True)
+        response = {"dolt": {"backup_url": "file:///private/beads-backup"}}
+        with (
+            patch("mcp_lab.beads.workspace_store_path", return_value=store),
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+            patch(
+                "mcp_lab.backup.run_bounded_process",
+                return_value=SimpleNamespace(returncode=0, stdout=json.dumps(response), stderr=""),
+            ) as process,
+        ):
+            command = backup._beads_runner(
+                self.project_root, self.workspace_id, self.workspace, str(root),
+            )
+            result = command("status", "--json")
+        self.assertEqual(result, response)
+        self.assertEqual(process.call_args.kwargs["environment"]["BEADS_DIR"], str(store))
+        self.assertEqual(process.call_args.kwargs["cwd"], self.workspace)
+
+    def test_backup_restore_runner_initializes_external_store_before_restore(self):
+        root = Path(self.temporary.name)
+        store = root / "state" / "beads" / self.workspace_id
+        (store / "embeddeddolt").mkdir(parents=True)
+        with (
+            patch("mcp_lab.beads.ensure_workspace_store", return_value=store) as ensure,
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+            patch(
+                "mcp_lab.backup.run_bounded_process",
+                return_value=SimpleNamespace(returncode=0, stdout="{}", stderr=""),
+            ),
+        ):
+            command = backup._beads_runner(
+                self.project_root, self.workspace_id, self.workspace, str(root), initialize=True,
+            )
+            command("restore", str(root / "backup"), "--force")
+        ensure.assert_called_once_with(self.project_root, self.workspace_id)
 
     def test_create_is_idempotent_and_uses_workspace_prefix(self):
         first = self.create()
