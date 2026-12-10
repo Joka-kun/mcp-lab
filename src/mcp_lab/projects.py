@@ -1,7 +1,9 @@
 """Explicit connections to local Git roots and optional GitHub repositories."""
 from __future__ import annotations
 
+import os
 import re
+import stat
 import shutil
 import sqlite3
 import tempfile
@@ -67,8 +69,117 @@ def _validate_remote(root: Path, repository: str, remote: str) -> None:
             raise ValueError(f"Git remote {remote} does not match {repository}")
 
 
+_MAX_CATALOG_ENTRIES = 1024
+
+
+def _catalog_root() -> Path:
+    configured = os.environ.get("MCP_LAB_PROJECTS_ROOT")
+    if not configured:
+        raise ValueError("no local project catalog configured")
+    path = Path(configured)
+    root = _canonical_workspace_path(path)
+    if root != path:
+        raise ValueError("project catalog must be an absolute canonical path")
+    return root
+
+
+def _catalog_contains(path: Path, catalog: Path) -> bool:
+    if not path.is_relative_to(catalog):
+        return False
+    parts = path.relative_to(catalog).parts
+    return 1 <= len(parts) <= 2 and all(not part.startswith(".") for part in parts)
+
+
+def _is_catalog_git_root(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR((path / ".git").lstat().st_mode)
+    except OSError:
+        return False
+
+
+def catalog_git_paths(root: Path) -> tuple[Path, ...]:
+    """Return exact Git ownership exceptions for a resolved catalog workspace."""
+    configured = os.environ.get("MCP_LAB_PROJECTS_ROOT")
+    if configured and _catalog_contains(root, Path(configured)):
+        if _is_catalog_git_root(root):
+            return root, root / ".git"
+    return ()
+
+
+def _verify_git_root(root: Path, *, trust_catalog_path: bool = False) -> None:
+    options = ("-c", f"safe.directory={root}") if trust_catalog_path else ()
+    try:
+        toplevel = Path(_git(root, private_state_dir(), *options, "rev-parse", "--show-toplevel"))
+    except RuntimeError as exc:
+        if trust_catalog_path:
+            raise ValueError("candidate Git root could not be verified") from exc
+        if "not a git repository" not in str(exc):
+            raise
+        raise ValueError(
+            "every MCP Lab project must be a Git repository; this directory is not "
+            "one. Initialize it explicitly (for example, git init) or attach an "
+            "existing repository root"
+        ) from None
+    if toplevel != root:
+        raise ValueError("attach the Git repository root")
+
+
+def discover_local_projects(query: str = "") -> list[dict[str, str | None]]:
+    """Find eligible local Git roots under the configured catalog on demand."""
+    catalog = _catalog_root()
+    if len(query) > 160:
+        raise ValueError("project query must be at most 160 characters")
+    query = query.strip().casefold()
+    known = {project.path: project for project in list_projects() if project.path}
+    discovered = []
+    directories = [(catalog, 0)]
+    visited = 0
+    while directories:
+        directory, depth = directories.pop()
+        try:
+            entries = os.scandir(directory)
+        except PermissionError:
+            if depth == 0:
+                raise
+            continue
+        with entries:
+            for entry in entries:
+                visited += 1
+                if visited > _MAX_CATALOG_ENTRIES:
+                    raise ValueError("project catalog exceeds the discovery entry limit")
+                if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                    continue
+                path = Path(entry.path)
+                try:
+                    if path.resolve(strict=True) != path:
+                        continue
+                except OSError:
+                    continue
+                if not _is_catalog_git_root(path):
+                    if depth == 0 and not os.path.lexists(path / ".git"):
+                        directories.append((path, 1))
+                    continue
+                relative = path.relative_to(catalog).as_posix()
+                project = known.get(str(path))
+                name = project.name if project else relative
+                if query not in relative.casefold() and query not in name.casefold():
+                    continue
+                try:
+                    _validate_name(name)
+                    _verify_git_root(path, trust_catalog_path=True)
+                except (OSError, ValueError):
+                    continue
+                discovered.append({
+                    "name": name, "path": str(path),
+                    "project_id": project.id if project else None,
+                    "workspace_id": project.workspace_id if project else None,
+                })
+    return sorted(discovered, key=lambda project: str(project["path"]))
+
+
 def attach_project(
     name: str, *, path: Path | None, repository: str | None, remote: str | None,
+    catalog_only: bool = False,
 ) -> Project:
     name, _ = _validate_name(name)
     if path is None and repository is None:
@@ -76,24 +187,14 @@ def attach_project(
     if remote is not None and (path is None or repository is None):
         raise ValueError("--remote requires both --path and --repo")
     repository = repository_name(repository) if repository is not None else None
+    if catalog_only and (path is None or repository is not None or not _catalog_contains(path, _catalog_root())):
+        raise ValueError("attach an existing ordinary Git root within the configured project catalog")
     root = _canonical_workspace_path(path) if path is not None else None
+    if catalog_only and (root is None or root != path or not _is_catalog_git_root(root)):
+        raise ValueError("attach an existing ordinary Git root within the configured project catalog")
     remote = (remote or "origin") if root is not None and repository is not None else None
     if root is not None:
-        try:
-            toplevel = Path(_git(root, private_state_dir(), "rev-parse", "--show-toplevel"))
-        except RuntimeError as exc:
-            # Only the genuine "not a repository" report becomes guidance;
-            # other Git failures (timeouts, permissions) propagate with
-            # their own message instead of a misleading project statement.
-            if "not a git repository" not in str(exc):
-                raise
-            raise ValueError(
-                "every MCP Lab project must be a Git repository; this directory is not "
-                "one. Initialize it explicitly (for example, git init) or attach an "
-                "existing repository root"
-            ) from None
-        if toplevel != root:
-            raise ValueError("attach the Git repository root")
+        _verify_git_root(root, trust_catalog_path=catalog_only)
         if remote is not None:
             _validate_remote(root, repository, remote)
 

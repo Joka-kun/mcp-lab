@@ -40,7 +40,8 @@ async def main() -> None:
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
-                "lab_status", "developer_components", "workspace_list", "project_list",
+                "lab_status", "developer_components", "workspace_list", "project_list", "project_discover",
+                "workspace_unregister_preview",
                 "host_diagnostics", "docker_inventory",
                 "codebase_search", "codebase_trace",
                 "infrastructure_targets", "infrastructure_policy",
@@ -48,7 +49,7 @@ async def main() -> None:
             }
             if not read_only:
                 expected_tools.update({
-                    "workspace_register", "project_attach",
+                    "workspace_register", "workspace_unregister", "project_attach",
                     "infrastructure_plan", "infrastructure_confirm",
                     "infrastructure_recovery", "infrastructure_execute",
                     "infrastructure_reconcile",

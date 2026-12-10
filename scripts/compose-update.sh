@@ -42,6 +42,8 @@ rollback_ref="mcp-lab:rollback"
 backup_path="/var/lib/mcp-lab/.state/upgrade-backup-$stamp"
 baseline_tagged=false
 snapshot_ready=false
+stop_attempted=false
+core_stopped=false
 broker_backup_path="/var/lib/mcp-lab/.state/broker-backup-$stamp"
 broker_source="$root/src/mcp_lab"
 broker_target="/var/lib/mcp-lab/broker/src/mcp_lab"
@@ -57,7 +59,7 @@ update_broker() {
     if ! sudo -n true 2>/dev/null; then
         echo "ERROR: --include-broker requires passwordless sudo access." >&2
         echo "Configure sudoers or run without --include-broker for Core-only update." >&2
-        exit 1
+        return 1
     fi
     # Backup current broker source
     if [[ -d "$broker_target" ]]; then
@@ -107,10 +109,10 @@ rollback_broker() {
     fi
     echo "Rolling back Broker source (update was started)..."
     if [[ -d "$broker_backup_path" ]]; then
-        sudo rm -rf "$broker_target"
-        sudo cp -a "$broker_backup_path" "$broker_target"
-        sudo chown -R 65532:65532 "$broker_target"
-        sudo systemctl restart mcp-lab-broker.service
+        sudo rm -rf "$broker_target" || return
+        sudo cp -a "$broker_backup_path" "$broker_target" || return
+        sudo chown -R 65532:65532 "$broker_target" || return
+        sudo systemctl restart mcp-lab-broker.service || return
         sleep 2
         # Verify rollback health
         if ! sudo -u mcp-lab-broker python3 -c "
@@ -167,11 +169,24 @@ finally:
 ' "$outcome" "$baseline_id" "$candidate_id" "$backup_path"
 }
 
+stop_core() {
+    local containers container status
+    "${compose[@]}" stop mcp || return
+    containers="$("${compose[@]}" ps --all -q mcp)" || return
+    for container in $containers; do
+        status="$(docker inspect --format '{{.State.Status}}' "$container")" || return
+        case "$status" in
+            created|exited|dead) ;;
+            *) echo "Core is not stopped ($status); refusing to modify its state" >&2; return 1 ;;
+        esac
+    done
+}
+
 rollback_state() {
-    "${compose[@]}" stop mcp >/dev/null 2>&1 || true
-    docker tag "$baseline_id" "$image_ref"
+    stop_core || return
+    docker tag "$baseline_id" "$image_ref" || return
     "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
-        backup=$1
+        backup=$2
         failed="${MCP_LAB_STATE_DIR}-candidate-failed-$1"
         if [ -e "$failed" ] || [ -L "$failed" ]; then
             echo "refusing to overwrite retained failed candidate state: $failed" >&2
@@ -179,9 +194,9 @@ rollback_state() {
         fi
         mv "$MCP_LAB_STATE_DIR" "$failed"
         mcp-lab backup restore "$backup"
-    ' sh "$stamp" "$backup_path"
-    "${compose[@]}" up -d --no-deps --force-recreate mcp
-    "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
+    ' sh "$stamp" "$backup_path" || return
+    "${compose[@]}" up -d --no-deps --force-recreate mcp || return
+    "${compose[@]}" exec -T mcp mcp-lab status >/dev/null || return
     record_audit rolled_back || echo "warning: rollback succeeded but its local audit entry could not be written" >&2
     printf 'Restored baseline image %s and state snapshot %s\n' "$baseline_id" "$backup_path"
 }
@@ -195,7 +210,11 @@ recover_on_error() {
         fi
     elif [[ "$baseline_tagged" == true ]]; then
         docker tag "$baseline_id" "$image_ref" || true
-        "${compose[@]}" up -d --no-deps mcp || true
+        if [[ "$stop_attempted" != true || "$core_stopped" == true ]]; then
+            "${compose[@]}" up -d --no-deps mcp || true
+        else
+            echo "Core stop could not be verified; refusing automatic restart or state changes" >&2
+        fi
     fi
     # Rollback broker if it was updated
     rollback_broker || echo "WARNING: Broker rollback failed. Manual intervention may be required." >&2
@@ -219,17 +238,16 @@ MCP_LAB_CANDIDATE_IMAGE="$candidate_id" \
 
 # A Compose one-shot uses the persistent named volume, so it remains mounted
 # even when the long-lived MCP service has no connected stdio client.
-"${compose[@]}" stop mcp >/dev/null 2>&1 || true
+stop_attempted=true
+stop_core
+core_stopped=true
 "${compose[@]}" run --rm --no-deps mcp backup create "$backup_path"
 "${compose[@]}" run --rm --no-deps mcp backup verify "$backup_path" >/dev/null
 snapshot_ready=true
 
 # Update broker BEFORE updating Core (Core is stopped at this point,
 # broker is independent and can be safely restarted).
-if ! update_broker; then
-    echo "ERROR: Broker update failed. Aborting Core update to maintain compatibility." >&2
-    exit 1
-fi
+update_broker
 
 "${compose[@]}" up -d --no-deps --force-recreate mcp
 "${compose[@]}" exec -T mcp mcp-lab status >/dev/null

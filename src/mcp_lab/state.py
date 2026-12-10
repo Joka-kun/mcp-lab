@@ -35,6 +35,37 @@ class Workspace:
     created_at: str
 
 
+@dataclass(frozen=True, slots=True)
+class WorkspaceUnregisterPreview:
+    id: str
+    found: bool
+    name: str | None = None
+    path: str | None = None
+    path_available: bool | None = None
+    project_references: int = 0
+    queued_workflows: int = 0
+    running_workflows: int = 0
+    awaiting_candidate_workflows: int = 0
+    can_unregister: bool = False
+
+
+class WorkspaceDependencyError(ValueError):
+    """Raised when live MCP Lab records still depend on a workspace."""
+
+    def __init__(self, preview: WorkspaceUnregisterPreview):
+        self.preview = preview
+        blockers = []
+        if preview.project_references:
+            blockers.append(f"projects={preview.project_references}")
+        if preview.queued_workflows:
+            blockers.append(f"queued_workflows={preview.queued_workflows}")
+        if preview.running_workflows:
+            blockers.append(f"running_workflows={preview.running_workflows}")
+        if preview.awaiting_candidate_workflows:
+            blockers.append(f"awaiting_candidate_workflows={preview.awaiting_candidate_workflows}")
+        super().__init__("workspace has active dependencies: " + ", ".join(blockers))
+
+
 class WorkspaceResolutionError(ValueError):
     """A registered workspace is missing or no longer matches its canonical path."""
 
@@ -484,22 +515,17 @@ def resolve_workspace(workspace_id: str) -> tuple[Workspace, Path]:
     return workspace, resolved
 
 
-def count_workspaces() -> int:
-    """Count registered workspaces without returning their metadata."""
+def registry_status_counts() -> tuple[int, int, int]:
+    """Return workspace, queued and running counts from one SQLite snapshot."""
     with _database() as connection:
-        return connection.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0]
-
-
-def count_workflow_runs() -> tuple[int, int]:
-    """Count queued and running workflow runs without reading artifacts."""
-    with _database() as connection:
-        queued = connection.execute(
-            "SELECT COUNT(*) FROM workflow_runs WHERE status = 'queued'"
-        ).fetchone()[0]
-        running = connection.execute(
-            "SELECT COUNT(*) FROM workflow_runs WHERE status = 'running'"
-        ).fetchone()[0]
-        return queued, running
+        row = connection.execute(
+            """SELECT (SELECT COUNT(*) FROM workspaces) AS workspaces,
+                      COUNT(*) FILTER (WHERE status = 'queued') AS queued,
+                      COUNT(*) FILTER (WHERE status = 'running') AS running
+               FROM workflow_runs
+               WHERE status IN ('queued', 'running')"""
+        ).fetchone()
+        return row["workspaces"], row["queued"], row["running"]
 
 
 def list_workspaces() -> list[Workspace]:
@@ -513,6 +539,91 @@ def list_workspaces() -> list[Workspace]:
             """
         ).fetchall()
     return [_from_row(row) for row in rows]
+
+
+def _workspace_unregister_preview(
+    connection: sqlite3.Connection, row: sqlite3.Row,
+) -> WorkspaceUnregisterPreview:
+    workspace_id = row["id"]
+    try:
+        path_available = stat.S_ISDIR(Path(row["root_path"]).lstat().st_mode)
+    except OSError:
+        path_available = False
+    project_references = int(connection.execute(
+        "SELECT COUNT(*) FROM projects WHERE workspace_id = ?", (workspace_id,),
+    ).fetchone()[0])
+    workflow_counts = {
+        item["status"]: int(item["count"])
+        for item in connection.execute(
+            """SELECT status, COUNT(*) AS count FROM workflow_runs
+               WHERE status IN ('queued', 'running', 'awaiting_candidate')
+                 AND json_valid(payload)
+                 AND json_extract(payload, '$.workspace_id') = ?
+               GROUP BY status""",
+            (workspace_id,),
+        )
+    }
+    queued = workflow_counts.get("queued", 0)
+    running = workflow_counts.get("running", 0)
+    awaiting_candidate = workflow_counts.get("awaiting_candidate", 0)
+    return WorkspaceUnregisterPreview(
+        id=workspace_id,
+        found=True,
+        name=row["name"],
+        path=row["root_path"],
+        path_available=path_available,
+        project_references=project_references,
+        queued_workflows=queued,
+        running_workflows=running,
+        awaiting_candidate_workflows=awaiting_candidate,
+        can_unregister=not (project_references or queued or running or awaiting_candidate),
+    )
+
+
+def preview_workspace_unregister(workspace_id: str) -> WorkspaceUnregisterPreview:
+    """Return bounded dependency metadata without mutating registry or files."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise ValueError("workspace ID must be a non-empty string")
+    with _database() as connection:
+        connection.execute("BEGIN")
+        row = connection.execute(
+            "SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?",
+            (workspace_id,),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return WorkspaceUnregisterPreview(id=workspace_id, found=False)
+        preview = _workspace_unregister_preview(connection, row)
+        connection.commit()
+        return preview
+
+
+def unregister_workspace(workspace_id: str, confirm_name: str) -> Workspace | None:
+    """Remove one workspace registration, preserving all files and run history."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise ValueError("workspace ID must be a non-empty string")
+    if not isinstance(confirm_name, str) or not confirm_name:
+        raise ValueError("exact workspace name confirmation is required")
+    with _database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?",
+            (workspace_id,),
+        ).fetchone()
+        if row is None:
+            connection.commit()
+            return None
+        workspace = _from_row(row)
+        if confirm_name != workspace.name:
+            raise ValueError("workspace confirmation name does not match exactly")
+        preview = _workspace_unregister_preview(connection, row)
+        if not preview.can_unregister:
+            raise WorkspaceDependencyError(preview)
+        deleted = connection.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
+        if deleted.rowcount != 1:
+            raise RuntimeError("workspace registration changed during unregister")
+        connection.commit()
+        return workspace
 
 
 def _register_workspace(connection: sqlite3.Connection, name: str, canonical_path: str) -> Workspace:

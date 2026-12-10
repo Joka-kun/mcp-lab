@@ -105,6 +105,9 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 
     deadline = time.monotonic() + 1.0
     while True:
+        # Reap an exited leader so its zombie does not keep the group alive.
+        # Surviving descendants remain in the group and receive the full grace.
+        process.poll()
         try:
             os.killpg(process.pid, 0)
         except ProcessLookupError:

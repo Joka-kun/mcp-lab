@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -131,6 +132,73 @@ assert not unexpected, sorted(unexpected)
                 superpowers = next(item for item in inventory if item["id"] == "superpowers")
                 self.assertTrue(beads["installed"])
                 self.assertEqual(superpowers["installation_model"], "agent-side")
+
+    def test_explicit_project_roots_keep_component_installs_separate(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            first_root = Path(temporary) / "first"
+            second_root = Path(temporary) / "second"
+            first_root.mkdir()
+            second_root.mkdir()
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", side_effect=lambda *args, **kwargs: FakeResponse(archive)) as opener,
+            ):
+                first = install_component(first_root, "beads", system="Linux", machine="x86_64")
+                second = install_component(second_root, "beads", system="Linux", machine="x86_64")
+            self.assertTrue(first.is_relative_to(first_root / ".state/components"))
+            self.assertTrue(second.is_relative_to(second_root / ".state/components"))
+            self.assertNotEqual(first, second)
+            self.assertEqual(opener.call_count, 2)
+
+    def test_legacy_component_install_is_reused_and_project_copy_wins(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = root / "project"
+            source_project = root / "legacy-source"
+            legacy_state = root / "legacy-state"
+            project.mkdir()
+            source_project.mkdir()
+            legacy_state.mkdir()
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", side_effect=lambda *args, **kwargs: FakeResponse(archive)),
+            ):
+                legacy_source_binary = install_component(
+                    source_project, "beads", system="Linux", machine="x86_64",
+                )
+                shutil.copytree(source_project / ".state/components", legacy_state / "components")
+                canonical_binary = install_component(
+                    project, "beads", system="Linux", machine="x86_64",
+                )
+            legacy_contents = (legacy_state / "components/beads/1.3.4/linux_amd64/bin/bd").read_bytes()
+            with (
+                patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(legacy_state)}),
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen") as opener,
+            ):
+                self.assertEqual(
+                    install_component(project, "beads", system="Linux", machine="x86_64"),
+                    canonical_binary,
+                )
+                shutil.rmtree(project / ".state/components")
+                self.assertEqual(
+                    install_component(project, "beads", system="Linux", machine="x86_64"),
+                    legacy_state / "components/beads/1.3.4/linux_amd64/bin/bd",
+                )
+                self.assertEqual(
+                    component_install_status(project, "beads", system="Linux", machine="x86_64"),
+                    legacy_state / "components/beads/1.3.4/linux_amd64/bin/bd",
+                )
+            opener.assert_not_called()
+            self.assertEqual(legacy_source_binary.read_bytes(), legacy_contents)
+            self.assertEqual(
+                (legacy_state / "components/beads/1.3.4/linux_amd64/bin/bd").read_bytes(),
+                legacy_contents,
+            )
 
     def test_truncated_download_retries_then_verifies(self):
         archive = make_archive()

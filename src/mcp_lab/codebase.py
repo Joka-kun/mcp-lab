@@ -13,6 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator
 
+import anyio
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_evidence
 from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_workspace
@@ -23,6 +27,8 @@ _MAX_OUTPUT = 2 * 1024 * 1024
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _GIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _MODES = {"fast", "moderate", "full"}
+_SCOUT_CONNECT_TIMEOUT = 20
+_SCOUT_TOOL_TIMEOUT = 90
 
 
 class CodebaseMemoryError(RuntimeError):
@@ -188,6 +194,58 @@ _CBM_PROFILES = {
 }
 
 
+def _decode_tool_payload(
+    tool: str,
+    *,
+    is_error: object,
+    structured: object,
+    content: object,
+) -> str:
+    """Normalize one MCP result while preserving the adapter output budget."""
+    if is_error:
+        raise CodebaseMemoryError(f"Codebase Memory {tool} returned an MCP error")
+    if isinstance(structured, dict) and isinstance(structured.get("result"), dict):
+        structured = structured["result"]
+    if structured is not None:
+        text = json.dumps(structured, ensure_ascii=False)
+    else:
+        if content is None:
+            blocks = []
+        elif isinstance(content, list):
+            blocks = content
+        else:
+            raise CodebaseMemoryError(f"Codebase Memory {tool} returned an invalid content envelope")
+        parts = []
+        for item in blocks:
+            if isinstance(item, dict):
+                kind, value = item.get("type"), item.get("text")
+            else:
+                kind, value = getattr(item, "type", None), getattr(item, "text", None)
+            if kind == "text" and isinstance(value, str):
+                parts.append(value)
+        text = "\n".join(parts)
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and isinstance(parsed.get("result"), dict):
+                text = json.dumps(parsed["result"], ensure_ascii=False)
+        except json.JSONDecodeError:
+            pass
+    if len(text.encode("utf-8")) > _MAX_OUTPUT:
+        raise CodebaseMemoryError(f"Codebase Memory {tool} exceeded the output limit")
+    return text
+
+
+def _decode_tool_envelope(tool: str, envelope: object) -> str:
+    if not isinstance(envelope, dict):
+        raise CodebaseMemoryError(f"Codebase Memory {tool} returned invalid JSON")
+    return _decode_tool_payload(
+        tool,
+        is_error=envelope.get("isError"),
+        structured=envelope.get("structuredContent"),
+        content=envelope.get("content"),
+    )
+
+
 def _cbm(
     binary: Path, workspace: Path, env: dict[str, str],
     tool: str, arguments: dict[str, Any], timeout: int = 90,
@@ -204,34 +262,96 @@ def _cbm(
         envelope = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise CodebaseMemoryError(f"Codebase Memory {tool} returned invalid JSON") from exc
-    if not isinstance(envelope, dict) or envelope.get("isError"):
-        raise CodebaseMemoryError(f"Codebase Memory {tool} returned an MCP error")
-    structured = envelope.get("structuredContent")
-    if isinstance(structured, dict) and isinstance(structured.get("result"), dict):
-        structured = structured["result"]
-    if structured is not None:
-        return json.dumps(structured, ensure_ascii=False)
-    text = "\n".join(
-        item.get("text", "") for item in envelope.get("content", [])
-        if isinstance(item, dict) and item.get("type") == "text"
-    )
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, dict) and isinstance(parsed.get("result"), dict):
-            return json.dumps(parsed["result"], ensure_ascii=False)
-    except json.JSONDecodeError:
-        pass
-    return text
+    return _decode_tool_envelope(tool, envelope)
 
 
-def _coverage_status_map(
+def _scout_query(
     binary: Path,
     workspace: Path,
     env: dict[str, str],
     project_id: str,
+    coverage_paths: tuple[str, ...],
+    operation: str,
+    arguments: dict[str, Any],
+) -> str:
+    """Validate coverage and run one graph operation in a scoped Scout session."""
+    if operation not in {"search_graph", "trace_path"}:
+        raise CodebaseMemoryError(f"unsupported Codebase Memory operation: {operation}")
+    if not coverage_paths or len(coverage_paths) > 8:
+        raise CodebaseMemoryError("one to eight verified coverage paths are required")
+    coverage_arguments = {
+        "project": project_id,
+        "paths": list(coverage_paths),
+        "path_limit": len(coverage_paths),
+        "format": "json",
+    }
+
+    async def execute() -> dict[str, str]:
+        parameters = StdioServerParameters(
+            command=str(binary),
+            args=["--tool-profile=scout"],
+            env=env,
+            cwd=str(workspace),
+        )
+        async with stdio_client(parameters) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                with anyio.fail_after(_SCOUT_CONNECT_TIMEOUT):
+                    await session.initialize()
+                with anyio.fail_after(_SCOUT_TOOL_TIMEOUT):
+                    coverage_result = await session.call_tool("check_index_coverage", coverage_arguments)
+                try:
+                    coverage_raw = _decode_tool_payload(
+                        "check_index_coverage",
+                        is_error=coverage_result.is_error,
+                        structured=coverage_result.structured_content,
+                        content=coverage_result.content,
+                    )
+                    _validate_coverage_response(coverage_paths, coverage_raw)
+                except CodebaseMemoryError as exc:
+                    return {"coverage_error": str(exc)}
+                with anyio.fail_after(_SCOUT_TOOL_TIMEOUT):
+                    graph_result = await session.call_tool(operation, arguments)
+                try:
+                    graph_raw = _decode_tool_payload(
+                        operation,
+                        is_error=graph_result.is_error,
+                        structured=graph_result.structured_content,
+                        content=graph_result.content,
+                    )
+                except CodebaseMemoryError as exc:
+                    return {"graph_error": str(exc)}
+                return {"graph": graph_raw}
+
+    try:
+        result = anyio.run(execute)
+    except TimeoutError as exc:
+        raise CodebaseMemoryError("Codebase Memory Scout session timed out") from exc
+    except Exception as exc:
+        if _contains_timeout(exc):
+            raise CodebaseMemoryError("Codebase Memory Scout session timed out") from exc
+        raise CodebaseMemoryError(
+            f"Codebase Memory Scout session failed ({type(exc).__name__})"
+        ) from exc
+    if "coverage_error" in result:
+        raise CodebaseMemoryError(result["coverage_error"])
+    if "graph_error" in result:
+        raise CodebaseMemoryError(result["graph_error"])
+    return result["graph"]
+
+
+def _contains_timeout(exc: BaseException) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_contains_timeout(nested) for nested in exc.exceptions)
+    return False
+
+
+def _validate_coverage_response(
     paths: tuple[str, ...],
+    raw: str,
 ) -> dict[str, dict[str, Any]]:
-    """Verify up to 128 exact paths with one native coverage process."""
+    """Validate complete native coverage metadata for exact requested paths."""
     if not paths:
         return {}
     if len(paths) > 128:
@@ -239,12 +359,6 @@ def _coverage_status_map(
     requested = set(paths)
     if len(requested) != len(paths):
         raise CodebaseMemoryError("requested Codebase Memory coverage paths must be unique")
-    raw = _cbm(binary, workspace, env, "check_index_coverage", {
-        "project": project_id,
-        "paths": list(paths),
-        "path_limit": len(paths),
-        "format": "json",
-    })
     try:
         result = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -292,6 +406,28 @@ def _coverage_status_map(
         )
     return verified
 
+
+def _coverage_status_map(
+    binary: Path,
+    workspace: Path,
+    env: dict[str, str],
+    project_id: str,
+    paths: tuple[str, ...],
+) -> dict[str, dict[str, Any]]:
+    """Verify up to 128 exact paths with one native coverage process."""
+    if not paths:
+        return {}
+    if len(paths) > 128:
+        raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
+    if len(set(paths)) != len(paths):
+        raise CodebaseMemoryError("requested Codebase Memory coverage paths must be unique")
+    raw = _cbm(binary, workspace, env, "check_index_coverage", {
+        "project": project_id,
+        "paths": list(paths),
+        "path_limit": len(paths),
+        "format": "json",
+    })
+    return _validate_coverage_response(paths, raw)
 
 def _coverage_path(workspace: Path, value: str) -> str:
     if not isinstance(value, str) or not value.strip() or "\x00" in value or "\\" in value:
@@ -684,19 +820,24 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary, env = _index_status_resolved(product, workspace, coverage_paths=paths)
+    status, binary, env = _index_status_resolved(product, workspace, coverage_paths=())
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
         raise CodebaseMemoryError("verified Codebase Memory binary is unavailable")
 
     receipt = status["receipt"]
+    missing_coverage = [
+        path for path in paths
+        if receipt["coverage"].get(path) != "metadata_match"
+    ]
+    if missing_coverage:
+        reasons = ", ".join(f"coverage_not_recorded:{path}" for path in missing_coverage)
+        raise CodebaseMemoryError("Codebase Memory evidence is stale: " + reasons)
+
     arguments: dict[str, Any] = {"project": receipt["project_id"], "format": "json"}
     if operation == "search_graph":
-        arguments.update({
-            "query": query,
-            "limit": limit,
-        })
+        arguments.update({"query": query, "limit": limit})
     else:
         arguments.update({
             "function_name": function_name,
@@ -704,10 +845,17 @@ def query_graph(
             "depth": depth,
             "limit": limit,
         })
-
     if env is None:
         raise CodebaseMemoryError("verified Codebase Memory environment is unavailable")
-    raw = _cbm(binary, workspace, env, operation, arguments)
+    raw = _scout_query(
+        binary,
+        workspace,
+        env,
+        receipt["project_id"],
+        paths,
+        operation,
+        arguments,
+    )
     try:
         result = json.loads(raw)
     except json.JSONDecodeError as exc:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import signal
+from unittest.mock import Mock, patch
 from pathlib import Path
 import sys
 import tempfile
@@ -66,6 +68,24 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 timeout_seconds=0.1,
                 max_total_output_bytes=1024,
             )
+
+    def test_shutdown_reaps_leader_before_testing_group_existence(self):
+        from mcp_lab._process import _terminate_process_group
+
+        process = Mock(pid=1234)
+        process.poll.return_value = 0
+        signals = []
+
+        def killpg(_pid, sig):
+            signals.append(sig)
+            if sig == 0 and process.poll.called:
+                raise ProcessLookupError
+
+        with patch("mcp_lab._process.os.killpg", side_effect=killpg), \
+             patch("mcp_lab._process.time.monotonic", side_effect=[0, 2]):
+            _terminate_process_group(process)
+        self.assertNotIn(signal.SIGKILL, signals)
+        process.wait.assert_called_once()
 
     def test_output_budget_is_required(self):
         with self.assertRaisesRegex(ProcessRunnerError, "at least one output limit"):

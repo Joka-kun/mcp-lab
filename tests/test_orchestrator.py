@@ -1020,6 +1020,23 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
             self.assertEqual(work_queue(capacity=capacity), 0)
 
+    def test_idle_queue_skips_capacity_probes(self):
+        import signal as signals
+        from mcp_lab.orchestrator import work_queue
+
+        def terminate_on_sleep(_seconds):
+            os.kill(os.getpid(), signals.SIGTERM)
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[]),
+            patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
+            patch("mcp_lab.broker.query_broker_capacity") as broker_probe,
+        ):
+            def unexpected_probe():
+                self.fail("an empty queue should not probe resources")
+            self.assertEqual(work_queue(capacity=unexpected_probe), 0)
+        broker_probe.assert_not_called()
+
     def test_worker_once_returns_failure_for_a_failed_queued_check(self):
         _, queued = self.call(
             "start", "--workspace-id", self.workspace, "--request", "Update the value",

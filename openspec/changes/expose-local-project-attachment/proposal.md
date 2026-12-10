@@ -17,3 +17,5 @@ Expose the existing attachment service for local Git roots in full mode and expo
 ## Impact
 
 Additive interface v5, tests and operator documentation. Deployment and client catalog refresh are separate operator actions.
+
+An explicit discovery call lists verified repositories inside one operator-selected read-only catalog. A scoped project-management profile makes attachment available without enabling workflow, infrastructure or generic workspace mutations.

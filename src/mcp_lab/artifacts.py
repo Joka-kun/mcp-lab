@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mcp_lab.components import load_manifest, trusted_component_artifacts
-from mcp_lab.state import default_state_dir
 
 _ARCHITECTURES = {
     "x86_64": "linux/amd64",
@@ -400,6 +399,27 @@ def _bundled_components() -> Path | None:
     return directory
 
 
+def _project_components_root(project_root: Path) -> Path | None:
+    """Resolve the selected project's component payload root without following links."""
+    return _existing_directory_chain(project_root, (".state", "components"))
+
+
+def _legacy_components_root() -> Path | None:
+    """Return the old registry-side component directory when it is safe to inspect."""
+    from mcp_lab.state import default_state_dir
+
+    state_root = default_state_dir()
+    try:
+        info = state_root.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ArtifactError(f"cannot inspect legacy component state: {state_root}") from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        return None
+    return _existing_directory_chain(state_root, ("components",))
+
+
 def _find_installed(
     components_root: Path | None, component_id: str, version: str, architecture: str,
     artifact: dict[str, Any], *, verify_integrity: bool = True,
@@ -435,8 +455,12 @@ def component_install_evidence(
     artifact = _artifact_for(component, architecture, selected_version)
     installed = _find_installed(_bundled_components(), component_id, selected_version, architecture, artifact)
     if installed is None:
-        local = _existing_directory_chain(default_state_dir(), ("components",))
+        local = _project_components_root(root)
         installed = _find_installed(local, component_id, selected_version, architecture, artifact)
+    if installed is None:
+        installed = _find_installed(
+            _legacy_components_root(), component_id, selected_version, architecture, artifact,
+        )
     if installed is None:
         return None
     binary, receipt = installed
@@ -676,10 +700,20 @@ def install_component(
     bundled = _find_installed(_bundled_components(), component_id, selected_version, architecture, artifact)
     if bundled is not None:
         return bundled[0]
+    local = _find_installed(
+        _project_components_root(root), component_id, selected_version, architecture, artifact,
+    )
+    if local is not None:
+        return local[0]
+    legacy = _find_installed(
+        _legacy_components_root(), component_id, selected_version, architecture, artifact,
+    )
+    if legacy is not None:
+        return legacy[0]
 
     version_root = _safe_directory_chain(
-        default_state_dir(),
-        ("components", component_id, selected_version),
+        root,
+        (".state", "components", component_id, selected_version),
     )
     target = version_root / architecture.replace("/", "_")
     with _installation_lock(target):
@@ -746,7 +780,9 @@ def component_inventory(
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
     bundled = _bundled_components()
-    state_components_root = _existing_directory_chain(default_state_dir(), ("components",))
+    project_components_root = _project_components_root(root)
+    legacy_components_root = None
+    legacy_checked = False
     inventory: list[dict[str, Any]] = []
     for component in manifest["components"]:
         component_id = component["id"]
@@ -756,7 +792,7 @@ def component_inventory(
         binary = None
         if component_id in _EXECUTABLES:
             artifact = _artifact_for(component, architecture, active_version)
-            for location in (bundled, state_components_root):
+            for location in (bundled, project_components_root):
                 installed = _find_installed(
                     location, component_id, active_version, architecture, artifact,
                     verify_integrity=verify_integrity,
@@ -764,6 +800,16 @@ def component_inventory(
                 if installed is not None:
                     binary = str(installed[0])
                     break
+            if binary is None:
+                if not legacy_checked:
+                    legacy_components_root = _legacy_components_root()
+                    legacy_checked = True
+                installed = _find_installed(
+                    legacy_components_root, component_id, active_version, architecture, artifact,
+                    verify_integrity=verify_integrity,
+                )
+                if installed is not None:
+                    binary = str(installed[0])
         inventory.append({
             "id": component_id,
             "name": component["name"],

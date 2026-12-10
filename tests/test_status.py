@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab.build import stamp
-from mcp_lab.state import _SCHEMA_VERSION
+from mcp_lab.state import _SCHEMA_VERSION, _database, register_workspace
 from mcp_lab.status import (
     MCP_INTERFACE_VERSION,
     _developer_profile_status,
@@ -70,12 +70,27 @@ class StatusSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with (
                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(Path(temporary) / "state")}),
-                patch("mcp_lab.state.count_workflow_runs", return_value=(2, 1)),
                 patch("mcp_lab.resources.budget_slots", return_value=5),
             ):
+                root = Path(temporary)
+                project = root / "project"
+                project.mkdir()
+                register_workspace("project", project)
+                with _database() as connection:
+                    connection.executemany(
+                        "INSERT INTO workflow_runs(id, status, payload) VALUES (?, ?, ?)",
+                        [
+                            ("legacy-queued", "queued", "{}"),
+                            ("docker-queued", "queued", '{"worker_image":"worker"}'),
+                            ("running", "running", "{}"),
+                            ("verified", "verified", "{}"),
+                            ("failed", "failed", "{}"),
+                        ],
+                    )
                 snapshot = lab_status_snapshot()
         self.assertEqual(snapshot["schema_version"], _SCHEMA_VERSION)
         self.assertEqual(snapshot["mcp_interface_version"], MCP_INTERFACE_VERSION)
+        self.assertEqual(snapshot["registered_workspace_count"], 1)
         self.assertEqual(snapshot["workflow_queued_runs"], 2)
         self.assertEqual(snapshot["workflow_running_runs"], 1)
         self.assertEqual(snapshot["worker_capacity"], 5)
@@ -90,6 +105,7 @@ class StatusSnapshotTests(unittest.TestCase):
             ):
                 snapshot = lab_status_snapshot()
         self.assertEqual(snapshot["state_status"], "unavailable")
+        self.assertEqual(snapshot["registered_workspace_count"], 0)
         self.assertIsNone(snapshot["workflow_queued_runs"])
         self.assertIsNone(snapshot["workflow_running_runs"])
 

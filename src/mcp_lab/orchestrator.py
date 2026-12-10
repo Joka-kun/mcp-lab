@@ -19,6 +19,7 @@ from typing import Any, Callable, Iterator
 from mcp_lab import run_store
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
 from mcp_lab.git import run_git as _git
+from mcp_lab.projects import catalog_git_paths
 from mcp_lab.resources import (
     RUN_CPUS,
     RUN_DISK_BYTES,
@@ -183,10 +184,12 @@ def start_run(
         previous = run_store.find_submission(workspace_id, request_key)
         if previous is not None:
             return _match_submission(previous, fingerprint)
-    git_root = Path(_git(root, home, "rev-parse", "--show-toplevel"))
+    git_paths = catalog_git_paths(root)
+    git_options = ("-c", f"safe.directory={root}") if git_paths else ()
+    git_root = Path(_git(root, home, *git_options, "rev-parse", "--show-toplevel"))
     if git_root != root:
         raise ValueError("register the Git repository root as the workspace")
-    base = _git(root, home, "rev-parse", "HEAD")
+    base = _git(root, home, *git_options, "rev-parse", "HEAD")
     if not _COMMIT.fullmatch(base):
         raise RuntimeError("could not capture the workspace commit")
     run_id = uuid.uuid4().hex
@@ -749,9 +752,17 @@ def _checkout(root: Path, directory: Path, base: str) -> tuple[Path, Path]:
     home = directory / "home"
     home.mkdir(mode=0o700)
     checkout = directory / "checkout"
-    object_format = _git(root, home, "rev-parse", "--show-object-format")
+    git_paths = catalog_git_paths(root)
+    git_environment = None
+    if git_paths:
+        git_config = home / "catalog.gitconfig"
+        for trusted_path in git_paths:
+            _git(home, home, "config", "--file", str(git_config), "--add", "safe.directory", str(trusted_path))
+        git_environment = {"GIT_CONFIG_GLOBAL": str(git_config)}
+    object_format = _git(root, home, "rev-parse", "--show-object-format", environment=git_environment)
     _git(directory, home, "init", "--quiet", f"--object-format={object_format}", str(checkout))
-    _git(checkout, home, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", str(root), base)
+    _git(checkout, home, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", str(root), base,
+         environment=git_environment)
     _git(checkout, home, "checkout", "--detach", base)
     return checkout, home
 
@@ -1052,7 +1063,10 @@ def work_queue(
                             print(f"Beads intake: {exc}", file=sys.stderr)
                         if first is None:
                             next_admission = time.monotonic() + _BEADS_RECHECK_SECONDS
-                    scan = chain((first,), remaining) if first is not None else iter(())
+                    if first is None:
+                        scan_done = True
+                    else:
+                        scan = chain((first,), remaining)
 
                 # Dispatch as far as the available resources allow; deferred
                 # runs are reconsidered even when the queue scan is exhausted.
