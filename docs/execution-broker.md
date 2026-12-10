@@ -193,6 +193,12 @@ narrow fixed-argv surface, per-request authorization, path confinement, audit,
 and the absence of privileged containers; rootless (or daemon `userns-remap`)
 is the documented path to remove that equivalence.
 
+## Why the current Broker is host-side
+
+The metadata-only Git ACL is granted to the real host UID 65532. Under rootless Docker, container UID 65532 maps into the daemon user's subordinate UID range rather than host UID 65532; the rootless daemon user itself is the identity mapped from container UID 0. A sidecar running as namespace root can access the rootless Docker socket, but it also maps to the owner of the project checkout. Giving that process a read-write project-root mount would weaken the current boundary from Git-metadata-only writes to full project-tree writes.
+
+The current systemd unit is therefore only a temporary, not-yet-installed host adapter. It preserves the least-privilege ACL and is not accepted as satisfying the user's strict Docker-only deployment requirement. A Compose replacement must solve Docker-socket access and Git-metadata-only writes without putting the socket in Core or granting Broker unrestricted worktree writes. The deployment task remains blocked until that design is tested on the rootless mini-PC.
+
 ## Performance
 
 The broker adds one bounded Unix Domain Socket round-trip per worker on top of
