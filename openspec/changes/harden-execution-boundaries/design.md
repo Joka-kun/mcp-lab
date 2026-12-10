@@ -33,8 +33,10 @@ The Worker must use the same mapped host UID/GID as Broker for the
 broker-owned staged checkout. In the proposed UID-65532 sidecar, do not reuse
 the current host-Broker rootless `--user 0:0` override: Worker namespace root
 maps to the daemon account, while Broker-created staging belongs to the
-mapped UID 65532. Prefer running Worker as the same mapped UID/GID as Broker.
-The Docker daemon process must also be able to traverse the host staging path
+mapped UID 65532. Set this with `mcp-lab broker run --rootless-worker-user` (for example
+`65532:65532` when that is the Broker container identity). Prefer running
+Worker as the same mapped UID/GID as Broker. The Docker daemon process must
+also be able to traverse the host staging path
 to create the bind mount; qualify that access separately from the container
 process identity. Any ACL added for daemon bind resolution must not grant
 worktree or Git-index writes.
