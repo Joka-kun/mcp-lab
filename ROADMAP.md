@@ -1,49 +1,34 @@
 # MCP Lab roadmap
 
-## Live Beads recovery and Scout preflight (2026-12-10)
+## Current canonical MCP Lab implementation status (2026-12-10)
 
-- Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The hosted Beads tool call remains to be checked. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
-- Dirty-tree Scout preflight measured 184.17 → 22.60 ms median by moving binary hashing after the clean-tree check. Shared Beads process environment across all three paths. Removed six generated package metadata files.
-- GitHub Actions rejected both PR checks before running a job because of account payment or spending limits. Local Docker tests, native qualification and Gitleaks completed.
+- PR #179 contains the autonomous ChatGPT Developer Agent implementation in the canonical MCP Lab source. The branch is not deployed; all capabilities below await qualification and rollout.
+- Beads 1.3.4: native task search, deterministic idempotent create, CAS status/priority update and dependency add/remove are implemented and exposed through the canonical server.
+- OpenSpec 2.3.0: bounded change creation, instructions, allowlisted artifact read/write with SHA-256 CAS, validation and confirmed archive are exposed through the canonical server.
+- Superpowers 7.0.2: 15 upstream skill documents are pinned to commit 22f0b463e7a5e579904dd6211a520321035526f7, vendored with MIT license and verified by upstream Git blob SHA on read.
+- Codebase Memory 0.12.1: status and expected-HEAD clean-workspace indexing are exposed; indexing refuses dirty trees and stale expected HEAD.
+- Workspace/developer tools: Git status, bounded HEAD/worktree file reads, content-based patch submission, current-attempt review, verified-tree preview and confirmed publication are exposed by the canonical MCP server.
+- OpenSpec change: autonomous-chatgpt-developer-agent. Tests added for Beads authoring, OpenSpec artifact safety, Superpowers integrity, workspace file safety, MCP tool profiles and content-patch/review/preview integration.
+- The first GitHub Actions attempt failed before any job step (zero steps; logs unavailable). This is not a test result. Full unit suite, native Beads/OpenSpec/Codebase smoke, strict OpenSpec validation and package build remain unverified.
+- No deployment to mini-PC and no hosted ChatGPT E2E qualification have been performed. The Home Lab connector is not used as evidence for MCP Lab.
+- Operator prerequisites: configure the approved MCP_LAB_REVIEWER executable, register the target GitHub project/workspace binding, and qualify the worker/test image policy before rollout.
 
-## ChatGPT project-workflow gap (2026-12-10)
+## Autonomous ChatGPT developer-agent contract
 
-- Source audit found the core workflow already exists: registered workspace resolution, bounded Git, isolated patch verification through Broker/Worker, exact-tree review and draft-PR delivery. The missing layer is the external MCP contract: bounded file read/Git status, content-based patch submission, and MCP exposure of review/publish.
-- Refined [RFC PR #179](https://github.com/Joka-kun/mcp-lab/pull/179) to reuse those services. No second filesystem/Git engine, snapshot store, service, database, unrestricted shell, Docker socket or `linux.filesystem.*` grants are proposed.
-- Read access must include tracked, modified and untracked text files. Candidate patches may add files, modify files and delete tracked files; the original checkout and existing untracked files remain untouched. Local deletion of existing untracked files is a separate destructive operation requiring its own exact-path preview/confirmation and rollback qualification.
-- Remaining blockers: MCP tool schema does not yet expose file read/status, content-based patch submission, review and publish; Beads read-only task listing still fails against the owner-only Dolt store on the read-only checkout bind. No implementation or hosted E2E qualification is claimed yet.
-
-## Autonomous ChatGPT developer-agent contract (2026-12-10)
-
-- Product intent clarified: ChatGPT itself is the engineer/agent, not a read-only dashboard. User gives a natural-language request; ChatGPT should independently inspect the workspace, find or create Beads tasks, create/update OpenSpec changes for substantial work, load and apply pinned Superpowers skill instructions, use fresh Codebase Memory when available, implement patches, run approved isolated tests, request independent review, update Beads/OpenSpec receipts and prepare a draft PR. Users should not manually create tasks, specs or index jobs for routine work.
-- The current live v7 catalog is not yet sufficient for this target. It can list/claim/heartbeat/resume/complete existing Beads tasks, but has no task create/update/dependency tools. It has no OpenSpec authoring tools, no safe Codebase Memory status/refresh tool and no ChatGPT-facing pinned Superpowers skill retrieval. It also lacks the final confirmed publish tool and worktree Git status/read surface noted in the RFC.
-- Required additions are narrow typed wrappers over upstream components, not replacement systems: Beads create/update/dependency (native bd, CAS/idempotency); OpenSpec change create/content update/validate/confirmed archive (existing bounded adapter); Codebase Memory status and safe exact-revision index refresh; Superpowers pinned skill discovery/read; existing patch/review/preview flow plus confirmed publish.
-- ChatGPT should create a Beads task when no matching open task exists, reuse existing tasks when possible, and decompose multi-step work with native dependencies. It should create OpenSpec changes for architecture, multi-module or significant contract changes, but avoid ceremony for trivial edits. It must not duplicate task/spec state in SQLite.
-- Superpowers must be usable by ChatGPT itself: expose pinned skill content through read-only MCP skill retrieval and have ChatGPT load the relevant skill before claiming to use it. This is not the same as installing the Codex plugin inside ChatGPT, and no daemon is needed.
-- Full autonomous loop acceptance: natural-language request → Beads find/create/decompose → OpenSpec create/update when warranted → pinned Superpowers skill retrieval → fresh Codebase Memory or direct file fallback → content patch → isolated approved test → exact-tree independent review → preview → confirmed draft PR → Beads completion and OpenSpec archive/update with receipts.
-- RFC PR #179 now records this product contract and the precise missing tool surface. Implementation and hosted end-to-end acceptance remain outstanding; do not describe the target as already complete.
-
-## Developer Ecosystem live ChatGPT check (2026-12-10)
-
-- Live MCP Lab status from ChatGPT: Core `ready`, State `ready`, product `0.1.0`, MCP interface `v7`, build stamp `b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91`, 12 registered workspaces, broker idle with 8 available worker slots; no queued/running runs at check time.
-- Live component inventory: Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 are installed project-locally; all three report `qualification=partial` and `integrity_verified=false`. Superpowers 7.0.2 is agent-side, not installed in Core; its manifest qualification is `qualified`, but live inventory reports `installed=false` as expected for an agent-harness skill package. Do not equate installation with qualification or full binary integrity.
-- Real ChatGPT calls against workspace `MCP_Lab`: `dev_tasks` returned four ready tasks; `dev_context(mcplab-accept)` returned task metadata; `dev_read_file` successfully read `README.md`, `AGENTS.md` and `openspec/specs/developer-ecosystem/spec.md` at revision `eeff9c8d1714f3c8b913a9ae71d211de865bde62e4439a799ed267f879d7bb74`.
-- Live v7 catalog exposes `dev_read_file`, `dev_submit_patch`, `dev_review`, `dev_publish_preview`, native Beads claim/heartbeat/resume/complete, and Codebase Memory `codebase_search`/`codebase_trace`. The current ChatGPT read path and Beads task-list path are therefore confirmed; patch/review/preview tool presence is confirmed, but a full mutation/verification/review/publication cycle has not yet been run in a disposable fixture.
-- `codebase_search` for MCP_Lab failed in this session. The last indexed state records `missing/no_index_receipt`; rebuild the index from a clean exact revision before relying on graph search. The CLI index path remains the controlled operator-side maintenance path.
-- Missing from the live ChatGPT catalog: `dev_git_status`, final `dev_publish`, bounded OpenSpec MCP wrappers and `codebase_status`. The native OpenSpec CLI adapter already exists; do not build a second adapter.
-- The public GitHub `main` source inspected in this work does not register every tool exposed by live v7. Reconcile deployed build/source with Git history before the next rollout; do not build an image from stale `main`.
-- RFC [PR #179](https://github.com/Joka-kun/mcp-lab/pull/179) now records the component authority matrix, live tool evidence, precise remaining gaps and non-duplication rules. This PR is documentation/RFC only; the remaining code and full hosted E2E qualification are not yet complete.
+- ChatGPT itself is the engineer. The user gives a natural-language request; ChatGPT searches or creates native Beads tasks, creates OpenSpec changes for significant work, loads pinned Superpowers instructions, uses fresh Codebase Memory or direct file reads, implements a patch, runs isolated tests, requests independent review, prepares a preview and publishes only after explicit user confirmation.
+- Beads owns task identity and ownership; OpenSpec owns requirements; Codebase Memory is a derived index; Superpowers provides pinned instructions; Git owns source history; SQLite stores run/attempt metadata only.
+- Users should not manually create tasks, specs or index jobs for routine work. ChatGPT must avoid duplicate tasks/specs and avoid OpenSpec ceremony for trivial edits.
 
 ## Executor and developer checks (2026-12-10)
 
-- Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture and on the live registered Home_Music/upstream project after Core-only rollout of `10efa946`. The operator confirmed that hosted ChatGPT returned `embedder.app.geometry.facets` with verified coverage. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)
+- Separate Home_Music/upstream Scout qualification: native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture and the registered Home_Music/upstream project after Core-only rollout of `10efa946`. This is not hosted ChatGPT qualification of the canonical MCP Lab server. [Evidence](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)
 - Docker and broker are active on the mini-PC. The local coordinator qualification completed three isolated runs and all 12 worker isolation checks passed. Strict OpenSpec validation succeeded through the registered mini-PC workspace.
-- Historical pre-fix diagnostic: the Core read-only checkout bind blocked embedded Dolt even with read ACLs; the ACL trial was reverted. **Superseded by the 2026-12-10 ID-mapped Beads access qualification and the successful current ChatGPT `dev_tasks` call** recorded above.
+- Historical pre-fix diagnostic: the Core read-only checkout bind blocked embedded Dolt even with read ACLs; the ACL trial was reverted. Superseded by the 2026-12-10 ID-mapped Beads access qualification. This does not qualify the canonical MCP Lab ChatGPT tool catalog.
 
-## Live diagnostics (2026-12-10)
+## Historical operator deployment diagnostics (2026-12-10; not canonical MCP Lab hosted acceptance)
 
 - Core and broker are available. The built-in component health checks verified the installed Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 binaries and versions. Their integration qualification remains partial.
-- Historical pre-ID-map failure: UID 65532 could not read owner-only `.beads/metadata.json` through the old read-only checkout bind. **Superseded** by the narrow ID-mapped Dolt access and successful current ChatGPT Beads read-path check documented in the live Beads verification above. Do not revert to broad writable project mounts or ACL relaxation.
+- Historical pre-ID-map failure: UID 65532 could not read owner-only `.beads/metadata.json` through the old read-only checkout bind. Superseded by the narrow ID-mapped Dolt access qualification. Do not revert to broad writable project mounts or ACL relaxation.
 - Codebase Memory reports `missing`, `no_index_receipt` for MCP Lab. Search requires an index and coverage receipt for the exact revision.
 - Of 73 failed historical runs, 22 reported broker PID-budget admission, 3 rejected nonapplicable patches, 1 reported Git dubious ownership, 1 reported a broker-socket path, and 46 reported verification exit 1. Of the 46, 45 were from the historical python-testing benchmark and one was a self-hosted proof with a later verified run. Current executor checks are recorded above.
 
