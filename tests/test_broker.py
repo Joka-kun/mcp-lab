@@ -282,6 +282,8 @@ class BrokerServiceTests(_BrokerTestCase):
             workspace_root=self.execution_root,
             image_allowlist=("fixture:latest",),
             rootless_worker_user="65532:65532",
+            rootless_worker_groups=(os.getgid(),),
+            staging_gid=os.getgid(),
         )
         with patch.object(BrokerService, "_detect_rootless", return_value=True):
             service = BrokerService(config, home=self.root / "home-sidecar")
@@ -296,6 +298,7 @@ class BrokerServiceTests(_BrokerTestCase):
         self.assertEqual(result["state"], "done")
         self.assertTrue(self.launches[-1]["rootless"])
         self.assertEqual(self.launches[-1]["rootless_user"], "65532:65532")
+        self.assertEqual(self.launches[-1]["rootless_groups"], (os.getgid(),))
 
     def test_broker_config_rejects_invalid_rootless_worker_identity_at_startup(self):
         for value in ("65532", "65536:65532", "-1:0", "root:root", "1:2:3"):
