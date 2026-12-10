@@ -144,6 +144,20 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertEqual(store, state / "beads" / workspace_id.id)
         self.assertFalse((workspace / ".beads").exists())
 
+    def test_read_only_missing_external_store_does_not_create_lock_state(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-without-beads-read-only"
+        workspace.mkdir()
+        state = root / "read-only-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Read-only Beads fixture", workspace).id
+            with self.assertRaisesRegex(ValueError, "no initialized Beads store"):
+                with beads._reader(self.project_root, workspace_id, None):
+                    self.fail("an uninitialized Beads store must not be readable")
+        self.assertFalse((state / f"beads-{workspace_id}.lock").exists())
+        self.assertFalse((state / "beads").exists())
+        self.assertFalse((workspace / ".beads").exists())
+
     def test_read_only_resolution_rejects_a_partial_external_store(self):
         root = Path(self.temporary.name)
         workspace = root / "workspace-with-partial-store"
