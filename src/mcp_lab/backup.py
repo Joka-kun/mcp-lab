@@ -67,12 +67,19 @@ def _copy_beads_backup(source: Path, destination: Path) -> None:
         path.chmod(0o700 if path.is_dir() else 0o600)
 
 
-def _beads_runner(project_root: Path, workspace: Path, temporary: str) -> Callable[..., dict]:
+def _beads_runner(
+    project_root: Path, workspace_id: str, workspace: Path, temporary: str, *,
+    initialize: bool = False,
+) -> Callable[..., dict]:
     from mcp_lab.artifacts import component_install_status
+    from mcp_lab.beads import ensure_workspace_store, workspace_store_path
 
-    store = workspace / ".beads"
+    store = (
+        ensure_workspace_store(project_root, workspace_id)
+        if initialize else workspace_store_path(workspace_id, workspace)
+    )
     if store.is_symlink() or not (store / "embeddeddolt").is_dir():
-        raise ValueError("the workspace needs an existing embedded Beads store")
+        raise ValueError("the workspace needs an initialized embedded Beads store")
     for path in store.rglob("*"):
         info = path.lstat()
         if info.st_uid != os.getuid() or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
@@ -138,7 +145,7 @@ def create_backup(
         content = bundle / "state"
         content.mkdir(mode=0o700)
         if managed_beads is not None:
-            command = _beads_runner(project_root, workspace, temp)
+            command = _beads_runner(project_root, workspace_id, workspace, temp)
             status = command("status", "--json")
             dolt = status.get("dolt")
             if not isinstance(dolt, dict) or dolt.get("backup_url") != beads_backup.as_uri():
@@ -237,5 +244,5 @@ def restore_beads(bundle: Path, *, project_root: Path, workspace_id: str) -> Non
         _copy_beads_backup(bundle / "beads", staged)
         if _inventory(staged) != manifest["beads_files"]:
             raise ValueError("Beads backup file checksums do not match")
-        command = _beads_runner(project_root, workspace, temp)
+        command = _beads_runner(project_root, workspace_id, workspace, temp, initialize=True)
         command("restore", str(staged), "--force")
