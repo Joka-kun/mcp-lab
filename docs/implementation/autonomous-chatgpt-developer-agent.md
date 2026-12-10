@@ -30,16 +30,18 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 4. Read the pinned Superpowers skill relevant to the work. Skill content is inert instruction text, never executable code.
 5. For significant architecture or multi-module work, create an OpenSpec change, retrieve native instructions, author proposal/design/tasks/spec delta and validate. These planning artifacts are workspace-native and may make the checkout dirty; do not index it afterward. Avoid ceremony for trivial edits.
 6. Read source through workspace-scoped file tools, prepare a unified diff and submit the patch as content. Include intended OpenSpec artifact changes explicitly in the candidate patch.
-7. Broker/Worker applies the patch only in a disposable checkout and runs the approved check.
-8. An independent reviewer reviews the exact verified tree.
-9. ChatGPT shows the publication preview. Draft PR publication requires explicit user confirmation.
-10. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
+7. ChatGPT lists operator-approved profiles with dev_test_profiles and claims using only a profile_id. The model never supplies a worker image, check argv, executor or local patch path.
+8. Broker/Worker applies the patch only in a disposable checkout and runs the approved check.
+9. An independent reviewer reviews the exact verified tree.
+10. ChatGPT shows the publication preview. Draft PR publication requires explicit user confirmation.
+11. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
 
 ## Canonical MCP tools added in PR #179
 
 - Beads: dev_task_search, dev_task_create, dev_task_update, dev_task_dependency; existing dev_tasks and ownership/completion lifecycle remain.
 - Workspace/Git: dev_git_status, dev_read_file, dev_submit_patch.
 - Review/delivery: dev_review, dev_publish_preview, dev_publish.
+- Test profiles: dev_test_profiles lists only operator-configured worker images and test argv; dev_claim accepts a profile ID, never arbitrary commands or images.
 - OpenSpec: openspec_list, openspec_show, openspec_instructions, openspec_read_artifact, openspec_validate, openspec_create_change, openspec_write_artifact, openspec_archive.
 - Superpowers: developer_skills_list, developer_skill_read.
 - Codebase Memory: codebase_status and codebase_index, alongside existing search/trace.
