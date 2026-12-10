@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -26,6 +27,111 @@ def _beads_environment(store: Path, temporary: str) -> dict[str, str]:
     }
 
 
+_WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
+    if path.is_symlink():
+        raise ValueError("MCP Lab Beads state must not contain symbolic links")
+    if not path.exists():
+        if not create:
+            return False
+        path.mkdir(mode=0o700)
+    info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ValueError("MCP Lab Beads state directories must be owned, real and mode 0700")
+    return True
+
+
+def _workspace_store_details(
+    workspace_id: str, root: Path, *, create_external: bool = False,
+) -> tuple[Path, bool]:
+    if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+        raise ValueError("a canonical registered workspace ID is required for Beads storage")
+    local = root / ".beads"
+    if local.is_symlink():
+        raise ValueError("the workspace .beads path must not be a symbolic link")
+    if local.exists():
+        if not local.is_dir():
+            raise ValueError("the workspace .beads path is not a directory")
+        return local, False
+
+    state = private_state_dir()
+    if state.is_relative_to(root):
+        raise ValueError("MCP Lab state must be outside the selected workspace for external Beads storage")
+    store_root = state / "beads"
+    if store_root.exists() or store_root.is_symlink():
+        _assert_private_directory(store_root)
+    elif create_external:
+        _assert_private_directory(store_root, create=True)
+
+    store = store_root / workspace_id
+    if store.exists() or store.is_symlink():
+        _assert_private_directory(store)
+    elif create_external:
+        _assert_private_directory(store, create=True)
+    return store, True
+
+
+def workspace_store_path(workspace_id: str, workspace_root: Path | None = None) -> Path:
+    """Resolve the existing project-local or external per-workspace Beads store."""
+    _, root = resolve_workspace(workspace_id)
+    if workspace_root is not None and Path(workspace_root) != root:
+        raise ValueError("workspace root changed while resolving its Beads store")
+    store, _ = _workspace_store_details(workspace_id, root)
+    return store
+
+
+def _workspace_prefix(name: str) -> str:
+    prefix = re.sub(r"[^a-z0-9]+", "", name.casefold())[:16]
+    return prefix if prefix and prefix[0].isalpha() else "workspace"
+
+
+def ensure_workspace_store(
+    project_root: Path, workspace_id: str, *, manifest_path: Path | None = None,
+) -> Path:
+    """Provision an external Beads store on first write without touching the source checkout."""
+    from mcp_lab.artifacts import component_install_status
+
+    workspace, root = resolve_workspace(workspace_id)
+    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+    if executable is None:
+        raise ValueError("pinned Beads is not installed; run components install beads")
+    store, external = _workspace_store_details(workspace_id, root, create_external=True)
+    if not external:
+        return store
+    if (store / "embeddeddolt").is_dir():
+        return store
+    if any(store.iterdir()):
+        raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
+    with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
+        environment = _beads_environment(store, temporary)
+        environment["BD_NON_INTERACTIVE"] = "1"
+        result = run_bounded_process(
+            [
+                str(executable), "init", "--sandbox", "--quiet", "--stealth",
+                "--skip-agents", "--skip-hooks", "--non-interactive",
+                "--init-if-missing", "--prefix", _workspace_prefix(workspace.name),
+            ],
+            cwd=Path(temporary),
+            environment=environment,
+            timeout_seconds=120,
+            max_total_output_bytes=1024 * 1024,
+        )
+        if result.returncode:
+            detail = (getattr(result, "stderr", "") or result.stdout)[-1000:]
+            raise ValueError(
+                f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+            )
+    if not (store / "embeddeddolt").is_dir():
+        raise RuntimeError("Beads initialization completed without an embedded Dolt store")
+    return store
+
+
 @contextmanager
 def _reader(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
@@ -33,9 +139,9 @@ def _reader(
     from mcp_lab.artifacts import component_install_status
 
     _, root = resolve_workspace(workspace_id)
-    store = root / ".beads"
+    store = workspace_store_path(workspace_id, root)
     if store.is_symlink() or not store.is_dir():
-        raise ValueError("the workspace needs an existing local .beads directory")
+        raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
     executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
     if executable is None:
         raise ValueError("pinned Beads is not installed; run components install beads")
@@ -106,9 +212,9 @@ def complete_run(
         _, workspace = resolve_workspace(run["workspace_id"])
         if str(workspace) != run["workspace_path"]:
             raise ValueError("registered workspace path changed after the run started")
-        store = workspace / ".beads"
+        store = workspace_store_path(run["workspace_id"], workspace)
         if store.is_symlink() or not store.is_dir():
-            raise ValueError("the workspace needs an existing local .beads directory")
+            raise ValueError("the run's Beads store is missing or unavailable")
         executable = component_install_status(project_root, "beads", manifest_path=manifest)
         if executable is None:
             raise ValueError("pinned Beads is not installed; run components install beads")
@@ -277,10 +383,8 @@ def _writer(
     """A bounded sandboxed Beads command runner for native ownership writes."""
     from mcp_lab.artifacts import component_install_status
 
+    store = ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
     _, root = resolve_workspace(workspace_id)
-    store = root / ".beads"
-    if store.is_symlink() or not store.is_dir():
-        raise ValueError("the workspace needs an existing local .beads directory")
     executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
     if executable is None:
         raise ValueError("pinned Beads is not installed; run components install beads")
@@ -519,7 +623,7 @@ def create_task(
         # The prefix is read from the selected Beads store, not guessed from
         # MCP Lab's own repository configuration.
         _, workspace = resolve_workspace(workspace_id)
-        store = workspace / ".beads"
+        store = workspace_store_path(workspace_id, workspace)
         task_id = f"{_issue_prefix(store)}-{key_digest[:16]}"
         try:
             existing = _owned_issue(run, task_id)
