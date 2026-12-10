@@ -1,10 +1,11 @@
 """End-to-end integration through MCP + native Beads + SQLite.
 
 Unlike the FakeBeads unit tests, this drives the real pinned ``bd``
-binary, the real SQLite run store and the real MCP tool surface: a task
-is created in a native Beads store, claimed through ``dev_claim``, the
-result is verified through ``dev_submit``, the lease is renewed through
-``dev_heartbeat`` and the task is CAS-closed through ``dev_complete``.
+binary, the real SQLite run store and the real MCP tool surface: native
+tasks are created, searched and linked; a task is claimed through
+``dev_claim``, a content patch is verified through ``dev_submit_patch``,
+the exact tree is reviewed and previewed, and the task is CAS-closed
+through ``dev_complete``.
 
 Skipped unless ``MCP_LAB_TEST_BEADS_BIN`` points to the pinned ``bd``
 executable (installed on the mini-PC verification host), so the default
