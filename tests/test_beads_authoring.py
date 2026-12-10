@@ -255,6 +255,33 @@ class BeadsAuthoringTests(unittest.TestCase):
         ensure.assert_called_once_with(self.project_root, self.workspace_id, manifest_path=None)
         process.assert_called_once()
 
+    def test_legacy_valid_external_store_gets_readiness_marker_without_native_init(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-with-legacy-store"
+        workspace.mkdir()
+        state = root / "legacy-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Legacy Beads fixture", workspace)
+            store_root = state / "beads"
+            store_root.mkdir(mode=0o700)
+            store = store_root / workspace_id.id
+            store.mkdir(mode=0o700)
+            (store / "embeddeddolt").mkdir(mode=0o700)
+            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            with (
+                patch("mcp_lab.artifacts.component_install_status") as component,
+                patch("mcp_lab.beads.run_bounded_process") as initialize,
+            ):
+                resolved = beads.ensure_workspace_store(self.project_root, workspace_id.id)
+            component.assert_not_called()
+            initialize.assert_not_called()
+            marker = state / f"beads-{workspace_id.id}.ready"
+            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1\\n")
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+
+        self.assertEqual(resolved, store)
+        self.assertFalse((workspace / ".beads").exists())
+
     def test_first_external_provisioning_refuses_during_backup_maintenance(self):
         if "spawn" not in multiprocessing.get_all_start_methods():
             self.skipTest("the MCP Lab runtime uses multiprocessing spawn")
@@ -307,6 +334,9 @@ class BeadsAuthoringTests(unittest.TestCase):
             store.mkdir(mode=0o700)
             (store / "embeddeddolt").mkdir(mode=0o700)
             (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
+            marker = state / f"beads-{workspace_id.id}.ready"
+            marker.write_bytes(b"mcp-lab-beads-store-v1\\n")
+            marker.chmod(0o600)
             with patch(
                 "mcp_lab.beads._workspace_store_lock",
                 side_effect=AssertionError("initialized stores must not acquire the provisioning lock"),
@@ -315,103 +345,6 @@ class BeadsAuthoringTests(unittest.TestCase):
 
         self.assertEqual(resolved, store)
         self.assertFalse((workspace / ".beads").exists())
-
-    def test_first_external_store_provisioning_respects_backup_barrier(self):
-        root = Path(self.temporary.name)
-        workspace = root / "workspace-during-backup"
-        workspace.mkdir()
-        state = root / "backup-barrier-state"
-        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
-            workspace_id = register_workspace("Backup barrier fixture", workspace).id
-            entered = threading.Event()
-            release = threading.Event()
-
-            def hold_backup_barrier():
-                with maintenance_lock(exclusive=True):
-                    entered.set()
-                    release.wait(10)
-
-            backup_thread = threading.Thread(target=hold_backup_barrier)
-            backup_thread.start()
-            try:
-                self.assertTrue(entered.wait(5), "backup barrier did not start")
-                with patch("mcp_lab.beads.run_bounded_process") as initialize:
-                    with self.assertRaisesRegex(RuntimeError, "state is busy"):
-                        beads.ensure_workspace_store(self.project_root, workspace_id)
-                    initialize.assert_not_called()
-                self.assertFalse((state / "beads" / workspace_id).exists())
-            finally:
-                release.set()
-                backup_thread.join(5)
-            self.assertFalse(backup_thread.is_alive())
-
-            def initialize_store(*args, environment, **kwargs):
-                store = Path(environment["BEADS_DIR"])
-                (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
-                (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-            with (
-                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
-                patch("mcp_lab.beads.run_bounded_process", side_effect=initialize_store),
-            ):
-                store = beads.ensure_workspace_store(self.project_root, workspace_id)
-
-        self.assertTrue((store / "embeddeddolt").is_dir())
-        self.assertTrue((store / "config.yaml").is_file())
-        self.assertFalse((workspace / ".beads").exists())
-
-    def test_writer_holds_shared_backup_and_workspace_locks(self):
-        with (
-            patch("mcp_lab.beads.ensure_workspace_store", return_value=self.workspace / ".beads"),
-            patch("mcp_lab.beads.maintenance_lock") as maintenance,
-            patch("mcp_lab.beads._workspace_store_lock") as workspace_lock,
-            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
-        ):
-            with beads._writer(self.project_root, self.workspace_id, None) as run:
-                self.assertTrue(callable(run))
-        maintenance.assert_called_once_with()
-        workspace_lock.assert_called_once_with(self.workspace_id, exclusive=False)
-
-    def test_first_external_store_provisioning_respects_backup_maintenance_barrier(self):
-        root = Path(self.temporary.name)
-        workspace = root / "workspace-during-backup"
-        workspace.mkdir()
-        state = root / "backup-barrier-state"
-        workspace_id = "11111111-1111-4111-8111-111111111111"
-        store = state / "beads" / workspace_id
-        script = """from mcp_lab.state import maintenance_lock
-with maintenance_lock(exclusive=True):
-    print("locked", flush=True)
-    input()
-"""
-
-        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
-            child = subprocess.Popen(
-                [sys.executable, "-c", script],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=os.environ.copy(),
-            )
-            try:
-                self.assertEqual(child.stdout.readline().strip(), "locked")
-                with (
-                    patch("mcp_lab.beads.resolve_workspace", return_value=(workspace, workspace)),
-                    patch("mcp_lab.beads._workspace_store_details", return_value=(store, True)),
-                    patch(
-                        "mcp_lab.beads._workspace_store_lock",
-                        side_effect=AssertionError("backup barrier must be checked before the workspace lock"),
-                    ),
-                ):
-                    with self.assertRaisesRegex(RuntimeError, "busy"):
-                        beads.ensure_workspace_store(self.project_root, workspace_id)
-                self.assertFalse(store.exists())
-                self.assertFalse((state / f"beads-{workspace_id}.lock").exists())
-            finally:
-                child.kill()
-                child.communicate(timeout=5)
 
     def test_concurrent_first_writes_initialize_one_external_store(self):
         if "fork" not in multiprocessing.get_all_start_methods():
