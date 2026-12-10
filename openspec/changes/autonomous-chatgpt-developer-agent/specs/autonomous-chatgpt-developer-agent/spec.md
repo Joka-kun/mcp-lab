@@ -70,17 +70,19 @@ MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search
 #### Scenario: Concurrent first writes share one store
 
 - **WHEN** multiple clients create or update the first Beads task for the same registered workspace concurrently
-- **THEN** MCP Lab serializes external-store provisioning with a per-workspace process lock
+- **THEN** MCP Lab serializes external-store provisioning with an owner-only per-workspace process lock
 - **AND** exactly one native Beads initialization runs
 - **AND** first-time initialization holds the shared maintenance barrier used by backups, so a backup cannot capture a partial store
-- **AND** every caller reuses the same validated store after the lock is released
+- **AND** a private readiness receipt is written only after native initialization and store validation succeed
+- **AND** later writes use the readiness receipt as a lock-free provisioning fast path
+- **AND** every caller reuses the same validated store
 - **AND** unrelated workspaces can provision their stores independently
 
 #### Scenario: Backup cannot capture an initializing Beads store
 
 - **WHEN** a managed Beads store is provisioned or mutated while backup/restore requests the exclusive state maintenance barrier
 - **THEN** first-time provisioning and native writes hold the shared maintenance barrier
-- **AND** normal writers hold a shared per-workspace lock while initialization holds that lock exclusively
+- **AND** initialization holds the per-workspace lock exclusively and publishes the readiness receipt only after completion
 - **AND** backup cannot capture a partially initialized store or overlap a native mutation
 - **AND** read-only task lookup waits on an existing initialization lock without creating lock state for an uninitialized workspace
 
