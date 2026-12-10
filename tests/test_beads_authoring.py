@@ -208,6 +208,7 @@ class BeadsAuthoringTests(unittest.TestCase):
         context = multiprocessing.get_context("fork")
         gate = context.Event()
         results = context.Queue()
+
         def initialize(*args, environment, **kwargs):
             descriptor = os.open(counter, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             try:
@@ -217,7 +218,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             time.sleep(0.2)
             store = Path(environment["BEADS_DIR"])
             (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
-            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
         with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
