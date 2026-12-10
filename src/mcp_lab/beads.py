@@ -17,6 +17,14 @@ TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
 
 
+def _beads_environment(store: Path, temporary: str) -> dict[str, str]:
+    return {
+        "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
+        "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
+        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
 @contextmanager
 def _reader(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
@@ -31,11 +39,7 @@ def _reader(
     if executable is None:
         raise ValueError("pinned Beads is not installed; run components install beads")
     with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
-        environment = {
-            "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
-            "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-        }
+        environment = _beads_environment(store, temporary)
         def read(*arguments: str) -> Any:
             result = run_bounded_process(
                 [str(executable), "--readonly", "--sandbox", *arguments],
@@ -103,11 +107,7 @@ def complete_run(
         guarded = isinstance(principal, str)
 
         with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
-            environment = {
-                "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
-                "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
-                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-            }
+            environment = _beads_environment(store, temporary)
 
             def command(*arguments: str) -> Any:
                 result = run_bounded_process(
@@ -276,11 +276,7 @@ def _writer(
     if executable is None:
         raise ValueError("pinned Beads is not installed; run components install beads")
     with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
-        environment = {
-            "PATH": os.defpath, "HOME": temporary, "TMPDIR": temporary,
-            "BEADS_DIR": str(store), "BD_DISABLE_METRICS": "1", "CI": "true",
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-        }
+        environment = _beads_environment(store, temporary)
 
         def run(*arguments: str) -> tuple[int, str, str]:
             result = run_bounded_process(

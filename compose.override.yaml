@@ -32,3 +32,19 @@ services:
         source: /olympus/hermes-data/projects
         target: /olympus/hermes-data/projects
         read_only: true
+      # Embedded Dolt opens its data and both Beads gates even for ready-list reads.
+      - type: bind
+        source: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt.gate.lock
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt.gate.lock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /olympus/hermes-data/projects/MCP_Lab/.beads.gate.lock
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads.gate.lock
+        bind:
+          create_host_path: false

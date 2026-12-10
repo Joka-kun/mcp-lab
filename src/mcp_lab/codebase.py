@@ -645,7 +645,6 @@ def index_workspace(
         raise CodebaseMemoryError(f"unsupported index mode: {mode}")
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
-    binary, version, artifact_sha, binary_sha = _installed_binary(product)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
     if not paths:
         raise CodebaseMemoryError("at least one coverage path is required")
@@ -658,6 +657,7 @@ def index_workspace(
         before = _git_snapshot(workspace)
         if not before["clean"]:
             raise CodebaseMemoryError("refusing to index a dirty Git working tree: " + before["status_preview"])
+        binary, version, artifact_sha, binary_sha = _installed_binary(product)
         env = _env(product, workspace)
         for setting in ("watcher_enabled", "auto_watch", "auto_index"):
             _run([str(binary), "config", "set", setting, "false"], workspace, env, 20, f"disable {setting}")
