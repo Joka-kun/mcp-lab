@@ -89,13 +89,26 @@ def preview_run(run_id: str) -> dict[str, Any]:
             raise ValueError("the workflow must pass verification before preview")
         with _workflow_scratch(directory) as stage:
             checkout, home, patch, tree = _snapshot(directory, stage, run)
-            names = _git(checkout, home, "diff", "--cached", "--name-status", "--")
+            names = _git(checkout, home, "diff", "--cached", "--name-status", "-z", "--")
             diff_stat = _git(checkout, home, "diff", "--cached", "--stat", "--")
             files = []
-            for line in names.splitlines():
-                fields = line.split("\t")
-                if len(fields) >= 2:
-                    files.append({"status": fields[0], "path": fields[-1]})
+            fields = names.split("\0")
+            index = 0
+            while index < len(fields) and fields[index]:
+                status = fields[index]
+                index += 1
+                if status.startswith(("R", "C")):
+                    if index + 1 >= len(fields):
+                        raise ValueError("Git returned an incomplete rename preview")
+                    index += 1  # original path
+                    path = fields[index]
+                    index += 1
+                else:
+                    if index >= len(fields):
+                        raise ValueError("Git returned an incomplete file preview")
+                    path = fields[index]
+                    index += 1
+                files.append({"status": status, "path": path})
                 if len(files) >= 500:
                     break
             if len(names) > 60_000:

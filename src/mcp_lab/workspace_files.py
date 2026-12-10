@@ -16,10 +16,10 @@ from mcp_lab.state import private_state_dir, resolve_workspace
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_STATUS_ENTRIES = 500
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-_PROTECTED_DIRS = {".git", ".beads", ".state", ".mcp-lab"}
+_PROTECTED_DIRS = {".git", ".beads", ".state", ".mcp-lab", ".ssh", ".aws", ".azure"}
 _SECRET_NAMES = {
-    ".env", ".npmrc", ".pypirc", "credentials.json", "secrets.json",
-    "id_rsa", "id_ed25519", "known_hosts",
+    ".env", ".envrc", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+    "credentials.json", "secrets.json", "id_rsa", "id_ed25519", "known_hosts",
 }
 _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".token"}
 
@@ -119,7 +119,8 @@ def _read_worktree(root: Path, parts: tuple[str, ...]) -> bytes:
 
 
 def _head_blob(root: Path, path: str) -> bytes:
-    listing = _git(root, "ls-tree", "-z", "HEAD", "--", path, max_output=16_384)
+    pathspec = f":(literal){path}"
+    listing = _git(root, "ls-tree", "-z", "HEAD", "--", pathspec, max_output=16_384)
     if not listing:
         raise WorkspaceFileError("file does not exist in the current Git HEAD")
     record = listing.split("\0", 1)[0]
@@ -195,9 +196,10 @@ def read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str,
         data = _head_blob(root, path)
         source = "head"
     else:
-        tracked = _git(root, "ls-files", "--stage", "--", path, max_output=16_384)
+        pathspec = f":(literal){path}"
+        tracked = _git(root, "ls-files", "--stage", "--", pathspec, max_output=16_384)
         if not tracked:
-            untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", path, max_output=16_384)
+            untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", pathspec, max_output=16_384)
             if not untracked:
                 raise WorkspaceFileError("file is not tracked or visible as a non-ignored untracked file")
         data = _read_worktree(root, parts)

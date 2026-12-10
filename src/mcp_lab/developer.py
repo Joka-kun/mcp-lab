@@ -476,6 +476,8 @@ def publish_preview(run_id: str) -> dict[str, Any]:
 def publish_work(run_id: str, attempt_id: str, *, confirmed: bool) -> dict[str, Any]:
     """Publish an approved run to its bound repository after explicit confirmation."""
     _validate_run(run_id)
+    if not confirmed:
+        raise ValueError("inspect dev_publish_preview and obtain explicit user confirmation before publishing")
     run = get_run(run_id)
     token = _require_attempt(run, attempt_id, server_principal())
     project_id = run.get("project_id")
