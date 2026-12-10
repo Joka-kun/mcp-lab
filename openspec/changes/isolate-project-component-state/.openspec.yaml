@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-08
+goal: Fix component installation isolation, preserve existing installations, and
+  keep status resilient when registry state is unavailable

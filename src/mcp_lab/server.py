@@ -1,6 +1,8 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 from __future__ import annotations
 
+from dataclasses import asdict
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -56,6 +58,36 @@ class WorkspaceInfo(BaseModel):
     name: str
     path: str
     created_at: str
+
+
+class ProjectInfo(BaseModel):
+    id: str
+    name: str
+    mode: str
+    workspace_id: str | None
+    path: str | None
+    repository: str | None
+    remote: str | None
+
+
+class LocalProjectCandidate(BaseModel):
+    name: str
+    path: str
+    project_id: str | None
+    workspace_id: str | None
+
+
+class WorkspaceUnregisterPreviewInfo(BaseModel):
+    id: str
+    found: bool
+    name: str | None = None
+    path: str | None = None
+    path_available: bool | None = None
+    project_references: int = 0
+    queued_workflows: int = 0
+    running_workflows: int = 0
+    awaiting_candidate_workflows: int = 0
+    can_unregister: bool = False
 
 
 class TargetInfo(BaseModel):
@@ -200,7 +232,9 @@ def lab_status_snapshot() -> LabStatus:
     return LabStatus(**_lab_status_snapshot())
 
 
-def create_server(*, read_only: bool = False) -> MCPServer:
+def create_server(*, read_only: bool = False, project_management: bool = False) -> MCPServer:
+    allow_project_attachment = not read_only or project_management
+    read_only = read_only or project_management
     server = MCPServer(
         "MCP Lab",
         instructions=(
@@ -208,6 +242,7 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             "It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
+            "Use project_discover for an explicitly requested catalog lookup, then project_attach for the selected Git root. "
             "Codebase graph tools are read-only, use the upstream Scout profile, and fail closed "
             "unless the selected registered workspace has a fresh exact-revision receipt and verified "
             "coverage. Trace output is navigation-only; resolve source paths with codebase_search "
@@ -314,6 +349,13 @@ def create_server(*, read_only: bool = False) -> MCPServer:
 
         return [_workspace_info(item) for item in list_workspaces()]
 
+    @server.tool()
+    def workspace_unregister_preview(workspace_id: str) -> WorkspaceUnregisterPreviewInfo:
+        """Preview workspace dependencies; this never changes registry or filesystem state."""
+        from mcp_lab.state import preview_workspace_unregister
+
+        return WorkspaceUnregisterPreviewInfo(**asdict(preview_workspace_unregister(workspace_id)))
+
     if not read_only:
         @server.tool()
         def workspace_register(name: str, path: str) -> WorkspaceInfo:
@@ -321,6 +363,47 @@ def create_server(*, read_only: bool = False) -> MCPServer:
             from mcp_lab.state import register_workspace
 
             return _workspace_info(register_workspace(name, path))
+
+        @server.tool()
+        def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
+            """Rename a registered workspace and its matching project label. Confirm the exact current name."""
+            from mcp_lab.state import rename_workspace
+
+            return _workspace_info(rename_workspace(workspace_id, name, confirm_name))
+
+        @server.tool()
+        def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
+            """Unregister metadata only after exact-name confirmation and dependency checks."""
+            from mcp_lab.state import unregister_workspace
+
+            workspace = unregister_workspace(workspace_id, confirm_name)
+            if workspace is None:
+                raise ValueError("workspace is not registered")
+            return _workspace_info(workspace)
+
+    @server.tool()
+    def project_list() -> list[ProjectInfo]:
+        """List saved project attachments from the existing registry; no filesystem scan or network access."""
+        from mcp_lab.projects import list_projects
+
+        return [ProjectInfo(**asdict(item)) for item in list_projects()]
+
+    @server.tool()
+    def project_discover(query: str = "") -> list[LocalProjectCandidate]:
+        """Find verified Git roots within the configured project catalog, optionally by name."""
+        from mcp_lab.projects import discover_local_projects
+
+        return [LocalProjectCandidate(**item) for item in discover_local_projects(query)]
+
+    if allow_project_attachment:
+        @server.tool()
+        def project_attach(name: str, path: str) -> ProjectInfo:
+            """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
+            from mcp_lab.projects import attach_project
+
+            return ProjectInfo(**asdict(attach_project(
+                name, path=Path(path), repository=None, remote=None, catalog_only=project_management,
+            )))
 
     @server.tool()
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:

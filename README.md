@@ -21,10 +21,10 @@ MCP Lab includes:
 - A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
 - A wheel that includes the canonical component manifest and can run without a source checkout.
 - An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
-- Explicit workspace add/list operations in both CLI and MCP. Registration stores only a canonical path and metadata; it never scans the host or reads project files.
+- Explicit workspace add/list operations in both CLI and MCP, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-The full MCP surface serves 24 tools; read-only mode serves 13. They are the status and inventory reads (lab_status, developer_components, workspace_list, host_diagnostics, docker_inventory, codebase_search, codebase_trace), the workflow reads and writes (dev_tasks, dev_context, dev_results, dev_queue, dev_claim, dev_submit, dev_heartbeat, dev_resume, dev_complete), workspace registration (workspace_register) and the infrastructure tools (infrastructure_targets, infrastructure_policy, plus infrastructure_plan, infrastructure_confirm, infrastructure_recovery, infrastructure_execute and infrastructure_reconcile outside read-only mode). Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v7, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool sets are pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
+Interface v6 serves 30 tools in full mode, 16 in read-only mode and 17 in project-management mode. They are the status and inventory reads (lab_status, developer_components, workspace_list, workspace_unregister_preview, host_diagnostics, docker_inventory, codebase_search, codebase_trace), the workflow reads and writes (dev_tasks, dev_context, dev_results, dev_queue, dev_claim, dev_submit, dev_heartbeat, dev_resume, dev_complete), workspace registration and guarded removal (workspace_register, workspace_rename, workspace_unregister), project listing and discovery (project_list, project_discover), local Git attachment (project_attach), and the infrastructure tools (infrastructure_targets, infrastructure_policy, plus infrastructure_plan, infrastructure_confirm, infrastructure_recovery, infrastructure_execute and infrastructure_reconcile outside read-only mode). Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool sets are pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
@@ -60,13 +60,16 @@ See the [roadmap](ROADMAP.md) for verified runs and remaining qualification.
 
 ## Local state and workspaces
 
-In a checkout, MCP Lab defaults to `.state/registry/state.sqlite3`. An existing XDG database remains in use until a local registry is present or you set `MCP_LAB_STATE_DIR` explicitly. Outside a checkout, the default is `$XDG_STATE_HOME/mcp-lab`, with `~/.local/state/mcp-lab` as fallback. The database stores workspaces, project bindings, workflow attempts and receipts; schema v7 adds infrastructure targets, per-target operation grants and operation-journal tables. SSH credential values remain outside SQLite. Git ignores the checkout's `.state` directory. Docker Compose stores runtime data in its `state` volume by default.
+In a checkout, MCP Lab defaults to `.state/registry/state.sqlite3`. An existing XDG database remains in use until a local registry is present or you set `MCP_LAB_STATE_DIR` explicitly. Outside a checkout, the default is `$XDG_STATE_HOME/mcp-lab`, with `~/.local/state/mcp-lab` as fallback. The database stores workspaces, project bindings, workflow attempts and receipts; schema v8 adds infrastructure targets, per-target operation grants and operation-journal tables. SSH credential values remain outside SQLite. Git ignores the checkout's `.state` directory. Docker Compose stores runtime data in its `state` volume by default.
 
 Register workspaces explicitly:
 
 ~~~sh
 mcp-lab workspace add my-project /absolute/path/to/project
 mcp-lab workspace list  # copy the registered workspace ID
+mcp-lab workspace remove <workspace-id>  # preview dependencies only
+mcp-lab workspace rename <workspace-id> new-name --confirm-name my-project
+mcp-lab workspace remove <workspace-id> --confirm-name new-name
 mcp-lab --root /path/to/mcp-lab codebase index <workspace-id> --coverage-path src/main.py
 mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path src/main.py --require-fresh
 ~~~
@@ -81,6 +84,10 @@ mcp-lab project attach remote-tool --repo owner/remote-tool
 mcp-lab project attach team-tool --path /absolute/path/to/team-tool --repo owner/team-tool --remote origin
 mcp-lab project list
 ~~~
+
+Call `project_discover(query)` to find Git roots inside the read-only directory configured by `MCP_LAB_PROJECTS_ROOT`. Search matches relative paths and existing project names. Select the desired result and pass its name and path to `project_attach(name, path)`. Discovery and listing are available in every profile. Attachment reuses the same SQLite registry as the CLI.
+
+For an authenticated client that only needs project writes, start the canonical server with `mcp-lab server run --project-management`. This profile constrains attachment to the configured catalog and keeps all other tools read-only. Catalog traversal covers two levels and skips hidden entries, symlinks and linked Git metadata. Remote-only and hybrid attachment remain CLI operations.
 
 The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
 
@@ -146,6 +153,8 @@ mcp-lab server run
 
 The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
+New component payloads and receipts are stored under the selected checkout's `.state/components/`, separate from the SQLite registry at `.state/registry/state.sqlite3`. Inventory prefers bundled payloads, then project-local installs, then valid legacy installs under the configured registry state. Legacy files are read in place; MCP Lab does not move or delete them.
+
 `mcp-lab components install <component> --version <version>` stages only an exact version from the checked-in catalog; it leaves the active executable unchanged. `components activate` requires `--confirm`, a valid trusted receipt and a successful fixed version probe before the SQLite active-version record changes. `components rollback` also requires `--confirm` and repeats the health check for the previous catalogued version. `components health [beads|openspec|codebase-memory]` checks the active version's receipt and binary digest, then runs its fixed version command through the shared process runner with a 15-second deadline and an 8 KiB output limit. Neither receipts nor SQLite can authorize a version absent from the trusted manifest.
 
 The server uses MCP stdio. Protocol messages go to stdout and diagnostics go to stderr.
@@ -163,6 +172,10 @@ docker compose run --rm -T mcp server run
 Use the last command as the MCP client's stdio transport. The container runs as UID 65532 with a read-only filesystem, a dedicated state volume, no network and no exposed ports. The default profile can report status and persist the registry without any external service. Native components and repository mounts require an explicit operator configuration. The source-install route above supports component installation and local workspaces.
 
 For a private ChatGPT connection, run the official `tunnel-client` on the host and use `mcp-lab server run --read-only` as its stdio command. If using Compose, the equivalent command is `docker compose run --rm -T mcp server run --read-only` from the directory containing the Compose file. The tunnel client uses a Platform Tunnel ID and a runtime API key with tunnel access. In ChatGPT, select that Tunnel ID in the workspace's custom MCP connection. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+For project management, use a standalone authenticated connection with `mcp-lab server run --project-management` as its stdio command. In the Compose deployment the command is `docker compose exec -T mcp mcp-lab server run --project-management`. Refresh the client tool catalog after configuring this profile and confirm that it publishes `project_discover`, `project_list` and `project_attach`.
+
+The deployment binds the configured project catalog at its identical host path with read-only access. Other installations can opt in by setting `MCP_LAB_PROJECTS_ROOT` to their approved local catalog. Project registration stores metadata. Code indexing is a separate, explicit operation.
 
 ## Architecture
 
@@ -221,6 +234,16 @@ Every image build stamps its Git SHA into `/opt/mcp-lab/build.json` via the `MCP
 
 
 `docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. The Beads database belongs to the project checkout and uses the repository bootstrap when first initialized. Superpowers is loaded by the operator's agent harness.
+
+### Live Beads store on the mini-PC
+
+The mini-PC Compose override uses the existing MCP Lab task store under
+`/olympus/hermes-data/projects/MCP_Lab/.beads`. Install and enable
+`deploy/mcp-lab-beads-access.service` after initializing Beads and its gate
+files as the checkout owner. The unit requires Linux ID-mapped bind support and
+maps the designated host owner (1000) to the Core's UID/GID (65532). Verify the
+unit before starting Core. Stop Core before removing the mapping or restoring
+the task store.
 
 ### Repository-managed developer profile
 

@@ -1,0 +1,20 @@
+[Unit]
+Description=MCP Lab embedded Beads UID-mapped access
+RequiresMountsFor=/olympus/hermes-data/projects/MCP_Lab /var/lib/mcp-lab
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/test -d /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt
+ExecStartPre=/usr/bin/test -f /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt.gate.lock
+ExecStartPre=/usr/bin/test -f /olympus/hermes-data/projects/MCP_Lab/.beads.gate.lock
+ExecStartPre=/usr/bin/install -d -m 0755 /var/lib/mcp-lab/beads-access/store
+ExecStartPre=/usr/bin/touch /var/lib/mcp-lab/beads-access/gate
+ExecStart=/usr/bin/mount --bind --map-users 1000:65532:1 --map-groups 1000:65532:1 /olympus/hermes-data/projects/MCP_Lab/.beads /var/lib/mcp-lab/beads-access/store
+ExecStart=/usr/bin/mount --bind --map-users 1000:65532:1 --map-groups 1000:65532:1 /olympus/hermes-data/projects/MCP_Lab/.beads.gate.lock /var/lib/mcp-lab/beads-access/gate
+ExecStopPost=-/usr/bin/umount /var/lib/mcp-lab/beads-access/gate
+ExecStopPost=-/usr/bin/umount /var/lib/mcp-lab/beads-access/store
+
+[Install]
+WantedBy=docker.service

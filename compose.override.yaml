@@ -3,6 +3,7 @@ services:
   mcp:
     restart: unless-stopped
     environment:
+      MCP_LAB_PROJECTS_ROOT: /olympus/hermes-data/projects
       # The project repo is owned by core (1000); the Core runs as 65532.
       # Scoped safe.directory lets the Core fetch from the repo without
       # git refusing dubious ownership. Targeted to the single repo path.
@@ -28,6 +29,28 @@ services:
       # registered workspace root. Read-only: the Core never writes to the
       # project repo; worker checkouts are staged under the execution root.
       - type: bind
-        source: /olympus/hermes-data/projects/MCP_Lab
-        target: /olympus/hermes-data/projects/MCP_Lab
+        source: /olympus/hermes-data/projects
+        target: /olympus/hermes-data/projects
         read_only: true
+      # Embedded Dolt opens its data and both Beads gates even for ready-list reads.
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/embeddeddolt
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/embeddeddolt.gate.lock
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt.gate.lock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/gate
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads.gate.lock
+        bind:
+          create_host_path: false

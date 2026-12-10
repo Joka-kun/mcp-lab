@@ -40,7 +40,8 @@ async def main() -> None:
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
-                "lab_status", "developer_components", "workspace_list",
+                "lab_status", "developer_components", "workspace_list", "project_list", "project_discover",
+                "workspace_unregister_preview",
                 "host_diagnostics", "docker_inventory",
                 "codebase_search", "codebase_trace",
                 "infrastructure_targets", "infrastructure_policy",
@@ -48,7 +49,7 @@ async def main() -> None:
             }
             if not read_only:
                 expected_tools.update({
-                    "workspace_register",
+                    "workspace_register", "workspace_unregister", "workspace_rename", "project_attach",
                     "infrastructure_plan", "infrastructure_confirm",
                     "infrastructure_recovery", "infrastructure_execute",
                     "infrastructure_reconcile",
@@ -112,6 +113,10 @@ async def main() -> None:
             if workspaces.is_error or unwrap(workspaces):
                 raise RuntimeError(f"fresh CI workspace registry should be empty: {unwrap(workspaces)}")
 
+            projects = await session.call_tool("project_list", arguments={})
+            if projects.is_error or unwrap(projects):
+                raise RuntimeError(f"fresh CI project registry should be empty: {unwrap(projects)}")
+
             unknown_search = await session.call_tool(
                 "codebase_search",
                 arguments={
@@ -139,7 +144,7 @@ async def main() -> None:
 
     print(
         "MCP Lab canonical STDIO: "
-        f"{13 if read_only else 24} tools, three installed candidates, "
+        f"{14 if read_only else 26} tools, three installed candidates, "
         "one agent-side integration: PASS"
     )
 

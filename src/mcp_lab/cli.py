@@ -144,6 +144,20 @@ def _parser() -> argparse.ArgumentParser:
     workspace_add.add_argument("name")
     workspace_add.add_argument("path", type=Path)
     workspace_add.set_defaults(handler="workspace_add")
+    workspace_rename = workspace_commands.add_parser("rename", help="rename workspace metadata in place")
+    workspace_rename.add_argument("workspace_id", help="registered workspace ID")
+    workspace_rename.add_argument("name", help="new workspace name")
+    workspace_rename.add_argument("--confirm-name", required=True, help="exact current workspace name")
+    workspace_rename.set_defaults(handler="workspace_rename")
+
+    workspace_remove = workspace_commands.add_parser(
+        "remove", help="preview metadata-only unregister; pass --confirm-name to apply",
+    )
+    workspace_remove.add_argument("workspace_id", help="registered workspace ID")
+    workspace_remove.add_argument(
+        "--confirm-name", help="exact current workspace name; required to unregister metadata",
+    )
+    workspace_remove.set_defaults(handler="workspace_remove")
 
     project = commands.add_parser("project", help="attach and inspect an explicit Git project")
     project.set_defaults(handler="project")
@@ -287,7 +301,10 @@ def _parser() -> argparse.ArgumentParser:
     server = commands.add_parser("server", help="run the MCP server")
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
-    server_run.add_argument("--read-only", action="store_true", help="expose only read tools for a remote client")
+    server_profile = server_run.add_mutually_exclusive_group()
+    server_profile.add_argument("--read-only", action="store_true", help="expose only read tools for a remote client")
+    server_profile.add_argument("--project-management", action="store_true",
+                                help="add catalog-scoped project attachment to the read-only profile")
     server_run.set_defaults(handler="server_run")
     broker = commands.add_parser("broker", help="run the Host Execution Broker service")
     broker_commands = broker.add_subparsers(dest="broker_action", required=True)
@@ -608,6 +625,32 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             _print_json(asdict(register_workspace(args.name, args.path)))
             return 0
+        if args.handler == "workspace_rename":
+            from mcp_lab.state import rename_workspace
+
+            _print_json(asdict(rename_workspace(args.workspace_id, args.name, args.confirm_name)))
+            return 0
+        if args.handler == "workspace_remove":
+            from mcp_lab.state import (
+                WorkspaceDependencyError,
+                preview_workspace_unregister,
+                unregister_workspace,
+            )
+
+            if args.confirm_name is None:
+                preview = preview_workspace_unregister(args.workspace_id)
+                _print_json(asdict(preview))
+                return 0 if preview.found else 2
+            try:
+                removed = unregister_workspace(args.workspace_id, args.confirm_name)
+            except WorkspaceDependencyError as exc:
+                _print_json({"removed": False, "error": str(exc), "preview": asdict(exc.preview)})
+                return 2
+            if removed is None:
+                _print_json({"removed": False, "error": "workspace is not registered"})
+                return 2
+            _print_json({"removed": True, "workspace": asdict(removed)})
+            return 0
         if args.handler == "codebase_index":
             from mcp_lab.codebase import index_workspace
 
@@ -724,7 +767,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.handler == "server_run":
             from mcp_lab.server import create_server
 
-            create_server(read_only=args.read_only).run(transport="stdio")
+            create_server(read_only=args.read_only, project_management=args.project_management).run(transport="stdio")
             return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"mcp-lab: {exc}", file=sys.stderr)

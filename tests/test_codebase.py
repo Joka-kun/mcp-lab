@@ -118,6 +118,159 @@ class CodebaseReceiptTests(unittest.TestCase):
             return json.dumps({"function": "component_summaries", "callers": {"groups": []}})
         raise AssertionError(f"unexpected Codebase Memory operation: {tool}")
 
+    def fake_scout_query(self, binary, workspace, env, project_id, coverage_paths, operation, arguments):
+        return self.fake_call(binary, workspace, env, operation, arguments)
+
+    def run_scoped_scout_fixture(self, coverage_payload, graph_payload):
+        from contextlib import asynccontextmanager
+        from unittest.mock import patch
+        from mcp_lab.codebase import _scout_query
+
+        events = []
+        parameters = []
+        self._scout_fixture_events = events
+        self._scout_fixture_parameters = parameters
+
+        class FakeSession:
+            async def __aenter__(self):
+                events.append("session_enter")
+                return self
+
+            async def __aexit__(self, *_exc):
+                events.append("session_exit")
+
+            async def initialize(self):
+                events.append("initialize")
+
+            async def call_tool(self, name, arguments):
+                events.append((name, arguments))
+                payload = coverage_payload if name == "check_index_coverage" else graph_payload
+                if payload == "__wait_for_timeout__":
+                    import anyio
+                    await anyio.sleep(10)
+                if isinstance(payload, BaseException):
+                    raise payload
+                return payload
+
+        @asynccontextmanager
+        async def fake_stdio(params):
+            parameters.append(params)
+            events.append("stdio_enter")
+            try:
+                yield object(), object()
+            finally:
+                events.append("stdio_exit")
+
+        with (
+            patch("mcp_lab.codebase.stdio_client", side_effect=fake_stdio),
+            patch("mcp_lab.codebase.ClientSession", side_effect=lambda *_streams: FakeSession()),
+        ):
+            result = _scout_query(
+                self.binary,
+                self.workspace,
+                {"PATH": "/usr/bin", "CBM_ALLOWED_ROOT": str(self.workspace)},
+                "mcp-lab-test",
+                ("src/mcp_lab/components.py",),
+                "search_graph",
+                {"project": "mcp-lab-test", "query": "component_summaries", "format": "json"},
+            )
+        return result, events, parameters
+
+    def coverage_tool_result(self, *, stale=False):
+        result = {
+            "metadata": {"generation_matches": True, "hash_records_complete": True},
+            "path_total": 1,
+            "path_returned": 1,
+            "path_has_more": False,
+            "paths": [{
+                "requested_path": "src/mcp_lab/components.py",
+                "path": "src/mcp_lab/components.py",
+                "status": "no_recorded_issue",
+                "freshness": "stale" if stale else "metadata_match",
+            }],
+        }
+        return type("ToolResult", (), {
+            "is_error": False,
+            "structured_content": None,
+            "content": [type("Text", (), {"type": "text", "text": json.dumps(result)})()],
+        })()
+
+    def test_scoped_scout_session_reuses_transport_and_closes_on_success_and_failure(self):
+        structured_graph = type("ToolResult", (), {
+            "is_error": False,
+            "structured_content": {"rows": [], "has_more": False},
+            "content": [],
+        })()
+        result, events, params = self.run_scoped_scout_fixture(
+            self.coverage_tool_result(), structured_graph
+        )
+        self.assertEqual(json.loads(result), {"rows": [], "has_more": False})
+        self.assertEqual([event[0] for event in events if isinstance(event, tuple)],
+                         ["check_index_coverage", "search_graph"])
+        self.assertEqual(events[-2:], ["session_exit", "stdio_exit"])
+        self.assertEqual(params[0].args, ["--tool-profile=scout"])
+        self.assertEqual(params[0].cwd, str(self.workspace))
+        self.assertEqual(params[0].env["CBM_ALLOWED_ROOT"], str(self.workspace))
+
+        with self.assertRaisesRegex(CodebaseMemoryError, "not fresh"):
+            self.run_scoped_scout_fixture(
+                self.coverage_tool_result(stale=True), structured_graph
+            )
+        events = self._scout_fixture_events
+        self.assertEqual(events[-2:], ["session_exit", "stdio_exit"])
+        self.assertEqual([event[0] for event in events if isinstance(event, tuple)],
+                         ["check_index_coverage"])
+
+    def test_scoped_scout_session_bounds_text_output_and_cleans_up_on_timeout(self):
+        text_graph = type("ToolResult", (), {
+            "is_error": False,
+            "structured_content": None,
+            "content": [type("Text", (), {
+                "type": "text",
+                "text": '{"rows":[],"has_more":false}',
+            })()],
+        })()
+        result, events, _params = self.run_scoped_scout_fixture(
+            self.coverage_tool_result(), text_graph
+        )
+        self.assertEqual(json.loads(result)["rows"], [])
+        self.assertEqual(events[-2:], ["session_exit", "stdio_exit"])
+
+        oversized = type("ToolResult", (), {
+            "is_error": False,
+            "structured_content": {"payload": "x" * (2 * 1024 * 1024 + 1)},
+            "content": [],
+        })()
+        with self.assertRaisesRegex(CodebaseMemoryError, "output limit"):
+            self.run_scoped_scout_fixture(self.coverage_tool_result(), oversized)
+        events = self._scout_fixture_events
+        self.assertEqual(events[-2:], ["session_exit", "stdio_exit"])
+
+        with self.assertRaisesRegex(CodebaseMemoryError, "timed out"):
+            self.run_scoped_scout_fixture(
+                self.coverage_tool_result(), TimeoutError("fixture timeout")
+            )
+        events = self._scout_fixture_events
+        self.assertEqual(events[-2:], ["session_exit", "stdio_exit"])
+
+        error_graph = type("ToolResult", (), {
+            "is_error": True,
+            "structured_content": None,
+            "content": [],
+        })()
+        with self.assertRaisesRegex(CodebaseMemoryError, "MCP error"):
+            self.run_scoped_scout_fixture(self.coverage_tool_result(), error_graph)
+        self.assertEqual(self._scout_fixture_events[-2:], ["session_exit", "stdio_exit"])
+
+        with (
+            patch("mcp_lab.codebase._SCOUT_TOOL_TIMEOUT", 0.01),
+            self.assertRaisesRegex(CodebaseMemoryError, "timed out"),
+        ):
+            self.run_scoped_scout_fixture(
+                self.coverage_tool_result(), "__wait_for_timeout__"
+            )
+        self.assertEqual(self._scout_fixture_events[-2:], ["session_exit", "stdio_exit"])
+
     def index_once(self):
         with (
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
@@ -159,7 +312,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
             patch("mcp_lab.codebase._env", return_value={}) as env_builder,
-            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+            patch("mcp_lab.codebase._scout_query", side_effect=self.fake_scout_query) as scout,
         ):
             result = query_graph(
                 self.product,
@@ -178,12 +331,10 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(result["git_head_sha"], receipt["git_head_sha"])
         self.assertEqual(result["verified_coverage"], ["src/mcp_lab/components.py"])
         self.assertFalse(result["navigation_only"])
-        coverage_calls = [call for call in cbm.call_args_list if call.args[3] == "check_index_coverage"]
-        graph_calls = [call for call in cbm.call_args_list if call.args[3] == "search_graph"]
-        self.assertEqual(len(coverage_calls), 1)
-        self.assertEqual(len(graph_calls), 1)
-        self.assertIs(coverage_calls[0].args[2], graph_calls[0].args[2])
-        arguments = graph_calls[0].args[4]
+        scout.assert_called_once()
+        self.assertEqual(scout.call_args.args[4], ("src/mcp_lab/components.py",))
+        self.assertEqual(scout.call_args.args[5], "search_graph")
+        arguments = scout.call_args.args[6]
         self.assertEqual(arguments["project"], receipt["project_id"])
         self.assertNotIn("file_pattern", arguments)
         graph_result = result["graph_result"]
@@ -206,7 +357,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
             patch("mcp_lab.codebase._env", return_value={}),
-            patch("mcp_lab.codebase._cbm", side_effect=paginated_call),
+            patch("mcp_lab.codebase._scout_query", side_effect=lambda binary, workspace, env, project, paths, operation, args: paginated_call(binary, workspace, env, operation, args)),
         ):
             result = query_graph(
                 self.product,
@@ -240,7 +391,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
             patch("mcp_lab.codebase._env", return_value={}),
-            patch("mcp_lab.codebase._cbm", side_effect=malformed_call),
+            patch("mcp_lab.codebase._scout_query", side_effect=lambda binary, workspace, env, project, paths, operation, args: malformed_call(binary, workspace, env, operation, args)),
         ):
             with self.assertRaisesRegex(CodebaseMemoryError, "pagination metadata"):
                 query_graph(
@@ -257,7 +408,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
             patch("mcp_lab.codebase._env", return_value={}),
-            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+            patch("mcp_lab.codebase._scout_query", side_effect=self.fake_scout_query) as scout,
         ):
             result = query_graph(
                 self.product,
@@ -267,7 +418,8 @@ class CodebaseReceiptTests(unittest.TestCase):
                 coverage_paths=("src/mcp_lab/components.py",),
             )
         self.assertTrue(result["navigation_only"])
-        self.assertIn("trace_path", [call.args[3] for call in cbm.call_args_list])
+        scout.assert_called_once()
+        self.assertEqual(scout.call_args.args[5], "trace_path")
 
     def test_graph_query_rejects_stale_workspace_before_graph_call(self):
         self.index_once()
@@ -276,7 +428,7 @@ class CodebaseReceiptTests(unittest.TestCase):
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=dirty),
             patch("mcp_lab.codebase._env", return_value={}),
-            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+            patch("mcp_lab.codebase._scout_query", side_effect=self.fake_scout_query) as scout,
         ):
             with self.assertRaisesRegex(CodebaseMemoryError, "evidence is stale"):
                 query_graph(
@@ -286,7 +438,7 @@ class CodebaseReceiptTests(unittest.TestCase):
                     query="component_summaries",
                     coverage_paths=("src/mcp_lab/components.py",),
                 )
-        self.assertFalse(any(call.args[3] == "search_graph" for call in cbm.call_args_list))
+        scout.assert_not_called()
 
     def test_scout_profile_is_used_for_read_only_graph_queries(self):
         with patch(
@@ -723,6 +875,18 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertTrue(
             all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in runner.call_args_list)
         )
+
+    def test_git_snapshot_trusts_only_the_selected_catalog_checkout(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with (
+            patch("mcp_lab.codebase.catalog_git_paths", return_value=(self.workspace, self.workspace / ".git")),
+            patch("mcp_lab.codebase._run", side_effect=self.git_snapshot_runner()) as run,
+        ):
+            _git_snapshot(self.workspace)
+
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][3:5], ["-c", f"safe.directory={self.workspace}"])
 
     def test_symlinked_product_state_is_rejected(self):
         with tempfile.TemporaryDirectory() as outside:

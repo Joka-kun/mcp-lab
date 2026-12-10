@@ -23,12 +23,13 @@ RUN uv sync --locked --no-dev --no-editable
 # Native components use a separate cache layer so unrelated Python changes do
 # not repeat release downloads. Only binaries and receipts reach the final image.
 FROM ${PYTHON_BASE_IMAGE} AS native-components
-ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONDONTWRITEBYTECODE=1 MCP_LAB_STATE_DIR=/bundle/.state
 WORKDIR /bundle
-COPY src/mcp_lab/__init__.py src/mcp_lab/artifacts.py src/mcp_lab/components.py ./mcp_lab/
+COPY src/mcp_lab/__init__.py src/mcp_lab/artifacts.py src/mcp_lab/components.py src/mcp_lab/state.py ./mcp_lab/
 COPY versions/components.lock.json ./versions/components.lock.json
 RUN --mount=type=bind,from=component-seed,target=/seed <<'SH'
 set -eu
+mkdir -m 700 -p "$MCP_LAB_STATE_DIR"
 if [ -d /seed/opt/mcp-lab/components ]; then
     export MCP_LAB_BUNDLED_COMPONENTS_DIR=/seed/opt/mcp-lab/components
 fi
@@ -117,7 +118,7 @@ RUN apt-get update \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
-COPY --from=docker-cli /docker-bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /docker-bin/docker /usr/bin/docker
 RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
 ENV PATH="/opt/mcp-lab/.venv/bin:${PATH}" \
     HOME=/tmp \

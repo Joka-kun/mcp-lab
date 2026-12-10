@@ -29,6 +29,10 @@ _BASE_TOOLS = {
     "lab_status",
     "developer_components",
     "workspace_list",
+    "project_list",
+    "project_discover",
+
+    "workspace_unregister_preview",
     "host_diagnostics",
     "docker_inventory",
     "codebase_search",
@@ -51,7 +55,7 @@ _DEV_WRITE_TOOLS = {
 }
 FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
-    | {"workspace_register"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
+    | {"workspace_register", "workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
 READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_READ_TOOLS | _INFRA_READ_TOOLS
 
@@ -125,6 +129,143 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(queue_data["running"], 0)
                     self.assertIsInstance(queue_data["worker_capacity"], int)
                     self.assertEqual(queue_data["recent_runs"], [])
+
+    async def test_local_project_attachment_is_idempotent_and_preserves_checkout(self):
+        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            plain = root / "plain"
+            plain.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (repo / "data.txt").write_text("unchanged", encoding="utf-8")
+            (repo / "nested").mkdir()
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": state_dir}, clear=False):
+                async with Client(create_server()) as client:
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [])
+                    for invalid in (plain, repo / "nested", Path("relative"), root / "missing"):
+                        refused = await client.call_tool("project_attach", {"name": "VPN", "path": str(invalid)})
+                        self.assertTrue(refused.is_error)
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [])
+                    self.assertEqual(unwrap_result(await client.call_tool("workspace_list", {})), [])
+                    args = {"name": "VPN", "path": str(repo)}
+                    first = await client.call_tool("project_attach", args)
+                    self.assertFalse(first.is_error)
+                    attached = unwrap_result(first)
+                    self.assertEqual(attached["name"], "VPN")
+                    self.assertEqual(attached["mode"], "local")
+                    self.assertEqual(attached["path"], str(repo.resolve()))
+                    self.assertEqual(unwrap_result(await client.call_tool("project_attach", args)), attached)
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
+                    workspaces = unwrap_result(await client.call_tool("workspace_list", {}))
+                    self.assertEqual(len(workspaces), 1)
+                    self.assertEqual(workspaces[0]["id"], attached["workspace_id"])
+                    conflict = await client.call_tool("project_attach", {"name": "Other", "path": str(repo)})
+                    self.assertTrue(conflict.is_error)
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
+
+                async with Client(create_server(read_only=True)) as client:
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
+                    self.assertNotIn("project_attach", {tool.name for tool in (await client.list_tools()).tools})
+                    self.assertTrue((await client.call_tool("project_attach", args)).is_error)
+
+            self.assertEqual((repo / "data.txt").read_text(encoding="utf-8"), "unchanged")
+            self.assertFalse((plain / ".git").exists())
+
+    async def test_project_catalog_discovery_and_scoped_attachment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = root / "projects"
+            checkout = catalog / "team" / "example"
+            hidden = catalog / ".hidden"
+            outside = root / "outside"
+            for repo in (checkout, hidden, outside):
+                repo.mkdir(parents=True)
+                subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (catalog / "escape").symlink_to(outside, target_is_directory=True)
+            broken = catalog / "broken"
+            broken.mkdir()
+            (broken / ".git").write_text(f"gitdir: {outside / '.git'}\n")
+            with patch.dict(os.environ, {
+                "MCP_LAB_PROJECTS_ROOT": str(catalog),
+                "MCP_LAB_STATE_DIR": str(root / "state"),
+            }):
+                async with Client(create_server(project_management=True)) as client:
+                    names = {tool.name for tool in (await client.list_tools()).tools}
+                    self.assertEqual(names, READ_ONLY_TOOL_SET | {"project_attach"})
+                    results = unwrap_result(await client.call_tool("project_discover", {}))
+                    self.assertEqual(results, [{
+                        "name": "team/example", "path": str(checkout),
+                        "project_id": None, "workspace_id": None,
+                    }])
+                    for path in (outside, catalog / "escape", hidden, broken):
+                        result = await client.call_tool("project_attach", {"name": "invalid", "path": str(path)})
+                        self.assertTrue(result.is_error)
+                    args = {"name": "My Project", "path": str(checkout)}
+                    attached = unwrap_result(await client.call_tool("project_attach", args))
+                    second = unwrap_result(await client.call_tool("project_attach", args))
+                    self.assertEqual(attached, second)
+                    found = unwrap_result(await client.call_tool("project_discover", {"query": "my project"}))
+                    self.assertEqual(found[0]["project_id"], attached["id"])
+                    self.assertEqual(found[0]["workspace_id"], attached["workspace_id"])
+
+    async def test_workspace_rename_preserves_project_and_workspace_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = root / "repo"
+            checkout.mkdir()
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=10)
+            other = root / "other"
+            other.mkdir()
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(root / "state")}):
+                async with Client(create_server()) as client:
+                    project = unwrap_result(await client.call_tool(
+                        "project_attach", {"name": "VPN/Tachyon", "path": str(checkout)},
+                    ))
+                    await client.call_tool("workspace_register", {"name": "Other", "path": str(other)})
+                    args = {"workspace_id": project["workspace_id"], "name": "VPN", "confirm_name": "VPN/Tachyon"}
+                    mismatch = await client.call_tool("workspace_rename", dict(args, confirm_name="wrong"))
+                    conflict = await client.call_tool("workspace_rename", dict(args, name="other"))
+                    self.assertTrue(mismatch.is_error)
+                    self.assertTrue(conflict.is_error)
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [project])
+                    renamed = unwrap_result(await client.call_tool("workspace_rename", args))
+                    retry = unwrap_result(await client.call_tool("workspace_rename", args))
+                    self.assertEqual(renamed, retry)
+                    self.assertEqual(renamed["id"], project["workspace_id"])
+                    self.assertEqual(renamed["path"], str(checkout))
+                    self.assertEqual(renamed["name"], "VPN")
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [dict(project, name="VPN")])
+
+    async def test_workspace_unregister_preview_is_read_only_and_mutation_is_guarded(self):
+        with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
+            with patch.dict(
+                os.environ,
+                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                clear=False,
+            ):
+                async with Client(create_server()) as client:
+                    registered = await client.call_tool(
+                        "workspace_register", {"name": "example", "path": workspace},
+                    )
+                    workspace_id = unwrap_result(registered)["id"]
+                    preview = await client.call_tool(
+                        "workspace_unregister_preview", {"workspace_id": workspace_id},
+                    )
+                    self.assertTrue(unwrap_result(preview)["can_unregister"])
+
+                    mismatch = await client.call_tool("workspace_unregister", {
+                        "workspace_id": workspace_id, "confirm_name": "Example",
+                    })
+                    self.assertTrue(mismatch.is_error)
+                    still_registered = await client.call_tool("workspace_list", {})
+                    self.assertEqual(len(unwrap_result(still_registered)), 1)
+
+                    removed = await client.call_tool("workspace_unregister", {
+                        "workspace_id": workspace_id, "confirm_name": "example",
+                    })
+                    self.assertEqual(unwrap_result(removed)["id"], workspace_id)
+                    self.assertTrue(Path(workspace).is_dir())
 
     async def test_dev_tools_delegate_to_the_developer_services(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -404,7 +545,7 @@ if eager:
             self.assertEqual(status["workflow_queued_runs"], 0, index)
             self.assertEqual(status["workflow_running_runs"], 0, index)
 
-    async def test_read_only_stdio_excludes_workspace_registration(self):
+    async def test_read_only_stdio_excludes_workspace_mutation_but_keeps_preview(self):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "mcp_lab.cli", "server", "run", "--read-only"],
@@ -418,6 +559,10 @@ if eager:
                     {tool.name for tool in tools.tools},
                     READ_ONLY_TOOL_SET,
                 )
+                preview = await session.call_tool(
+                    "workspace_unregister_preview", {"workspace_id": "missing"},
+                )
+                self.assertFalse(unwrap_result(preview)["found"])
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
         host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}

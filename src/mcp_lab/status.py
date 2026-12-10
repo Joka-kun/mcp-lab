@@ -12,11 +12,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version of the MCP tool interface contract; bump when tool signatures or
-# their typed results change in a way clients must account for. Version 4:
-# lab_status now includes broker-aware capacity fields (broker_capacity,
-# effective_worker_capacity) alongside the legacy worker_capacity.
-MCP_INTERFACE_VERSION = 4
+# Version of the MCP tool contract. Version 6 adds full-mode workspace_rename.
+MCP_INTERFACE_VERSION = 6
 
 
 def current_project_root() -> Path:
@@ -45,7 +42,7 @@ def lab_status_snapshot() -> dict[str, Any]:
     from mcp_lab.artifacts import component_inventory
     from mcp_lab.build import stamp
     from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
-    from mcp_lab.state import _SCHEMA_VERSION, count_workspaces, count_workflow_runs, default_state_dir
+    from mcp_lab.state import _SCHEMA_VERSION, default_state_dir, registry_status_counts
 
     identity = stamp()
     components = component_inventory(current_project_root(), verify_integrity=False)
@@ -55,8 +52,7 @@ def lab_status_snapshot() -> dict[str, Any]:
     queued: int | None = None
     running: int | None = None
     try:
-        workspace_count = count_workspaces()
-        queued, running = count_workflow_runs()
+        workspace_count, queued, running = registry_status_counts()
         state_status = "ready"
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         workspace_count = 0

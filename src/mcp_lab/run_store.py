@@ -53,6 +53,15 @@ def save(run: dict[str, Any], *, completing: str | None = None) -> None:
     values = (run["status"], _attempt_id(run), json.dumps(run, sort_keys=True))
     with _database() as db:
         db.execute("BEGIN IMMEDIATE")
+        workspace_id = run.get("workspace_id")
+        if run["status"] in {"queued", "running", "awaiting_candidate"}:
+            if not isinstance(workspace_id, str) or not workspace_id.strip():
+                raise ValueError("active workflow requires a registered workspace ID")
+            registered = db.execute(
+                "SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,),
+            ).fetchone()
+            if registered is None:
+                raise ValueError("workspace is no longer registered; refusing to save an active workflow")
         if completing is None:
             db.execute(
                 """INSERT INTO workflow_runs(status, attempt_id, payload, id) VALUES (?, ?, ?, ?)
@@ -103,13 +112,13 @@ def submitted_keys(workspace_id: str, keys: list[str]) -> set[str]:
     with _database() as db:
         return {
             row["key"] for row in db.execute(
-                """SELECT requested.value AS key
-                   FROM json_each(?) AS requested
-                   CROSS JOIN workflow_runs AS runs
-                   WHERE json_extract(runs.payload, '$.workspace_id') = ?
-                     AND json_extract(runs.payload, '$.request_key') = requested.value
-                     AND json_type(runs.payload, '$.request_key') = 'text'""",
-                (json.dumps(keys), workspace_id),
+                """SELECT DISTINCT json_extract(payload, '$.request_key') AS key
+                   FROM workflow_runs
+                   WHERE json_extract(payload, '$.workspace_id') = ?
+                     AND json_type(payload, '$.request_key') = 'text'
+                     AND json_extract(payload, '$.request_key') IN
+                         (SELECT value FROM json_each(?))""",
+                (workspace_id, json.dumps(keys)),
             )
         }
 
