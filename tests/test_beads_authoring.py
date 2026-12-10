@@ -282,6 +282,63 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertEqual(resolved, store)
         self.assertFalse((workspace / ".beads").exists())
 
+    def test_interrupted_readiness_marker_is_repaired_for_valid_legacy_store(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-with-interrupted-marker"
+        workspace.mkdir()
+        state = root / "interrupted-marker-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Interrupted marker fixture", workspace)
+            store_root = state / "beads"
+            store_root.mkdir(mode=0o700)
+            store = store_root / workspace_id.id
+            store.mkdir(mode=0o700)
+            (store / "embeddeddolt").mkdir(mode=0o700)
+            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            marker = state / f"beads-{workspace_id.id}.ready"
+            marker.write_bytes(b"")
+            marker.chmod(0o600)
+            with (
+                patch("mcp_lab.artifacts.component_install_status") as component,
+                patch("mcp_lab.beads.run_bounded_process") as initialize,
+            ):
+                resolved = beads.ensure_workspace_store(self.project_root, workspace_id.id)
+            component.assert_not_called()
+            initialize.assert_not_called()
+            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1")
+
+        self.assertEqual(resolved, store)
+
+    def test_first_external_provisioning_refuses_during_backup_maintenance(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-during-backup"
+        workspace.mkdir()
+        state = root / "backup-barrier-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Backup barrier fixture", workspace).id
+            entered = threading.Event()
+            release = threading.Event()
+
+            def hold_backup_barrier():
+                with maintenance_lock(exclusive=True):
+                    entered.set()
+                    release.wait(10)
+
+            backup_thread = threading.Thread(target=hold_backup_barrier)
+            backup_thread.start()
+            try:
+                self.assertTrue(entered.wait(5), "backup barrier did not start")
+                with patch("mcp_lab.beads.run_bounded_process") as initialize:
+                    with self.assertRaisesRegex(RuntimeError, "MCP Lab state is busy with maintenance"):
+                        beads.ensure_workspace_store(self.project_root, workspace_id)
+                    initialize.assert_not_called()
+                self.assertFalse((state / "beads" / workspace_id).exists())
+                self.assertFalse((state / f"beads-{workspace_id}.lock").exists())
+            finally:
+                release.set()
+                backup_thread.join(5)
+            self.assertFalse(backup_thread.is_alive())
+
     def test_initialized_external_store_skips_provisioning_lock(self):
         root = Path(self.temporary.name)
         workspace = root / "workspace-with-initialized-beads"
