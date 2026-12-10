@@ -4,7 +4,7 @@
 
 - Interface v7 advertises one catalog for all registered projects. The work preserves invocation checks for older launch commands and replaces client-supplied test executables and host patch paths with inline diffs and an operator-pinned worker. Typed infrastructure operations retain named target grants.
 - Native Beads, the Unix broker, separate Docker verification and review, the exact-tree delivery preview and the unchanged original checkout passed in a disposable repository. [Verification](openspec/changes/unify-mcp-workflow/verification.md)
-- Live acceptance still needs the operator-approved worker and reviewer in the broker's image allowlist, hosted catalog refresh, and an explicitly approved draft publication. Docker and service management require a separately registered host target. Kernel module observation has been exercised on Olympus.
+- Olympus runs Core `ab153896` (v7) and the existing tunnel now starts the unified server. Its stdio command returned 32 tools, 12 workspaces, four ready Beads tasks, a committed README and all 125 kernel modules. Hosted catalog refresh, production worker/reviewer configuration, an authenticated delivery channel and a Docker host target remain open.
 - GitHub has only `main` and no open PRs as checked on this date. Publication of this change remains an explicit operator action.
 
 ## Live Beads recovery and Scout preflight (2026-12-10)
