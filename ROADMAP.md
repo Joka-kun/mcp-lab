@@ -1,12 +1,13 @@
 # MCP Lab — рабочая дорожная карта
 
-Обновлено: 2026-12-10
+Обновлено: 2026-12-11
 
 ## 1. Текущее состояние
 
 - Репозиторий: `Joka-kun/mcp-lab`; основная ветка: `main`.
 - Draft PR [#179](https://github.com/Joka-kun/mcp-lab/pull/179), ветка `request/workspace-file-git-access`: автономный Developer Agent и MCP Interface v9. PR открыт; merge и production rollout не выполнялись.
 - Последний записанный снимок legacy endpoint: Core 0.1.0, MCP Interface v7, build SHA b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91. Это историческая диагностика, не источник истины и не подтверждение состояния MCP Lab.
+- Повторная диагностика подключённого legacy endpoint (2026-12-11, только для выявления rollout gap): Core/state отвечают `ready`, но endpoint всё ещё v7 с build SHA `b92158b0…`; inventory показывает 3/4 компонента как candidate и `integrity_verified=false`, Superpowers agent-side не установлен. `dev_claim(mcplab-accept)` снова завершился общей ошибкой, после чего Beads task остался `open` без run. В каталоге нет v9 `dev_test_profiles`. Host diagnostics описывают только контейнерную namespace: Docker socket отсутствует, default route отсутствует. Это не квалифицирует PR #179 и не даёт безопасного host-side доступа для deployment/Broker E2E.
 - Кандидат в PR #179: единый каталог из 53 MCP-инструментов, Beads/OpenSpec/Superpowers/Codebase Memory, профили Worker, изолированное выполнение, ревью и подтверждаемая передача публикации. Кандидат ещё не развёрнут.
 - Runtime-квалификация должна опираться только на MCP Lab-owned state после подключения v9; не использовать установленный Home Lab, его реестр, endpoint или connector как источник истины.
 - Закреплённые версии компонентов и их checksums находятся в versions/components.lock.json; факт установки/готовности в legacy runtime не считается квалификацией MCP Lab.
@@ -22,7 +23,7 @@ ChatGPT должен самостоятельно вести обычную ин
 
 ### Блокеры приёмки
 
-1. Последний записанный legacy endpoint использует v7; это не MCP Lab v9 и не источник истины. Кандидат v9 из PR #179 ещё не развёрнут/подключён, поэтому hosted acceptance должна выполняться только после подключения canonical MCP Lab-owned endpoint.
+1. Последний записанный legacy endpoint использует v7; это не MCP Lab v9 и не источник истины. Кандидат v9 из PR #179 ещё не развёрнут/подключён, поэтому hosted acceptance должна выполняться только после подключения canonical MCP Lab-owned endpoint. Повторная попытка из текущей сессии не смогла выполнить `dev_claim`; развернуть или квалифицировать host Broker через контейнерный legacy endpoint нельзя.
 2. Не подтверждена конфигурация операторских профилей `MCP_LAB_TEST_PROFILES_JSON` / `MCP_LAB_DEFAULT_TEST_PROFILE` и allowlist образов в Broker.
 3. Не настроен и не квалифицирован независимый reviewer через `MCP_LAB_REVIEWER`.
 4. Для `MCP_Lab` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
