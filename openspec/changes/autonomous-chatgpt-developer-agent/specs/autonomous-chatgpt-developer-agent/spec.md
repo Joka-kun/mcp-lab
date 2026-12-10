@@ -81,10 +81,11 @@ MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search
 #### Scenario: Backup cannot capture an initializing Beads store
 
 - **WHEN** a managed Beads store is provisioned or mutated while backup/restore requests the exclusive state maintenance barrier
-- **THEN** first-time provisioning and native writes hold the shared maintenance barrier
+- **THEN** first-time provisioning, native reads and native writes hold the shared maintenance barrier
+- **AND** normal readers and writers acquire the per-workspace lock in shared mode for the complete CLI operation
 - **AND** initialization holds the per-workspace lock exclusively and publishes the readiness receipt only after completion
-- **AND** backup cannot capture a partially initialized store or overlap a native mutation
-- **AND** read-only task lookup waits on an existing initialization lock without creating lock state for an uninitialized workspace
+- **AND** backup/restore cannot capture a partially initialized store or overlap a native read or mutation
+- **AND** read-only task lookup opens the workspace lock without creating it, then waits for an existing initialization lock
 
 #### Scenario: Reuse an existing task
 
