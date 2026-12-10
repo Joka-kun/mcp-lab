@@ -59,6 +59,22 @@ class SuperpowersSkillTests(unittest.TestCase):
         with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "allowlist"):
             superpowers.read_skill("not-pinned")
 
+    def test_symlinked_skill_parent_directory_is_rejected(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text(self.content, encoding="utf-8")
+        skill_dir = self.skill_path.parent
+        self.skill_path.unlink()
+        skill_dir.rmdir()
+        skill_dir.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "symlink"):
+            superpowers.read_skill("test-skill")
+
+    def test_manifest_cannot_redirect_a_skill_to_another_package_file(self):
+        self.manifest["components"][0]["skills"][0]["path"] = "README.md"
+        with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "pin"):
+            superpowers.read_skill("test-skill")
+
     def test_symlinked_skill_file_is_rejected(self):
         outside = self.root / "outside.md"
         outside.write_text(self.content, encoding="utf-8")
