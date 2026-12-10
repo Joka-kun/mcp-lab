@@ -206,6 +206,11 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for repo in (checkout, hidden, outside):
                 repo.mkdir(parents=True)
                 subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (checkout / "README.md").write_text("workspace read allowed\\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(checkout), "config", "user.name", "MCP Lab Test"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(checkout), "config", "user.email", "test@example.invalid"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(checkout), "add", "README.md"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(checkout), "commit", "-qm", "base"], check=True, timeout=10)
             (catalog / "escape").symlink_to(outside, target_is_directory=True)
             broken = catalog / "broken"
             broken.mkdir()
@@ -232,6 +237,16 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     found = unwrap_result(await client.call_tool("project_discover", {"query": "my project"}))
                     self.assertEqual(found[0]["project_id"], attached["id"])
                     self.assertEqual(found[0]["workspace_id"], attached["workspace_id"])
+                    status = unwrap_result(await client.call_tool(
+                        "dev_git_status", {"workspace_id": attached["workspace_id"]},
+                    ))
+                    self.assertTrue(status["clean"])
+                    source = unwrap_result(await client.call_tool(
+                        "dev_read_file", {
+                            "workspace_id": attached["workspace_id"], "path": "README.md",
+                        },
+                    ))
+                    self.assertEqual(source["content"], "workspace read allowed\\n")
                     denied = await client.call_tool("dev_task_create", {
                         "workspace_id": attached["workspace_id"],
                         "title": "not allowed", "description": "project-management profile",
@@ -679,12 +694,8 @@ if eager:
                     "workspace_id": "missing", "title": "blocked", "description": "blocked",
                     "idempotency_key": "read-only-denied",
                 })
-                denied_source_read = await session.call_tool(
-                    "dev_read_file", {"workspace_id": "missing", "path": "README.md"},
-                )
                 self.assertTrue(denied_unregister.is_error)
                 self.assertTrue(denied_create.is_error)
-                self.assertTrue(denied_source_read.is_error)
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
         host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
