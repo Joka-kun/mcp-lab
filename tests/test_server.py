@@ -69,6 +69,7 @@ _DEV_WRITE_TOOLS = {
     "dev_record_publication",
     "dev_publish_local",
     "dev_publish_local",
+    "dev_publish_local",
     "dev_task_create",
     "dev_task_update",
     "dev_task_dependency",
@@ -330,6 +331,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
                         patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
                         patch("mcp_lab.developer.submit_patch", return_value={"status": "verified"}) as submit,
+                        patch("mcp_lab.developer.publish_local", return_value={"status": "created"}) as local_publish,
                         patch("mcp_lab.developer.heartbeat_work", return_value={"ownership_current": True}) as heartbeat,
                         patch("mcp_lab.developer.run_results", return_value={"status": "verified"}) as results,
                         patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
@@ -372,6 +374,13 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         )
                         self.assertEqual(unwrap_result(submitted), {"status": "verified"})
                         submit.assert_called_once_with("r1", "tok", patch_text)
+
+                        published = await client.call_tool(
+                            "dev_publish_local",
+                            {"run_id": "r1", "attempt_id": "tok", "confirmed": True},
+                        )
+                        self.assertEqual(unwrap_result(published), {"status": "created"})
+                        local_publish.assert_called_once_with("r1", "tok", confirmed=True)
 
                         renewed = await client.call_tool(
                             "dev_heartbeat", {"run_id": "r1", "attempt_id": "tok"},
