@@ -248,7 +248,7 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
             raise ValueError(f"test profile {profile_id} has an invalid check argv")
         _workflow_executable(check[0], worker_image)
         profiles[profile_id] = {"worker_image": worker_image, "check": list(check)}
-    default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE")
+    default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE") or None
     if default_id is not None and (
         not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
     ):
