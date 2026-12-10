@@ -72,7 +72,6 @@ _DEV_WRITE_TOOLS = {
     "openspec_write_artifact",
     "openspec_archive",
     "codebase_index",
-    "dev_submit",
     "dev_heartbeat",
     "dev_resume",
     "dev_complete",
