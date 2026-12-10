@@ -1563,6 +1563,39 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(result.returncode, 1)
 
 
+    def test_local_publication_accepts_linked_worktree_inside_workspace_catalog(self):
+        linked_worktree = self.execution_root / "linked-worktree"
+        subprocess.run(
+            ["git", "-C", str(self.publish_repo), "worktree", "add", "--detach", str(linked_worktree), self.base_commit],
+            check=True, timeout=30,
+        )
+        workspace_id = register_workspace("linked-worktree", linked_worktree).id
+        patch, tree = self._candidate()
+        request = self._request(patch, tree)
+        request["workspace_id"] = workspace_id
+
+        result = _handle(self.service, request)
+
+        branch_ref = (
+            "refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6-"
+            "attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        )
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", f"{branch_ref}^{{tree}}"],
+                text=True, timeout=30,
+            ).strip(),
+            tree,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(linked_worktree), "rev-parse", "HEAD"],
+                text=True, timeout=30,
+            ).strip(),
+            self.base_commit,
+        )
+
     def _candidate_special_entry(self, name: str, *, symlink: bool) -> tuple[bytes, str]:
         with tempfile.TemporaryDirectory(prefix="candidate-special-", dir=self.root) as temporary:
             checkout = Path(temporary) / "checkout"
