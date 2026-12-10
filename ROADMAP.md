@@ -1,5 +1,11 @@
 # MCP Lab roadmap
 
+## Executor and developer checks (2026-12-10)
+
+- Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/reuse-bounded-codebase-scout-session/verification.md)
+- Docker and broker are active on the mini-PC. The local coordinator qualification completed three isolated runs and all 12 worker isolation checks passed. Strict OpenSpec validation succeeded through the registered mini-PC workspace.
+- The designated Beads owner can read four ready tasks. The Core's read-only checkout bind prevents embedded Dolt from opening its lock file even with read ACLs. The ACL trial was reverted after this check. Live MCP task listing needs a supported Beads access design.
+
 ## Live diagnostics (2026-12-10)
 
 - Core and broker are available. The built-in component health checks verified the installed Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 binaries and versions. Their integration qualification remains partial.

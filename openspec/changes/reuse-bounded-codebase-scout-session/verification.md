@@ -41,3 +41,8 @@ Systemd had no failed units. The overall host reboot marker remains pending from
 - Read-only MCP stdio protocol initialize, tools/list and tools/call `lab_status` succeeded. The server exposed 14 tools including `codebase_search`, `codebase_trace`, and `lab_status`; returned runtime identity matches the deployed image.
 - The full host service inventory showed FCC catalog sync running/healthy and Hermes running; no other services were recreated by this rollout. Gemini was left untouched.
 - The local System_Optimization Roadmap and session log record the deployed identity, health, backup and rollback evidence. The source checkout was clean at commit `d4671166be26d487ff1594f2447020e136094affcc1f243323f9305891cb8d8f` before this acceptance artifact update.
+
+## 2026-12-10 catalog ownership regression
+
+- An isolated mini-PC container ran the real Codebase Memory binary against a registered, host-owned Git checkout mounted read-only. The adapter verified the indexed HEAD and file coverage, and the MCP search found the fixture symbol. Native Git required a protected file with exact worktree and Git-directory exceptions. Command-scoped trust alone did not reach the native Git subprocess.
+- 53 focused Scout and project tests passed on the final adapter code. The coordinator and isolation qualification passed separately on the local Docker host, including all 12 isolation properties.

@@ -876,6 +876,18 @@ class CodebaseReceiptTests(unittest.TestCase):
             all(call.args[0][:3] == ["git", "-c", "core.fsmonitor=false"] for call in runner.call_args_list)
         )
 
+    def test_git_snapshot_trusts_only_the_selected_catalog_checkout(self):
+        from mcp_lab.codebase import _git_snapshot
+
+        with (
+            patch("mcp_lab.codebase.catalog_git_paths", return_value=(self.workspace, self.workspace / ".git")),
+            patch("mcp_lab.codebase._run", side_effect=self.git_snapshot_runner()) as run,
+        ):
+            _git_snapshot(self.workspace)
+
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][3:5], ["-c", f"safe.directory={self.workspace}"])
+
     def test_symlinked_product_state_is_rejected(self):
         with tempfile.TemporaryDirectory() as outside:
             (self.product / ".state").symlink_to(outside, target_is_directory=True)

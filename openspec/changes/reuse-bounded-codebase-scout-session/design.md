@@ -44,3 +44,7 @@ No persistent state or configuration migration is needed. Implement behind the e
 ## Open Questions
 
 None. The change intentionally uses one request-scoped session and no cross-request cache.
+
+## Catalog Git ownership
+
+Base `1b58130`. Scout preflight uses the catalog's exact worktree trust rule when the registered root is an ordinary Git repository inside the configured catalog. Git still checks the exact revision and working-tree cleanliness.

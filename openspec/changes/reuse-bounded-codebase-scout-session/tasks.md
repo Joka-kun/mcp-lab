@@ -14,3 +14,8 @@
 - [x] 2.3 Compare the current one-shot baseline and the new end-to-end request on the same host/workspace; record p50/p95 latency and peak RSS, require at least 30% lower median latency, and verify production registry and service state are unchanged.
 - [x] 2.4 Build and deploy only the MCP Lab Core candidate using the established state-backup, health-check and rollback-image procedure; verify build SHA, component inventory, MCP tools, queue state and failed systemd units.
 - [x] 2.5 Update the Roadmap and session evidence, commit the implementation and artifacts, and verify the exact deployed build identity and clean source checkout.
+
+## 3. Catalog Git ownership
+
+- [x] Apply exact catalog trust to Scout Git preflight for registered roots. Preserve clean-tree and revision guards.
+- [ ] Verify rollout and a fresh index for a registered clean catalog project.

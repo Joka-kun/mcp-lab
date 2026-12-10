@@ -19,6 +19,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.artifacts import component_install_evidence
+from mcp_lab.projects import catalog_git_paths
 from mcp_lab.state import Workspace, WorkspaceResolutionError, resolve_workspace
 
 _SCHEMA = 1
@@ -124,10 +125,13 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
         "GIT_CONFIG_GLOBAL": os.devnull, "GIT_OPTIONAL_LOCKS": "0",
         "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
     }
+    git = ["git", "-c", "core.fsmonitor=false"]
+    if catalog_git_paths(workspace):
+        git.extend(("-c", f"safe.directory={workspace}"))
     # Resolve root and HEAD together. Explicitly disable repository fsmonitor
     # helpers so status checks never execute project-configured commands.
     identity = _run(
-        ["git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", "HEAD"],
+        [*git, "rev-parse", "--show-toplevel", "HEAD"],
         workspace, env, 10, "Git repository identity",
     )
     identity_lines = [line.strip() for line in identity.splitlines() if line.strip()]
@@ -143,7 +147,7 @@ def _git_snapshot(workspace: Path) -> dict[str, Any]:
     if not _GIT_SHA.fullmatch(head):
         raise CodebaseMemoryError("Git returned an invalid HEAD revision")
     status = _run(
-        ["git", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal"],
+        [*git, "status", "--porcelain=v1", "--untracked-files=normal"],
         workspace, env, 20, "Git working tree",
     )
     return {
@@ -170,19 +174,40 @@ def _installed_binary(product: Path) -> tuple[Path, str, str, str]:
 
 
 def _env(product: Path, workspace: Path) -> dict[str, str]:
-    state, _, _ = _state(product, workspace, create=True)
+    state, receipt, _ = _state(product, workspace, create=True)
     runtime = state / "runtime"
     # Leave room for the upstream coordination socket name in Linux's sockaddr_un.
     if len(os.fsencode(runtime)) > 48:
         identity = hashlib.sha256(os.fsencode(str(product))).hexdigest()[:16]
         runtime = Path("/tmp") / f"mcp-lab-cbm-{os.getuid()}-{identity}"
     _ensure_private_directory(runtime, create=True)
-    return {
+    environment = {
         "PATH": os.defpath, "HOME": str(state / "home"),
         "TMPDIR": str(runtime), "CBM_CACHE_DIR": str(state / "cache"),
         "CBM_RUNTIME_DIR": str(runtime), "CBM_ALLOWED_ROOT": str(workspace),
         "CBM_LOG_LEVEL": "warn",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
     }
+    trusted_paths = catalog_git_paths(workspace)
+    if trusted_paths:
+        config = receipt.with_suffix(".gitconfig")
+        # Native Scout drops command-scoped Git settings. A private config
+        # preserves exact trust through its Git subprocesses.
+        if not config.is_file():
+            descriptor, filename = tempfile.mkstemp(prefix=".scout-git-", dir=config.parent)
+            os.close(descriptor)
+            temporary = Path(filename)
+            try:
+                _run(["git", "config", "--file", filename, "core.fsmonitor", "false"],
+                     config.parent, environment, 10, "configure Scout Git")
+                for path in trusted_paths:
+                    _run(["git", "config", "--file", filename, "--add", "safe.directory", str(path)],
+                         config.parent, environment, 10, "configure Scout Git ownership")
+                os.replace(temporary, config)
+            finally:
+                temporary.unlink(missing_ok=True)
+        environment["GIT_CONFIG_GLOBAL"] = str(config)
+    return environment
 
 
 _CBM_PROFILES = {
