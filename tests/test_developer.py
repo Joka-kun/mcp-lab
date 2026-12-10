@@ -413,7 +413,9 @@ class DeveloperServiceTests(unittest.TestCase):
     def test_complete_work_requires_the_current_owner(self):
         verified = self.verified_run()
         run_id, token = verified["run_id"], verified["attempt_id"]
-        tree = get_run(run_id)["attempts"][-1]["verified_tree"]
+        verified_record = get_run(run_id)
+        tree = verified_record["attempts"][-1]["verified_tree"]
+        base_commit = verified_record["base_commit"]
         with _locked_run(run_id) as (directory, run):
             run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
             from mcp_lab.orchestrator import _save
@@ -436,7 +438,9 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["beads_outcome"], {
             "task_id": self.TASK,
-            "reason": f"MCP Lab run {run_id} tree {tree}",
+            "reason": f"MCP Lab run {run_id} base {base_commit} tree {tree}",
+            "base_commit": base_commit,
+            "verified_tree": tree,
         })
         repeated = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])
