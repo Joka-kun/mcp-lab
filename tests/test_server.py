@@ -67,6 +67,7 @@ _DEV_WRITE_TOOLS = {
     "dev_submit_patch",
     "dev_review",
     "dev_record_publication",
+    "dev_publish_local",
     "dev_task_create",
     "dev_task_update",
     "dev_task_dependency",
@@ -120,7 +121,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     status_data = unwrap_result(status)
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 8)
+                    self.assertEqual(status_data["mcp_interface_version"], 9)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Superpowers is the one manifest component verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 1)
@@ -556,7 +557,11 @@ if eager:
                 self.assertNotIn("dev_submit", tools)
                 self.assertNotIn("dev_publish", tools)
                 self.assertIn("dev_publish_export", tools)
+                self.assertIn("dev_publish_local", tools)
                 self.assertIn("dev_record_publication", tools)
+                local_publish_properties = tools["dev_publish_local"].inputSchema["properties"]
+                self.assertIn("confirmed", local_publish_properties)
+                self.assertIn("attempt_id", local_publish_properties)
                 publication_properties = tools["dev_record_publication"].inputSchema["properties"]
                 self.assertIn("confirmed", publication_properties)
                 properties = tools["dev_claim"].inputSchema["properties"]
