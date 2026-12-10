@@ -1513,6 +1513,56 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         with self.assertRaisesRegex(BrokerError, "under the configured workspace root"):
             _handle(self.service, outside)
 
+    def test_local_publication_refuses_git_common_dir_outside_workspace_catalog(self):
+        external_repo = self.root / "external-repo"
+        _git(external_repo)
+        external_worktree = self.execution_root / "external-worktree"
+        subprocess.run(
+            ["git", "-C", str(external_repo), "worktree", "add", "--detach", str(external_worktree), "HEAD"],
+            check=True, timeout=30,
+        )
+        workspace_id = register_workspace("external-gitdir", external_worktree).id
+        base_commit = subprocess.check_output(
+            ["git", "-C", str(external_repo), "rev-parse", "HEAD"],
+            text=True, timeout=30,
+        ).strip()
+
+        with tempfile.TemporaryDirectory(prefix="external-candidate-", dir=self.root) as temporary:
+            checkout = Path(temporary) / "checkout"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", str(external_repo), str(checkout)],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", base_commit],
+                cwd=checkout, check=True, timeout=30,
+            )
+            (checkout / "value.txt").write_text("candidate update\\n")
+            subprocess.run(["git", "add", "value.txt"], cwd=checkout, check=True, timeout=30)
+            patch = subprocess.check_output(
+                ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+                cwd=checkout, timeout=30,
+            )
+            tree = subprocess.check_output(
+                ["git", "write-tree"], cwd=checkout, text=True, timeout=30,
+            ).strip()
+
+        request = self._request(patch, tree)
+        request.update(workspace_id=workspace_id, base_commit=base_commit)
+        with self.assertRaisesRegex(BrokerError, "Git metadata directory escapes the configured workspace root"):
+            _handle(self.service, request)
+
+        branch_ref = (
+            "refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6-"
+            "attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        )
+        result = subprocess.run(
+            ["git", "-C", str(external_repo), "show-ref", "--verify", "--quiet", branch_ref],
+            check=False, timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+
+
     def _candidate_special_entry(self, name: str, *, symlink: bool) -> tuple[bytes, str]:
         with tempfile.TemporaryDirectory(prefix="candidate-special-", dir=self.root) as temporary:
             checkout = Path(temporary) / "checkout"
