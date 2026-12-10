@@ -3,13 +3,13 @@
 ## Current canonical MCP Lab implementation status (2026-12-10)
 
 - PR #179 contains the autonomous ChatGPT Developer Agent implementation in the canonical MCP Lab source. The branch is not deployed; all capabilities below await qualification and rollout.
-- Beads 1.3.4: native task search, deterministic idempotent create, CAS status/priority update and dependency add/remove are implemented and exposed through the canonical server.
-- OpenSpec 2.3.0: bounded change creation, instructions, allowlisted artifact read/write with SHA-256 CAS, validation and confirmed archive are exposed through the canonical server.
-- Superpowers 7.0.2: 15 upstream skill documents are pinned to commit 22f0b463e7a5e579904dd6211a520321035526f7, vendored with MIT license and verified by upstream Git blob SHA on read.
-- Codebase Memory 0.12.1: status and expected-HEAD clean-workspace indexing are exposed; indexing refuses dirty trees and stale expected HEAD.
-- Workspace/developer tools: Git status, bounded HEAD/worktree file reads, content-based patch submission, current-attempt review, verified-tree preview and confirmed publication are exposed by the canonical MCP server.
-- OpenSpec change: autonomous-chatgpt-developer-agent. Tests added for Beads authoring, OpenSpec artifact safety, Superpowers integrity, workspace file safety, MCP tool profiles and content-patch/review/preview integration.
-- The first GitHub Actions attempt failed before any job step (zero steps; logs unavailable). This is not a test result. Full unit suite, native Beads/OpenSpec/Codebase smoke, strict OpenSpec validation and package build remain unverified.
+- Beads 1.3.4: native title/description search, deterministic idempotent create, CAS status/priority/title/description update, dependency add/remove, and completion receipts containing run ID, base commit and verified tree are exposed through the canonical server.
+- OpenSpec 2.3.0: bounded change creation, native instructions, allowlisted artifact read/write with SHA-256 CAS, strict validation and confirmed archive are exposed. Artifact reads/writes reject symlinks, hardlinks, FIFOs, NUL bytes and unsupported control characters.
+- Superpowers 7.0.2: 15 upstream skill documents are pinned to commit 22f0b463e7a5e579904dd6211a520321035526f7, vendored with MIT license and verified by upstream Git blob SHA on read. Package reads use no-follow directory-descriptor traversal and reject symlink/FIFO substitutions.
+- Codebase Memory 0.12.1: status and expected-HEAD clean-workspace indexing are exposed; indexing refuses dirty trees and stale expected HEAD. The documented workflow indexes before OpenSpec planning writes make the workspace dirty.
+- Workspace/developer tools: bounded Git status, HEAD/worktree file reads, content-based patch submission, current-attempt review, verified-tree preview and confirmed publication are exposed. File reads reject traversal, symlinks, hardlinks, FIFOs, ignored files and common credential paths; Git status disables external diff/textconv drivers.
+- OpenSpec change: autonomous-chatgpt-developer-agent. Tests cover Beads authoring/search, source receipts, OpenSpec artifact safety, Superpowers integrity, workspace file safety, MCP tool profiles and content-patch/review/preview integration.
+- Latest GitHub Actions runs for head `c9926b981ce3c0fc1909251c51d994887e765a404a2b840ab0fd608c973c73f3` (CI run 48605580402; Secret Scan run 48605580454) both failed before any runner step; job step lists are empty and logs are unavailable. This is not a test result. Full unit suite, native Beads/OpenSpec/Codebase smoke, strict OpenSpec validation and package build remain unverified.
 - No deployment to mini-PC and no hosted ChatGPT E2E qualification have been performed. The Home Lab connector is not used as evidence for MCP Lab.
 - Operator prerequisites: configure the approved MCP_LAB_REVIEWER executable, register the target GitHub project/workspace binding, and qualify the worker/test image policy before rollout.
 
