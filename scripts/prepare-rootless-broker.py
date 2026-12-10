@@ -379,10 +379,15 @@ def rollback_setup(receipt_path: Path, env_file: Path) -> None:
     state_root = Path(receipt["state_root"])
     # The mapped UID is allocated from the rootless daemon's subordinate range;
     # these ACL entries were created by this setup and are safe to remove.
-    for root in (projects_root, state_root):
-        sudo("setfacl", "-R", "-x", f"u:{uid}", str(root))
-        sudo("find", str(root), "-type", "d", "-exec", "setfacl",
-             "-x", f"d:u:{uid}", "{}", "+")
+    sudo("setfacl", "-R", "-x", f"u:{uid}", str(projects_root))
+    sudo("find", str(projects_root), "-type", "d", "-exec", "setfacl",
+         "-x", f"d:u:{uid}", "{}", "+")
+    sudo("setfacl", "-x", f"u:{uid}", str(state_root))
+    sudo("find", str(state_root), "-mindepth", "1",
+         "(", "-path", str(state_root / "broker-home"), "-o",
+         "-path", str(state_root / "broker-staging"), ")", "-prune", "-o",
+         "(", "-type", "d", "-o", "-type", "f", ")", "-exec",
+         "setfacl", "-x", f"u:{uid}", "{}", "+")
     sudo("chown", f"{receipt['state_root_uid']}:{receipt['state_root_gid']}", str(state_root))
     sudo("chmod", oct(int(receipt["state_root_mode"]))[2:], str(state_root))
     remove_env_keys(env_file, {"MCP_LAB_DOCKER_SOCKET_DIR", "MCP_LAB_BROKER_DOCKER_GID"})
