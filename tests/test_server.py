@@ -68,6 +68,7 @@ _DEV_WRITE_TOOLS = {
     "dev_review",
     "dev_record_publication",
     "dev_publish_local",
+    "dev_publish_local",
     "dev_task_create",
     "dev_task_update",
     "dev_task_dependency",
@@ -334,6 +335,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
                         patch("mcp_lab.developer.resume_work", return_value={"status": "queued"}) as resume,
                         patch("mcp_lab.developer.complete_work", return_value={"status": "verified"}) as complete,
+                        patch("mcp_lab.developer.publish_local", return_value={"status": "created"}) as publish_local,
                     ):
                         listed = await client.call_tool("dev_tasks", {"workspace_id": "w1"})
                         self.assertEqual(unwrap_result(listed), [{"id": "t"}])
@@ -406,6 +408,13 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         complete.assert_called_once_with(
                             "r1", principal=principal, attempt_id="tok",
                         )
+
+                        local = await client.call_tool(
+                            "dev_publish_local",
+                            {"run_id": "r1", "attempt_id": "tok", "confirmed": True},
+                        )
+                        self.assertEqual(unwrap_result(local), {"status": "created"})
+                        publish_local.assert_called_once_with("r1", "tok", confirmed=True)
 
     async def test_codebase_tools_require_registered_workspace_and_delegate_to_scout(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
@@ -557,6 +566,11 @@ if eager:
                 self.assertNotIn("dev_submit", tools)
                 self.assertNotIn("dev_publish", tools)
                 self.assertIn("dev_publish_export", tools)
+                self.assertIn("dev_publish_local", tools)
+                local_properties = tools["dev_publish_local"].inputSchema["properties"]
+                self.assertIn("run_id", local_properties)
+                self.assertIn("attempt_id", local_properties)
+                self.assertIn("confirmed", local_properties)
                 self.assertIn("dev_publish_local", tools)
                 self.assertIn("dev_record_publication", tools)
                 local_publish_properties = tools["dev_publish_local"].inputSchema["properties"]
@@ -713,8 +727,12 @@ if eager:
                     "workspace_id": "missing", "title": "blocked", "description": "blocked",
                     "idempotency_key": "read-only-denied",
                 })
+                denied_local = await session.call_tool("dev_publish_local", {
+                    "run_id": "0" * 32, "attempt_id": "0" * 32, "confirmed": True,
+                })
                 self.assertTrue(denied_unregister.is_error)
                 self.assertTrue(denied_create.is_error)
+                self.assertTrue(denied_local.is_error)
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
         host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
