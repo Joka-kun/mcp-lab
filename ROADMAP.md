@@ -4,7 +4,7 @@
 
 - Interface v7 advertises one catalog for all registered projects. The work preserves invocation checks for older launch commands and replaces client-supplied test executables and host patch paths with inline diffs and an operator-pinned worker. Typed infrastructure operations retain named target grants.
 - Native Beads, the Unix broker, separate Docker verification and review, the exact-tree delivery preview and the unchanged original checkout passed in a disposable repository. [Verification](openspec/changes/unify-mcp-workflow/verification.md)
-- Olympus runs Core `b92158b0` (v7) and the existing tunnel now starts the unified server. Its stdio command returned 32 tools, 12 workspaces, four ready Beads tasks, a committed README and all 125 kernel modules. Hosted catalog refresh, production worker/reviewer configuration, an authenticated delivery channel and a Docker host target remain open.
+- Olympus runs Core `b92158b0` (v7) and the existing tunnel now starts the unified server. Its stdio command returned 32 tools, 12 workspaces, four ready Beads tasks, a committed README and all 125 kernel modules. The operator confirmed the hosted ChatGPT file read. Production worker/reviewer configuration, an authenticated delivery channel and a Docker host target remain open.
 - The hosted catalog exposed `dev_read_file`. The client used the registered name instead of the UUID. The file adapter now accepts either selector and reports the canonical workspace ID. The workspace label was aligned with project `MCP_Lab` in place and the exact hosted parameters passed over the deployed stdio command.
 - GitHub has only `main` and no open PRs as checked on this date. Publication of this change remains an explicit operator action.
 

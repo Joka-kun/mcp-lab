@@ -11,3 +11,5 @@ Core `ab153896` was deployed on Olympus with tested image rollback and verified 
 The full local suite ran 629 tests with the pinned Beads executable and Docker enabled. 628 passed and one was skipped. The staged Gitleaks scan reported no findings.
 
 After the hosted call exposed a label mismatch, Core `b92158b0` was deployed with backup `/var/lib/mcp-lab/.state/upgrade-backup-20261210T152237811100939Z`. The workspace name now matches project `MCP_Lab`. Workspace ID `16b8e4a9-a0cf-408b-ab0c-1d23ee083762` and its path were preserved. The deployed stdio command accepted `workspace_id=MCP_Lab` and `path=README.md`, returned committed file content, and still returned four Beads tasks and all 125 module records. The 16 focused server and workflow tests passed after the change.
+
+Hosted ChatGPT then confirmed that the same named-workspace call returned the complete README at revision `09daf7afce8f1c85791bc2b8e1960d010181a5912e62bfb8ccdb47fe0371bb66`. The eleven attached project labels match their workspace names. This verifies the hosted file read. The live patch-to-review path and draft publication remain open.
