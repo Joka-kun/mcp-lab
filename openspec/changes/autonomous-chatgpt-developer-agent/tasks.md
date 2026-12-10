@@ -6,6 +6,9 @@
 - [x] Add native dependency add/remove with cycle checking and retry-safe results.
 - [x] Record run ID, base commit and verified tree in the native Beads completion receipt.
 - [x] Add unit tests and native MCP integration coverage.
+- [x] Reuse project-local Beads stores and provision private external per-workspace stores through `BEADS_DIR` and pinned `--stealth` when a source checkout has no `.beads` directory.
+- [x] Route task reads/writes, completion and native backup/restore through the same workspace-store resolver.
+- [x] Add native integration coverage proving first task creation provisions external Dolt state without creating files in the source checkout.
 - [ ] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.
 
 ## 2. OpenSpec authoring
