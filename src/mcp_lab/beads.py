@@ -452,10 +452,17 @@ def search_tasks(
                 "search", "--status", "all", "--desc-contains", query.strip(),
                 "--json", "--limit", str(limit),
             )
+            if any(
+                not isinstance(result, list)
+                or any(not isinstance(row, dict) for row in result)
+                for result in (title_rows, description_rows)
+            ):
+                raise ValueError("Beads did not return valid task search results")
             rows_by_id: dict[str, dict[str, Any]] = {}
             for row in [*title_rows, *description_rows]:
-                if isinstance(row, dict) and isinstance(row.get("id"), str):
-                    rows_by_id[row["id"]] = row
+                task_id = row.get("id")
+                if isinstance(task_id, str):
+                    rows_by_id[task_id] = row
             rows = list(rows_by_id.values())
         else:
             rows = read("list", "--all", "--json", "--flat", "--limit", str(limit))
