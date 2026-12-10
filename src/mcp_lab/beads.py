@@ -355,12 +355,19 @@ def complete_run(
                 or local_publication.get("base_commit") != base_commit
                 or local_publication.get("tree_sha") != tree
                 or local_publication.get("attempt_id") != attempts[-1].get("id")
-                or not isinstance(local_publication.get("branch"), str)
+                or local_publication.get("workspace_id") != workspace_id
+                or local_publication.get("branch") != (
+                    f"mcp-lab/run-{run_id}-attempt-{attempts[-1].get('id')}"
+                )
+                or local_publication.get("worktree_modified") is not False
+                or local_publication.get("index_modified") is not False
+                or local_publication.get("conflicts_checked") is not True
                 or not isinstance(local_publication.get("commit_sha"), str)
                 or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", local_publication["commit_sha"])
             ):
                 raise ValueError("the local publication receipt does not match the current verified attempt")
             local_receipt = {
+                "workspace_id": workspace_id,
                 "attempt_id": local_publication["attempt_id"],
                 "branch": local_publication["branch"],
                 "commit_sha": local_publication["commit_sha"],
