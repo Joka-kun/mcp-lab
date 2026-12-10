@@ -15,6 +15,7 @@ from mcp import Client, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from mcp_lab.server import create_server, lab_status_snapshot
+from mcp_lab.state import register_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,7 +80,7 @@ _DEV_WRITE_TOOLS = {
 }
 FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
-    | {"workspace_register", "workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
+    | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
 READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_READ_TOOLS | _INFRA_READ_TOOLS
 
@@ -132,14 +133,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(all(item["installed"] is False for item in component_data))
                     self.assertTrue(all(item["integrity_verified"] is False for item in component_data))
 
-                    registered = await client.call_tool(
-                        "workspace_register",
-                        {"name": "example", "path": workspace},
-                    )
-                    self.assertIsNotNone(registered.structured_content)
-                    workspace_data = unwrap_result(registered)
-                    self.assertEqual(workspace_data["name"], "example")
-                    self.assertEqual(workspace_data["path"], str(Path(workspace).resolve()))
+                    workspace_data = register_workspace("example", Path(workspace))
+                    self.assertEqual(workspace_data.name, "example")
+                    self.assertEqual(workspace_data.path, str(Path(workspace).resolve()))
 
                     workspaces = await client.call_tool("workspace_list", {})
                     self.assertEqual(len(unwrap_result(workspaces)), 1)
@@ -246,7 +242,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     project = unwrap_result(await client.call_tool(
                         "project_attach", {"name": "VPN/Tachyon", "path": str(checkout)},
                     ))
-                    await client.call_tool("workspace_register", {"name": "Other", "path": str(other)})
+                    register_workspace("Other", other)
                     args = {"workspace_id": project["workspace_id"], "name": "VPN", "confirm_name": "VPN/Tachyon"}
                     mismatch = await client.call_tool("workspace_rename", dict(args, confirm_name="wrong"))
                     conflict = await client.call_tool("workspace_rename", dict(args, name="other"))
@@ -269,10 +265,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 clear=False,
             ):
                 async with Client(create_server()) as client:
-                    registered = await client.call_tool(
-                        "workspace_register", {"name": "example", "path": workspace},
-                    )
-                    workspace_id = unwrap_result(registered)["id"]
+                    workspace_id = register_workspace("example", Path(workspace)).id
                     preview = await client.call_tool(
                         "workspace_unregister_preview", {"workspace_id": workspace_id},
                     )
@@ -393,11 +386,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 clear=False,
             ):
                 async with Client(create_server()) as client:
-                    registered = await client.call_tool(
-                        "workspace_register",
-                        {"name": "example", "path": workspace},
-                    )
-                    workspace_id = unwrap_result(registered)["id"]
+                    workspace_id = register_workspace("example", Path(workspace)).id
                     expected = {
                         "workspace_id": workspace_id,
                         "workspace_name": "example",
