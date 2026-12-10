@@ -24,7 +24,7 @@ Use the existing _reader and _writer contexts and fixed native bd argv. Do not e
 
 ## Operator-owned worker/test profiles
 
-The canonical MCP server reads `MCP_LAB_TEST_PROFILES_JSON`, a bounded JSON object configured by the operator. Each profile contains only a worker image reference and a fixed argv list. `MCP_LAB_DEFAULT_TEST_PROFILE` may select the default. The read-only `dev_test_profiles` tool lists the allowlist; `dev_claim` accepts only a profile ID and resolves the image/argv server-side. The MCP schema never accepts arbitrary model-supplied worker images, check commands, executors or local patch paths. The Docker Compose service passes these environment variables through but does not invent a default profile. Missing or invalid configuration fails closed.
+The canonical MCP server reads `MCP_LAB_TEST_PROFILES_JSON`, a bounded JSON object configured by the operator. Each profile contains only a worker image reference and a fixed argv list. `MCP_LAB_DEFAULT_TEST_PROFILE` may select the default. The read-only `dev_test_profiles` tool lists the allowlist; `dev_claim` accepts only a profile ID and resolves the image/argv server-side. The MCP schema never accepts arbitrary model-supplied worker images, check commands, executors or local patch paths. The Docker Compose service passes these environment variables through but does not invent a default profile. Before running argv, the worker sets `MCP_LAB_ROOT` to the staged `/tmp/work` checkout and `MCP_LAB_STATE_DIR` to ephemeral writable `/tmp/mcp-lab-state`, never the image's baked-in product root or persistent state. Missing or invalid configuration fails closed.
 
 ## OpenSpec authoring
 
