@@ -457,8 +457,8 @@ def search_tasks(
         if query.strip():
             title_rows = read("search", query.strip(), "--status", "all", "--json", "--limit", str(limit))
             description_rows = read(
-                "search", "--status", "all", "--desc-contains", query.strip(),
-                "--json", "--limit", str(limit),
+                "list", "--all", "--desc-contains", query.strip(),
+                "--json", "--flat", "--limit", str(limit),
             )
             if any(
                 not isinstance(result, list)
