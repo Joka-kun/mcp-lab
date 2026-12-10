@@ -122,18 +122,57 @@ def _external_store_is_ready_marker_valid(workspace_id: str) -> bool:
     marker = _external_store_ready_marker(workspace_id)
     try:
         info = marker.lstat()
-        payload = marker.read_bytes()
     except OSError:
         return False
     expected = b"mcp-lab-beads-store-v1"
-    return (
-        stat.S_ISREG(info.st_mode)
-        and info.st_uid == os.getuid()
-        and stat.S_IMODE(info.st_mode) == 0o600
-        and info.st_nlink == 1
-        and info.st_size == len(expected)
-        and payload == expected
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o600
+        or info.st_nlink != 1
+        or info.st_size != len(expected)
+    ):
+        return False
+    try:
+        return marker.read_bytes() == expected
+    except OSError:
+        return False
+
+
+def _write_external_store_ready_marker(workspace_id: str) -> None:
+    marker = _external_store_ready_marker(workspace_id)
+    flags = (
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     )
+    try:
+        descriptor = os.open(marker, flags, 0o600)
+    except FileExistsError:
+        if _external_store_is_ready_marker_valid(workspace_id):
+            return
+        # Recover an interrupted marker write, but never replace a symlink,
+        # hardlink, foreign-owned file or a file with broader permissions.
+        try:
+            info = marker.lstat()
+        except OSError as exc:
+            raise ValueError("Beads workspace readiness marker is invalid") from exc
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise ValueError("Beads workspace readiness marker is invalid")
+        marker.unlink()
+        descriptor = os.open(marker, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(b"mcp-lab-beads-store-v1")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
 
 
 @contextmanager
@@ -196,7 +235,7 @@ def ensure_workspace_store(
     """Provision one external Beads store on first write without touching the source checkout."""
     from mcp_lab.artifacts import component_install_status
 
-    workspace, root = resolve_workspace(workspace_id)
+    _, root = resolve_workspace(workspace_id)
     store, external = _workspace_store_details(workspace_id, root)
     if not external:
         return store
