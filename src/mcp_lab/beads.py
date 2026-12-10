@@ -156,7 +156,7 @@ def _write_external_store_ready_marker(workspace_id: str) -> None:
 @contextmanager
 def _workspace_store_lock(
     workspace_id: str, *, exclusive: bool = True, create: bool = True,
-) -> Iterator[None]:
+) -> Iterator[bool]:
     """Coordinate store initialization and use across threads and local processes."""
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("a canonical registered workspace ID is required for Beads storage")
@@ -169,9 +169,9 @@ def _workspace_store_lock(
     except FileNotFoundError:
         if create:
             raise
-        # Read-only callers never create persistent lock state. A missing lock
-        # means this store predates managed provisioning and cannot be mid-init.
-        yield
+        # Read-only callers never create persistent lock state. Report a
+        # missing lock so a reader can re-check if provisioning races this open.
+        yield False
         return
     try:
         info = os.fstat(descriptor)
@@ -184,7 +184,7 @@ def _workspace_store_lock(
             raise PermissionError("Beads workspace lock must be an owner-only regular file")
         fcntl.flock(descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
         try:
-            yield
+            yield True
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
     finally:
@@ -277,31 +277,37 @@ def _reader(
     from mcp_lab.artifacts import component_install_status
 
     _, root = resolve_workspace(workspace_id)
-    # A missing per-workspace lock is a no-op: read-only discovery never creates workspace lock state.
-    # If provisioning has created the lock but not the store yet, shared flock
-    # waits until the exclusive initializer has written its readiness receipt.
     with maintenance_lock():
-        with _workspace_store_lock(workspace_id, exclusive=False, create=False):
-            store = workspace_store_path(workspace_id, root)
-            if store.is_symlink() or not store.is_dir():
-                raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
-            executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-            if executable is None:
-                raise ValueError("pinned Beads is not installed; run components install beads")
-            with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
-                environment = _beads_environment(store, temporary)
+        while True:
+            # A missing per-workspace lock is a no-op: read-only discovery
+            # never creates workspace lock state for an uninitialized store.
+            with _workspace_store_lock(workspace_id, exclusive=False, create=False) as locked:
+                store = workspace_store_path(workspace_id, root)
+                if store.is_symlink() or not store.is_dir():
+                    raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
+                lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
+                if not locked and (lock_path.exists() or lock_path.is_symlink()):
+                    # Provisioning may have created its lock just after our
+                    # first O_NOFOLLOW open returned ENOENT. Re-open and share it.
+                    continue
+                executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+                if executable is None:
+                    raise ValueError("pinned Beads is not installed; run components install beads")
+                with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
+                    environment = _beads_environment(store, temporary)
 
-                def read(*arguments: str) -> Any:
-                    result = run_bounded_process(
-                        [str(executable), "--readonly", "--sandbox", *arguments],
-                        cwd=root, environment=environment, timeout_seconds=30,
-                        max_total_output_bytes=1024 * 1024,
-                    )
-                    if result.returncode:
-                        raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
-                    return json.loads(result.stdout)
+                    def read(*arguments: str) -> Any:
+                        result = run_bounded_process(
+                            [str(executable), "--readonly", "--sandbox", *arguments],
+                            cwd=root, environment=environment, timeout_seconds=30,
+                            max_total_output_bytes=1024 * 1024,
+                        )
+                        if result.returncode:
+                            raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
+                        return json.loads(result.stdout)
 
-                yield read
+                    yield read
+                    return
 
 
 @guarded_operation
