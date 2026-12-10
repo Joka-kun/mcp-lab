@@ -211,6 +211,42 @@ class DeliveryLocalPublishTests(unittest.TestCase):
             self.assertEqual(run["local_publication"], result["local_publication"])
             save.assert_called_once()
 
+    def test_publish_local_rejects_receipt_from_another_attempt_before_broker_call(self):
+        run_id = "a" * 32
+        attempt_id = "b" * 32
+        tree = "c" * 40
+        run = {
+            "status": "verified",
+            "workspace_id": "workspace-1",
+            "base_commit": "d" * 40,
+            "beads_attempt": attempt_id,
+            "attempts": [{"id": attempt_id, "verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree},
+            "local_publication": {
+                "status": "published",
+                "attempt_id": "e" * 32,
+                "branch": f"mcp-lab/run-{run_id}-attempt-{'e' * 32}",
+            },
+        }
+
+        @contextmanager
+        def locked(_run_id):
+            yield Path("/tmp/mcp-lab-local-publish-test"), run
+
+        with (
+            patch("mcp_lab.delivery._locked_run", locked),
+            patch("mcp_lab.broker.broker_socket_from_environment", return_value=Path("/run/mcp-lab/broker.sock")),
+            patch("mcp_lab.broker.BrokerClient") as broker_client,
+            patch("mcp_lab.delivery._workflow_scratch") as scratch,
+        ):
+            with self.assertRaisesRegex(ValueError, "different attempt"):
+                delivery.publish_local_run(
+                    run_id, confirmed=True, require_beads_attempt=attempt_id,
+                )
+
+        broker_client.assert_not_called()
+        scratch.assert_not_called()
+
     def test_publish_local_requires_explicit_confirmation(self):
         with self.assertRaisesRegex(ValueError, "explicit confirmation"):
             delivery.publish_local_run("a" * 32, confirmed=False)
