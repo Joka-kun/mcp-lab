@@ -10,6 +10,7 @@
 - [x] Route task reads/writes, completion and native backup/restore through the same workspace-store resolver.
 - [x] Add native integration coverage proving first task creation provisions external Dolt state without creating files in the source checkout.
 - [x] Serialize concurrent first-time external Beads store provisioning with a per-workspace owner-only `flock`, re-resolve state under lock and cover four simultaneous first writes with a multiprocessing regression test.
+- [x] Coordinate first-time provisioning with the shared maintenance barrier used by backup/restore and test that an active exclusive backup barrier prevents initialization.
 - [x] Coordinate first provisioning and native Beads writes with the shared state maintenance barrier; use shared per-workspace locks for normal writers and read-only lock acquisition without creating lock state.
 - [x] Add regression coverage proving an exclusive backup barrier blocks first provisioning and that the normal writer holds both shared barriers.
 - [ ] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.

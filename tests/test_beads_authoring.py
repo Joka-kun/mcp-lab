@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -288,6 +290,47 @@ class BeadsAuthoringTests(unittest.TestCase):
                 self.assertTrue(callable(run))
         maintenance.assert_called_once_with()
         workspace_lock.assert_called_once_with(self.workspace_id, exclusive=False)
+
+    def test_first_external_store_provisioning_respects_backup_maintenance_barrier(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-during-backup"
+        workspace.mkdir()
+        state = root / "backup-barrier-state"
+        workspace_id = "11111111-1111-4111-8111-111111111111"
+        store = state / "beads" / workspace_id
+        script = (
+            "from mcp_lab.state import maintenance_lock\\n"
+            "with maintenance_lock(exclusive=True):\\n"
+            "    print('locked', flush=True)\\n"
+            "    input()\\n"
+        )
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            child = subprocess.Popen(
+                [sys.executable, "-c", script],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=os.environ.copy(),
+            )
+            try:
+                self.assertEqual(child.stdout.readline().strip(), "locked")
+                with (
+                    patch("mcp_lab.beads.resolve_workspace", return_value=(workspace, workspace)),
+                    patch("mcp_lab.beads._workspace_store_details", return_value=(store, True)),
+                    patch(
+                        "mcp_lab.beads._workspace_store_lock",
+                        side_effect=AssertionError("backup barrier must be checked before the workspace lock"),
+                    ),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "busy"):
+                        beads.ensure_workspace_store(self.project_root, workspace_id)
+                self.assertFalse(store.exists())
+                self.assertFalse((state / f"beads-{workspace_id}.lock").exists())
+            finally:
+                child.kill()
+                child.communicate(timeout=5)
 
     def test_concurrent_first_writes_initialize_one_external_store(self):
         if "fork" not in multiprocessing.get_all_start_methods():
