@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_lab import artifacts as artifact_module
 from mcp_lab import components as component_module
 from mcp_lab.artifacts import (
     ArtifactError,
@@ -403,6 +404,42 @@ assert not unexpected, sorted(unexpected)
                 evidence.binary_sha256,
                 hashlib.sha256(binary.read_bytes()).hexdigest(),
             )
+
+    def test_integrity_digest_cache_reuses_only_unchanged_binary_identity(self):
+        archive = make_archive()
+        manifest = beads_manifest(archive)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("urllib.request.urlopen", return_value=FakeResponse(archive)),
+            ):
+                binary = install_component(root, "beads", system="Linux", machine="x86_64")
+
+            artifact_module._clear_binary_digest_cache()
+            self.addCleanup(artifact_module._clear_binary_digest_cache)
+            original_hash = artifact_module._sha256_fd
+            with (
+                patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
+                patch("mcp_lab.artifacts._sha256_fd", wraps=original_hash) as hasher,
+            ):
+                self.assertEqual(
+                    component_install_status(root, "beads", system="Linux", machine="x86_64"),
+                    binary,
+                )
+                self.assertEqual(
+                    component_install_status(root, "beads", system="Linux", machine="x86_64"),
+                    binary,
+                )
+                self.assertEqual(hasher.call_count, 1)
+
+                original = binary.stat()
+                binary.write_bytes(b"X" * original.st_size)
+                os.utime(binary, ns=(original.st_atime_ns, original.st_mtime_ns))
+                with self.assertRaisesRegex(ArtifactError, "binary SHA-256 mismatch"):
+                    component_install_status(root, "beads", system="Linux", machine="x86_64")
+                self.assertEqual(hasher.call_count, 2)
+
 
     def test_concurrent_installs_share_one_verified_download(self):
         archive = make_archive()
