@@ -153,6 +153,7 @@ flowchart TD
     verify -->|"Rework within limits"| build
     verify -->|"Blocked or retry limit reached"| handoff["Pause for the operator"]
     verify -->|"Verified"| result["Local patch or commit + evidence"]
+    result -->|"Local-only + operator approval"| local["Create local Git branch"]
     result -->|"GitHub configured + operator approval"| publish["Push or draft PR"]
 ```
 
@@ -161,7 +162,7 @@ flowchart TD
 - **Work items:** each project uses one task authority. Beads is the native local task provider; an explicitly configured remote provider may be used where supported. MCP Lab's SQLite journal stores execution attempts and logs, not a second task backlog.
 - **Specifications and context:** OpenSpec stores change specifications in the workspace; Codebase Memory provides verified context for the current Git revision. Small changes can use a short plan and targeted checks.
 - **Execution:** local agent adapters and test commands run inside an isolated workspace. The Core owns workspace, tool and privilege boundaries. A local Git worktree is one isolation option. GitHub integration is independent from model choice; fully offline operation also requires local models and available dependencies.
-- **Delivery:** the verified local artifact is a complete outcome. GitHub push, PR and CI are available through a configured integration. Publishing and deployment each have an operator approval gate.
+- **Delivery:** the verified local artifact is a complete outcome. A local-only workspace can create a deterministic branch/commit through the fixed Host Execution Broker Git operation; it uses a temporary index and does not change the current worktree or real index. GitHub push, PR and CI are available through a configured integration. Publishing and deployment each have an operator approval gate.
 
 ### What to borrow from BMad
 
@@ -170,4 +171,4 @@ flowchart TD
 
 The implemented local path stores the request and its attempts in owner-only state. Each attempt fetches one recorded commit into a temporary detached checkout. Failed and interrupted attempts retain candidate patches and available logs. A new process can resume a saved candidate within three attempts. A successful check must leave the staged Git tree and its tracked files unchanged. An explicitly selected reviewer runs in a fresh checkout of the verified tree. Its approval is scoped to that tree. The checkouts are removed after the process finishes; the executor, checks and reviewer are trusted local programs.
 
-The optional GitHub adapter requires explicit confirmation, a verified and approved tree, and a destination whose base revision still matches. New deliveries use one stable branch and commit for the same repository, target branch, base revision and verified tree. A retry or a second matching run reuses the recorded PR. Separate changes can be reviewed and published independently. There is no background PR producer. Automatic route selection and built-in model adapters remain planned.
+The local broker publisher requires explicit confirmation, a current attempt lease, a verified and approved tree, a configured project-catalog root and narrowly scoped ACLs on Git metadata. It checks that HEAD still equals the recorded base, applies the patch to a temporary index, rejects candidate paths that overlap dirty, untracked or ignored user data, and creates a deterministic branch with a create-only ref update. It never checks out files or writes the source worktree or index. The optional GitHub adapter requires explicit confirmation, a verified and approved tree, and a destination whose base revision still matches. New GitHub deliveries use one stable branch and commit for the same repository, target branch, base revision and verified tree. A retry or a second matching run reuses the recorded PR. Separate changes can be reviewed and published independently. There is no background PR producer. Automatic route selection and built-in model adapters remain planned.
