@@ -95,7 +95,13 @@ def ensure_workspace_store(
     store, external = _workspace_store_details(workspace_id, root)
     if not external:
         return store
-    if store.is_dir() and (store / "embeddeddolt").is_dir():
+    if (
+        store.is_dir()
+        and not (store / "embeddeddolt").is_symlink()
+        and (store / "embeddeddolt").is_dir()
+        and not (store / "config.yaml").is_symlink()
+        and (store / "config.yaml").is_file()
+    ):
         return store
     if store.exists() and any(store.iterdir()):
         raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
