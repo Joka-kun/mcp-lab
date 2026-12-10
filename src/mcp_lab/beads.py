@@ -111,7 +111,15 @@ def workspace_store_path(workspace_id: str, workspace_root: Path | None = None) 
     _, root = resolve_workspace(workspace_id)
     if workspace_root is not None and Path(workspace_root) != root:
         raise ValueError("workspace root changed while resolving its Beads store")
-    store, _ = _workspace_store_details(workspace_id, root)
+    store, external = _workspace_store_details(workspace_id, root)
+    if external and store.exists():
+        if (
+            (store / "embeddeddolt").is_symlink()
+            or not (store / "embeddeddolt").is_dir()
+            or (store / "config.yaml").is_symlink()
+            or not (store / "config.yaml").is_file()
+        ):
+            raise ValueError("external Beads store is not initialized or initialization is still in progress")
     return store
 
 
