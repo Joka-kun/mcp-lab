@@ -1,69 +1,80 @@
-# MCP Lab roadmap
+# MCP Lab — рабочая дорожная карта
 
-Last updated: 2026-12-10
+Обновлено: 2026-12-10
 
-## Current state
+## 1. Текущее состояние
 
-- Default branch: `main` at `9ba815b9d19acbb8e00b1c9047176967cf03a19c13075fff2a847728981f115a`.
-- Active implementation: [Draft PR #179](https://github.com/Joka-kun/mcp-lab/pull/179), branch `request/workspace-file-git-access`. Before this roadmap cleanup the PR head was `34da4804a9ef3382d636c7a48d458763ca5512414f97b56f22e2a8dd3275e76e`; the branch was 144 commits ahead of `main` and changed 59 files (+7,387 / -244). Keep it Draft; do not merge or deploy before the acceptance gates below.
-- This is a documentation-only cleanup. It does not qualify or deploy the PR candidate.
-- The last deployment identity recorded by earlier project evidence is `b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91`; it is not the PR #179 candidate. Reconcile source and deployment identity before rollout.
-- PR #179 implements the autonomous ChatGPT developer workflow and MCP Interface v8 (52 stable tools). Hosted ChatGPT acceptance against this candidate remains pending.
-- The current Beads task state belongs to the designated native Beads database. `.beads/bootstrap.jsonl` is only the initial seed, not a live status report.
+- Репозиторий: \`Joka-kun/mcp-lab\`; основная ветка: \`main\`.
+- Draft PR [#179](https://github.com/Joka-kun/mcp-lab/pull/179), ветка \`request/workspace-file-git-access\`: автономный Developer Agent и MCP Interface v8. PR открыт; merge и production rollout не выполнялись.
+- Действующий Core: 0.1.0, Core/State готовы, MCP Interface v7, build SHA \`b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91\`.
+- Кандидат в PR #179: единый каталог из 52 MCP-инструментов, Beads/OpenSpec/Superpowers/Codebase Memory, профили Worker, изолированное выполнение, ревью и подтверждаемая передача публикации. Кандидат ещё не развёрнут.
+- В текущем runtime: 12 зарегистрированных workspace, capacity 8, очередь и активные запуски пусты.
+- Компоненты: Beads 1.3.4, OpenSpec 2.3.0 и Codebase Memory 0.12.1 установлены, но их интеграционная квалификация частичная. Superpowers 7.0.2 — agent-side компонент; квалификация навыков есть, активное подключение профиля не подтверждено.
+- Workspace \`MCP_Lab\` пока local-only: GitHub repository binding не настроен.
 
-## Product and ownership contract
+## 2. Главная цель — завершить PR #179
 
-MCP Lab is a standalone, Docker-first developer and infrastructure control plane. It replaces the previous Home Lab product; no installed Home Lab registry, service, API, connector or daemon is a dependency or source of truth.
+ChatGPT должен самостоятельно вести обычную инженерную задачу:
 
-- **Beads 1.3.4** owns engineering tasks, dependencies, priority, status and ownership.
-- **OpenSpec 2.3.0** owns requirements, change proposals, designs, tasks and lifecycle.
-- **Codebase Memory 0.12.1** owns the derived code graph. MCP Lab owns the freshness receipt and access gate.
-- **Superpowers 7.0.2** supplies pinned, integrity-checked skill instructions; skill content is read-only and never executed.
-- **Git/GitHub** own source history and PR collaboration.
-- **SQLite** stores only MCP Lab run, attempt, lease and receipt metadata.
-- **MCP Lab Core/Broker/Worker** own policy, isolation, execution and audit.
+\`Beads → OpenSpec (для значимых изменений) → Superpowers → Codebase Memory → patch → изолированный Worker → независимое ревью → preview → подтверждение пользователя → Draft PR → receipt → Beads completion\`.
 
-Keep one canonical MCP server and one bounded adapter per upstream capability. Reuse the shared workspace resolver and process runner. Keep worker images and fixed test argv operator-owned; the model selects only an approved profile ID. Do not add a second tracker, spec engine, index engine, Git engine, scheduler, broker, snapshot store, unrestricted shell, Docker socket, root or host-network access to Core.
+Пользователь не должен вручную создавать обычные Beads-задачи, OpenSpec changes или индексы. GitHub — необязательный путь публикации, а не обязательный тип проекта.
 
-## PR #179 implementation scope
+### Блокеры приёмки
 
-The branch currently contains:
+1. Live MCP endpoint всё ещё использует v7: в нём нет нового \`dev_test_profiles\`, а \`dev_claim\` не принимает \`profile_id\`. Поэтому новый workflow нельзя квалифицировать через текущий каталог инструментов.
+2. Не подтверждена конфигурация операторских профилей \`MCP_LAB_TEST_PROFILES_JSON\` / \`MCP_LAB_DEFAULT_TEST_PROFILE\` и allowlist образов в Broker.
+3. Не настроен и не квалифицирован независимый reviewer через \`MCP_LAB_REVIEWER\`.
+4. Для \`MCP_Lab\` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
+5. Полная цепочка Beads → patch → Worker → review → preview → подтверждённая публикация → completion ещё не прошла на живом каталоге v8.
 
-- Native Beads search, idempotent task creation, CAS updates, dependency changes and verified completion receipts.
-- Workspace-scoped Git status and safe HEAD/worktree file reads, with exact Git trust for the selected registered checkout.
-- Isolated Beads storage: reuse a workspace's existing `.beads` store; otherwise provision a private external store under MCP Lab state through pinned Beads `BEADS_DIR` and `--stealth`. The source checkout remains read-only; backup and restore use the same store resolver.
-- Content-based patch submission into a disposable checkout; the user's source worktree is not modified.
-- Bounded OpenSpec creation, allowlisted artifact reads/writes, strict validation and confirmed archive.
-- Fifteen pinned Superpowers skill documents with the upstream MIT license and Git blob integrity checks.
-- Exact-HEAD Codebase Memory status/index operations with clean-worktree and coverage checks.
-- Operator-approved Worker profiles, attempt-bound independent review, exact-tree export and publication receipts.
-- One 52-tool MCP catalog with permission ceilings enforced at invocation for full, read-only and project-management connections.
+### Критерии приёмки
 
-## Verified evidence retained
+- Полный локальный unit suite, compileall, package build и strict OpenSpec validation проходят.
+- Нативные smoke-тесты Beads, OpenSpec и Codebase Memory проходят на disposable workspace.
+- Superpowers discovery/read подтверждает целостность pinned skills.
+- Worker использует только операторский profile ID, фиксированные argv и allowlisted image; кандидат проверяется в disposable checkout.
+- Независимое ревью привязано к точному verified tree и текущей попытке.
+- GitHub handoff после отдельного подтверждения создаёт Draft PR с тем же tree SHA; MCP Lab записывает publication receipt.
+- Beads закрывается только после успешной проверки и одобренного ревью с run ID, base commit и verified tree.
 
-- Beads 1.3.4 native x86-64 qualification covers dependency gating, ownership/lease contention, stale compare-and-swap rejection, Dolt backup/restore and local remote round-trips. Native ARM64 qualification remains open. See [component lock](versions/components.lock.json) and [Beads live-store verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md).
-- Scout dirty-tree preflight median improved from 184.17 ms to 22.60 ms by checking Git cleanliness before hashing the binary. See [Scout verification](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md).
-- SQLite status counters were consolidated into one query/connection. In a 100,000-terminal-run fixture, warmed status p50/p95 improved from 13.152/15.490 ms to 7.747/9.013 ms. See [status verification](openspec/changes/archive/2026-12-10-streamline-status-state/verification.md).
-- The last recorded main-branch baseline for PR #178 was 626 tests passed, 2 skipped, zero failures. This is not a test result for PR #179.
-- A self-hosted isolation proof passed with network disabled, read-only root filesystem, non-root UID and no Docker socket. It is not yet linked to a Beads task or an independent review/publication receipt.
-- Historical cleanup removed generated package metadata and ignored Python/pytest caches. No Git history, user data, model weights, persistent volumes or recovery points were removed.
+## 3. Активные Beads-задачи
 
-## Active work and acceptance gates
+| ID | Приоритет | Работа |
+| --- | ---: | --- |
+| \`mcplab-accept\` | P1 | Квалифицировать repository-to-review workflow |
+| \`mcplab-recovery\` | P2 | Квалифицировать repository-managed backup/restore |
+| \`mcplab-skills\` | P2 | Квалифицировать Superpowers agent profile |
+| \`mcplab-delivery\` | P2 | Проверить GitHub delivery reconciliation |
 
-1. **Qualify the PR branch:** run the complete unit suite, compile checks, package build, strict OpenSpec validation, native Beads/OpenSpec/Codebase smoke and self-hosted Worker profile tests against the exact PR head.
-2. **Qualify the operator boundary:** configure and test the operator-owned reviewer executable and fixed Worker profiles. ChatGPT must never provide image names, shell commands or arbitrary executors.
-3. **Qualify hosted ChatGPT:** deploy only a fully qualified candidate, refresh the connected tool catalog, and verify Beads task search/create, OpenSpec authoring, pinned skill reads, exact-revision Scout, isolated patch verification, independent review and completion receipts.
-4. **Qualify GitHub delivery:** bind the MCP Lab workspace to `Joka-kun/mcp-lab`; in a disposable repository, prove that the exported Git tree SHA exactly matches the verified tree before creating a Draft PR. Require explicit user confirmation before every GitHub write.
-5. **Resolve local-only publication:** design a separate, bounded local branch/commit flow with base-HEAD compare-and-swap, explicit confirmation, exact file/hash checks, and preservation of unrelated dirty and untracked user data. Never apply a verified patch silently to the user's worktree. Create the native Beads task through the deployed MCP catalog before implementation.
-6. **Complete portability:** qualify pinned native Beads, OpenSpec and Codebase Memory artifacts on a native ARM64 host; verify clean-room Docker startup and restore/rollback.
+Не создавать дубли этих задач. После появления v8 использовать штатные Beads MCP-инструменты для поиска, создания и обновления задач.
 
-Do not close the autonomous-agent Beads task, archive its OpenSpec change, mark the product complete, merge PR #179 or roll it out until the relevant gates have fresh evidence.
+## 4. Следующие этапы
 
-## Evidence index
+1. **Квалификация PR #179.** Выполнить локальные тесты и package checks; затем нативные Beads/OpenSpec/Codebase smoke, проверку профилей Worker и независимого reviewer. Не считать статус GitHub Actions результатом тестирования кода.
+2. **Rollout кандидата.** После прохождения локальных gates развернуть согласованный build на mini-PC, сверить build SHA, обновить ChatGPT tool catalog и проверить v8 через реальный MCP-вызов.
+3. **Hosted end-to-end.** Подключить Superpowers, операторские профили, reviewer и GitHub binding; провести полный сценарий от Beads-задачи до publication receipt и завершения задачи.
+4. **Local-only publication.** Спроектировать отдельный безопасный путь применения verified tree в локальную Git-ветку/коммит: base-HEAD CAS, точные file/hash checks, сохранение посторонних dirty/untracked данных, явное подтверждение. Никогда не применять патч молча в пользовательский worktree. Создать Beads-задачу после rollout v8.
+5. **Надёжность.** Завершить backup/restore и delivery reconciliation; Superpowers profile должен быть доступен непосредственно агенту.
 
-- [Autonomous ChatGPT developer-agent OpenSpec change](openspec/changes/autonomous-chatgpt-developer-agent/)
-- [Beads store access verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
-- [Scout verification](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)
-- [Status performance verification](openspec/changes/archive/2026-12-10-streamline-status-state/verification.md)
-- [Workspace lifecycle verification](openspec/changes/archive/2026-12-10-retire-workspaces-safely/vpn-rename-verification.md)
-- [Architecture and security decisions](docs/architecture.md)
+## 5. Архитектурные инварианты
+
+- MCP Lab — самостоятельный local-first продукт; не зависит от установленного Home Lab, внешнего реестра проектов или его API.
+- Docker-only runtime; минимальный Core, один канонический MCP tool catalog, один общий bounded process runner и единый resolver зарегистрированных workspace.
+- Beads владеет задачами; OpenSpec — требованиями и lifecycle changes; Codebase Memory — производным индексом и receipts; Superpowers — инструкциями; Git — историей исходников; SQLite — только run/attempt/lease/receipt metadata.
+- Нет второго task tracker, spec engine, index engine, Git engine, scheduler или snapshot store.
+- Workspace выбирается явно. Поддерживаются local-only, local Git, remote Git и hybrid; GitHub не обязателен.
+- Worker image и argv задаются оператором. Модель выбирает только profile ID. Broker независимо проверяет image allowlist.
+- Не добавлять unrestricted shell, Docker socket, root или host-network в Core.
+- Любые изменения выполняются в изолированном checkout; публикация требует отдельного подтверждения. Пользовательские dirty/untracked данные не перезаписываются.
+- Предпочитать удаление лишней сложности повторному добавлению абстракций. Не плодить ветки и параллельные реализации.
+
+## 6. Проверенные свидетельства
+
+- Self-hosted isolation run \`f3c077fce7e644dab214cbbed08208d6\` завершился успешно: network isolated, Docker socket отсутствует, rootfs read-only, non-root, capabilities отсутствуют. Это доказывает изоляцию Worker, но не полный repository-to-review workflow.
+- Ранее измеренное ускорение status и benchmark-результаты сохранены в [docs/performance.md](docs/performance.md).
+- Процедуры восстановления описаны в [docs/recovery.md](docs/recovery.md).
+- Требования и незавершённые пункты реализации PR #179: [OpenSpec tasks](openspec/changes/autonomous-chatgpt-developer-agent/tasks.md).
+- Контракт автономного агента: [implementation](docs/implementation/autonomous-chatgpt-developer-agent.md).
+
+Подробная историческая диагностика и устаревшие журналы развёртываний не дублируются в этом файле: история исходного текста остаётся в Git, а проверяемые результаты — в профильных документах и OpenSpec verification. Этот roadmap содержит только текущее состояние, активные блокеры и следующий порядок работ.
