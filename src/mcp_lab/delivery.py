@@ -1,4 +1,4 @@
-"""Publish an approved workflow tree through an explicitly chosen GitHub repository."""
+"""Publish approved workflow trees to GitHub or a confirmed local Git branch."""
 from __future__ import annotations
 
 import base64
@@ -346,6 +346,9 @@ def publish_local_run(
             raise ValueError("verified attempt ID is missing or invalid")
         if not isinstance(expected_tree, str) or review.get("verified_tree") != expected_tree:
             raise ValueError("review does not cover the current verified tree")
+        previous = run.get("local_publication")
+        if previous is not None and previous.get("attempt_id") != attempt_id:
+            raise ValueError("this run already has a local publication receipt for a different attempt")
 
         with _workflow_scratch(directory) as stage:
             checkout, home, patch_path, tree = _snapshot(directory, stage, run)
@@ -381,7 +384,6 @@ def publish_local_run(
         ):
             raise ValueError("host broker returned an invalid local publication receipt")
 
-        previous = run.get("local_publication")
         if previous is not None:
             same_publication = (
                 previous.get("workspace_id") == run["workspace_id"]
