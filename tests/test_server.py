@@ -322,6 +322,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 async with Client(create_server()) as client:
                     with (
                         patch("mcp_lab.developer.list_ready_tasks", return_value=[{"id": "t"}]) as tasks,
+                        patch("mcp_lab.developer.resolve_test_profile", return_value={
+                            "id": "python-tests", "worker_image": "img", "check": ["pytest"],
+                        }) as resolved_profile,
                         patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
                         patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
                         patch("mcp_lab.developer.submit_result", return_value={"status": "verified"}) as submit,
@@ -339,11 +342,11 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                         principal = developer.server_principal()
                         claimed = await client.call_tool("dev_claim", {
-                            "task_id": "t1", "workspace_id": "w1", "agent_id": "agent-a",
-                            "worker_image": "img", "check": ["pytest"],
-                            "spec_change": "my-change", "project_id": "proj",
+                            "task_id": "t1", "workspace_id": "w1", "profile_id": "python-tests",
+                            "agent_id": "agent-a", "spec_change": "my-change", "project_id": "proj",
                         })
                         self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
+                        resolved_profile.assert_called_once_with("python-tests")
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
                             agent_id="agent-a", patch_path=None, executor=None,
