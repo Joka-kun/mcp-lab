@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import base64
 import hashlib
 import tempfile
 import unittest
@@ -60,6 +61,88 @@ class DeliveryPreviewTests(unittest.TestCase):
         self.assertEqual(result["files"], [{"status": "M", "path": "value.txt"}])
         self.assertEqual(result["diff_preview"], "+after\n")
         self.assertFalse(result["publication_started"])
+
+
+class DeliveryLocalPublishTests(unittest.TestCase):
+    def test_local_publication_is_attempt_bound_and_receipt_idempotent(self):
+        run_id = "a" * 32
+        attempt_id = "d" * 32
+        workspace_id = "workspace-1"
+        base_commit = "c" * 40
+        tree = "b" * 40
+        commit = "e" * 40
+        patch_bytes = b"diff --git a/value.txt b/value.txt\n"
+        run = {
+            "status": "verified",
+            "workspace_id": workspace_id,
+            "base_commit": base_commit,
+            "beads_attempt": attempt_id,
+            "attempts": [{"id": attempt_id, "verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree},
+        }
+        directory = Path("/tmp/mcp-lab-local-publish-test")
+        broker_calls = []
+
+        @contextmanager
+        def locked(_run_id):
+            yield directory, run
+
+        @contextmanager
+        def scratch(_directory):
+            with tempfile.TemporaryDirectory() as temporary:
+                yield Path(temporary)
+
+        class FakeBroker:
+            def __init__(self, socket_path, *, timeout):
+                self.socket_path = socket_path
+                self.timeout = timeout
+
+            def call(self, request):
+                broker_calls.append(request)
+                return {
+                    "status": "created" if len(broker_calls) == 1 else "existing",
+                    "workspace_id": workspace_id,
+                    "attempt_id": attempt_id,
+                    "branch": f"mcp-lab/run-{run_id}-attempt-{attempt_id}",
+                    "commit_sha": commit,
+                    "base_commit": base_commit,
+                    "tree_sha": tree,
+                    "worktree_modified": False,
+                    "index_modified": False,
+                    "conflicts_checked": True,
+                }
+
+        with (
+            patch("mcp_lab.delivery._locked_run", locked),
+            patch("mcp_lab.delivery._workflow_scratch", scratch),
+            patch(
+                "mcp_lab.delivery._snapshot",
+                return_value=(Path("/tmp/checkout"), Path("/tmp/home"), Path("/tmp/candidate.patch"), tree),
+            ),
+            patch("mcp_lab.delivery._read_patch", return_value=patch_bytes) as read_patch,
+            patch("mcp_lab.broker.broker_socket_from_environment", return_value=Path("/run/mcp-lab/broker.sock")),
+            patch("mcp_lab.broker.BrokerClient", FakeBroker),
+            patch("mcp_lab.delivery._save") as save,
+        ):
+            first = delivery.publish_local_run(
+                run_id, confirmed=True, require_beads_attempt=attempt_id,
+            )
+            second = delivery.publish_local_run(
+                run_id, confirmed=True, require_beads_attempt=attempt_id,
+            )
+
+        self.assertTrue(first["changed"])
+        self.assertFalse(second["changed"])
+        self.assertEqual(first["local_publication"], second["local_publication"])
+        self.assertEqual(first["local_publication"]["status"], "published")
+        self.assertEqual(first["local_publication"]["commit_sha"], commit)
+        self.assertEqual(len(broker_calls), 2)
+        self.assertEqual(broker_calls[0]["operation"], "workspace.git.publish")
+        self.assertEqual(broker_calls[0]["attempt_id"], attempt_id)
+        self.assertEqual(broker_calls[0]["patch_b64"], base64.b64encode(patch_bytes).decode("ascii"))
+        self.assertTrue(broker_calls[0]["confirmed"])
+        self.assertEqual(read_patch.call_count, 2)
+        save.assert_called_once()
 
 
 if __name__ == "__main__":
