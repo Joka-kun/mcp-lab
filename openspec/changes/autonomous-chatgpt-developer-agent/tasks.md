@@ -9,7 +9,7 @@
 - [x] Reuse project-local Beads stores and provision private external per-workspace stores through `BEADS_DIR` and pinned `--stealth` when a source checkout has no `.beads` directory.
 - [x] Route task reads/writes, completion and native backup/restore through the same workspace-store resolver.
 - [x] Add native integration coverage proving first task creation provisions external Dolt state without creating files in the source checkout.
-- [ ] Serialize concurrent first-time external Beads store provisioning per workspace and add a multiprocessing regression test.
+- [x] Serialize concurrent first-time external Beads store provisioning with a per-workspace owner-only `flock`, re-resolve state under lock and cover four simultaneous first writes with a multiprocessing regression test.
 - [ ] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.
 
 ## 2. OpenSpec authoring
@@ -38,7 +38,7 @@
 ## 4a. Operator-approved execution profiles
 
 - [x] Add an operator-owned JSON profile allowlist for worker images and fixed test argv.
-- [ ] Redact operator profile internals from MCP discovery; expose only safe profile metadata, never worker image or argv.
+- [x] Redact operator profile internals from full, read-only and project-management MCP discovery; expose only profile IDs/default markers, never worker image or argv.
 - [x] Expose profile discovery and accept only profile IDs in the MCP claim tool.
 - [x] Add unit and MCP schema tests proving arbitrary model-supplied commands/images are rejected.
 - [x] Bind each worker to its staged candidate root and ephemeral writable state, and assert both in the self-hosted isolation proof.
