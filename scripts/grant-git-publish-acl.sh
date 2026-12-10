@@ -28,6 +28,13 @@ command -v git >/dev/null || {
 }
 
 root="$(realpath -e "$root")"
+
+# A named-user read-only ACL overrides broader owning-group permissions on
+# project files. The Broker may read/traverse worktrees, but can write only
+# to the Git metadata directories granted below.
+setfacl -R -m "u:${broker_uid}:rX" "$root"
+find "$root" -type d -exec setfacl -m "d:u:${broker_uid}:rX" {} +
+
 updated=0
 declare -A seen=()
 
@@ -36,7 +43,7 @@ while IFS= read -r -d '' marker; do
     common="$(realpath -e "$marker")"
   else
     repo="${marker%/.git}"
-    common="$(git -C "$repo" rev-parse --git-common-dir)"
+    common="$(git -c "safe.directory=$repo" -C "$repo" rev-parse --git-common-dir)"
     if [[ "$common" != /* ]]; then
       common="$repo/$common"
     fi
