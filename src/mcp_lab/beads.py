@@ -94,6 +94,8 @@ def _external_store_ready_marker(workspace_id: str) -> Path:
 
 def _external_store_is_initialized(store: Path, workspace_id: str) -> bool:
     return _external_store_is_valid(store) and _external_store_is_ready_marker_valid(workspace_id)
+
+
 def _external_store_is_ready_marker_valid(workspace_id: str) -> bool:
     marker = _external_store_ready_marker(workspace_id)
     try:
@@ -209,8 +211,6 @@ def ensure_workspace_store(
     project_root: Path, workspace_id: str, *, manifest_path: Path | None = None,
 ) -> Path:
     """Provision one external Beads store on first write without touching the source checkout."""
-    from mcp_lab.artifacts import component_install_status
-
     _, root = resolve_workspace(workspace_id)
     store, external = _workspace_store_details(workspace_id, root)
     if not external:
@@ -238,6 +238,8 @@ def ensure_workspace_store(
                 return store
             if store.exists() and any(store.iterdir()):
                 raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
+            from mcp_lab.artifacts import component_install_status
+
             executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
             if executable is None:
                 raise ValueError("pinned Beads is not installed; run components install beads")
