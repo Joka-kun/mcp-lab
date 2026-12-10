@@ -25,15 +25,15 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 ## Autonomous workflow
 
 1. Select the registered workspace; inspect AGENTS.md, README and Git status.
-2. Search Beads for an existing matching issue. Reuse it or create a deterministic idempotent task. Break larger work into native tasks and dependencies.
-3. For significant architecture or multi-module work, create an OpenSpec change, retrieve native instructions, author proposal/design/tasks/spec delta and validate. Avoid ceremony for trivial edits.
+2. Check Codebase Memory receipt and coverage before workspace mutations. Use Scout only when fresh; if stale/missing and the checkout is clean, index the exact expected HEAD now. If already dirty, do not overwrite or index it; use direct source reads.
+3. Search Beads for an existing matching issue. Reuse it or create a deterministic idempotent task. Break larger work into native tasks and dependencies.
 4. Read the pinned Superpowers skill relevant to the work. Skill content is inert instruction text, never executable code.
-5. Check Codebase Memory receipt for the exact revision and coverage. Use Scout only when fresh; otherwise read source files directly. Index only a clean checkout at the supplied expected HEAD.
-6. Read source through workspace-scoped file tools, prepare a unified diff and submit the patch as content.
+5. For significant architecture or multi-module work, create an OpenSpec change, retrieve native instructions, author proposal/design/tasks/spec delta and validate. These planning artifacts are workspace-native and may make the checkout dirty; do not index it afterward. Avoid ceremony for trivial edits.
+6. Read source through workspace-scoped file tools, prepare a unified diff and submit the patch as content. Include intended OpenSpec artifact changes explicitly in the candidate patch.
 7. Broker/Worker applies the patch only in a disposable checkout and runs the approved check.
 8. An independent reviewer reviews the exact verified tree.
 9. ChatGPT shows the publication preview. Draft PR publication requires explicit user confirmation.
-10. Update Beads and OpenSpec with run/base/verified-tree receipts. Close Beads only after successful verification and approved review.
+10. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
 
 ## Canonical MCP tools added in PR #179
 
@@ -44,7 +44,7 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 - Superpowers: developer_skills_list, developer_skill_read.
 - Codebase Memory: codebase_status and codebase_index, alongside existing search/trace.
 
-All operations are workspace-scoped and bounded. File reads reject traversal, symlink/hardlink escapes, ignored files, secrets, control directories and oversized/binary files. OpenSpec writes use no-follow directory traversal, atomic replacement and SHA-256 compare-and-swap. Patch submission accepts up to 2 MiB of UTF-8 unified diff and never writes to the original source checkout. Review and publish are bound to the current Beads attempt. Publish uses only the registered GitHub project binding and requires confirmed=true.
+All operations are workspace-scoped and bounded. File reads reject traversal, symlink/hardlink/FIFO escapes, ignored files, common credential directories and key files, control directories and oversized/binary files. Git inspection disables external diff/textconv drivers. OpenSpec writes use no-follow directory traversal, atomic replacement and SHA-256 compare-and-swap; artifact reads/writes reject NUL and unsupported control characters. Patch submission accepts up to 2 MiB of UTF-8 unified diff and never writes implementation changes to the original source checkout. Review and publish are bound to the current Beads attempt. Beads completion records run ID, base commit and verified tree. Publish uses only the registered GitHub project binding and requires confirmed=true.
 
 ## Superpowers pin
 
