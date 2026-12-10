@@ -15,7 +15,7 @@ from mcp_lab.github import _github, _github_environment, repository_name
 from mcp_lab._process import git_environment, run_bounded_process
 from mcp_lab.workspace_files import _safe_relative_path
 from mcp_lab.git import run_git as _git
-from mcp_lab.orchestrator import _locked_run, _save, _snapshot, _workflow_scratch, _write
+from mcp_lab.orchestrator import _locked_run, _read_patch, _save, _snapshot, _workflow_scratch, _write
 
 def _remote_heads(checkout: Path, home: Path, environment: dict[str, str], url: str, base: str, branch: str) -> dict[str, str]:
     output = _git(
