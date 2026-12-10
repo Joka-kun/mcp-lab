@@ -327,6 +327,8 @@ def probe_all_access(
 
 
 def update_env_file(path: Path, values: dict[str, str]) -> None:
+    if path.is_symlink():
+        raise RuntimeError("Compose env file must not be a symlink")
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     keys = set(values)
@@ -349,7 +351,7 @@ def remove_env_keys(path: Path, keys: set[str]) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     kept = [line for line in lines if not any(line.startswith(f"{key}=") for key in keys)]
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text("\\n".join(kept).rstrip() + ("\\n" if kept else ""), encoding="utf-8")
+    temporary.write_text("\n".join(kept).rstrip() + ("\n" if kept else ""), encoding="utf-8")
     os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
     os.replace(temporary, path)
 
@@ -384,7 +386,7 @@ def main() -> int:
     parser.add_argument("--state-root", type=Path,
                         default=Path(os.environ.get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT)))
     parser.add_argument("--probe-repo", type=Path,
-                        default=Path(os.environ.get("MCP_LAB_PROBE_REPO", "")))
+                        default=Path(os.environ["MCP_LAB_PROBE_REPO"]) if os.environ.get("MCP_LAB_PROBE_REPO") else None)
     parser.add_argument("--image", default=os.environ.get("MCP_LAB_IMAGE", DEFAULT_IMAGE))
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     parser.add_argument("--container-uid", type=int, default=CONTAINER_UID)
@@ -419,15 +421,14 @@ def main() -> int:
             docker, args.image, socket_dir, args.container_uid, args.container_gid, container_socket_gid,
         )
 
-        probe_repo = args.probe_repo
-        if not str(probe_repo):
-            probe_repo = projects_root / "MCP_Lab"
+        probe_repo = args.probe_repo or (projects_root / "MCP_Lab")
         probe_repo = probe_repo.resolve(strict=True)
         if not probe_repo.is_dir():
             raise RuntimeError("probe repository must be an existing directory below the project catalog")
         if projects_root != probe_repo and projects_root not in probe_repo.parents:
             raise RuntimeError("probe repository escapes the configured project catalog")
 
+        previous_receipt = None
         if args.receipt_file.exists():
             if args.receipt_file.is_symlink():
                 raise RuntimeError("setup receipt must not be a symlink")
@@ -436,9 +437,8 @@ def main() -> int:
                     or previous_receipt.get("state_root") != str(state_root)
                     or int(previous_receipt.get("broker_host_uid", -1)) != host_uid):
                 raise RuntimeError("an existing setup receipt belongs to a different mapping; rollback it first")
-            state_backup = previous_receipt["state_root_before"]
-        else:
-            state_backup = prepare_state_acl(state_root, host_uid, socket_info.st_gid)
+        current_state_backup = prepare_state_acl(state_root, host_uid, socket_info.st_gid)
+        state_backup = previous_receipt["state_root_before"] if previous_receipt else current_state_backup
         receipt = {
             "docker_socket_dir": str(socket_dir),
             "broker_host_uid": host_uid,
@@ -446,11 +446,12 @@ def main() -> int:
             "projects_root": str(projects_root),
             "state_root": str(state_root),
             "state_root_before": state_backup,
+            "qualified": False,
             "state_root_uid": int(state_backup["state_root_uid"]),
             "state_root_gid": int(state_backup["state_root_gid"]),
             "state_root_mode": int(state_backup["state_root_mode"]),
         }
-        args.receipt_file.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+        args.receipt_file.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.chmod(args.receipt_file, 0o600)
         apply_project_acl(projects_root, host_uid)
         probe_dir = create_bind_probe(state_root, host_uid, socket_info.st_gid)
@@ -467,6 +468,7 @@ def main() -> int:
             "MCP_LAB_BROKER_DOCKER_GID": str(container_socket_gid),
         })
         receipt.update({
+            "qualified": True,
             "docker_server": daemon,
             "docker_image": args.image,
             "docker_image_id": image_id,
