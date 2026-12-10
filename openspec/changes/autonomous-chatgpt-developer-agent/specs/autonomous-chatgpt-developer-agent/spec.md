@@ -52,6 +52,19 @@ MCP Lab MUST resolve worker images and verification argv from an operator-owned 
 
 MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search, create, update and link tasks without creating a parallel task registry.
 
+#### Scenario: Provision a store for a read-only workspace
+
+- **WHEN** ChatGPT creates the first native task for a registered workspace without a project-local `.beads` directory
+- **THEN** MCP Lab provisions one private external Beads store under its owner-only state directory, isolated by workspace ID
+- **AND** initializes it with the pinned Beads binary using `BEADS_DIR` and `--stealth`
+- **AND** leaves the selected source checkout, its Git metadata and its agent files unchanged
+
+#### Scenario: Read tasks without implicit initialization
+
+- **WHEN** ChatGPT lists tasks for a workspace that has no initialized Beads store
+- **THEN** MCP Lab reports that the store is not initialized
+- **AND** does not create or modify any persistent state
+
 #### Scenario: Reuse an existing task
 
 - **WHEN** ChatGPT searches for work matching a request
