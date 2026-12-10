@@ -51,6 +51,7 @@ _BASE_TOOLS = {
 _DEV_READ_TOOLS = {
     "dev_git_status",
     "dev_read_file",
+    "dev_test_profiles",
     "dev_publish_preview",
     "dev_tasks",
     "dev_task_search",
@@ -504,6 +505,29 @@ if eager:
                 check=False,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_claim_tool_uses_only_operator_owned_test_profiles(self):
+        profiles = {
+            "python-tests": {
+                "worker_image": "mcp-lab:test-worker",
+                "check": ["/usr/local/bin/python", "-m", "pytest"],
+            },
+        }
+        with patch.dict(os.environ, {
+            "MCP_LAB_TEST_PROFILES_JSON": json.dumps(profiles),
+            "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
+        }, clear=False):
+            async with Client(create_server()) as client:
+                listed = unwrap_result(await client.call_tool("dev_test_profiles", {}))
+                self.assertEqual(listed["default_profile_id"], "python-tests")
+                self.assertEqual(listed["profiles"][0]["id"], "python-tests")
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                properties = tools["dev_claim"].inputSchema["properties"]
+                self.assertIn("profile_id", properties)
+                self.assertNotIn("worker_image", properties)
+                self.assertNotIn("check", properties)
+                self.assertNotIn("patch_path", properties)
+                self.assertNotIn("executor", properties)
 
     async def test_workspace_file_tools_are_available_in_read_only_profile(self):
         from mcp_lab.state import register_workspace
