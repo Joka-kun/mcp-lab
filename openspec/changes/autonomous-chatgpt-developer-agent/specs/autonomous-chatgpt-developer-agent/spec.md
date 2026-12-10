@@ -2,6 +2,23 @@
 
 ## ADDED Requirements
 
+### Requirement: ChatGPT claims use operator-approved test profiles
+
+MCP Lab MUST resolve worker images and verification argv from an operator-owned allowlist rather than accepting arbitrary model-supplied commands or images.
+
+#### Scenario: Discover approved profiles
+
+- **WHEN** ChatGPT requests available test profiles
+- **THEN** MCP Lab returns only profiles configured by the operator
+- **AND** validates each worker image and fixed argv before exposing it
+
+#### Scenario: Claim a task
+
+- **WHEN** ChatGPT claims a Beads task using a profile ID
+- **THEN** MCP Lab resolves the worker image and check argv from the operator configuration
+- **AND** rejects an unknown profile
+- **AND** does not accept model-supplied worker images, check commands, executors or local patch paths
+
 ### Requirement: ChatGPT can create and maintain native Beads tasks
 
 MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search, create, update and link tasks without creating a parallel task registry.
