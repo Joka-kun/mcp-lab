@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab.github import _github, _github_environment, repository_name
+from mcp_lab._process import git_environment, run_bounded_process
+from mcp_lab.workspace_files import _safe_relative_path
 from mcp_lab.git import run_git as _git
 from mcp_lab.orchestrator import _locked_run, _save, _snapshot, _workflow_scratch, _write
 
@@ -82,6 +84,57 @@ def reconcile_run(run_id: str) -> dict[str, Any]:
         return run
 
 
+def _parse_name_status_z(raw: str) -> list[dict[str, str]]:
+    """Parse Git's NUL-delimited --name-status output without path quoting ambiguity."""
+    fields = raw.split("\0")
+    result: list[dict[str, str]] = []
+    index = 0
+    while index < len(fields) and fields[index]:
+        status = fields[index]
+        index += 1
+        if not re.fullmatch(r"(?:[MADT]|R[0-9]{1,3}|C[0-9]{1,3})", status):
+            raise ValueError("candidate tree contains an unsupported Git change status")
+        if status[0] in {"R", "C"}:
+            if index + 1 >= len(fields) or not fields[index] or not fields[index + 1]:
+                raise ValueError("Git returned an incomplete rename/copy record")
+            old_path, path = fields[index], fields[index + 1]
+            index += 2
+            _safe_relative_path(old_path)
+            _safe_relative_path(path)
+            result.append({"status": status, "old_path": old_path, "path": path})
+        else:
+            if index >= len(fields) or not fields[index]:
+                raise ValueError("Git returned an incomplete file-change record")
+            path = fields[index]
+            index += 1
+            _safe_relative_path(path)
+            result.append({"status": status, "path": path})
+        if len(result) > 500:
+            raise ValueError("candidate file list exceeds the 500-file preview limit")
+    return result
+
+
+def _git_large(
+    checkout: Path, home: Path, *arguments: str, max_output_bytes: int,
+) -> str:
+    executable = shutil.which("git", path=os.defpath)
+    if executable is None:
+        raise ValueError("Git is required for candidate export")
+    result = run_bounded_process(
+        [
+            executable, "-c", "core.hooksPath=/dev/null",
+            "-c", "core.fsmonitor=false", *arguments,
+        ],
+        cwd=checkout,
+        environment=git_environment(home),
+        timeout_seconds=30,
+        max_total_output_bytes=max_output_bytes,
+    )
+    if result.returncode:
+        raise ValueError(f"Git {arguments[0]} failed during candidate export: {result.stderr.strip()[:1000]}")
+    return result.stdout
+
+
 def preview_run(run_id: str) -> dict[str, Any]:
     """Return a read-only summary of the exact verified candidate tree."""
     with _locked_run(run_id) as (directory, run):
@@ -89,30 +142,11 @@ def preview_run(run_id: str) -> dict[str, Any]:
             raise ValueError("the workflow must pass verification before preview")
         with _workflow_scratch(directory) as stage:
             checkout, home, patch, tree = _snapshot(directory, stage, run)
-            names = _git(checkout, home, "diff", "--cached", "--name-status", "-z", "--")
-            diff_stat = _git(checkout, home, "diff", "--cached", "--stat", "--")
-            files = []
-            fields = names.split("\0")
-            index = 0
-            while index < len(fields) and fields[index]:
-                status = fields[index]
-                index += 1
-                if status.startswith(("R", "C")):
-                    if index + 1 >= len(fields):
-                        raise ValueError("Git returned an incomplete rename preview")
-                    index += 1  # original path
-                    path = fields[index]
-                    index += 1
-                else:
-                    if index >= len(fields):
-                        raise ValueError("Git returned an incomplete file preview")
-                    path = fields[index]
-                    index += 1
-                files.append({"status": status, "path": path})
-                if len(files) >= 500:
-                    break
+            names = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--")
+            diff_stat = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--")
             if len(names) > 60_000:
                 raise ValueError("candidate file list exceeds the preview limit")
+            files = _parse_name_status_z(names)
             review = run.get("review") or {}
             delivery = run.get("delivery") or {}
             project = None
