@@ -411,8 +411,9 @@ class BeadsAuthoringTests(unittest.TestCase):
             (store / "embeddeddolt").mkdir(mode=0o700)
             (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
             marker = state / f"beads-{workspace_id.id}.ready"
-            marker.write_bytes(b"mcp-lab-beads-store-v1\n")
+            marker.write_bytes(b"mcp-lab-beads-store-v1")
             marker.chmod(0o600)
+            self.assertTrue(beads._external_store_is_initialized(store, workspace_id.id))
             with patch(
                 "mcp_lab.beads._workspace_store_lock",
                 side_effect=AssertionError("initialized stores must not acquire the provisioning lock"),
