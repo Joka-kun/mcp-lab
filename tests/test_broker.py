@@ -80,6 +80,7 @@ class _BrokerTestCase(unittest.TestCase):
             socket_path=self.root / "broker.sock",
             execution_root=self.execution_root,
             data_dir=self.root / "broker-data",
+            workspace_root=self.execution_root,
             image_allowlist=("fixture:latest",),
         )
         self.launches: list[dict] = []
