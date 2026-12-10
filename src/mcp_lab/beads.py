@@ -94,30 +94,6 @@ def _external_store_ready_marker(workspace_id: str) -> Path:
 
 def _external_store_is_initialized(store: Path, workspace_id: str) -> bool:
     return _external_store_is_valid(store) and _external_store_is_ready_marker_valid(workspace_id)
-def _write_external_store_ready_marker(workspace_id: str) -> None:
-    marker = _external_store_ready_marker(workspace_id)
-    payload = b"mcp-lab-beads-store-v1"
-    try:
-        descriptor = os.open(
-            marker,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-        )
-    except FileExistsError:
-        if _external_store_is_ready_marker_valid(workspace_id):
-            return
-        raise ValueError("Beads workspace readiness marker exists but is invalid")
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except BaseException:
-        marker.unlink(missing_ok=True)
-        raise
-
-
 def _external_store_is_ready_marker_valid(workspace_id: str) -> bool:
     marker = _external_store_ready_marker(workspace_id)
     try:
