@@ -77,6 +77,17 @@ def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]
     return store, True
 
 
+def _external_store_is_initialized(store: Path) -> bool:
+    return (
+        not store.is_symlink()
+        and store.is_dir()
+        and not (store / "embeddeddolt").is_symlink()
+        and (store / "embeddeddolt").is_dir()
+        and not (store / "config.yaml").is_symlink()
+        and (store / "config.yaml").is_file()
+    )
+
+
 @contextmanager
 def _workspace_store_lock(workspace_id: str) -> Iterator[None]:
     """Serialize first-time provisioning across threads and processes per workspace."""
@@ -85,7 +96,7 @@ def _workspace_store_lock(workspace_id: str) -> Iterator[None]:
     lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
     descriptor = os.open(
         lock_path,
-        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
         0o600,
     )
     try:
@@ -112,14 +123,8 @@ def workspace_store_path(workspace_id: str, workspace_root: Path | None = None) 
     if workspace_root is not None and Path(workspace_root) != root:
         raise ValueError("workspace root changed while resolving its Beads store")
     store, external = _workspace_store_details(workspace_id, root)
-    if external and store.exists():
-        if (
-            (store / "embeddeddolt").is_symlink()
-            or not (store / "embeddeddolt").is_dir()
-            or (store / "config.yaml").is_symlink()
-            or not (store / "config.yaml").is_file()
-        ):
-            raise ValueError("external Beads store is not initialized or initialization is still in progress")
+    if external and store.exists() and not _external_store_is_initialized(store):
+        raise ValueError("external Beads store is not initialized or initialization is still in progress")
     return store
 
 
@@ -138,6 +143,10 @@ def ensure_workspace_store(
     store, external = _workspace_store_details(workspace_id, root)
     if not external:
         return store
+    # The common path is read-only and lock-free after initialization. Only
+    # the first write pays for cross-process coordination.
+    if _external_store_is_initialized(store):
+        return store
 
     # Re-resolve and re-check only after taking the per-workspace process lock:
     # another Core process may have completed initialization while we waited.
@@ -146,13 +155,7 @@ def ensure_workspace_store(
         store, external = _workspace_store_details(workspace_id, root)
         if not external:
             return store
-        if (
-            store.is_dir()
-            and not (store / "embeddeddolt").is_symlink()
-            and (store / "embeddeddolt").is_dir()
-            and not (store / "config.yaml").is_symlink()
-            and (store / "config.yaml").is_file()
-        ):
+        if _external_store_is_initialized(store):
             return store
         if store.exists() and any(store.iterdir()):
             raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
@@ -180,12 +183,7 @@ def ensure_workspace_store(
                 raise ValueError(
                     f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
                 )
-        if (
-            (store / "embeddeddolt").is_symlink()
-            or not (store / "embeddeddolt").is_dir()
-            or (store / "config.yaml").is_symlink()
-            or not (store / "config.yaml").is_file()
-        ):
+        if not _external_store_is_initialized(store):
             raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
         return store
 
