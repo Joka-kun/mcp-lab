@@ -54,7 +54,7 @@ All operations are workspace-scoped and bounded. File reads reject traversal, sy
 
 ## Operator test-profile configuration
 
-The operator supplies `MCP_LAB_TEST_PROFILES_JSON` to the MCP container as a JSON object whose profile entries contain exactly `worker_image` and `check` (an argv array). Optionally set `MCP_LAB_DEFAULT_TEST_PROFILE`. Docker Compose passes both variables through; it does not invent an image or command. The read-only `dev_test_profiles` tool exposes the configured allowlist, and `dev_claim` accepts only a profile ID. A missing, malformed or unknown profile fails closed.
+The operator supplies `MCP_LAB_TEST_PROFILES_JSON` to the MCP container as a JSON object whose profile entries contain exactly `worker_image` and `check` (an argv array). Optionally set `MCP_LAB_DEFAULT_TEST_PROFILE`. Docker Compose passes both variables through; it does not invent an image or command. The read-only `dev_test_profiles` tool exposes the configured profiles, and `dev_claim` accepts only a profile ID. The host Execution Broker independently checks every selected image against its `--image` allowlist, so each profile image must also be present there. A missing, malformed or unknown profile fails closed.
 
 Example shape only — replace the image and executable with values already qualified for the operator's worker image:
 
