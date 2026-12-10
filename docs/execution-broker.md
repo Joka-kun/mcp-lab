@@ -1,7 +1,7 @@
-# Host Execution Broker — security and performance
+# Execution Broker — security and performance
 
 This document records the secure execution loop merged with PR #177 and
-hardened further on 2026-12-07: a separate **Host Execution Broker** between
+hardened further on 2026-12-07: a separate **Execution Broker** between
 the hardened MCP Lab Core and isolated **Docker Workers**, reached over a
 local Unix Domain Socket. It is the security and performance report for that
 change; work status stays in `ROADMAP.md` and requirements in the OpenSpec
@@ -16,7 +16,7 @@ Three levels, one responsibility each:
   holds the Docker socket, never gets arbitrary host filesystem access, and
   never runs an arbitrary shell command. For a Docker-backed worker it stages
   the run's work area under the shared execution root and asks the broker.
-- **Host Execution Broker** (separate non-root service, `mcp_lab.broker`): a
+- **Execution Broker** (target: separate non-root Compose sidecar; current systemd template is only a temporary adapter, `mcp_lab.broker`): a
   Unix Domain Socket server with a minimal typed API (`worker.start`,
   `worker.status`, `worker.cancel`, `worker.result`, `health`). It authorizes
   every request, launches and supervises one container per task through a
@@ -206,11 +206,37 @@ narrow fixed-argv surface, per-request authorization, path confinement, audit,
 and the absence of privileged containers; rootless (or daemon `userns-remap`)
 is the documented path to remove that equivalence.
 
-## Why the current Broker is host-side
+## Docker-only sidecar: rootless identity and ACL requirements
 
-The metadata-only Git ACL is granted to the real host UID 65532. Under rootless Docker, container UID 65532 maps into the daemon user's subordinate UID range rather than host UID 65532; the rootless daemon user itself is the identity mapped from container UID 0. A sidecar running as namespace root can access the rootless Docker socket, but it also maps to the owner of the project checkout. Giving that process a read-write project-root mount would weaken the current boundary from Git-metadata-only writes to full project-tree writes.
+A Compose sidecar can preserve worker bind paths when the project catalog,
+execution root, state and Broker socket directories are explicitly mounted
+at identical absolute paths in Core and Broker. Path identity is not a reason
+to require a host process.
 
-The current systemd unit is therefore only a temporary, not-yet-installed host adapter. It preserves the least-privilege ACL and is not accepted as satisfying the user's strict Docker-only deployment requirement. A Compose replacement must solve Docker-socket access and Git-metadata-only writes without putting the socket in Core or granting Broker unrestricted worktree writes. The deployment task remains blocked until that design is tested on the rootless mini-PC.
+The real constraints are rootless UID/GID mapping and two independent access
+boundaries. Container UID 65532 does not equal host UID 65532 under rootless
+Docker: the active daemon's `uid_map` and `gid_map` must be read and used to
+derive the mapped host identity. The Broker must run as an unprivileged
+mapped UID, not namespace root. That identity needs read/traverse access to
+registered workspaces and write access only to `.git/objects`, `.git/refs`
+and `.git/logs`; worktree files, the real Git index, repository config,
+hooks and credentials remain non-writable.
+
+Only the Broker sidecar may mount the rootless Docker socket. Its access must
+be restricted to the mapped Broker identity and survive socket inode
+recreation after a daemon restart. A restrictive rootless-daemon socket
+group/umask is the first mechanism to qualify; a per-UID ACL is an alternative
+only if it can be maintained without a privileged persistent MCP Lab host
+helper. World-writable sockets, rootful Docker-group access, privileged
+containers, host networking and a Docker socket in Core are not acceptable.
+
+The existing `deploy/mcp-lab-broker.service` and host ACL script are
+temporary development adapters, not production deployment. The Compose
+sidecar design and its required identity/socket/ACL probes are specified in
+[OpenSpec](../openspec/changes/harden-execution-boundaries/design.md) and
+[ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md). No Docker-only
+rollout is qualified until the full set of checks passes on the target
+rootless mini-PC.
 
 ## Performance
 
@@ -258,17 +284,14 @@ authorization, audit and IPC layer costs roughly 10 ms per worker.
 
 ## Remaining work
 
-- Production topology migration: the repository templates now define the
-  hardened topology — Core container in `MCP_LAB_EXECUTION_MODE=broker`
-  (`compose.yaml`), identical-path state and socket-directory binds
-  (`compose.override.yaml`), and the broker as a deployment-host service
-  (`deploy/mcp-lab-broker.service`). The identical-path convention is a
-  requirement: worker bind mounts must resolve to the same paths on the host
-  and inside the Core container, which a containerized broker cannot
-  guarantee. The live production deployment still runs the previous layout;
-  switching it is an operator deployment decision (a future
-  `scripts/compose-update.sh --confirm` cycle plus host preparation of
-  `/var/lib/mcp-lab/.state`, `/run/mcp-lab` and the broker service user).
+- Production topology migration remains open. `compose.yaml` defines the
+  fail-closed Core service; `deploy/compose.minipc.yaml` currently contains
+  only the host-specific Core binds. The Broker systemd unit is an unqualified
+  temporary adapter, not a Docker-only production topology. Implement the
+  Compose sidecar from the same image/revision as Core, with rootless socket
+  access, mapped non-root identity, metadata-only Git ACLs and identical-path
+  binds. Do not install the host unit or switch the live deployment before
+  the rootless socket-restart, worker, publication and rollback checks pass.
 - Rootless worker integration is implemented, unit-tested and qualified
   against a real rootless daemon (2026-12-07). Switching production to
   rootless — which removes the Docker-group equivalence — remains an
