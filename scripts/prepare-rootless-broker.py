@@ -263,10 +263,9 @@ def prepare_state_acl(state_root: Path, broker_host_uid: int, socket_host_gid: i
     sudo("chgrp", str(socket_host_gid), str(state_root))
     sudo("chmod", "2710", str(state_root))
     sudo("setfacl", "-m", f"u:{broker_host_uid}:rwx,m::rwx", str(state_root))
-    sudo("setfacl", "-m", f"d:u:{broker_host_uid}:rwx,d:g::r-x,d:m::rwx", str(state_root))
+    # Existing state files may predate the rootless UID mapping. New files are
+    # created by Core/Broker with this same UID and need no default ACL.
     sudo("setfacl", "-R", "-m", f"u:{broker_host_uid}:rwX", str(state_root))
-    sudo("find", str(state_root), "-type", "d", "-exec", "setfacl",
-         "-m", f"d:u:{broker_host_uid}:rwX,d:g::r-x,d:m::rwx", "{}", "+")
     return {
         "state_root_existed": existed,
         "state_root_uid": previous.st_uid if previous else parent_info.st_uid,
@@ -285,9 +284,11 @@ def apply_project_acl(projects_root: Path, broker_host_uid: int) -> None:
 
 
 def create_bind_probe(state_root: Path, broker_host_uid: int, socket_host_gid: int) -> Path:
-    probe = Path(tempfile.mkdtemp(prefix=".mcp-lab-bind-probe-", dir=state_root))
-    sudo("chown", f"{broker_host_uid}:{socket_host_gid}", str(probe))
-    sudo("chmod", "2750", str(probe))
+    import uuid
+
+    probe = state_root / f".mcp-lab-bind-probe-{uuid.uuid4().hex}"
+    sudo("install", "-d", "-o", str(broker_host_uid), "-g", str(socket_host_gid),
+         "-m", "2750", str(probe))
     probe_file = probe / "readable.txt"
     descriptor, temporary_name = tempfile.mkstemp(prefix="mcp-lab-bind-probe-")
     os.close(descriptor)
