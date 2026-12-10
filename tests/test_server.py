@@ -568,7 +568,7 @@ if eager:
                 subprocess.run(["git", "config", "user.name", "MCP Lab Test"], cwd=repo, check=True, timeout=30)
                 subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo, check=True, timeout=30)
                 source = repo / "source.py"
-                source.write_text("value = 1\\n", encoding="utf-8")
+                source.write_text("value = 1\n", encoding="utf-8")
                 subprocess.run(["git", "add", "source.py"], cwd=repo, check=True, timeout=30)
                 subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True, timeout=30)
                 workspace_id = register_workspace("workspace read fixture", repo).id
@@ -576,14 +576,14 @@ if eager:
                     head = unwrap_result(await client.call_tool(
                         "dev_read_file", {"workspace_id": workspace_id, "path": "source.py"},
                     ))
-                    self.assertEqual(head["content"], "value = 1\\n")
-                    source.write_text("value = 2\\n", encoding="utf-8")
+                    self.assertEqual(head["content"], "value = 1\n")
+                    source.write_text("value = 2\n", encoding="utf-8")
                     worktree = unwrap_result(await client.call_tool(
                         "dev_read_file", {
                             "workspace_id": workspace_id, "path": "source.py", "revision": "worktree",
                         },
                     ))
-                    self.assertEqual(worktree["content"], "value = 2\\n")
+                    self.assertEqual(worktree["content"], "value = 2\n")
                 async with Client(create_server(read_only=True)) as client:
                     status = unwrap_result(await client.call_tool(
                         "dev_git_status", {"workspace_id": workspace_id},
