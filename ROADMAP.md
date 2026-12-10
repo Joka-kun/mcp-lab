@@ -8,7 +8,7 @@
 - Draft PR [#179](https://github.com/Joka-kun/mcp-lab/pull/179), ветка `request/workspace-file-git-access`: автономный Developer Agent и MCP Interface v9. PR открыт; merge и production rollout не выполнялись.
 - Последний записанный снимок legacy endpoint: Core 0.1.0, MCP Interface v7, build SHA b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91. Это историческая диагностика, не источник истины и не подтверждение состояния MCP Lab.
 - Кандидат в PR #179: единый каталог из 53 MCP-инструментов, Beads/OpenSpec/Superpowers/Codebase Memory, профили Worker, изолированное выполнение, ревью и подтверждаемая передача публикации. Кандидат ещё не развёрнут.
-- Runtime-квалификация должна опираться только на MCP Lab-owned state после подключения v8; не использовать установленный Home Lab, его реестр, endpoint или connector как источник истины.
+- Runtime-квалификация должна опираться только на MCP Lab-owned state после подключения v9; не использовать установленный Home Lab, его реестр, endpoint или connector как источник истины.
 - Закреплённые версии компонентов и их checksums находятся в versions/components.lock.json; факт установки/готовности в legacy runtime не считается квалификацией MCP Lab.
 - Workspace `MCP_Lab` пока local-only: GitHub repository binding не настроен.
 
@@ -16,17 +16,17 @@
 
 ChatGPT должен самостоятельно вести обычную инженерную задачу:
 
-`Beads → OpenSpec (для значимых изменений) → Superpowers → Codebase Memory → patch → изолированный Worker → независимое ревью → preview → подтверждение пользователя → Draft PR → receipt → Beads completion`.
+`Beads → OpenSpec (для значимых изменений) → Superpowers → Codebase Memory → patch → изолированный Worker → независимое ревью → preview → подтверждение пользователя → локальная ветка или Draft PR → receipt → Beads completion`.
 
 Пользователь не должен вручную создавать обычные Beads-задачи, OpenSpec changes или индексы. GitHub — необязательный путь публикации, а не обязательный тип проекта.
 
 ### Блокеры приёмки
 
-1. Последний записанный legacy endpoint использует v7; это не MCP Lab v8 и не источник истины. Кандидат v8 из PR #179 ещё не развёрнут/подключён, поэтому hosted acceptance должна выполняться только после подключения canonical MCP Lab-owned endpoint.
+1. Последний записанный legacy endpoint использует v7; это не MCP Lab v8 и не источник истины. Кандидат v9 из PR #179 ещё не развёрнут/подключён, поэтому hosted acceptance должна выполняться только после подключения canonical MCP Lab-owned endpoint.
 2. Не подтверждена конфигурация операторских профилей `MCP_LAB_TEST_PROFILES_JSON` / `MCP_LAB_DEFAULT_TEST_PROFILE` и allowlist образов в Broker.
 3. Не настроен и не квалифицирован независимый reviewer через `MCP_LAB_REVIEWER`.
 4. Для `MCP_Lab` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
-5. Полная цепочка Beads → patch → Worker → review → preview → подтверждённая публикация → completion ещё не прошла на живом каталоге v8.
+5. Полная цепочка Beads → patch → Worker → review → preview → подтверждённая публикация → completion ещё не прошла на живом каталоге v9.
 
 ### Критерии приёмки
 
@@ -35,7 +35,7 @@ ChatGPT должен самостоятельно вести обычную ин
 - Superpowers discovery/read подтверждает целостность pinned skills.
 - Worker использует только операторский profile ID, фиксированные argv и allowlisted image; кандидат проверяется в disposable checkout.
 - Независимое ревью привязано к точному verified tree и текущей попытке.
-- GitHub handoff после отдельного подтверждения создаёт Draft PR с тем же tree SHA; MCP Lab записывает publication receipt.
+- Local-only handoff после отдельного подтверждения создаёт attempt-bound Git branch с точным verified tree и не меняет worktree/index; GitHub handoff после отдельного подтверждения создаёт Draft PR с тем же tree SHA. MCP Lab записывает соответствующий publication receipt.
 - Beads закрывается только после успешной проверки и одобренного ревью с run ID, base commit и verified tree.
 
 ## 3. Идентификаторы начального Beads backlog (live status не проверен)
