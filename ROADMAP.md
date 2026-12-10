@@ -1,5 +1,11 @@
 # MCP Lab roadmap
 
+## Hosted project execution gaps (2026-12-10)
+
+- Live Core advertised 16 read-only tools, 17 in project-management mode and 30 in full mode. The reported hosted catalog exposes 14. Relative to the live read-only list it omits `infrastructure_targets` and `workspace_unregister_preview`. Project-management mode adds `project_attach` only. Full mode already has task claim, submit, resume, heartbeat and complete, plus infrastructure plan, confirm, execute, recovery and reconciliation.
+- Complete the hosted change workflow around registered workspace IDs and isolated checkouts. Expose bounded file and Git reads, patch submission and fixed test profiles, and review and draft PR publication via the existing delivery flow. Compare each proposed tool against the current CLI and developer APIs. Beads task creation and list filters, OpenSpec reads and validation, and Codebase Memory status and indexing are separate gaps.
+- Qualify one explicitly granted mini-PC infrastructure target using the named operations already in the catalog. Docker inventory's SSH context and policy-controlled infrastructure targets are separate configuration items. Hosted acceptance remains a sandboxed source change, test, review and receipt through the hosted connection.
+
 ## Live Beads recovery and Scout preflight (2026-12-10)
 
 - Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The operator confirmed the hosted ChatGPT call returned the same four tasks without errors. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
