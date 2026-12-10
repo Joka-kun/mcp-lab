@@ -22,6 +22,10 @@ Use the existing _reader and _writer contexts and fixed native bd argv. Do not e
 - Update requires expected status and assignee and uses native conditional update flags. Closing a task remains reserved for the existing verified dev_complete flow.
 - Dependency changes validate both native task IDs and use the native dependency graph, preserving cycle checks.
 
+## Operator-owned worker/test profiles
+
+The canonical MCP server reads `MCP_LAB_TEST_PROFILES_JSON`, a bounded JSON object configured by the operator. Each profile contains only a worker image reference and a fixed argv list. `MCP_LAB_DEFAULT_TEST_PROFILE` may select the default. The read-only `dev_test_profiles` tool lists the allowlist; `dev_claim` accepts only a profile ID and resolves the image/argv server-side. The MCP schema never accepts arbitrary model-supplied worker images, check commands, executors or local patch paths. The Docker Compose service passes these environment variables through but does not invent a default profile. Missing or invalid configuration fails closed.
+
 ## OpenSpec authoring
 
 Use the existing pinned native CLI for new change, instructions, list, show and validate. Artifact content is written only to allowlisted paths under one registered workspace. The writer uses a directory-FD chain with no-follow semantics, atomic replacement, size limits and expected SHA-256 compare-and-swap. It never accepts arbitrary paths or command strings. Archive continues to require explicit confirmation and native validation.
