@@ -519,3 +519,17 @@ A synthetic temporary Git repository was measured with 30 warm-ups and 400 indiv
 The p50 for this two-command identity lookup fell by 50.6%. This is a subprocess microbenchmark, not an end-to-end git_status measurement or a mini-PC result.
 
 The status result also now marks the 500-entry limit as truncated only when additional NUL-delimited entries remain. Exactly 500 changed files are no longer reported as truncated; 501 still are. Regression tests cover the exact boundary and detached HEAD behavior. The full project test suite remains pending.
+
+
+## Installed component binary digest cache (2026-12-11)
+
+The installed-binary integrity path now uses a bounded process-local LRU cache (128 entries), keyed by the canonical path and file identity: device, inode, size, mtime, ctime, mode, owner and group. The first verification in each process still hashes the complete binary through an O_NOFOLLOW file descriptor. Cache hits re-check both the open descriptor and the current path identity; a same-size content rewrite with the original mtime restored invalidates the entry through ctime.
+
+A synthetic 50 MiB executable fixture was measured after warming the file in the page cache:
+
+| Verification path | Samples | p50 | p95 |
+|---|---:|---:|---:|
+| Full SHA-256 read | 20 | 38.4853 ms | 40.6429 ms |
+| Cached identity verification | 400 | 0.0062 ms | 0.0095 ms |
+
+The helper-level p50 is approximately 6,207× lower on an unchanged file. This does not include the full component manifest/receipt/status path, is not a mini-PC measurement, and does not qualify the cache for deployment. Regression coverage verifies a same-size rewrite with restored mtime is re-hashed and rejected against the pinned digest. The cache is process-local and bounded; a process restart causes a fresh full hash.
