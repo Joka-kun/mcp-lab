@@ -52,6 +52,21 @@ All operations are workspace-scoped and bounded. File reads reject traversal, sy
 
 15 upstream skill documents are mirrored from obra/superpowers v7.0.2 commit 22f0b463e7a5e579904dd6211a520321035526f7. The upstream MIT license is included. The component manifest records each upstream Git blob SHA, and the MCP reader verifies the content before returning it.
 
+## Operator test-profile configuration
+
+The operator supplies `MCP_LAB_TEST_PROFILES_JSON` to the MCP container as a JSON object whose profile entries contain exactly `worker_image` and `check` (an argv array). Optionally set `MCP_LAB_DEFAULT_TEST_PROFILE`. Docker Compose passes both variables through; it does not invent an image or command. The read-only `dev_test_profiles` tool exposes the configured allowlist, and `dev_claim` accepts only a profile ID. A missing, malformed or unknown profile fails closed.
+
+Example shape only — replace the image and executable with values already qualified for the operator's worker image:
+
+```json
+{
+  "python-tests": {
+    "worker_image": "mcp-lab:qualified-worker",
+    "check": ["/usr/local/bin/python", "-m", "pytest"]
+  }
+}
+```
+
 ## Current qualification status
 
 - Code and unit/integration tests have been added to the PR branch.
