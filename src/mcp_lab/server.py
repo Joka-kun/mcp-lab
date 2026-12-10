@@ -406,6 +406,13 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )))
 
     @server.tool()
+    def dev_test_profiles() -> dict[str, Any]:
+        """List operator-approved worker/test profiles; model input cannot define images or commands."""
+        from mcp_lab import developer
+
+        return developer.list_test_profiles()
+
+    @server.tool()
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:
         """List the ready Beads engineering tasks of one registered workspace."""
         from mcp_lab import developer
@@ -616,18 +623,21 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         @server.tool()
         def dev_claim(
-            task_id: str, workspace_id: str, worker_image: str, check: list[str],
-            agent_id: str | None = None, patch_path: str | None = None,
-            executor: str | None = None, spec_change: str | None = None,
+            task_id: str,
+            workspace_id: str,
+            profile_id: str | None = None,
+            agent_id: str | None = None,
+            spec_change: str | None = None,
             project_id: str | None = None,
         ) -> dict[str, Any]:
-            """Atomically claim a ready Beads task with the native claim; an abandoned ownership reclaims on the same run and the result carries the attempt token."""
+            """Claim a Beads task using only an operator-approved worker/test profile."""
             from mcp_lab import developer
 
+            profile = developer.resolve_test_profile(profile_id)
             return developer.claim_task(
-                task_id, workspace_id, developer.server_principal(), worker_image, check,
-                agent_id=agent_id, patch_path=patch_path, executor=executor,
-                spec_change=spec_change, project_id=project_id,
+                task_id, workspace_id, developer.server_principal(),
+                profile["worker_image"], profile["check"],
+                agent_id=agent_id, spec_change=spec_change, project_id=project_id,
             )
 
         @server.tool()
