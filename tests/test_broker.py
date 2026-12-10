@@ -1464,8 +1464,48 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
             _handle(self.service, self._request(patch, tree, confirmed=False))
         outside = self._request(patch, tree)
         outside["workspace_id"] = self.workspace_id
-        with self.assertRaisesRegex(BrokerError, "under the execution root"):
+        with self.assertRaisesRegex(BrokerError, "under the configured workspace root"):
             _handle(self.service, outside)
+
+    def _candidate_special_entry(self, name: str, *, symlink: bool) -> tuple[bytes, str]:
+        with tempfile.TemporaryDirectory(prefix="candidate-special-", dir=self.root) as temporary:
+            checkout = Path(temporary) / "checkout"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", str(self.publish_repo), str(checkout)],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", self.base_commit],
+                cwd=checkout, check=True, timeout=30,
+            )
+            path = checkout / name
+            if symlink:
+                path.symlink_to("/etc/passwd")
+            else:
+                path.write_text("private fixture secret\n")
+            subprocess.run(["git", "add", "-A"], cwd=checkout, check=True, timeout=30)
+            patch = subprocess.check_output(
+                ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+                cwd=checkout, timeout=30,
+            )
+            tree = subprocess.check_output(
+                ["git", "write-tree"], cwd=checkout, text=True, timeout=30,
+            ).strip()
+            return patch, tree
+
+    def test_local_publication_refuses_credential_paths(self):
+        patch, tree = self._candidate_special_entry(".env", symlink=False)
+        with self.assertRaisesRegex(BrokerError, "unsafe repository path"):
+            _handle(self.service, self._request(patch, tree))
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6"
+        self.assertFalse(branch_ref.exists())
+
+    def test_local_publication_refuses_symlink_and_gitlink_entries(self):
+        patch, tree = self._candidate_special_entry("outside-link", symlink=True)
+        with self.assertRaisesRegex(BrokerError, "symlink, submodule or non-regular"):
+            _handle(self.service, self._request(patch, tree))
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6"
+        self.assertFalse(branch_ref.exists())
 
     def test_broker_workspace_resolution_returns_the_registered_id(self):
         resolved_id, root = self.service._require_workspace(self.publish_workspace_id)
