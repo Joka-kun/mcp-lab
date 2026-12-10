@@ -11,6 +11,7 @@ the token is verified under the same lock as the mutation it authorises.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
@@ -30,6 +31,7 @@ from mcp_lab.orchestrator import (
     retry_run,
     resume_run,
     start_run,
+    _workflow_executable,
 )
 from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
 from mcp_lab.state import default_state_dir, private_state_dir
@@ -199,6 +201,83 @@ def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str
     if principal is not None and isinstance(owner, str) and principal != owner:
         raise ValueError("the task ownership belongs to another session")
     return current
+
+
+_TEST_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
+_TEST_PROFILE_KEYS = {"worker_image", "check"}
+
+
+def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
+    """Load operator-owned worker/test profiles; model input never defines argv or image."""
+    raw = os.environ.get("MCP_LAB_TEST_PROFILES_JSON", "")
+    if not raw or len(raw) > 32_768:
+        raise ValueError("MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles")
+    try:
+        values = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError("MCP_LAB_TEST_PROFILES_JSON is not valid JSON") from exc
+    if not isinstance(values, dict) or not values:
+        raise ValueError("MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object")
+    profiles: dict[str, dict[str, Any]] = {}
+    for profile_id, item in values.items():
+        if not isinstance(profile_id, str) or not _TEST_PROFILE_ID.fullmatch(profile_id):
+            raise ValueError("test profile IDs must be lowercase kebab-case")
+        if not isinstance(item, dict) or set(item) != _TEST_PROFILE_KEYS:
+            raise ValueError(f"test profile {profile_id} must contain only worker_image and check")
+        worker_image = item.get("worker_image")
+        check = item.get("check")
+        if (
+            not isinstance(worker_image, str)
+            or not worker_image
+            or len(worker_image) > 255
+            or worker_image != worker_image.strip()
+            or any(ord(char) < 32 for char in worker_image)
+        ):
+            raise ValueError(f"test profile {profile_id} has an invalid worker image")
+        if (
+            not isinstance(check, list)
+            or not 1 <= len(check) <= 32
+            or any(
+                not isinstance(argument, str)
+                or not argument
+                or len(argument) > 4096
+                or any(ord(char) < 32 for char in argument)
+                for argument in check
+            )
+        ):
+            raise ValueError(f"test profile {profile_id} has an invalid check argv")
+        _workflow_executable(check[0], worker_image)
+        profiles[profile_id] = {"worker_image": worker_image, "check": list(check)}
+    default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE")
+    if default_id is not None and (
+        not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
+    ):
+        raise ValueError("MCP_LAB_DEFAULT_TEST_PROFILE must name a configured profile")
+    return default_id, profiles
+
+
+def list_test_profiles() -> dict[str, Any]:
+    """List the operator-approved worker/test profiles without accepting arbitrary commands."""
+    default_id, profiles = _load_test_profiles()
+    return {
+        "default_profile_id": default_id,
+        "profiles": [
+            {"id": profile_id, **profile}
+            for profile_id, profile in sorted(profiles.items())
+        ],
+    }
+
+
+def resolve_test_profile(profile_id: str | None = None) -> dict[str, Any]:
+    """Resolve one named operator profile; no worker image or command comes from model input."""
+    default_id, profiles = _load_test_profiles()
+    selected = profile_id if profile_id is not None else default_id
+    if not isinstance(selected, str) or not _TEST_PROFILE_ID.fullmatch(selected):
+        raise ValueError("select a configured test profile or set MCP_LAB_DEFAULT_TEST_PROFILE")
+    profile = profiles.get(selected)
+    if profile is None:
+        raise ValueError("test profile is not in the operator-approved allowlist")
+    return {"id": selected, **profile}
 
 
 def claim_task(
