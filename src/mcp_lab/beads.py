@@ -385,7 +385,7 @@ def complete_run(
         _, workspace = resolve_workspace(run["workspace_id"])
         if str(workspace) != run["workspace_path"]:
             raise ValueError("registered workspace path changed after the run started")
-        with _workspace_store_lock(run["workspace_id"], exclusive=False):
+        with maintenance_lock(), _workspace_store_lock(run["workspace_id"], exclusive=False):
             store = workspace_store_path(run["workspace_id"], workspace)
             if store.is_symlink() or not store.is_dir():
                 raise ValueError("the run's Beads store is missing or unavailable")
