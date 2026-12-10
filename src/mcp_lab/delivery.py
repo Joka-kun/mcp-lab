@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any
 
 from mcp_lab.github import _github, _github_environment, repository_name
@@ -290,6 +291,112 @@ def export_run(
                     "summary": review.get("summary"),
                 },
             }
+
+
+def record_external_publication(
+    run_id: str,
+    *,
+    repository: str,
+    base: str,
+    base_commit: str,
+    branch: str,
+    commit_sha: str,
+    tree_sha: str,
+    pull_request_url: str,
+    draft: bool,
+    confirmed: bool,
+    require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
+    """Record a Draft PR created by ChatGPT's connected GitHub integration."""
+    if not confirmed:
+        raise ValueError("recording publication requires explicit user confirmation")
+    repository = repository_name(repository)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_commit):
+        raise ValueError("publication base commit is invalid")
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_sha):
+        raise ValueError("publication commit SHA is invalid")
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree_sha):
+        raise ValueError("publication tree SHA is invalid")
+    expected_branch = f"mcp-lab/run-{run_id[:12]}"
+    if branch != expected_branch:
+        raise ValueError("publication branch does not match the run's deterministic branch hint")
+    if (
+        not isinstance(base, str)
+        or not re.fullmatch(r"[A-Za-z0-9._/-]{1,255}", base)
+        or base.startswith(("/", "-"))
+        or base.endswith(("/", ".lock"))
+        or ".." in base
+        or "//" in base
+        or "@{" in base
+    ):
+        raise ValueError("publication base branch is invalid")
+    if draft is not True:
+        raise ValueError("the connected GitHub publication must be a Draft PR")
+    if not isinstance(pull_request_url, str) or len(pull_request_url) > 1024:
+        raise ValueError("publication pull request URL is invalid")
+    parsed = urlparse(pull_request_url)
+    expected_prefix = f"/{repository}/pull/"
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc.casefold() != "github.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith(expected_prefix)
+    ):
+        raise ValueError("publication URL must point to a pull request in the bound GitHub repository")
+    number_text = parsed.path[len(expected_prefix):]
+    if not re.fullmatch(r"[1-9][0-9]{0,11}", number_text):
+        raise ValueError("publication URL must contain a valid pull request number")
+    pull_request_number = int(number_text)
+    with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
+        review = run.get("review") or {}
+        latest_tree = (run.get("attempts") or [{}])[-1].get("verified_tree")
+        if (
+            run.get("status") != "verified"
+            or review.get("decision") != "approved"
+            or review.get("verified_tree") != latest_tree
+            or tree_sha != latest_tree
+            or base_commit != run.get("base_commit")
+        ):
+            raise ValueError("publication does not match the approved verified tree and source base")
+        project_id = run.get("project_id")
+        if not isinstance(project_id, str):
+            raise ValueError("the run has no registered GitHub project binding")
+        from mcp_lab.projects import get_project
+
+        project = get_project(project_id)
+        if (
+            project.repository is None
+            or repository_name(project.repository) != repository
+            or project.workspace_id != run.get("workspace_id")
+        ):
+            raise ValueError("publication repository does not match the registered project binding")
+        receipt = {
+            "provider": "github-connector",
+            "repository": repository,
+            "base": base,
+            "base_commit": base_commit,
+            "branch": branch,
+            "commit": commit_sha,
+            "tree": tree_sha,
+            "pull_request": {
+                "url": pull_request_url,
+                "number": pull_request_number,
+                "draft": True,
+            },
+        }
+        previous = run.get("delivery")
+        if previous is not None:
+            if previous != receipt:
+                raise ValueError("this run already has a different publication receipt")
+            return {"run_id": run_id, "changed": False, "delivery": previous}
+        run["delivery"] = receipt
+        _save(directory, run)
+        return {"run_id": run_id, "changed": True, "delivery": receipt}
 
 
 def publish_run(
