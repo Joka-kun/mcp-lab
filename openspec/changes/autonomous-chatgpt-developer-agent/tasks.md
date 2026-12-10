@@ -62,8 +62,8 @@
 - [x] Add Host Execution Broker local branch publication using a temporary index and create-only/CAS ref update, base-HEAD CAS, exact-tree verification, safe path/file-mode allowlist, dirty/untracked/ignored conflict checks and no worktree/index mutation.
 - [x] Expose `dev_publish_local` with explicit confirmation, current-attempt validation and an idempotent local publication receipt; keep GitHub publication optional.
 - [x] Add confirmed publication-receipt recording bound to the current attempt, base commit and verified tree.
-- [x] Scope broker Git writes to the configured project catalog and add an ACL setup script limited to `.git/objects`, `.git/refs` and `.git/logs`.
-- [x] Add regression tests for exact tree/parent, idempotency, stale HEAD, dirty/untracked collisions, audit receipt and unchanged worktree/index.
+- [x] Scope broker Git writes and the resolved Git common directory (including linked worktrees) to the configured project catalog; keep the ACL setup limited to `.git/objects`, `.git/refs` and `.git/logs`.
+- [x] Add regression tests for exact tree/parent, idempotency, stale HEAD, dirty/untracked collisions, external linked-worktree metadata, audit receipt and unchanged worktree/index.
 - [x] Remove Core-local patch-path submission and direct Core GitHub publishing from the MCP tool surface.
 - [x] Add unit/integration coverage for file safety, content patch submit, review, preview, export and receipt handoff.
 - [x] Disable Git external diff/textconv drivers in workspace status and candidate preview.
