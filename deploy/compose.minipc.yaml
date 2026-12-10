@@ -2,9 +2,8 @@ name: mcp-lab-live
 services:
   mcp:
     restart: unless-stopped
-    # Core and Broker share the same rootless UID/GID mapping for the UDS
-    # and shared state. Core never receives the Docker socket mount.
-    user: "65532:${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
+    # Core and Broker share the same mapped UID for the UDS and state.
+    # Core never receives the Docker socket mount or its supplementary group.
     depends_on:
       broker:
         condition: service_healthy
@@ -78,10 +77,17 @@ services:
       - --max-total-pids
       - "512"
       - --rootless-worker-user
-      - "65532:${MCP_LAB_BROKER_DOCKER_GID:?run scripts/prepare-rootless-broker.py first}"
+      - "65532:65532"
+      - --rootless-worker-group-add
+      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
+      - --staging-gid
+      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
     restart: unless-stopped
-    # Broker and rootless Workers share the same mapped host UID/GID.
-    user: "65532:${MCP_LAB_BROKER_DOCKER_GID:?run scripts/prepare-rootless-broker.py first}"
+    # Broker remains non-root; the socket group is supplementary and is
+    # shared only with isolated Workers for read-only bind-source traversal.
+    user: "65532:65532"
+    group_add:
+      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
     read_only: true
     network_mode: none
     cap_drop: [ALL]
