@@ -955,7 +955,7 @@ class BrokerService:
                 code="conflict",
             )
 
-        from mcp_lab.workspace_files import _safe_relative_path
+        from mcp_lab.workspace_files import WorkspaceFileError, _safe_relative_path
 
         with tempfile.TemporaryDirectory(prefix="git-publish-", dir=self.config.data_dir) as temporary:
             scratch = Path(temporary)
@@ -992,8 +992,43 @@ class BrokerService:
             for path in candidate_paths:
                 try:
                     _safe_relative_path(path)
-                except ValueError as exc:
+                except (ValueError, WorkspaceFileError) as exc:
                     raise BrokerError("candidate contains an unsafe repository path", code="invalid") from exc
+
+            # Only regular files are publishable. Git symlinks and gitlinks
+            # can alter host filesystem behavior when a user later checks out
+            # the branch, so reject them before creating the ref.
+            staged_result = git_run(
+                ["ls-files", "--stage", "-z", "--", *[f":(literal){path}" for path in candidate_paths]],
+                env=index_environment,
+                output_limit=256 * 1024,
+            )
+            if staged_result.returncode:
+                detail = (staged_result.stderr or staged_result.stdout).strip()[:1000]
+                raise BrokerError(f"could not inspect candidate file modes: {detail}", code="git_failed")
+            staged_paths: set[str] = set()
+            for record in staged_result.stdout.split("\0"):
+                if not record:
+                    continue
+                try:
+                    metadata, path = record.split("\t", 1)
+                    mode, blob_sha, stage_index = metadata.split(" ")
+                except ValueError as exc:
+                    raise BrokerError("Git returned an invalid staged file record", code="git_failed") from exc
+                if stage_index != "0" or mode not in {"100644", "100755"}:
+                    raise BrokerError("candidate contains a symlink, submodule or non-regular file", code="invalid")
+                staged_paths.add(path)
+            deleted_result = git_run(
+                ["diff", "--cached", "--diff-filter=D", "--name-only", "-z"],
+                env=index_environment,
+                output_limit=256 * 1024,
+            )
+            if deleted_result.returncode:
+                detail = (deleted_result.stderr or deleted_result.stdout).strip()[:1000]
+                raise BrokerError(f"could not inspect deleted candidate paths: {detail}", code="git_failed")
+            deleted_paths = {path for path in deleted_result.stdout.split("\0") if path}
+            if set(candidate_paths) != staged_paths | deleted_paths:
+                raise BrokerError("candidate contains an unsupported or unmerged Git entry", code="invalid")
 
             # Do not create a branch that would overwrite a dirty, untracked
             # or ignored user file when the operator later switches to it.
