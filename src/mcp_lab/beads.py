@@ -347,12 +347,35 @@ def complete_run(
         if not isinstance(base_commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_commit):
             raise ValueError("the run does not contain a valid base commit")
         reason = f"MCP Lab run {run_id} base {base_commit} tree {tree}"
+        local_publication = run.get("local_publication")
+        local_receipt = None
+        if local_publication is not None:
+            if (
+                not isinstance(local_publication, dict)
+                or local_publication.get("base_commit") != base_commit
+                or local_publication.get("tree_sha") != tree
+                or local_publication.get("attempt_id") != attempts[-1].get("id")
+                or not isinstance(local_publication.get("branch"), str)
+                or not isinstance(local_publication.get("commit_sha"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", local_publication["commit_sha"])
+            ):
+                raise ValueError("the local publication receipt does not match the current verified attempt")
+            local_receipt = {
+                "attempt_id": local_publication["attempt_id"],
+                "branch": local_publication["branch"],
+                "commit_sha": local_publication["commit_sha"],
+                "base_commit": base_commit,
+                "tree_sha": tree,
+            }
+            reason += f" local branch {local_receipt['branch']} commit {local_receipt['commit_sha']}"
         receipt = {
             "task_id": task_id,
             "reason": reason,
             "base_commit": base_commit,
             "verified_tree": tree,
         }
+        if local_receipt is not None:
+            receipt["local_publication"] = local_receipt
         previous = run.get("beads_outcome")
         if previous is not None and previous != receipt:
             raise ValueError("the run already has a different Beads outcome")
@@ -521,6 +544,7 @@ def inspect_task(
             "id": record["id"], "status": record["status"], "attempts": len(record["attempts"]),
             "spec_change": record.get("spec_change"),
             "pull_request": (record.get("delivery") or {}).get("pull_request"),
+            "local_publication": record.get("local_publication"),
         }
         if record.get("dispatch_wait"):
             run["dispatch_wait"] = record["dispatch_wait"]
