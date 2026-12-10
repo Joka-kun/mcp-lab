@@ -91,6 +91,10 @@ class BrokerConfig:
     max_total_memory_bytes: int = 8 * 1024 * 1024 * 1024
     max_total_pids: int = 256
     allowed_peer_uids: tuple[int, ...] = ()  # empty = any peer that can reach the socket
+    # The host adapter defaults to namespace root for rootless workers. A
+    # rootless Broker sidecar sets this to its own mapped UID/GID so workers
+    # can read the sidecar-owned staging tree without running as container root.
+    rootless_worker_user: str = "0:0"
 
 
 @dataclass
@@ -1313,7 +1317,7 @@ class BrokerService:
                 timeout_seconds=limits["timeout_seconds"],
                 pids_limit=limits["pids_limit"],
                 docker_host=self.config.docker_endpoint, container=worker.container,
-                rootless=self._rootless,
+                rootless=self._rootless, rootless_user=self.config.rootless_worker_user,
             )
         except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
             with worker.lock:
