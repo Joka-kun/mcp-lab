@@ -18,7 +18,6 @@ def unwrap(result: Any) -> Any:
 
 async def main() -> None:
     container_mode = os.environ.get("MCP_LAB_CONTAINER_MODE") == "1"
-    read_only = os.environ.get("MCP_LAB_READ_ONLY") == "1"
     root = Path(os.environ.get("MCP_LAB_ROOT", ".")).expanduser().resolve()
     env = os.environ.copy()
     command = os.environ.get("MCP_LAB_STDIO_COMMAND", "mcp-lab")
