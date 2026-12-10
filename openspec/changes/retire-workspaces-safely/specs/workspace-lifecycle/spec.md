@@ -42,3 +42,23 @@ MCP Lab SHALL unregister only the selected workspace metadata after an explicit 
 #### Scenario: Workspace files are never deleted
 - **WHEN** an operator unregisters a workspace whose directory exists
 - **THEN** MCP Lab removes registry metadata only and does not delete or modify any file under that directory
+
+### Requirement: Rename registered workspace metadata
+
+Full-mode MCP and the operator CLI SHALL rename a workspace by its existing ID and exact confirmed name. The operation SHALL keep its path, ID and history. If a linked project uses the exact previous workspace name, its name SHALL be updated atomically while retaining its ID.
+
+#### Scenario: Rename without registration changes
+
+- **WHEN** an authorized caller gives the registered ID, the exact current name and an unused valid name
+- **THEN** the workspace and a linked project using the previous name are renamed in one transaction
+- **AND** bindings, paths and execution records are preserved
+
+#### Scenario: Invalid request or name conflict
+
+- **WHEN** the current name does not match or a different record uses the requested name
+- **THEN** the operation refuses to change either record
+
+#### Scenario: Repeated successful request
+
+- **WHEN** the same rename is retried and the workspace already displays the requested normalized name
+- **THEN** the service returns the current workspace without writing either record

@@ -12,11 +12,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version of the MCP tool interface contract; bump when tool signatures or
-# their typed results change in a way clients must account for. Version 4:
-# lab_status now includes broker-aware capacity fields (broker_capacity,
-# effective_worker_capacity) alongside the legacy worker_capacity.
-MCP_INTERFACE_VERSION = 5
+# Version of the MCP tool contract. Version 6 adds full-mode workspace_rename.
+MCP_INTERFACE_VERSION = 6
 
 
 def current_project_root() -> Path:

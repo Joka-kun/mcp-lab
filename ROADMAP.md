@@ -2,6 +2,10 @@
 
 MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. Read current task status from the designated Beads database.
 
+## VPN registry and full MCP profile (2026-12-10)
+
+- Renamed the VPN project and workspace atomically. Both IDs, the checkout path and 697 workflow records were preserved. Codex now selects the full profile over its existing authenticated SSH connection. [Verification](openspec/changes/retire-workspaces-safely/vpn-rename-verification.md)
+
 ## Local project catalog (2026-12-10)
 
 - MCP v5 runs on the mini-PC from local source `cc7e6a0c`. The catalog is mounted read-only. Authenticated SSH opened the project-management profile with 17 tools. The Core-only rollout saved and verified a registry backup and retained its rollback image.

@@ -144,6 +144,12 @@ def _parser() -> argparse.ArgumentParser:
     workspace_add.add_argument("name")
     workspace_add.add_argument("path", type=Path)
     workspace_add.set_defaults(handler="workspace_add")
+    workspace_rename = workspace_commands.add_parser("rename", help="rename workspace metadata in place")
+    workspace_rename.add_argument("workspace_id", help="registered workspace ID")
+    workspace_rename.add_argument("name", help="new workspace name")
+    workspace_rename.add_argument("--confirm-name", required=True, help="exact current workspace name")
+    workspace_rename.set_defaults(handler="workspace_rename")
+
     workspace_remove = workspace_commands.add_parser(
         "remove", help="preview metadata-only unregister; pass --confirm-name to apply",
     )
@@ -618,6 +624,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             from mcp_lab.state import register_workspace
 
             _print_json(asdict(register_workspace(args.name, args.path)))
+            return 0
+        if args.handler == "workspace_rename":
+            from mcp_lab.state import rename_workspace
+
+            _print_json(asdict(rename_workspace(args.workspace_id, args.name, args.confirm_name)))
             return 0
         if args.handler == "workspace_remove":
             from mcp_lab.state import (

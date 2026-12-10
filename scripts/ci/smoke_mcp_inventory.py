@@ -49,7 +49,7 @@ async def main() -> None:
             }
             if not read_only:
                 expected_tools.update({
-                    "workspace_register", "workspace_unregister", "project_attach",
+                    "workspace_register", "workspace_unregister", "workspace_rename", "project_attach",
                     "infrastructure_plan", "infrastructure_confirm",
                     "infrastructure_recovery", "infrastructure_execute",
                     "infrastructure_reconcile",

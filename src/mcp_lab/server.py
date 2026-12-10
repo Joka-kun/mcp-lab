@@ -365,6 +365,13 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             return _workspace_info(register_workspace(name, path))
 
         @server.tool()
+        def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
+            """Rename a registered workspace and its matching project label. Confirm the exact current name."""
+            from mcp_lab.state import rename_workspace
+
+            return _workspace_info(rename_workspace(workspace_id, name, confirm_name))
+
+        @server.tool()
         def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
             """Unregister metadata only after exact-name confirmation and dependency checks."""
             from mcp_lab.state import unregister_workspace

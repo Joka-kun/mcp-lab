@@ -626,6 +626,44 @@ def unregister_workspace(workspace_id: str, confirm_name: str) -> Workspace | No
         return workspace
 
 
+def rename_workspace(workspace_id: str, name: str, confirm_name: str) -> Workspace:
+    """Rename registry labels atomically while retaining registered identities."""
+    normalized_name, name_key = _validate_name(name)
+    if not isinstance(confirm_name, str) or not confirm_name:
+        raise ValueError("exact workspace name confirmation is required")
+    with _database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, name, root_path, created_at FROM workspaces WHERE id = ?",
+            (workspace_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("workspace is not registered")
+        workspace = _from_row(row)
+        if workspace.name == normalized_name:
+            return workspace
+        if workspace.name != confirm_name:
+            raise ValueError("workspace confirmation name does not match exactly")
+        if connection.execute(
+            "SELECT 1 FROM workspaces WHERE name_key = ? AND id != ?", (name_key, workspace_id),
+        ).fetchone():
+            raise ValueError("workspace name is already in use")
+        project = connection.execute(
+            "SELECT id FROM projects WHERE workspace_id = ? AND name = ?",
+            (workspace_id, workspace.name),
+        ).fetchone()
+        if project is not None:
+            other_names = connection.execute("SELECT name FROM projects WHERE id != ?", (project["id"],))
+            if any(row["name"].casefold() == name_key for row in other_names):
+                raise ValueError("project name is already in use")
+            connection.execute("UPDATE projects SET name = ? WHERE id = ?", (normalized_name, project["id"]))
+        connection.execute(
+            "UPDATE workspaces SET name = ?, name_key = ? WHERE id = ?", (normalized_name, name_key, workspace_id),
+        )
+        connection.commit()
+        return Workspace(id=workspace.id, name=normalized_name, path=workspace.path, created_at=workspace.created_at)
+
+
 def _register_workspace(connection: sqlite3.Connection, name: str, canonical_path: str) -> Workspace:
     normalized_name, name_key = _validate_name(name)
     workspace_id = str(uuid.uuid4())

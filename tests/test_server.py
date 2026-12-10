@@ -55,7 +55,7 @@ _DEV_WRITE_TOOLS = {
 }
 FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
-    | {"workspace_register", "workspace_unregister", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
+    | {"workspace_register", "workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
 READ_ONLY_TOOL_SET = _BASE_TOOLS | _DEV_READ_TOOLS | _INFRA_READ_TOOLS
 
@@ -208,6 +208,34 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     found = unwrap_result(await client.call_tool("project_discover", {"query": "my project"}))
                     self.assertEqual(found[0]["project_id"], attached["id"])
                     self.assertEqual(found[0]["workspace_id"], attached["workspace_id"])
+
+    async def test_workspace_rename_preserves_project_and_workspace_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = root / "repo"
+            checkout.mkdir()
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=10)
+            other = root / "other"
+            other.mkdir()
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(root / "state")}):
+                async with Client(create_server()) as client:
+                    project = unwrap_result(await client.call_tool(
+                        "project_attach", {"name": "VPN/Tachyon", "path": str(checkout)},
+                    ))
+                    await client.call_tool("workspace_register", {"name": "Other", "path": str(other)})
+                    args = {"workspace_id": project["workspace_id"], "name": "VPN", "confirm_name": "VPN/Tachyon"}
+                    mismatch = await client.call_tool("workspace_rename", dict(args, confirm_name="wrong"))
+                    conflict = await client.call_tool("workspace_rename", dict(args, name="other"))
+                    self.assertTrue(mismatch.is_error)
+                    self.assertTrue(conflict.is_error)
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [project])
+                    renamed = unwrap_result(await client.call_tool("workspace_rename", args))
+                    retry = unwrap_result(await client.call_tool("workspace_rename", args))
+                    self.assertEqual(renamed, retry)
+                    self.assertEqual(renamed["id"], project["workspace_id"])
+                    self.assertEqual(renamed["path"], str(checkout))
+                    self.assertEqual(renamed["name"], "VPN")
+                    self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [dict(project, name="VPN")])
 
     async def test_workspace_unregister_preview_is_read_only_and_mutation_is_guarded(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:

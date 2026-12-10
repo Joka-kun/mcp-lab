@@ -39,3 +39,7 @@ Workspace metadata is stored in the MCP Lab state database. Projects reference w
 3. Build and deploy the candidate image; verify read-only preview, guarded refusal paths, workspace list, status and broker health.
 4. After the feature is running, preview all ten test registrations and remove only the nine explicitly temporary entries confirmed by ID and exact name with no blockers. Keep the existing capacity-test registration unless its use is reviewed.
 5. Roll back by redeploying the prior image. No schema migration or workspace-file changes require rollback.
+
+## Rename
+
+Base revision `116ad79d`. Rename is metadata-only in the existing registry transaction and maintenance barrier. Compare the exact previous label, allow no-op retries at the target, and reserve the casefolded workspace name. Update the linked project's label only when it shared the previous workspace label. Full mode and CLI expose the same operation. The project-management and read-only profiles keep their current scopes.

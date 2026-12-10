@@ -21,3 +21,8 @@
 - [x] 4.2 Deploy the candidate with rollback image retained; verify health, workspace list, read-only preview and broker status.
 - [x] 4.3 Preview all 10 test registrations; unregister only the nine stale generated entries after reviewing exact IDs, names and blockers, retain capacity-test unless reviewed, then verify workspace counts and confirm source directories and historical runs remain unchanged.
 - [x] 4.4 Update ROADMAP.md with implementation, test, deployment and cleanup evidence; verify the working tree is clean after commit.
+
+## 5. Confirmed metadata rename
+
+- [x] 5.1 Add transactional rename and full MCP and CLI entry points. Verify collisions, retry, stable IDs and linked project naming.
+- [ ] 5.2 Verify the live rename, full MCP profile and backup evidence.
