@@ -2,6 +2,31 @@
 
 ## ADDED Requirements
 
+### Requirement: MCP connection profiles preserve one stable tool catalog
+
+MCP Lab MUST advertise the same tool names and schemas to full, read-only and project-management connections. Permission ceilings MUST be enforced when a tool is invoked, not by hiding tools from the client.
+
+#### Scenario: Read-only connection
+
+- **WHEN** a client connects with the read-only permission profile
+- **THEN** it receives the same canonical tool catalog as a full connection
+- **AND** state-changing operations, source-file reads and publication handoff are denied at invocation
+- **AND** read-only status, task, specification and diagnostics operations remain available
+
+#### Scenario: Project-management connection
+
+- **WHEN** a client connects with the project-management profile
+- **THEN** it receives the same canonical tool catalog
+- **AND** catalog-scoped project attachment is allowed
+- **AND** every other state-changing operation is denied
+
+#### Scenario: Workspace registration boundary
+
+- **WHEN** ChatGPT needs to attach a project
+- **THEN** it discovers Git roots only inside the operator-configured project catalog
+- **AND** attaches only the explicitly selected result
+- **AND** MCP does not expose unrestricted absolute-path workspace registration
+
 ### Requirement: ChatGPT claims use operator-approved test profiles
 
 MCP Lab MUST resolve worker images and verification argv from an operator-owned allowlist rather than accepting arbitrary model-supplied commands or images.
