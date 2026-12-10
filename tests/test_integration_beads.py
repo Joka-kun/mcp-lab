@@ -140,6 +140,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }))
             self.assertFalse((repo / ".beads").exists())
             self.assertTrue((beads_dir / "embeddeddolt").is_dir())
+            self.assertTrue((beads_dir / "config.yaml").is_file())
             task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
             self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
 
