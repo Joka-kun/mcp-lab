@@ -162,6 +162,7 @@ def preview_run(run_id: str) -> dict[str, Any]:
             files = _parse_name_status_z(names)
             review = run.get("review") or {}
             delivery = run.get("delivery") or {}
+            local_publication = run.get("local_publication")
             project = None
             if run.get("project_id"):
                 from mcp_lab.projects import get_project
@@ -190,7 +191,8 @@ def preview_run(run_id: str) -> dict[str, Any]:
                 },
                 "project": project,
                 "pull_request": delivery.get("pull_request"),
-                "publication_started": bool(delivery),
+                "local_publication": local_publication,
+                "publication_started": bool(delivery or local_publication),
             }
 
 
