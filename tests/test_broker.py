@@ -1349,7 +1349,9 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
             if changed:
                 (checkout / changed).write_text("candidate update\n")
             if add:
-                (checkout / add).write_text("candidate new file\n")
+                added_path = checkout / add
+                added_path.parent.mkdir(parents=True, exist_ok=True)
+                added_path.write_text("candidate new file\n")
             if delete:
                 (checkout / delete).unlink()
             subprocess.run(["git", "add", "-A"], cwd=checkout, check=True, timeout=30)
@@ -1431,6 +1433,50 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(first["commit_sha"], second["commit_sha"])
         self.assertEqual(second["status"], "existing")
 
+    def test_local_publication_refuses_an_untracked_parent_file_for_nested_candidate(self):
+        patch, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
+        (self.publish_repo / "parent").write_text("user data\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(patch, tree))
+        self.assertEqual((self.publish_repo / "parent").read_text(), "user data\n")
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+
+    def test_local_publication_atomically_rejects_head_advance_during_ref_creation(self):
+        patch, tree = self._candidate()
+        from mcp_lab._process import run_bounded_process as real_runner
+
+        advanced = False
+
+        def advance_head_before_ref_transaction(argv, **kwargs):
+            nonlocal advanced
+            if (
+                not advanced
+                and Path(argv[0]).name == "git"
+                and "update-ref" in argv
+                and "--stdin" in argv
+            ):
+                subprocess.run(
+                    [
+                        "git", "-C", str(self.publish_repo),
+                        "-c", "user.name=T", "-c", "user.email=t@example.test",
+                        "commit", "--allow-empty", "-qm", "concurrent HEAD advance",
+                    ],
+                    check=True, timeout=30,
+                )
+                advanced = True
+            return real_runner(argv, **kwargs)
+
+        with patch(
+            "mcp_lab.broker.run_bounded_process",
+            side_effect=advance_head_before_ref_transaction,
+        ):
+            with self.assertRaisesRegex(BrokerError, "HEAD changed during publication"):
+                _handle(self.service, self._request(patch, tree))
+        self.assertTrue(advanced)
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+
     def test_local_publication_refuses_a_candidate_path_that_is_untracked(self):
         patch, tree = self._candidate(changed=None, add="collision.txt", delete=None)
         (self.publish_repo / "collision.txt").write_text("user data\n")
@@ -1497,14 +1543,14 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         patch, tree = self._candidate_special_entry(".env", symlink=False)
         with self.assertRaisesRegex(BrokerError, "unsafe repository path"):
             _handle(self.service, self._request(patch, tree))
-        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6"
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.assertFalse(branch_ref.exists())
 
     def test_local_publication_refuses_symlink_and_gitlink_entries(self):
         patch, tree = self._candidate_special_entry("outside-link", symlink=True)
         with self.assertRaisesRegex(BrokerError, "symlink, submodule or non-regular"):
             _handle(self.service, self._request(patch, tree))
-        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6"
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.assertFalse(branch_ref.exists())
 
     def test_broker_workspace_resolution_returns_the_registered_id(self):
