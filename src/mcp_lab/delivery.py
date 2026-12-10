@@ -145,6 +145,17 @@ def preview_run(run_id: str) -> dict[str, Any]:
             checkout, home, patch, tree = _snapshot(directory, stage, run)
             names = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--")
             diff_stat = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--")
+            try:
+                raw_diff = _git(
+                    checkout, home, "diff", "--cached", "--no-color",
+                    "--no-ext-diff", "--no-textconv", "--unified=3", "--",
+                    max_output_bytes=64 * 1024,
+                )
+                diff_preview = raw_diff[:32 * 1024]
+                diff_truncated = len(raw_diff) > 32 * 1024
+            except ValueError:
+                diff_preview = ""
+                diff_truncated = True
             if len(names) > 60_000:
                 raise ValueError("candidate file list exceeds the preview limit")
             files = _parse_name_status_z(names)
@@ -169,6 +180,8 @@ def preview_run(run_id: str) -> dict[str, Any]:
                 "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),
                 "files": files,
                 "diff_stat": diff_stat,
+                "diff_preview": diff_preview,
+                "diff_truncated": diff_truncated,
                 "review": {
                     "decision": review.get("decision"),
                     "verified_tree": review.get("verified_tree"),
