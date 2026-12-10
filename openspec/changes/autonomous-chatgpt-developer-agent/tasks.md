@@ -38,6 +38,13 @@
 - [x] Add unit and MCP schema tests proving arbitrary model-supplied commands/images are rejected.
 - [ ] Configure and qualify the production worker/test profiles on the canonical deployment.
 
+## 4b. Stable tool catalog and permission ceilings
+
+- [x] Advertise one canonical tool catalog across full, read-only and project-management connections.
+- [x] Enforce write, source-read and publication permissions at invocation time.
+- [x] Keep arbitrary workspace registration out of MCP; use catalog discovery and selected project attachment.
+- [x] Pin the 52-tool catalog and restricted-profile behavior in unit and CI smoke tests.
+
 ## 5. Workspace, patch, review and delivery
 
 - [x] Add bounded Git status and safe HEAD/worktree file reads.
