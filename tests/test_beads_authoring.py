@@ -117,6 +117,30 @@ class BeadsAuthoringTests(unittest.TestCase):
             issue_type="feature",
         )
 
+    def test_missing_project_store_resolves_to_private_workspace_state(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-without-beads"
+        workspace.mkdir()
+        state = root / "external-state"
+        with patch.dict("os.environ", {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Hermes Assist Studio", workspace)
+            store = beads.workspace_store_path(workspace_id.id)
+        self.assertEqual(store, state / "beads" / workspace_id.id)
+        self.assertFalse((workspace / ".beads").exists())
+
+    def test_workspace_store_rejects_a_symlinked_local_beads_path(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-with-beads-link"
+        workspace.mkdir()
+        outside = root / "outside-beads"
+        outside.mkdir()
+        (workspace / ".beads").symlink_to(outside, target_is_directory=True)
+        state = root / "symlink-state"
+        with patch.dict("os.environ", {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Symlink fixture", workspace)
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                beads.workspace_store_path(workspace_id.id)
+
     def test_create_is_idempotent_and_uses_workspace_prefix(self):
         first = self.create()
         second = self.create()
