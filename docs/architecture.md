@@ -56,7 +56,7 @@ Do not call an installed Home Lab AI-dev service, project registry, API, connect
 
 The first-party server uses the official MCP Python SDK 2.3.0 and starts over stdio. Its actual implementation is the only source of truth for the public MCP tool surface. Do not create a parallel generic tool registry or duplicate JSON Schema implementation.
 
-The canonical catalog is registered once in `src/mcp_lab/server.py`. MCP Interface v8 exposes the same stable 52-tool schema to full, read-only and project-management connections; permission ceilings are enforced at invocation time rather than by maintaining divergent catalogs. `tests/test_server.py` pins the catalog and its authority boundaries. Do not copy a second tool inventory into this document.
+The canonical catalog is registered once in `src/mcp_lab/server.py`. MCP Interface v9 exposes the same stable 53-tool schema to full, read-only and project-management connections; permission ceilings are enforced at invocation time rather than by maintaining divergent catalogs. `tests/test_server.py` pins the catalog and its authority boundaries. Do not copy a second tool inventory into this document.
 
 The tool surface is organized into a few domain families:
 - Core status, component inventory and bounded host diagnostics.
