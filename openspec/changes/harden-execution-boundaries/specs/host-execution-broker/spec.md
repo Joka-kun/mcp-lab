@@ -146,3 +146,69 @@ reach the worker filesystem.
 - **WHEN** the coordinator-owned staging directory is mutated after the copy was verified
 - **THEN** the worker still executes the frozen verified copy
 - **AND** the mutation never reaches the worker filesystem
+
+### Requirement: Docker-only rootless Broker deployment
+
+Production MCP Lab MUST run Core and the Host Execution Broker as Compose
+services from the same immutable image revision. The Broker MUST NOT require
+a persistent MCP Lab host systemd service. Core MUST NOT receive a Docker
+socket, Docker API endpoint, host network, privileged mode or additional
+capabilities. Only the Broker service MAY mount the rootless Docker socket.
+
+The Broker MUST run as an unprivileged identity inside the rootless Docker
+user namespace. Host UID/GID mappings MUST be resolved from the active
+daemon's mapping tables; implementations MUST NOT assume that container
+UID/GID values equal host UID/GID values. Docker socket access MUST be
+restricted to the Broker's mapped identity and MUST remain restricted after
+the daemon recreates its socket.
+
+Core and Broker MUST mount the project catalog, execution root, state and
+Broker UDS directory at identical absolute paths wherever those paths are
+used in Docker worker bind requests. A containerized Broker is valid when
+this same-path contract is met.
+
+The Broker's mapped identity MUST have read/traverse access to registered
+project worktrees and write access only to the Git object database, refs and
+reflogs required for the explicit local publication operation. It MUST NOT
+write ordinary worktree files, the real Git index, repository config, hooks,
+credentials or paths outside the registered catalog. The Core's project
+catalog mount MUST remain read-only.
+
+#### Scenario: Hardened Docker-only deployment
+
+- **WHEN** the production Compose stack is started
+- **THEN** Core and Broker run as separate services from the same image revision
+- **AND** only Broker mounts the rootless Docker socket
+- **AND** no persistent MCP Lab host systemd Broker service is required
+
+#### Scenario: Rootless identity mapping
+
+- **WHEN** the Broker container starts under rootless Docker
+- **THEN** the configured Broker UID/GID are resolved through the active daemon UID/GID maps
+- **AND** an absent or ambiguous mapping fails closed before Broker readiness
+
+#### Scenario: Rootless socket restart
+
+- **WHEN** the rootless Docker daemon recreates its Unix socket
+- **THEN** only the mapped Broker identity regains the required socket access
+- **AND** no world-writable mode, rootful Docker-group access or privileged host helper is introduced
+
+#### Scenario: Same-path worker bind mounts
+
+- **WHEN** Broker launches a worker using a registered project checkout
+- **THEN** every host bind source resolves at the same absolute path inside Broker and on the Docker host
+- **AND** the worker receives only the frozen Broker-owned staging copy
+
+#### Scenario: Git metadata-only publication
+
+- **WHEN** a confirmed local publication writes a branch and commit
+- **THEN** Broker can write the required Git objects, refs and reflogs
+- **AND** writes to worktree files, the real Git index, repository config, hooks and external paths are denied
+- **AND** the source worktree and real index remain unchanged
+
+#### Scenario: Core has no Docker authority
+
+- **WHEN** the Core service is inspected or compromised
+- **THEN** it has no Docker socket mount or direct Docker endpoint
+- **AND** worker execution remains possible only through the bounded Broker UDS protocol
+
