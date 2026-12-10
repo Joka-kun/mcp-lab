@@ -267,7 +267,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             store = store_root / workspace_id.id
             store.mkdir(mode=0o700)
             (store / "embeddeddolt").mkdir(mode=0o700)
-            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
             with (
                 patch("mcp_lab.artifacts.component_install_status") as component,
                 patch("mcp_lab.beads.run_bounded_process") as initialize,
@@ -276,7 +276,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             component.assert_not_called()
             initialize.assert_not_called()
             marker = state / f"beads-{workspace_id.id}.ready"
-            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1")
+            self.assertEqual(marker.read_bytes(), b"mcp-lab-beads-store-v1\n")
             self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
 
         self.assertEqual(resolved, store)
@@ -296,7 +296,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             (store / "embeddeddolt").mkdir(mode=0o700)
             (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
             marker = state / f"beads-{workspace_id.id}.ready"
-            marker.write_bytes(b"mcp-lab-beads-store-v1")
+            marker.write_bytes(b"mcp-lab-beads-store-v1\n")
             marker.chmod(0o600)
             with patch(
                 "mcp_lab.beads._workspace_store_lock",
