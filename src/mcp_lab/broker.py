@@ -834,11 +834,14 @@ class BrokerService:
             raise BrokerError("local Git publication requires explicit confirmation", code="forbidden")
         workspace_id, root = self._require_workspace(request.get("workspace_id"))
         run_id = request.get("run_id")
+        attempt_id = request.get("attempt_id")
         base_commit = request.get("base_commit")
         verified_tree = request.get("verified_tree")
         patch_b64 = request.get("patch_b64")
         if not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id):
             raise BrokerError("run_id must be a canonical 32-character hexadecimal ID", code="invalid")
+        if not isinstance(attempt_id, str) or not _RUN_ID.fullmatch(attempt_id):
+            raise BrokerError("attempt_id must be a canonical 32-character hexadecimal ID", code="invalid")
         if not isinstance(base_commit, str) or not _COMMIT_SHA.fullmatch(base_commit):
             raise BrokerError("base_commit must be a full Git commit SHA", code="invalid")
         if not isinstance(verified_tree, str) or not _COMMIT_SHA.fullmatch(verified_tree):
@@ -922,7 +925,7 @@ class BrokerService:
         if object_format not in {"sha1", "sha256"}:
             raise BrokerError("unsupported Git object format", code="unavailable")
         zero_sha = "0" * (40 if object_format == "sha1" else 64)
-        branch = f"mcp-lab/run-{run_id}"
+        branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
         branch_ref = f"refs/heads/{branch}"
 
         # Repeated publication for the same run is idempotent. Never move an
@@ -934,7 +937,7 @@ class BrokerService:
             existing_parent = checked(["rev-parse", f"{existing_commit}^"])
             if existing_tree == verified_tree and existing_parent == base_commit:
                 return {
-                    "status": "existing", "workspace_id": workspace_id,
+                    "status": "existing", "workspace_id": workspace_id, "attempt_id": attempt_id,
                     "branch": branch, "commit_sha": existing_commit,
                     "base_commit": base_commit, "tree_sha": verified_tree,
                     "worktree_modified": False, "index_modified": False,
@@ -1046,7 +1049,7 @@ class BrokerService:
                     raced_parent = checked(["rev-parse", f"{raced_commit}^"])
                     if raced_tree == verified_tree and raced_parent == base_commit:
                         return {
-                            "status": "existing", "workspace_id": workspace_id,
+                            "status": "existing", "workspace_id": workspace_id, "attempt_id": attempt_id,
                             "branch": branch, "commit_sha": raced_commit,
                             "base_commit": base_commit, "tree_sha": verified_tree,
                             "worktree_modified": False, "index_modified": False,
@@ -1060,7 +1063,7 @@ class BrokerService:
             if final_tree != verified_tree or final_parent != base_commit:
                 raise BrokerError("local branch receipt failed its post-write verification", code="error")
             return {
-                "status": "created", "workspace_id": workspace_id,
+                "status": "created", "workspace_id": workspace_id, "attempt_id": attempt_id,
                 "branch": branch, "commit_sha": commit,
                 "base_commit": base_commit, "tree_sha": verified_tree,
                 "worktree_modified": False, "index_modified": False,
