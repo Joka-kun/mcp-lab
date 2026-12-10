@@ -672,6 +672,9 @@ class BrokerService:
             raise ValueError("broker execution_root must not be a symlink")
         config.execution_root.mkdir(mode=0o710, parents=True, exist_ok=True)
         self._execution_root = config.execution_root.resolve(strict=True)
+        self._staging_gid = config.staging_gid if config.staging_gid is not None else os.getgid()
+        if self._staging_gid not in {os.getgid(), *os.getgroups()}:
+            raise ValueError("broker process must be a member of staging_gid for Docker bind-source access")
         execution_info = self._execution_root.lstat()
         if (
             not stat.S_ISDIR(execution_info.st_mode)
@@ -683,9 +686,6 @@ class BrokerService:
                 "broker execution_root must be writable by Broker and group-traversable "
                 "by the Docker daemon; prepare the shared state directory first"
             )
-        self._staging_gid = config.staging_gid if config.staging_gid is not None else os.getgid()
-        if self._staging_gid not in {os.getgid(), *os.getgroups()}:
-            raise ValueError("broker process must be a member of staging_gid for Docker bind-source access")
         if config.workspace_root is not None:
             workspace_root = config.workspace_root.resolve(strict=True)
             if not workspace_root.is_dir():
