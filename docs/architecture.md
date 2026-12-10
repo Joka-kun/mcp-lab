@@ -56,15 +56,16 @@ Do not call an installed Home Lab AI-dev service, project registry, API, connect
 
 The first-party server uses the official MCP Python SDK 2.3.0 and starts over stdio. Its actual implementation is the only source of truth for the public MCP tool surface. Do not create a parallel generic tool registry or duplicate JSON Schema implementation.
 
-The current MCP tools are:
-- lab_status — reports Core readiness, local-state readiness, registered workspace count and Developer profile qualification.
-- developer_components — reports the four upstream candidates and their qualification state.
-- host_diagnostics — reports bounded facts about the current runtime namespace, local interfaces and default IPv4 routes.
-- docker_inventory — lists limited container metadata only through an explicitly configured SSH Docker context.
-- workspace_list — lists only explicitly registered workspace metadata.
-- workspace_register — registers one operator-selected existing absolute directory.
-- codebase_search — invokes only the upstream Scout search operation, scoped to receipt-verified repository-relative files.
-- codebase_trace — invokes only the upstream Scout trace operation and labels its output navigation-only.
+The canonical catalog is registered once in `src/mcp_lab/server.py`. MCP Interface v8 exposes the same stable 52-tool schema to full, read-only and project-management connections; permission ceilings are enforced at invocation time rather than by maintaining divergent catalogs. `tests/test_server.py` pins the catalog and its authority boundaries. Do not copy a second tool inventory into this document.
+
+The tool surface is organized into a few domain families:
+- Core status, component inventory and bounded host diagnostics.
+- Explicit workspace/project discovery, attachment and metadata.
+- Native Developer Ecosystem operations: Beads tasks and ownership, workspace Git/files, OpenSpec lifecycle, Codebase Memory and Superpowers skills.
+- Isolated workflow execution: operator-approved profile discovery, claim, content patch submission, verification, independent review, preview/export and publication receipts.
+- Typed infrastructure target discovery, policy evaluation, plan/confirm/execute and interrupted-run reconciliation.
+
+The actual tool names, argument schemas and permission checks remain defined by the server implementation and its contract tests.
 
 The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap, explicit workspace add/list and canonical STDIO server startup. It is the local operator interface, not a second registry or execution engine.
 
