@@ -432,6 +432,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str, Any]:
         """Read one bounded UTF-8 file from HEAD or the explicitly selected safe worktree."""
+        require_write()
         from mcp_lab import developer
 
         return developer.read_workspace_file(workspace_id, path, revision)
