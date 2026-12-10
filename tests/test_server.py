@@ -327,7 +327,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         }) as resolved_profile,
                         patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
                         patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
-                        patch("mcp_lab.developer.submit_result", return_value={"status": "verified"}) as submit,
+                        patch("mcp_lab.developer.submit_patch", return_value={"status": "verified"}) as submit,
                         patch("mcp_lab.developer.heartbeat_work", return_value={"ownership_current": True}) as heartbeat,
                         patch("mcp_lab.developer.run_results", return_value={"status": "verified"}) as results,
                         patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
@@ -362,16 +362,13 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                             "t1", principal=principal, workspace_id="w1",
                         )
 
+                        patch_text = "diff --git a/example.py b/example.py\n"
                         submitted = await client.call_tool(
-                            "dev_submit",
-                            {"run_id": "r1", "patch_path": "/tmp/p.patch",
-                             "agent_id": "agent-a", "attempt_id": "tok"},
+                            "dev_submit_patch",
+                            {"run_id": "r1", "attempt_id": "tok", "patch": patch_text},
                         )
                         self.assertEqual(unwrap_result(submitted), {"status": "verified"})
-                        submit.assert_called_once_with(
-                            "r1", patch_path="/tmp/p.patch", executor=None,
-                            principal=principal, agent_id="agent-a", attempt_id="tok",
-                        )
+                        submit.assert_called_once_with("r1", "tok", patch_text)
 
                         renewed = await client.call_tool(
                             "dev_heartbeat", {"run_id": "r1", "attempt_id": "tok"},
