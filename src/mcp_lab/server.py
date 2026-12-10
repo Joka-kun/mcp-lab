@@ -405,7 +405,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         from mcp_lab.projects import attach_project
 
         return ProjectInfo(**asdict(attach_project(
-            name, path=Path(path), repository=None, remote=None, catalog_only=project_management,
+            name, path=Path(path), repository=None, remote=None, catalog_only=True,
         )))
 
     @server.tool()
