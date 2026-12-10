@@ -108,7 +108,7 @@ services:
       # Mount a dedicated directory, not the socket inode: the Broker must
       # see a newly-created socket after a rootless daemon restart.
       - type: bind
-        source: ${MCP_LAB_DOCKER_SOCKET_DIR:?run scripts/prepare-rootless-broker.py first}
+        source: ${MCP_LAB_DOCKER_SOCKET_DIR:?run python3 scripts/prepare-rootless-broker.py --apply}
         target: /run/docker-host
         read_only: true
     healthcheck:
