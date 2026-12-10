@@ -31,6 +31,13 @@
 - [x] Add regression coverage for stale expected HEAD and dirty workspace behavior.
 - [ ] Execute native index/search/trace smoke on the canonical MCP Lab workspace and verify a fresh receipt.
 
+## 4a. Operator-approved execution profiles
+
+- [x] Add an operator-owned JSON profile allowlist for worker images and fixed test argv.
+- [x] Expose profile discovery and accept only profile IDs in the MCP claim tool.
+- [x] Add unit and MCP schema tests proving arbitrary model-supplied commands/images are rejected.
+- [ ] Configure and qualify the production worker/test profiles on the canonical deployment.
+
 ## 5. Workspace, patch, review and delivery
 
 - [x] Add bounded Git status and safe HEAD/worktree file reads.
