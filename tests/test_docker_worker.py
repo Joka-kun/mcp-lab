@@ -81,6 +81,17 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         index = argv.index("--user")
         self.assertEqual(argv[index + 1], "0:0")
 
+    def test_rootless_worker_can_share_the_broker_sidecar_identity(self):
+        argv = self._launch(rootless=True, rootless_user="65532:65532")["argv"]
+        index = argv.index("--user")
+        self.assertEqual(argv[index + 1], "65532:65532")
+
+    def test_rootless_worker_identity_must_be_a_bounded_numeric_pair(self):
+        for value in ("65532", "65536:65532", "-1:0", "root:root", "1:2:3"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "numeric UID:GID pair"):
+                    self._launch(rootless=True, rootless_user=value)
+
     def test_bootstrap_binds_checkout_and_state_to_disposable_paths(self):
         self.assertIn('os.environ["MCP_LAB_ROOT"] = "/tmp/work"', docker_worker._BOOT)
         self.assertIn('os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"', docker_worker._BOOT)
