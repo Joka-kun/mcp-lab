@@ -28,6 +28,7 @@ ChatGPT должен самостоятельно вести обычную ин
 3. Не настроен и не квалифицирован независимый reviewer через `MCP_LAB_REVIEWER`.
 4. Для `MCP_Lab` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
 5. Полная цепочка Beads → patch → Worker → review → preview → локальная ветка или GitHub Draft PR → receipt → completion ещё не прошла на живом каталоге v9.
+6. Строгий Docker-only deployment пока не достигнут: Core и Worker контейнеризированы, но Host Execution Broker поставляется как host-side systemd service template. Это сохраняет реальный host UID 65532 и metadata-only ACL при rootless Docker. Нельзя просто перенести процесс в Compose: rootless Docker отображает container UID 0 в UID daemon-пользователя, а UID n≥1 — в subordinate UID range; ACL для host UID 65532 не совпадёт с container UID 65532. Нужен безопасный Docker-only socket/metadata-writer design без полного RW доступа к project tree; до этого Broker остаётся явным host helper, не production deployment.
 
 ### Критерии приёмки
 
