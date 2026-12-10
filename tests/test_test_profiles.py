@@ -29,7 +29,17 @@ class OperatorTestProfileTests(unittest.TestCase):
         with self.profile_environment():
             listed = developer.list_test_profiles()
             self.assertEqual(listed["default_profile_id"], "python-tests")
-            self.assertEqual([item["id"] for item in listed["profiles"]], ["lint", "python-tests"])
+            self.assertEqual(
+                listed["profiles"],
+                [
+                    {"id": "lint", "default": False},
+                    {"id": "python-tests", "default": True},
+                ],
+            )
+            serialized = json.dumps(listed)
+            self.assertNotIn("worker_image", serialized)
+            self.assertNotIn('"check"', serialized)
+            self.assertNotIn("/usr/local/bin/python", serialized)
             resolved = developer.resolve_test_profile()
             self.assertEqual(resolved["id"], "python-tests")
             self.assertEqual(resolved["worker_image"], "mcp-lab:test-worker")
