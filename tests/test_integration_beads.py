@@ -164,7 +164,6 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "task_id": task_id, "workspace_id": workspace_id,
                 "worker_image": "fixture",
                 "check": ["/usr/local/bin/python", "-m", "pytest"],
-                "patch": PATCH,
             }))
             self.assertEqual(claimed["status"], "claimed", claimed)
             run_id, token = claimed["run_id"], claimed["attempt_id"]
