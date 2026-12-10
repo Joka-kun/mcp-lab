@@ -74,6 +74,7 @@ expected_gid = int(os.environ["MCP_LAB_PROBE_GID"])
 
 assert os.getuid() == expected_uid, (os.getuid(), expected_uid)
 assert os.getgid() == expected_gid, (os.getgid(), expected_gid)
+assert int(os.environ["MCP_LAB_SOCKET_GID"]) in os.getgroups(), "Docker socket group is not supplementary"
 assert os.access(state, os.W_OK | os.X_OK), "Broker UID cannot write shared state"
 assert os.access(projects, os.R_OK | os.X_OK), "Broker UID cannot read project catalog"
 assert not os.access(projects, os.W_OK | os.X_OK), "Broker unexpectedly has project-catalog write access"
@@ -229,11 +230,13 @@ def resolve_container_identity(
 
 
 def probe_socket_access(
-    docker: list[str], image: str, socket_dir: Path, container_uid: int, container_gid: int,
+    docker: list[str], image: str, socket_dir: Path, container_uid: int,
+    container_gid: int, container_socket_gid: int,
 ) -> None:
     command = docker + [
         "run", "--rm", "--network", "none", "--read-only", "--cap-drop=ALL",
         "--security-opt=no-new-privileges", "--user", f"{container_uid}:{container_gid}",
+        "--group-add", str(container_socket_gid),
         "--mount", f"type=bind,src={socket_dir},dst=/run/docker-host,readonly",
         "--entrypoint", "/usr/bin/docker", image,
         "--host", "unix:///run/docker-host/docker.sock", "info", "--format", "{{.ID}}",
@@ -301,10 +304,12 @@ def create_bind_probe(state_root: Path, broker_host_uid: int, socket_host_gid: i
 def probe_all_access(
     docker: list[str], image: str, socket_dir: Path, state_root: Path, projects_root: Path,
     probe_repo: Path, probe_dir: Path, container_uid: int, container_gid: int,
+    container_socket_gid: int,
 ) -> None:
     command = docker + [
         "run", "--rm", "--network", "none", "--read-only", "--cap-drop=ALL",
         "--security-opt=no-new-privileges", "--user", f"{container_uid}:{container_gid}",
+        "--group-add", str(container_socket_gid),
         "--mount", f"type=bind,src={state_root},dst={state_root}",
         "--mount", f"type=bind,src={projects_root},dst={projects_root}",
         "--mount", f"type=bind,src={socket_dir},dst=/run/docker-host,readonly",
@@ -314,6 +319,7 @@ def probe_all_access(
         "--env", f"MCP_LAB_STAGE_PROBE={probe_dir}",
         "--env", f"MCP_LAB_PROBE_UID={container_uid}",
         "--env", f"MCP_LAB_PROBE_GID={container_gid}",
+        "--env", f"MCP_LAB_SOCKET_GID={container_socket_gid}",
         "--entrypoint", "/opt/mcp-lab/.venv/bin/python", image, "-c", ACCESS_PROBE,
     ]
     run(command, timeout=90)
@@ -408,7 +414,9 @@ def main() -> int:
         host_uid, container_socket_gid = resolve_container_identity(
             docker, args.image, socket_info.st_gid, args.container_uid, args.container_gid,
         )
-        probe_socket_access(docker, args.image, socket_dir, args.container_uid, container_socket_gid)
+        probe_socket_access(
+            docker, args.image, socket_dir, args.container_uid, args.container_gid, container_socket_gid,
+        )
 
         probe_repo = args.probe_repo
         if not str(probe_repo):
@@ -448,7 +456,7 @@ def main() -> int:
         try:
             probe_all_access(
                 docker, args.image, socket_dir, state_root, projects_root, probe_repo, probe_dir,
-                args.container_uid, container_socket_gid,
+                args.container_uid, args.container_gid, container_socket_gid,
             )
         finally:
             sudo("rm", "-rf", str(probe_dir))
