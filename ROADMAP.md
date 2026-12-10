@@ -1,5 +1,11 @@
 # MCP Lab roadmap
 
+## Live Beads recovery and Scout preflight (2026-12-10)
+
+- Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The hosted Beads tool call remains to be checked. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
+- Dirty-tree Scout preflight measured 184.17 → 22.60 ms median by moving binary hashing after the clean-tree check. Shared Beads process environment across all three paths. Removed six generated package metadata files.
+- GitHub Actions rejected both PR checks before running a job because of account payment or spending limits. Local Docker tests, native qualification and Gitleaks completed.
+
 ## Executor and developer checks (2026-12-10)
 
 - Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture and on the live registered Home_Music/upstream project after Core-only rollout of `10efa946`. The operator confirmed that hosted ChatGPT returned `embedder.app.geometry.facets` with verified coverage. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)

@@ -1,3 +1,0 @@
-- [x] Qualify the narrow native bind and shared adapter.
-- [ ] Back up the live task store and deploy the owner-scoped access.
-- [ ] Verify ready tasks through the live MCP connection and record rollback evidence.
