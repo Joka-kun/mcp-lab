@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0026 and ADR 0027.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0026, ADR 0027 and proposed ADR 0028.
 
 ## 1. Objective
 
@@ -28,16 +28,21 @@ Build the smallest self-hosted platform that provides one coherent MCP product s
 This diagram includes planned connectivity. The shipped Core runs as one stdio process, with a standalone Compose package. Tunnel and remote-client acceptance are tracked in the roadmap. Split a process or container only for a real dependency, state or privilege boundary.
 
 The hardened execution path is a privilege chain, not a convenience hop:
-MCP clients → Core (MCP tools, coordinator, queues, SQLite journal) → Host
-Execution Broker (separate deployment-host service, UDS 0600 + SO_PEERCRED,
-image allowlist, aggregate resource admission, checkout provenance binding,
-audit) → isolated Docker Workers. Broker execution is mandatory in the
-deployment template (`MCP_LAB_EXECUTION_MODE=broker`) and is the fail-closed
-default; direct Docker execution exists only in the explicitly selected
-local development mode. The broker runs on the host because worker bind
-mounts must resolve to paths identical on the host and inside the Core
-container. See [ADR 0027](adr/0027-hardened-execution-boundaries.md) and
-[docs/execution-broker.md](execution-broker.md).
+MCP clients → Core (MCP tools, coordinator, queues, SQLite journal; no Docker
+socket) → Broker sidecar (target: separate non-root Compose service, UDS 0600
++ SO_PEERCRED, rootless Docker socket, image allowlist, aggregate resource
+admission, checkout provenance binding, audit) → isolated Docker Workers.
+Core and Broker must use the same immutable image revision and identical
+absolute bind paths for project, state and execution roots. Only Broker may
+mount the rootless Docker socket; mapped host identity and metadata-only Git
+ACLs must be qualified across daemon restarts. The current branch still
+contains an unqualified host-side adapter, which is not an accepted
+production deployment and must not be installed. Broker execution remains
+mandatory and fail-closed; direct Docker execution exists only in explicit
+local development mode. See [ADR 0027](adr/0027-hardened-execution-boundaries.md),
+[proposed ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md),
+[OpenSpec design](../openspec/changes/harden-execution-boundaries/design.md)
+and [execution-broker.md](execution-broker.md).
 
 ## 3. Product ownership and independence
 
