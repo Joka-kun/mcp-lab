@@ -487,6 +487,11 @@ class OpenSpecAdapterTests(unittest.TestCase):
         )
         self.assertEqual(read["sha256"], result["sha256"])
 
+    def test_artifact_reader_rejects_fifo_without_blocking(self):
+        os.mkfifo(self.change / "proposal.md")
+        with self.assertRaisesRegex(OpenSpecError, "regular file"):
+            read_artifact(self.workspace_id, "add-feature", "proposal")
+
     def test_artifact_reader_and_writer_reject_symlinks_and_traversal(self):
         outside = self.root / "outside.md"
         outside.write_text("outside\n", encoding="utf-8")
