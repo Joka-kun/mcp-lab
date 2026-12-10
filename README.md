@@ -157,13 +157,12 @@ mcp-lab status
 mcp-lab components list
 mcp-lab components health
 mcp-lab bootstrap --profile developer
-mcp-lab components install beads --version 1.3.3
-mcp-lab components activate beads 1.3.3 --confirm
-mcp-lab components rollback beads --confirm
+mcp-lab components list
+mcp-lab components health
 mcp-lab server run
 ~~~
 
-The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
+The component bootstrap installs pinned Beads, OpenSpec and Codebase Memory candidates into project-local state after checksum verification. It already stages the manifest-pinned versions, so the quick-start sequence does not repeat `components install` or `components activate`; use those commands only for an explicit version change. Superpowers remains agent-side; it is not installed as a daemon. Installation alone does not mean a component is activated or qualified. Codebase Memory cache and index receipts remain in ignored product-local state; indexing requires a clean Git root and explicit coverage paths.
 
 New component payloads and receipts are stored under the selected checkout's `.state/components/`, separate from the SQLite registry at `.state/registry/state.sqlite3`. Inventory prefers bundled payloads, then project-local installs, then valid legacy installs under the configured registry state. Legacy files are read in place; MCP Lab does not move or delete them.
 
