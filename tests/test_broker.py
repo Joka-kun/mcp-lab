@@ -546,7 +546,7 @@ class CoreHasNoDockerSocketTests(unittest.TestCase):
         self.assertNotIn("/var/run/docker", base_core + core)
         self.assertNotIn("MCP_LAB_DOCKER_SOCKET_DIR", core)
         self.assertIn("MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock", core)
-        self.assertIn('user: "65532:${MCP_LAB_BROKER_DOCKER_GID', core)
+        self.assertNotIn("MCP_LAB_BROKER_DOCKER_GID", core)
 
         self.assertIn("MCP_LAB_DOCKER_SOCKET_DIR", broker)
         self.assertIn("target: /run/docker-host", broker)
@@ -555,9 +555,13 @@ class CoreHasNoDockerSocketTests(unittest.TestCase):
         self.assertIn("network_mode: none", broker)
         self.assertIn("cap_drop: [ALL]", broker)
         self.assertIn("no-new-privileges:true", broker)
-        self.assertIn('user: "65532:${MCP_LAB_BROKER_DOCKER_GID', broker)
+        self.assertIn('user: "65532:65532"', broker)
+        self.assertIn("group_add:", broker)
+        self.assertIn("MCP_LAB_BROKER_DOCKER_GID", broker)
         self.assertIn("--rootless-worker-user", broker)
-        self.assertIn('65532:${MCP_LAB_BROKER_DOCKER_GID', broker)
+        self.assertIn('65532:65532', broker)
+        self.assertIn("--rootless-worker-group-add", broker)
+        self.assertIn("--staging-gid", broker)
         self.assertNotIn("docker.sock", core, "Core must never receive the Docker socket")
 
 
