@@ -1362,11 +1362,12 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
             ).strip()
             return patch, tree
 
-    def _request(self, patch, tree, *, run_id="f3c077fce7e644dab214cbbed08208d6", confirmed=True):
+    def _request(self, patch, tree, *, run_id="f3c077fce7e644dab214cbbed08208d6", attempt_id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", confirmed=True):
         return {
             "operation": "workspace.git.publish",
             "workspace_id": self.publish_workspace_id,
             "run_id": run_id,
+            "attempt_id": attempt_id,
             "base_commit": self.base_commit,
             "verified_tree": tree,
             "patch_b64": base64.b64encode(patch).decode("ascii"),
@@ -1384,7 +1385,7 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
 
         result = _handle(self.service, self._request(patch, tree))
 
-        branch_ref = f"refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6"
+        branch_ref = f"refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.assertEqual(result["status"], "created")
         self.assertEqual(result["workspace_id"], self.publish_workspace_id)
         self.assertEqual(result["tree_sha"], tree)
@@ -1435,7 +1436,7 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         (self.publish_repo / "collision.txt").write_text("user data\n")
         with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
             _handle(self.service, self._request(patch, tree))
-        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6"
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.assertFalse(branch_ref.exists())
         self.assertEqual((self.publish_repo / "collision.txt").read_text(), "user data\n")
 
