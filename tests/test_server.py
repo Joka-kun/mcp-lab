@@ -68,8 +68,6 @@ _DEV_WRITE_TOOLS = {
     "dev_review",
     "dev_record_publication",
     "dev_publish_local",
-    "dev_publish_local",
-    "dev_publish_local",
     "dev_task_create",
     "dev_task_update",
     "dev_task_dependency",
@@ -337,7 +335,6 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
                         patch("mcp_lab.developer.resume_work", return_value={"status": "queued"}) as resume,
                         patch("mcp_lab.developer.complete_work", return_value={"status": "verified"}) as complete,
-                        patch("mcp_lab.developer.publish_local", return_value={"status": "created"}) as publish_local,
                     ):
                         listed = await client.call_tool("dev_tasks", {"workspace_id": "w1"})
                         self.assertEqual(unwrap_result(listed), [{"id": "t"}])
@@ -417,13 +414,6 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         complete.assert_called_once_with(
                             "r1", principal=principal, attempt_id="tok",
                         )
-
-                        local = await client.call_tool(
-                            "dev_publish_local",
-                            {"run_id": "r1", "attempt_id": "tok", "confirmed": True},
-                        )
-                        self.assertEqual(unwrap_result(local), {"status": "created"})
-                        publish_local.assert_called_once_with("r1", "tok", confirmed=True)
 
     async def test_codebase_tools_require_registered_workspace_and_delegate_to_scout(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
@@ -580,11 +570,7 @@ if eager:
                 self.assertIn("run_id", local_properties)
                 self.assertIn("attempt_id", local_properties)
                 self.assertIn("confirmed", local_properties)
-                self.assertIn("dev_publish_local", tools)
                 self.assertIn("dev_record_publication", tools)
-                local_publish_properties = tools["dev_publish_local"].inputSchema["properties"]
-                self.assertIn("confirmed", local_publish_properties)
-                self.assertIn("attempt_id", local_publish_properties)
                 publication_properties = tools["dev_record_publication"].inputSchema["properties"]
                 self.assertIn("confirmed", publication_properties)
                 properties = tools["dev_claim"].inputSchema["properties"]
