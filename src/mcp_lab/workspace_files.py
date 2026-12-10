@@ -72,7 +72,7 @@ def _safe_relative_path(value: str) -> tuple[str, ...]:
     name = path.name.casefold()
     if name in _SECRET_NAMES or (name.startswith(".env.") and name not in {".env.example", ".env.sample", ".env.template"}):
         raise WorkspaceFileError("credential and environment files are not readable")
-    if Path(name).suffix in _SECRET_SUFFIXES:
+    if name in _SECRET_SUFFIXES or any(name.endswith(suffix) for suffix in _SECRET_SUFFIXES):
         raise WorkspaceFileError("credential and key files are not readable")
     return path.parts
 
@@ -187,8 +187,8 @@ def git_status(workspace_id: str) -> dict[str, Any]:
         "clean": not changes,
         "changed_files": changes,
         "truncated": len(changes) >= _MAX_STATUS_ENTRIES,
-        "unstaged_diff_stat": _git(root, "diff", "--stat", "--", max_output=16_384),
-        "staged_diff_stat": _git(root, "diff", "--cached", "--stat", "--", max_output=16_384),
+        "unstaged_diff_stat": _git(root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
+        "staged_diff_stat": _git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
     }
 
 
