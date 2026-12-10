@@ -179,6 +179,112 @@ def preview_run(run_id: str) -> dict[str, Any]:
             }
 
 
+def export_run(
+    run_id: str, *, require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
+    """Export bounded text-file operations for ChatGPT's connected GitHub API."""
+    with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
+        review = run.get("review") or {}
+        if run.get("status") != "verified" or review.get("decision") != "approved":
+            raise ValueError("publication export requires a verified run and approved review")
+        expected_tree = review.get("verified_tree")
+        if not isinstance(expected_tree, str) or expected_tree not in {
+            (run.get("attempts") or [{}])[-1].get("verified_tree"),
+        }:
+            raise ValueError("the review does not match the latest verified tree")
+        project_id = run.get("project_id")
+        if not isinstance(project_id, str):
+            raise ValueError("attach this workspace to a GitHub project before publication")
+        from mcp_lab.projects import get_project
+
+        project = get_project(project_id)
+        if (
+            not project.repository
+            or project.workspace_id != run.get("workspace_id")
+        ):
+            raise ValueError("the run needs a GitHub project binding to its registered workspace")
+        repository = repository_name(project.repository)
+        with _workflow_scratch(directory) as stage:
+            checkout, home, patch, tree = _snapshot(directory, stage, run)
+            if tree != expected_tree:
+                raise ValueError("the exported candidate does not match the approved tree")
+            names = _git(
+                checkout, home, "diff", "--cached", "--no-ext-diff",
+                "--no-textconv", "--name-status", "-z", "--",
+            )
+            if len(names) > 60_000:
+                raise ValueError("candidate file list exceeds the export limit")
+            changes = _parse_name_status_z(names)
+            if not changes:
+                raise ValueError("the verified candidate contains no changed files")
+            exported: list[dict[str, Any]] = []
+            total_bytes = 0
+            for change in changes:
+                status = change["status"]
+                if status[0] == "D":
+                    exported.append({"action": "delete", "path": change["path"]})
+                    continue
+                if status[0] == "R":
+                    exported.append({"action": "delete", "path": change["old_path"]})
+                path = change["path"]
+                listing = _git(
+                    checkout, home, "--literal-pathspecs", "ls-files",
+                    "--stage", "-z", "--", path,
+                )
+                record = listing.split("\0", 1)[0]
+                try:
+                    metadata, listed_path = record.split("\t", 1)
+                    mode, blob_sha, stage_index = metadata.split(" ")
+                except ValueError as exc:
+                    raise ValueError("Git returned an invalid staged file record") from exc
+                if (
+                    listed_path != path
+                    or stage_index != "0"
+                    or mode not in {"100644", "100755"}
+                    or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", blob_sha)
+                ):
+                    raise ValueError("only staged regular text files can be exported to GitHub")
+                content = _git_large(
+                    checkout, home, "cat-file", "blob", blob_sha,
+                    max_output_bytes=256 * 1024 + 1024,
+                )
+                if "\x00" in content or "\ufffd" in content:
+                    raise ValueError(f"candidate file is binary or not valid UTF-8: {path}")
+                payload_size = len(content.encode("utf-8"))
+                if payload_size > 256 * 1024:
+                    raise ValueError(f"candidate file exceeds the 256 KiB export limit: {path}")
+                total_bytes += payload_size
+                if total_bytes > 2 * 1024 * 1024:
+                    raise ValueError("candidate export exceeds the 2 MiB aggregate limit")
+                exported.append({
+                    "action": "write",
+                    "path": path,
+                    "mode": mode,
+                    "content": content,
+                    "blob_sha": blob_sha,
+                    "size_bytes": payload_size,
+                })
+            return {
+                "run_id": run_id,
+                "workspace_id": run["workspace_id"],
+                "project_id": project.id,
+                "repository": repository,
+                "base_commit": run["base_commit"],
+                "verified_tree": tree,
+                "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),
+                "branch_hint": f"mcp-lab/run-{run_id[:12]}",
+                "files": exported,
+                "total_bytes": total_bytes,
+                "review": {
+                    "decision": review.get("decision"),
+                    "verified_tree": review.get("verified_tree"),
+                    "summary": review.get("summary"),
+                },
+            }
+
+
 def publish_run(
     run_id: str, repository: str, base: str, confirmed: bool, *,
     require_beads_attempt: str | None = None,
