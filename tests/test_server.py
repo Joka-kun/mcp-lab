@@ -535,13 +535,22 @@ if eager:
             "MCP_LAB_TEST_PROFILES_JSON": json.dumps(profiles),
             "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
         }, clear=False):
+            # The same read-only discovery surface is advertised to every
+            # connection profile, but only safe identifiers leave the Core.
+            for connection_profile in ({}, {"read_only": True}, {"project_management": True}):
+                async with Client(create_server(**connection_profile)) as client:
+                    listed = unwrap_result(await client.call_tool("dev_test_profiles", {}))
+                    self.assertEqual(listed["default_profile_id"], "python-tests")
+                    self.assertEqual(
+                        listed["profiles"],
+                        [{"id": "python-tests", "default": True}],
+                    )
+                    serialized = json.dumps(listed)
+                    self.assertNotIn("worker_image", serialized)
+                    self.assertNotIn('"check"', serialized)
+                    self.assertNotIn("/usr/local/bin/python", serialized)
+
             async with Client(create_server()) as client:
-                listed = unwrap_result(await client.call_tool("dev_test_profiles", {}))
-                self.assertEqual(listed["default_profile_id"], "python-tests")
-                self.assertEqual(listed["profiles"][0]["id"], "python-tests")
-                self.assertEqual(listed["profiles"], [{"id": "python-tests"}])
-                self.assertNotIn("worker_image", json.dumps(listed))
-                self.assertNotIn("check", json.dumps(listed))
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                 self.assertNotIn("dev_submit", tools)
                 self.assertNotIn("dev_publish", tools)
