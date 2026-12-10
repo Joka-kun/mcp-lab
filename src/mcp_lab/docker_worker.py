@@ -32,6 +32,12 @@ def skip_source_objects(directory, names):
 
 shutil.copytree('/source', '/tmp/work', symlinks=True, ignore=skip_source_objects)
 os.chdir('/tmp/work')
+# Tests and tools must resolve the staged candidate, never the worker image's
+# baked-in /var/lib/mcp-lab checkout or state directory. Keep all test state
+# ephemeral and writable on the worker's bounded /tmp tmpfs.
+os.environ["MCP_LAB_ROOT"] = "/tmp/work"
+os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"
+Path(os.environ["MCP_LAB_STATE_DIR"]).mkdir(mode=0o700, parents=True, exist_ok=True)
 # The source is mounted read-only. Git reads existing objects through the
 # alternate and writes new objects only to the disposable local directory.
 object_info = Path('.git/objects/info')
