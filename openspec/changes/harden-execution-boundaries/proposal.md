@@ -26,9 +26,15 @@ another project to run under a permitted ID.
 - Bind every worker checkout to its registered workspace through Git
   provenance: the checkout must be a standalone repository whose HEAD commit
   exists in the workspace object store.
-- Template the hardened production topology: Core container in broker mode
-  with identical-path state/socket binds and the broker as a deployment-host
-  service unit.
+- Define the hardened production topology as two Compose services from
+  one immutable image revision: Core in broker mode and a separate unprivileged
+  Broker sidecar. Only Broker receives the rootless Docker socket; Core remains
+  socket-free. Both services use identical absolute host/container paths for
+  project, execution/state and Broker UDS binds.
+- Preserve the existing Git metadata-only publication boundary under rootless
+  UID/GID mapping. Socket access must be least-privilege and survive daemon
+  socket recreation; worktree writes remain denied. The current systemd unit
+  is a temporary adapter, not production Docker-only completion.
 
 ## Capabilities
 
@@ -42,7 +48,8 @@ another project to run under a permitted ID.
 - Changes the Core execution dispatch, the broker admission path and the
   broker request validation; adds the `broker_reservations` table to the
   existing broker SQLite store (no new database or service binary).
-- Adds deployment templates (`compose.yaml` environment and binds,
-  `compose.override.yaml` identical-path layout, `deploy/mcp-lab-broker.service`).
+- Adds a Docker-only Compose Broker topology using the existing image and
+  worker engine; retains the current systemd template only as an unqualified
+  development adapter until the rootless sidecar passes real-host acceptance.
 - Adds no second scheduler, task manager, MCP registry, snapshot system or
   execution engine; the public MCP tool surface is unchanged.
