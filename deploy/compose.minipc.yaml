@@ -2,6 +2,9 @@ name: mcp-lab-live
 services:
   mcp:
     restart: unless-stopped
+    # Core and Broker share the same rootless UID/GID mapping for the UDS
+    # and shared state. Core never receives the Docker socket mount.
+    user: "65532:${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
     depends_on:
       broker:
         condition: service_healthy
