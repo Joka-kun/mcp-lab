@@ -24,9 +24,9 @@ MCP Lab includes:
 - Explicit workspace add on the CLI and catalog attachment in MCP, with workspace listing in both, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-Interface v8 serves one stable catalog of 52 tools across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree publication export/receipt, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
+Interface v9 serves one stable catalog of 53 tools across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
 
-The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
+The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then publish it either as a local Git branch or, with a GitHub binding, as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
 Container execution is governed by one unambiguous mode configuration.
 Hardened deployments run the Host Execution Broker as a deployment-host
@@ -133,7 +133,17 @@ The reviewer works in a fresh checkout of the tested patch and receives `MCP_LAB
 
 For the MCP developer workflow, set `MCP_LAB_REVIEWER` to an absolute executable path present in the selected worker image. Compose passes this optional value through but supplies no default; the reviewer runs in the isolated review checkout with the same request/patch file inputs. `dev_review` fails closed when it is unset. Do not use a host-only path or a placeholder.
 
-Publishing requires an authenticated `gh` CLI and write access to the selected GitHub repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes a branch and draft PR. The same verified tree on the same base and destination reuses the same change branch, including across runs. Request text and reviewer logs stay in local state. Verification, review and publication remove their temporary Git checkouts after use.
+GitHub publication requires an authenticated `gh` CLI and write access to the selected repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes a branch and draft PR; the same verified tree on the same base and destination reuses the same change branch.
+
+For a local-only workspace, ChatGPT calls `dev_publish_local` after the user confirms the preview. The broker creates `mcp-lab/run-<run-id>-attempt-<attempt-id>` from the exact verified tree. It writes Git objects and one new branch ref only: it does not switch branches or modify the user's worktree or index. It refuses a moved base HEAD and candidate paths that overlap dirty, untracked or ignored files.
+
+The broker service must have `MCP_LAB_PROJECTS_ROOT` set to the same registered project catalog as Core. Grant its UID (default 65532) write access only to Git metadata, once per catalog:
+
+```sh
+sudo bash scripts/grant-git-publish-acl.sh /path/to/project-catalog
+```
+
+The script touches only each repository's `.git/objects`, `.git/refs` and `.git/logs` (plus read/traverse access to the Git metadata root); it does not grant write access to project files or the user's index. Install the `acl` package if `setfacl` is unavailable. Request text and reviewer logs stay in local state. Verification and review use disposable checkouts that are removed after use.
 
 ## Install and run
 
@@ -265,7 +275,7 @@ The last command initializes the checkout's [.beads policy](.beads/config.yaml) 
 
 ### Beads tasks
 
-Register a workspace and install the pinned Beads component into the MCP Lab root. Existing local `.beads` stores are reused. If absent, the first ChatGPT-created task provisions a private external store under MCP Lab state, isolated by workspace ID; read-only task listing never creates a store. A queued workflow can use a Beads ID as its workspace-scoped request key. Run receipts and confirmed draft PRs carry the task ID and any supplied OpenSpec change.
+Register a workspace and install the pinned Beads component into the MCP Lab root. Existing local `.beads` stores are reused. If absent, the first ChatGPT-created task provisions a private external store under MCP Lab state, isolated by workspace ID; read-only task listing never creates a store. A queued workflow can use a Beads ID as its workspace-scoped request key. Run receipts, confirmed local branch publications and confirmed draft PRs carry the task ID and any supplied OpenSpec change.
 
 | Operation | Command or flags |
 | --- | --- |
