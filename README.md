@@ -50,7 +50,7 @@ The CLI also provides bounded OpenSpec list/show/strict-validate/archive operati
 
 `mcp-lab infra status` reports facts about the current process namespace, including interfaces and default IPv4 routes. `mcp-lab infra docker` lists limited container metadata over the configured SSH Docker context. Neither command changes the host or probes arbitrary network targets. The Compose runtime has no Docker socket mount and reports its own container namespace.
 
-For Docker inventory, configure a Docker context with an `ssh://` endpoint on the machine that runs the MCP process, then set `MCP_LAB_DOCKER_CONTEXT` to that context name. The standard Compose runtime is intentionally offline and does not bundle the Docker CLI, so its Docker inventory reports unavailable; run MCP Lab natively when this optional integration is needed.
+For Docker inventory, configure a Docker context with an `ssh://` endpoint on the machine that runs the MCP process, then set `MCP_LAB_DOCKER_CONTEXT` to that context name. The standard Compose runtime is intentionally offline and has neither a Docker socket nor network access, so it cannot reach that context and reports inventory unavailable. The image includes a pinned Docker CLI client, but that does not grant daemon access; run MCP Lab natively when this optional integration is needed.
 
 ~~~sh
 MCP_LAB_DOCKER_CONTEXT=mini-pc mcp-lab infra docker
