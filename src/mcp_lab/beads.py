@@ -392,7 +392,7 @@ def owned_request(
 # Agent-facing task authoring deliberately stays on the native Beads CLI.
 # These helpers do not mirror task state into MCP Lab's SQLite database.
 _TASK_STATUSES = {"open", "in_progress", "blocked", "deferred"}
-_TASK_TYPES = {"bug", "task", "feature", "chore", "epic", "decision", "story"}
+_TASK_TYPES = {"bug", "task", "feature", "chore", "epic", "decision", "spike", "story", "milestone"}
 _DEPENDENCY_TYPES = {"blocks", "parent-child", "conditional-blocks", "waits-for", "related", "discovered-from", "replies-to", "relates-to", "duplicates", "supersedes", "authored-by", "assigned-to", "approved-by", "attests", "tracks", "until", "caused-by", "validates", "delegated-from"}
 _MAX_TASK_TEXT = 20_000
 
