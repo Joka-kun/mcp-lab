@@ -69,19 +69,16 @@ services:
       - --data-dir
       - /var/lib/mcp-lab/.state/broker
       - --docker-endpoint
-      - unix:///run/docker.sock
+      - unix:///run/docker-host/docker.sock
       - --image
       - ${MCP_LAB_IMAGE:-mcp-lab:local}
       - --max-total-pids
       - "512"
       - --rootless-worker-user
-      - "65532:65532"
+      - "65532:${MCP_LAB_BROKER_DOCKER_GID:?run scripts/prepare-rootless-broker.py first}"
     restart: unless-stopped
-    user: "65532:65532"
-    # This is the container GID that maps to the rootless daemon socket's
-    # host group. scripts/prepare-rootless-broker.py derives and probes it.
-    group_add:
-      - "${MCP_LAB_BROKER_DOCKER_GID:?run scripts/prepare-rootless-broker.py first}"
+    # Broker and rootless Workers share the same mapped host UID/GID.
+    user: "65532:${MCP_LAB_BROKER_DOCKER_GID:?run scripts/prepare-rootless-broker.py first}"
     read_only: true
     network_mode: none
     cap_drop: [ALL]
@@ -99,9 +96,12 @@ services:
       - type: bind
         source: /olympus/hermes-data/projects
         target: /olympus/hermes-data/projects
+      # Mount a dedicated directory, not the socket inode: the Broker must
+      # see a newly-created socket after a rootless daemon restart.
       - type: bind
-        source: ${MCP_LAB_DOCKER_SOCKET:?run scripts/prepare-rootless-broker.py first}
-        target: /run/docker.sock
+        source: ${MCP_LAB_DOCKER_SOCKET_DIR:?run scripts/prepare-rootless-broker.py first}
+        target: /run/docker-host
+        read_only: true
     healthcheck:
       test:
         - CMD
