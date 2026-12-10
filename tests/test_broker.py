@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -97,7 +99,7 @@ class _BrokerTestCase(unittest.TestCase):
         real_runner = broker_module.run_bounded_process
 
         def bounded(argv, **kwargs):
-            if argv and argv[0] == "git":
+            if argv and Path(argv[0]).name == "git":
                 return real_runner(argv, **kwargs)
             return ProcessResult(0, "", "")
 
@@ -1308,3 +1310,163 @@ class BrokerImpossibleResourceTests(_BrokerTestCase):
         self.assertEqual(self._reservation_count(service), 0)
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class BrokerLocalGitPublishTests(_BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.service = BrokerService(self.config, home=self.home)
+        self.addCleanup(self.service.close)
+        self.publish_repo = self.execution_root / "publish-repo"
+        _git(self.publish_repo)
+        (self.publish_repo / "deleted.txt").write_text("remove me\n")
+        subprocess.run(["git", "add", "deleted.txt"], cwd=self.publish_repo, check=True, timeout=30)
+        subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "add deletable file"],
+            cwd=self.publish_repo, check=True, timeout=30,
+        )
+        self.publish_workspace_id = register_workspace("publish", self.publish_repo).id
+        self.base_commit = subprocess.check_output(
+            ["git", "-C", str(self.publish_repo), "rev-parse", "HEAD"],
+            text=True, timeout=30,
+        ).strip()
+
+    def _candidate(self, *, changed="value.txt", add="new.txt", delete="deleted.txt"):
+        with tempfile.TemporaryDirectory(prefix="candidate-", dir=self.root) as temporary:
+            checkout = Path(temporary) / "checkout"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", str(self.publish_repo), str(checkout)],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", self.base_commit],
+                cwd=checkout, check=True, timeout=30,
+            )
+            if changed:
+                (checkout / changed).write_text("candidate update\n")
+            if add:
+                (checkout / add).write_text("candidate new file\n")
+            if delete:
+                (checkout / delete).unlink()
+            subprocess.run(["git", "add", "-A"], cwd=checkout, check=True, timeout=30)
+            patch = subprocess.check_output(
+                ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+                cwd=checkout, timeout=30,
+            )
+            tree = subprocess.check_output(
+                ["git", "write-tree"], cwd=checkout, text=True, timeout=30,
+            ).strip()
+            return patch, tree
+
+    def _request(self, patch, tree, *, run_id="f3c077fce7e644dab214cbbed08208d6", confirmed=True):
+        return {
+            "operation": "workspace.git.publish",
+            "workspace_id": self.publish_workspace_id,
+            "run_id": run_id,
+            "base_commit": self.base_commit,
+            "verified_tree": tree,
+            "patch_b64": base64.b64encode(patch).decode("ascii"),
+            "confirmed": confirmed,
+        }
+
+    def test_local_publication_creates_verified_branch_without_touching_worktree_or_index(self):
+        patch, tree = self._candidate()
+        (self.publish_repo / "unrelated-user-file.txt").write_text("keep this\n")
+        index_path = self.publish_repo / ".git" / "index"
+        index_before = hashlib.sha256(index_path.read_bytes()).hexdigest()
+        source_head = subprocess.check_output(
+            ["git", "-C", str(self.publish_repo), "rev-parse", "HEAD"], text=True, timeout=30,
+        ).strip()
+
+        result = _handle(self.service, self._request(patch, tree))
+
+        branch_ref = f"refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6"
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(result["workspace_id"], self.publish_workspace_id)
+        self.assertEqual(result["tree_sha"], tree)
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", f"{branch_ref}^{{tree}}"],
+                text=True, timeout=30,
+            ).strip(),
+            tree,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", f"{branch_ref}^"],
+                text=True, timeout=30,
+            ).strip(),
+            self.base_commit,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", "HEAD"],
+                text=True, timeout=30,
+            ).strip(),
+            source_head,
+        )
+        self.assertEqual((self.publish_repo / "value.txt").read_text(), "before\n")
+        self.assertTrue((self.publish_repo / "deleted.txt").is_file())
+        self.assertTrue((self.publish_repo / "unrelated-user-file.txt").is_file())
+        self.assertEqual(
+            hashlib.sha256(index_path.read_bytes()).hexdigest(),
+            index_before,
+        )
+        with self.service._store._connect() as connection:  # noqa: SLF001
+            audit = connection.execute(
+                "SELECT workspace_id, outcome FROM broker_audit WHERE operation = 'workspace.git.publish'"
+            ).fetchone()
+        self.assertEqual(audit["workspace_id"], self.publish_workspace_id)
+        self.assertEqual(audit["outcome"], "ok")
+
+    def test_local_publication_is_idempotent_for_the_same_run_and_tree(self):
+        patch, tree = self._candidate()
+        first = _handle(self.service, self._request(patch, tree))
+        second = _handle(self.service, self._request(patch, tree))
+        self.assertEqual(first["commit_sha"], second["commit_sha"])
+        self.assertEqual(second["status"], "existing")
+
+    def test_local_publication_refuses_a_candidate_path_that_is_untracked(self):
+        patch, tree = self._candidate(changed=None, add="collision.txt", delete=None)
+        (self.publish_repo / "collision.txt").write_text("user data\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(patch, tree))
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6"
+        self.assertFalse(branch_ref.exists())
+        self.assertEqual((self.publish_repo / "collision.txt").read_text(), "user data\n")
+
+    def test_local_publication_refuses_a_candidate_path_with_dirty_tracked_data(self):
+        patch, tree = self._candidate(changed="value.txt", add=None, delete=None)
+        (self.publish_repo / "value.txt").write_text("user edits\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(patch, tree))
+        self.assertEqual((self.publish_repo / "value.txt").read_text(), "user edits\n")
+
+    def test_local_publication_refuses_when_head_moved_after_verification(self):
+        patch, tree = self._candidate()
+        (self.publish_repo / "new-head.txt").write_text("new base\n")
+        subprocess.run(["git", "add", "new-head.txt"], cwd=self.publish_repo, check=True, timeout=30)
+        subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "advance head"],
+            cwd=self.publish_repo, check=True, timeout=30,
+        )
+        with self.assertRaisesRegex(BrokerError, "HEAD changed since verification"):
+            _handle(self.service, self._request(patch, tree))
+
+    def test_local_publication_requires_confirmation_and_catalog_scoped_workspace(self):
+        patch, tree = self._candidate()
+        with self.assertRaisesRegex(BrokerError, "explicit confirmation"):
+            _handle(self.service, self._request(patch, tree, confirmed=False))
+        outside = self._request(patch, tree)
+        outside["workspace_id"] = self.workspace_id
+        with self.assertRaisesRegex(BrokerError, "under the execution root"):
+            _handle(self.service, outside)
+
+    def test_broker_workspace_resolution_returns_the_registered_id(self):
+        resolved_id, root = self.service._require_workspace(self.publish_workspace_id)
+        self.assertEqual(resolved_id, self.publish_workspace_id)
+        self.assertEqual(root, self.publish_repo)
+
