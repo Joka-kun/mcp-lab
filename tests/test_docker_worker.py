@@ -86,6 +86,19 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         index = argv.index("--user")
         self.assertEqual(argv[index + 1], "65532:65532")
 
+    def test_rootless_worker_adds_only_requested_supplementary_groups(self):
+        argv = self._launch(
+            rootless=True, rootless_user="65532:65532", rootless_groups=(0, 1234),
+        )["argv"]
+        groups = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "--group-add"]
+        self.assertEqual(groups, ["0", "1234"])
+
+    def test_supplementary_groups_are_rejected_for_rootful_or_out_of_range(self):
+        with self.assertRaisesRegex(ValueError, "require a rootless"):
+            self._launch(rootless_groups=(0,))
+        with self.assertRaisesRegex(ValueError, "supplementary groups"):
+            self._launch(rootless=True, rootless_groups=(65536,))
+
     def test_rootless_worker_identity_must_be_a_bounded_numeric_pair(self):
         for value in ("65532", "65536:65532", "-1:0", "root:root", "1:2:3"):
             with self.subTest(value=value):
