@@ -235,6 +235,16 @@ Every image build stamps its Git SHA into `/opt/mcp-lab/build.json` via the `MCP
 
 `docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. The Beads database belongs to the project checkout and uses the repository bootstrap when first initialized. Superpowers is loaded by the operator's agent harness.
 
+### Live Beads store on the mini-PC
+
+The mini-PC Compose override uses the existing MCP Lab task store under
+`/olympus/hermes-data/projects/MCP_Lab/.beads`. Install and enable
+`deploy/mcp-lab-beads-access.service` after initializing Beads and its gate
+files as the checkout owner. The unit requires Linux ID-mapped bind support and
+maps the designated host owner (1000) to the Core's UID/GID (65532). Verify the
+unit before starting Core. Stop Core before removing the mapping or restoring
+the task store.
+
 ### Repository-managed developer profile
 
 [`versions/components.lock.json`](versions/components.lock.json) pins Beads, OpenSpec, Codebase Memory and Superpowers. The native binaries are downloaded and verified by the installer. Superpowers is configured in the selected agent harness using the source revision from the lock file. BMad Loop evaluation is tracked in Beads until a qualification run supports an adoption decision.
