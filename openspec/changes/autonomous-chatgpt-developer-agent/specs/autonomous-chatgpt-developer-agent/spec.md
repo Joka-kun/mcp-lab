@@ -208,7 +208,7 @@ MCP Lab MUST expose bounded Git status and file reads for one registered workspa
 
 ### Requirement: ChatGPT can review and hand off a verified candidate
 
-MCP Lab MUST expose independent review, a read-only publication preview and a bounded export of the exact approved candidate. GitHub network writes MUST be performed by ChatGPT's connected GitHub integration, not by the network-isolated MCP Core. The publication receipt MUST be recorded only after explicit user confirmation.
+MCP Lab MUST expose independent review, a read-only publication preview, a bounded GitHub export and a local-only branch publication path for the exact approved candidate. GitHub network writes MUST be performed by ChatGPT's connected GitHub integration, not by the network-isolated MCP Core. Local Git writes MUST be delegated to the Host Execution Broker. Every publication receipt MUST be recorded only after explicit user confirmation.
 
 #### Scenario: Independent review
 
@@ -235,6 +235,19 @@ MCP Lab MUST expose independent review, a read-only publication preview and a bo
 - **THEN** it requires the bound default branch head to equal the exported base commit
 - **AND** creates the tree from exported file operations and requires the GitHub tree SHA to equal the verified tree
 - **AND** creates a deterministic branch and Draft PR without granting network access to MCP Core
+
+#### Scenario: Confirmed local-only branch publication
+
+- **WHEN** a local-only workspace has a verified candidate and an approved independent review, and the user explicitly confirms local publication
+- **THEN** ChatGPT calls `dev_publish_local` with the current run ID and attempt token
+- **AND** MCP Lab sends the registered workspace ID, run/attempt IDs, exact base commit, verified tree and bounded patch to the Host Execution Broker
+- **AND** the Broker requires the registered project to be inside its configured workspace root and requires current HEAD to equal the verified base
+- **AND** it validates the exact resulting tree, safe relative paths and regular-file modes, rejecting symlinks, gitlinks, unsafe paths and collisions with dirty, untracked or ignored user files
+- **AND** it creates an attempt-bound local branch with compare-and-swap ref creation
+- **AND** it does not check out the branch or modify the user's current branch, worktree or index
+- **AND** MCP Lab stores a receipt bound to the workspace, attempt, base commit and verified tree
+- **AND** a retry for the same attempt and tree returns the same receipt, while a stale attempt, moved HEAD, changed tree or conflicting branch is rejected
+- **AND** no GitHub credentials, remote push or network access are required
 
 #### Scenario: Publication receipt
 
