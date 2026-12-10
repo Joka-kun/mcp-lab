@@ -456,6 +456,16 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.publish_export(run_id, attempt_id, confirmed=confirmed)
 
     @server.tool()
+    def dev_publish_local(
+        run_id: str, attempt_id: str, confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """Create a local branch from the exact reviewed tree; preserves the user's worktree and index."""
+        require_write()
+        from mcp_lab import developer
+
+        return developer.publish_local(run_id, attempt_id, confirmed=confirmed)
+
+    @server.tool()
     def dev_task_search(workspace_id: str, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
         """Search a bounded projection of native Beads tasks so ChatGPT can reuse existing work."""
         from mcp_lab import developer
