@@ -1470,7 +1470,7 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertFalse(branch_ref.exists())
 
     def test_local_publication_atomically_rejects_head_advance_during_ref_creation(self):
-        patch, tree = self._candidate()
+        candidate_patch, tree = self._candidate()
         from mcp_lab._process import run_bounded_process as real_runner
 
         advanced = False
@@ -1499,7 +1499,7 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
             side_effect=advance_head_before_ref_transaction,
         ):
             with self.assertRaisesRegex(BrokerError, "HEAD changed during publication"):
-                _handle(self.service, self._request(patch, tree))
+                _handle(self.service, self._request(candidate_patch, tree))
         self.assertTrue(advanced)
         branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.assertFalse(branch_ref.exists())

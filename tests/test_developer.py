@@ -374,6 +374,7 @@ class DeveloperServiceTests(unittest.TestCase):
         principal = developer.server_principal()
         verified = self.verified_run(principal)
         run_id, attempt_id = verified["run_id"], verified["attempt_id"]
+        attempt_record_id = get_run(run_id)["attempts"][-1]["id"]
 
         with self.assertRaisesRegex(ValueError, "explicit user confirmation"):
             developer.publish_local(run_id, attempt_id, confirmed=False)
@@ -421,14 +422,14 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(requests[0]["operation"], "workspace.git.publish")
         self.assertEqual(requests[0]["run_id"], run_id)
-        self.assertEqual(requests[0]["attempt_id"], attempt_id)
+        self.assertEqual(requests[0]["attempt_id"], attempt_record_id)
         self.assertEqual(requests[0]["base_commit"], base_commit)
         self.assertEqual(requests[0]["verified_tree"], tree)
         self.assertIs(requests[0]["confirmed"], True)
-        self.assertEqual(result["local_publication"]["branch"], f"mcp-lab/run-{run_id}-attempt-{attempt_id}")
+        self.assertEqual(result["local_publication"]["branch"], f"mcp-lab/run-{run_id}-attempt-{attempt_record_id}")
         self.assertEqual(result["local_publication"]["tree_sha"], tree)
         stored = get_run(run_id)
-        self.assertEqual(stored["local_publication"]["attempt_id"], attempt_id)
+        self.assertEqual(stored["local_publication"]["attempt_id"], attempt_record_id)
         self.assertEqual(stored["local_publication"]["commit_sha"], "a" * 40)
 
     def test_failed_runs_retry_and_succeed_after_correction(self):
@@ -475,13 +476,14 @@ class DeveloperServiceTests(unittest.TestCase):
         verified = self.verified_run()
         run_id, token = verified["run_id"], verified["attempt_id"]
         verified_record = get_run(run_id)
+        attempt_record_id = verified_record["attempts"][-1]["id"]
         tree = verified_record["attempts"][-1]["verified_tree"]
         base_commit = verified_record["base_commit"]
-        local_branch = f"mcp-lab/run-{run_id}-attempt-{token}"
+        local_branch = f"mcp-lab/run-{run_id}-attempt-{attempt_record_id}"
         local_commit = "a" * 40
         local_receipt = {
             "workspace_id": verified_record["workspace_id"],
-            "attempt_id": token,
+            "attempt_id": attempt_record_id,
             "branch": local_branch,
             "commit_sha": local_commit,
             "base_commit": base_commit,

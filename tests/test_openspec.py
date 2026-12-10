@@ -223,7 +223,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
     @patch("mcp_lab.openspec._run_native")
     @patch("mcp_lab.openspec.component_install_status")
     def test_archive_rejects_symlinked_change(self, install_status, run_native):
-        self.change.rmdir()
+        self.change.rename(self.root / "original-change")
         outside = self.root / "outside"
         outside.mkdir()
         self.change.symlink_to(outside, target_is_directory=True)
@@ -434,7 +434,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
         run_native.assert_not_called()
 
     @patch("mcp_lab.openspec.run_bounded_process")
-    def test_artifact_create_read_update_uses_sha256_compare_and_swap(self):
+    def test_artifact_create_read_update_uses_sha256_compare_and_swap(self, run_process):
         created = write_artifact(
             self.workspace_id, "add-feature", "proposal",
             "# Proposal\n\nInitial content.\n",
@@ -557,6 +557,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
             ["instructions", "proposal", "--json", "--change", "add-feature"],
         )
 
+    @patch("mcp_lab.openspec.run_bounded_process")
     def test_native_runner_returns_the_shared_process_result(self, run_process):
         expected = ProcessResult(0, "listed", "")
         run_process.return_value = expected

@@ -103,6 +103,11 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
+        state_environment = patch.dict(
+            os.environ, {"MCP_LAB_STATE_DIR": str(root / "state")}, clear=False,
+        )
+        state_environment.start()
+        self.addCleanup(state_environment.stop)
         self.workspace = root / "workspace"
         (self.workspace / ".beads").mkdir(parents=True)
         (self.workspace / ".beads" / "config.yaml").write_text(
