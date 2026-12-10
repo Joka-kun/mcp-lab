@@ -807,7 +807,7 @@ def review_run(
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
         reviewer = _workflow_executable(reviewer, run.get("worker_image"))
-        if run.get("delivery"):
+        if run.get("delivery") or run.get("local_publication"):
             raise ValueError("review is locked after publication starts")
         if run["status"] != "verified":
             raise ValueError("the workflow must pass verification first")
