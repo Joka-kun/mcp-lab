@@ -161,7 +161,10 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
             (repo / "data.txt").write_text("unchanged", encoding="utf-8")
             (repo / "nested").mkdir()
-            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": state_dir}, clear=False):
+            with patch.dict(os.environ, {
+                "MCP_LAB_STATE_DIR": state_dir,
+                "MCP_LAB_PROJECTS_ROOT": str(root),
+            }, clear=False):
                 async with Client(create_server()) as client:
                     self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [])
                     for invalid in (plain, repo / "nested", Path("relative"), root / "missing"):
@@ -187,7 +190,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
 
                 async with Client(create_server(read_only=True)) as client:
                     self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
-                    self.assertNotIn("project_attach", {tool.name for tool in (await client.list_tools()).tools})
+                    self.assertIn("project_attach", {tool.name for tool in (await client.list_tools()).tools})
                     self.assertTrue((await client.call_tool("project_attach", args)).is_error)
 
             self.assertEqual((repo / "data.txt").read_text(encoding="utf-8"), "unchanged")
@@ -244,7 +247,10 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=10)
             other = root / "other"
             other.mkdir()
-            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(root / "state")}):
+            with patch.dict(os.environ, {
+                "MCP_LAB_STATE_DIR": str(root / "state"),
+                "MCP_LAB_PROJECTS_ROOT": str(root),
+            }):
                 async with Client(create_server()) as client:
                     project = unwrap_result(await client.call_tool(
                         "project_attach", {"name": "VPN/Tachyon", "path": str(checkout)},
