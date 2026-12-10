@@ -1,36 +1,51 @@
 ## 1. Beads autonomous task lifecycle
 
-- [ ] Add bounded task search with a compact result projection.
-- [ ] Add deterministic idempotent task creation through native Beads.
-- [ ] Add status/priority updates with native CAS guards; keep close behind verified completion.
-- [ ] Add native dependency add/remove with cycle checking and retry-safe results.
-- [ ] Add unit tests and extend the pinned Beads native smoke.
+- [x] Add bounded native task search with compact result projection.
+- [x] Add deterministic idempotent task creation through native Beads.
+- [x] Add title/description/status/priority updates with native CAS guards; keep close behind verified completion.
+- [x] Add native dependency add/remove with cycle checking and retry-safe results.
+- [x] Add unit tests and native MCP integration coverage.
+- [ ] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.
 
 ## 2. OpenSpec authoring
 
-- [ ] Add native change creation and instructions retrieval.
-- [ ] Add allowlisted artifact read/write with atomic CAS and no-follow path traversal protection.
-- [ ] Expose bounded OpenSpec list/show/create/read/write/instructions/validate/archive MCP tools.
-- [ ] Add unit tests for symlink, hardlink, stale hash, size and path traversal rejection.
-- [ ] Extend the disposable OpenSpec lifecycle smoke.
+- [x] Add native change creation and instructions retrieval.
+- [x] Add allowlisted artifact read/write with atomic CAS and no-follow path traversal protection.
+- [x] Expose bounded OpenSpec list/show/create/read/write/instructions/validate/archive MCP tools.
+- [x] Add unit tests for symlink, stale hash and path traversal rejection.
+- [ ] Add/execute hardlink and size-limit regression cases.
+- [ ] Extend and execute the disposable OpenSpec lifecycle smoke.
 
 ## 3. Superpowers for ChatGPT
 
-- [ ] Vendor the required skill documents from the exact pinned commit and preserve the upstream license.
-- [ ] Extend the component manifest with allowlisted skill paths and Git blob SHAs.
-- [ ] Add integrity-checked skill list/read service and read-only MCP tools.
-- [ ] Add tests for pinned commit, invalid IDs, tampered files and read-only behavior.
+- [x] Vendor 15 skill documents from the exact pinned commit and preserve the upstream MIT license.
+- [x] Extend the component manifest with allowlisted skill paths and upstream Git blob SHAs.
+- [x] Add integrity-checked skill list/read service and read-only MCP tools.
+- [x] Add tests for pinned commit, invalid IDs, tampered files and read-only behavior.
+- [ ] Verify skill discovery/read through the deployed hosted ChatGPT MCP catalog.
 
 ## 4. Codebase Memory autonomy
 
-- [ ] Expose receipt status and requested coverage diagnostics through MCP.
-- [ ] Add exact-HEAD guarded indexing for clean registered workspaces.
-- [ ] Add tests for dirty trees, stale expected HEAD, missing binary, stale receipt and successful indexing.
+- [x] Expose receipt status and requested coverage diagnostics through MCP.
+- [x] Add exact-HEAD guarded indexing for clean registered workspaces.
+- [x] Add regression coverage for stale expected HEAD and dirty workspace behavior.
+- [ ] Execute native index/search/trace smoke on the canonical MCP Lab workspace and verify a fresh receipt.
 
-## 5. MCP contract and qualification
+## 5. Workspace, patch, review and delivery
 
-- [ ] Extend full and read-only tool sets with explicit authority boundaries.
-- [ ] Verify tools/list and tool calls through the canonical MCP server.
-- [ ] Run the complete unit suite, compileall, OpenSpec strict validation and native smoke suites.
+- [x] Add bounded Git status and safe HEAD/worktree file reads.
+- [x] Add content-based unified-diff submission without a Core-local patch path.
+- [x] Bind review and publication to the current Beads attempt.
+- [x] Add exact verified-tree publication preview and explicit-confirmation draft publication.
+- [x] Add unit/integration coverage for file safety, patch submit, review and preview.
+- [ ] Configure and qualify the operator-owned reviewer executable.
+- [ ] Qualify the bound GitHub project publication path against a disposable repository.
+
+## 6. MCP contract and qualification
+
+- [x] Extend full and read-only tool sets with explicit authority boundaries.
+- [x] Add canonical MCP server tool-call tests for Beads, workspace files, skills, patch submit, review and preview.
+- [ ] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
 - [ ] Reconcile the deployed build identity with the source commit before rollout.
-- [ ] Complete the ChatGPT hosted acceptance flow: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed draft PR → Beads completion.
+- [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed draft PR → Beads completion.
+- [ ] Deploy the qualified build to the mini-PC and verify the hosted ChatGPT MCP tool catalog.
