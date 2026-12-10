@@ -69,9 +69,11 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(tools["dev_claim"].input_schema["properties"]), {"task_id", "workspace_id"})
             self.assertEqual(set(tools["dev_submit_patch"].input_schema["properties"]), {"run_id", "attempt_id", "patch"})
             self.assertTrue({"dev_submit", "workspace_register"}.isdisjoint(tools))
-            source = await client.call_tool("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id})
-            self.assertEqual(source.structured_content["text"], "before\n")
-            self.assertEqual(source.structured_content["revision"], self.git("rev-parse", "HEAD"))
+            for selector in (self.workspace.id, self.workspace.name, self.workspace.name.upper()):
+                source = await client.call_tool("dev_read_file", {"path": "value.txt", "workspace_id": selector})
+                self.assertEqual(source.structured_content["text"], "before\n")
+                self.assertEqual(source.structured_content["revision"], self.git("rev-parse", "HEAD"))
+                self.assertEqual(source.structured_content["workspace_id"], self.workspace.id)
             for path in ("../value.txt", "/etc/passwd", "link.txt", "untracked.txt", "binary", "*"):
                 result = await client.call_tool("dev_read_file", {"path": path, "workspace_id": self.workspace.id})
                 self.assertTrue(result.is_error, path)

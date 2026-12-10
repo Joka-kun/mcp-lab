@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 
 _SOURCE_LIMIT = 60 * 1024
@@ -86,9 +87,9 @@ def _read_file(workspace_id: str, path: str, run_id: str | None) -> dict[str, An
     ):
         raise ValueError("use a literal repository-relative file path")
     run = _get_workflow_run(run_id) if run_id is not None else None
-    if run is not None and run["workspace_id"] != workspace_id:
+    workspace, root = resolve_workspace(workspace_id, allow_name=True)
+    if run is not None and run["workspace_id"] != workspace.id:
         raise ValueError("run belongs to a different workspace")
-    _, root = resolve_workspace(workspace_id)
     if run is not None and run["workspace_path"] != str(root):
         raise ValueError("registered workspace path changed after the run started")
     home = private_state_dir()
@@ -114,15 +115,18 @@ def _read_file(workspace_id: str, path: str, run_id: str | None) -> dict[str, An
         raise ValueError("committed file exceeds the 60 KiB read limit")
     if "\0" in content:
         raise ValueError("only UTF-8 text files are available")
-    return {"path": path, "revision": revision, "text": content}
+    return {"workspace_id": workspace.id, "path": path, "revision": revision, "text": content}
 
 
 def register_workflow_tools(server: MCPServer, require_write: Callable[[], None]) -> None:
     @server.tool()
     def dev_read_file(workspace_id: str, path: str, run_id: str | None = None) -> dict[str, Any]:
-        """Read a committed text file at the run's base revision or the current workspace HEAD."""
-        require_write()
-        return _read_file(workspace_id, path, run_id)
+        """Read a committed text file. workspace_id accepts the workspace UUID or registered name."""
+        try:
+            require_write()
+            return _read_file(workspace_id, path, run_id)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
 
     @server.tool()
     def dev_claim(task_id: str, workspace_id: str) -> dict[str, Any]:

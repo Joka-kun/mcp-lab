@@ -484,12 +484,20 @@ def get_workspace(workspace_id: str) -> Workspace | None:
     return _from_row(row) if row is not None else None
 
 
-def resolve_workspace(workspace_id: str) -> tuple[Workspace, Path]:
-    """Resolve a registered workspace ID and reject a replaced or symlinked root."""
+def resolve_workspace(workspace_id: str, *, allow_name: bool = False) -> tuple[Workspace, Path]:
+    """Resolve a registered workspace and reject a replaced or symlinked root."""
     if not isinstance(workspace_id, str) or not workspace_id.strip():
         raise WorkspaceResolutionError("a registered workspace ID is required")
     try:
         workspace = get_workspace(workspace_id)
+        if workspace is None and allow_name:
+            _, name_key = _validate_name(workspace_id)
+            with _database() as connection:
+                row = connection.execute(
+                    "SELECT id, name, root_path, created_at FROM workspaces WHERE name_key = ?",
+                    (name_key,),
+                ).fetchone()
+            workspace = _from_row(row) if row is not None else None
     except ValueError as exc:
         raise WorkspaceResolutionError(str(exc)) from exc
     if workspace is None:
