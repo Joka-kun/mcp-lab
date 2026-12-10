@@ -6,7 +6,7 @@
 
 ## Product intent
 
-The user gives ChatGPT an engineering request in natural language. ChatGPT itself organizes the work, creates and updates native engineering records, reads and changes source files, runs isolated checks, obtains independent review and prepares a Draft PR. The user must not manually create routine Beads tasks, OpenSpec changes or index jobs.
+The user gives ChatGPT an engineering request in natural language. ChatGPT itself organizes the work, creates and updates native engineering records, reads and changes source files, runs isolated checks, obtains independent review and prepares either a local Git branch or a Draft PR. The user must not manually create routine Beads tasks, OpenSpec changes or index jobs.
 
 ## Component ownership
 
@@ -17,7 +17,7 @@ The user gives ChatGPT an engineering request in natural language. ChatGPT itsel
 | Codebase Memory 0.12.1 | Derived code graph and coverage receipts | Check freshness, search/trace and index only a clean exact revision |
 | Superpowers 7.0.2 | Pinned engineering skill instructions | Read the relevant upstream skill and apply its method |
 | Git | Source history and candidate trees | Inspect status, read files, submit patch and verify the exported tree |
-| MCP Lab Core/Broker/Worker | Workspace policy, isolation, runs, audit and publication export | Execute approved checks and bind review/export to the verified tree |
+| MCP Lab Core/Broker/Worker | Workspace policy, isolation, runs, audit, local Git branch publication and GitHub export | Execute approved checks and bind review/publication to the verified tree |
 | ChatGPT GitHub connector | Remote refs, commits and pull requests | After explicit user confirmation, create the Draft PR and record its receipt |
 | SQLite | Run/attempt/lease/receipt metadata | Never mirror Beads task state or OpenSpec specs |
 
@@ -35,9 +35,9 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 8. Broker/Worker applies the patch only in a disposable checkout and runs the approved check.
 9. An independent reviewer reviews the exact verified tree.
 10. ChatGPT shows the publication preview and obtains explicit user confirmation before any publication write.
-12. For a local-only workspace, after the same review and preview gates, call `dev_publish_local` with the current attempt token and `confirmed=true`. The Host Execution Broker creates a deterministic branch for that run/attempt after base-HEAD CAS, exact-tree verification, path/mode validation and dirty/untracked/ignored conflict checks. It never checks out the new branch or mutates the current worktree/index; MCP Lab stores the local publication receipt. Do not combine local publication and GitHub publication for one run.
-13. After confirmation, call dev_publish_export with the current attempt token. Use the connected GitHub integration (not the network-isolated MCP Core) to fetch the bound repository's default branch, require its head to equal the exported base commit, create a tree from the exported file operations, require the GitHub tree SHA to equal the verified tree, create the deterministic branch and Draft PR, then record it with dev_record_publication. Stop if the base moved, tree hashes differ or a branch conflicts.
-12. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
+11. For a local-only workspace, call `dev_publish_local` with the current attempt token and `confirmed=true`. The Host Execution Broker creates a deterministic branch for that run/attempt after base-HEAD validation, exact-tree verification, path/mode validation and dirty/untracked/ignored conflict checks. It never checks out the new branch or mutates the current worktree/index; MCP Lab stores the local publication receipt. Do not combine local publication and GitHub publication for one run.
+12. For a GitHub-bound workspace, call `dev_publish_export` with the current attempt token. Use the connected GitHub integration (not the network-isolated MCP Core) to fetch the bound repository's default branch, require its head to equal the exported base commit, create a tree from the exported file operations, require the GitHub tree SHA to equal the verified tree, create the deterministic branch and Draft PR, then record it with `dev_record_publication`. Stop if the base moved, tree hashes differ or a branch conflicts.
+13. Update Beads and OpenSpec with run ID, base commit and verified-tree receipts. Beads completion records all three; close Beads only after successful verification and approved review.
 
 ## Canonical MCP Interface v9
 
@@ -56,7 +56,7 @@ All operations are workspace-scoped and bounded. File reads reject traversal, sy
 
 ## Superpowers pin
 
-15 upstream skill documents are mirrored from obra/superpowers v7.0.2 commit 22f0b463e7a5e579904dd6211a520321035526f7. The upstream MIT license is included. The component manifest records each upstream Git blob SHA, and the MCP reader verifies the content before returning it. A source-level audit on 2026-12-10 compared all 15 vendored files byte-for-byte with that upstream commit and confirmed every manifest blob SHA plus the MIT license. Runtime discovery through the deployed MCP v8 catalog remains pending.
+15 upstream skill documents are mirrored from obra/superpowers v7.0.2 commit 22f0b463e7a5e579904dd6211a520321035526f7. The upstream MIT license is included. The component manifest records each upstream Git blob SHA, and the MCP reader verifies the content before returning it. A source-level audit on 2026-12-10 compared all 15 vendored files byte-for-byte with that upstream commit and confirmed every manifest blob SHA plus the MIT license. Runtime discovery through the deployed MCP v9 catalog remains pending.
 
 ## Operator test-profile configuration
 
@@ -77,11 +77,10 @@ Example shape only — replace the image and executable with values already qual
 
 - The PR branch is not deployed. The connected live MCP endpoint reports Core/state ready, but it runs a different build and exposes an older tool schema.
 - One live self-hosted isolation proof passed, but it is not linked to a Beads task and has no independent review or publication receipt.
-- GitHub Actions CI and Secret Scan runs terminate before their first step; job step lists are empty and logs are unavailable. Rerunning earlier jobs did not start a runner. This is not a test result.
 - Full unit tests, native Beads/OpenSpec/Codebase smoke, strict OpenSpec validation and package build remain unverified.
-- The live MCP_Lab project attachment is local-only; a GitHub repository binding is still required. The approved MCP_LAB_REVIEWER executable must also be configured and qualified.
+- The live MCP_Lab project attachment is local-only. A GitHub binding is required only for the optional Draft PR path; local branch publication does not require it. The approved MCP_LAB_REVIEWER executable must also be configured and qualified.
 - The branch now defines operator-owned `python-unit` and `selfhost-proof` profiles. The candidate must be deployed and the ChatGPT tool catalog refreshed before those profiles can be exercised through the connected endpoint.
-- A live acceptance probe for `mcplab-accept` called the currently connected `dev_claim` tool and received the generic error `Error executing tool dev_claim`. A follow-up `dev_context` confirmed the task remains open and no run/ownership was created. Live status still reports MCP interface v7 (build `b92158b0…`), while this candidate implements v8; the live Compose override does not pass the candidate's worker-profile variables. Do not treat this as a test result for the PR branch.
+- A live acceptance probe for `mcplab-accept` called the currently connected `dev_claim` tool and received the generic error `Error executing tool dev_claim`. A follow-up `dev_context` confirmed the task remains open and no run/ownership was created. Live status still reports MCP interface v7 (build `b92158b0…`), while this candidate implements v9; the live Compose override does not pass the candidate's worker-profile variables. Do not treat this as a test result for the PR branch.
 - The base Compose contract passes the optional `MCP_LAB_REVIEWER` value through. It must name an absolute executable path present in the selected worker image; no default or placeholder is supplied. The operator-approved reviewer remains unconfigured and unqualified, so full E2E is still blocked.
 - The connected Docker inventory is unavailable because its SSH Docker context is not configured. Host diagnostics show container execution scope and no Docker socket, so no host-side deployment state was inferred or changed.
 
@@ -93,7 +92,7 @@ Example shape only — replace the image and executable with values already qual
 - File reads, status and patch submission are confined to the selected workspace.
 - Add/modify/delete patches are tested in a disposable checkout; original worktree and untracked files remain untouched.
 - Stale attempt/base/hash causes a conflict.
-- Review and export are for the exact verified tree; after explicit confirmation the connected GitHub integration creates a Draft PR whose tree SHA must equal the verified tree, and MCP Lab records the receipt.
+- Review and publication are for the exact verified tree. A local-only workspace can create a confirmed attempt-bound branch without changing the worktree/index; a GitHub-bound workspace can create a Draft PR whose tree SHA must equal the verified tree. MCP Lab records the corresponding receipt.
 - Beads completion records run/base/verified-tree evidence.
 - Full, read-only and project-management connections expose the same 53-tool catalog; runtime permission tests prove that restricted profiles cannot execute writes.
 - Native smoke, package build, strict OpenSpec validation and hosted ChatGPT E2E all pass.
