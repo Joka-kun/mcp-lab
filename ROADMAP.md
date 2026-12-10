@@ -1,6 +1,12 @@
 # MCP Lab roadmap
 
-MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. This checkout currently contains only Beads seed/config files, not its live Dolt database; current Beads task statuses are therefore not inferred from the seed.
+MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. Read current task status from the designated Beads database.
+
+## MCP Lab status and source alignment (2026-12-10)
+
+- Mini-PC Core runs build `d4671166`, image `sha256:5bdfeade8718e75a96173eff551f5e336602e748142047430495f3a64c485cdb`. Core and schema-8 state are ready, the broker is active with capacity 8, and status returned two workspaces and an empty active queue. All three native component health checks passed. Direct read-only MCP stdio through the container negotiated protocol `2025-11-25`, listed 14 tools and returned `lab_status`. Hosted ingress was outside this check.
+- GitHub `main` is `e05335c`. Local base `b58736af` is 29 commits ahead, and the GitHub commit endpoint does not resolve the running build. Reconcile the unpublished source history before another rollout. Draft [PR #178](https://github.com/Joka-kun/mcp-lab/pull/178) passed 20 focused tests and strict OpenSpec validation locally at `3163c12`. Its GitHub [CI](https://github.com/Joka-kun/mcp-lab/actions/runs/48266615393) and [Secret Scan](https://github.com/Joka-kun/mcp-lab/actions/runs/48266615328) jobs did not start because of the account payment or spending-limit gate. [PR #177](https://github.com/Joka-kun/mcp-lab/pull/177) is merged.
+- CLI and MCP status now obtain three SQLite counters from one statement and one connection. In an isolated fixture with 100,000 terminal runs, warmed status p50/p95 improved from 13.152/15.490 ms to 7.747/9.013 ms. Full local Docker suite: 622 tests, including two skips, and zero failures or errors. The candidate remains local. Cleared 38 ignored Python/pytest cache files (868,393 bytes). [OpenSpec verification](openspec/changes/archive/2026-12-10-streamline-status-state/verification.md)
 
 ## Host infrastructure audit (2026-12-08)
 

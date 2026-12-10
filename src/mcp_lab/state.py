@@ -515,22 +515,17 @@ def resolve_workspace(workspace_id: str) -> tuple[Workspace, Path]:
     return workspace, resolved
 
 
-def count_workspaces() -> int:
-    """Count registered workspaces without returning their metadata."""
+def registry_status_counts() -> tuple[int, int, int]:
+    """Return workspace, queued and running counts from one SQLite snapshot."""
     with _database() as connection:
-        return connection.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0]
-
-
-def count_workflow_runs() -> tuple[int, int]:
-    """Count queued and running workflow runs without reading artifacts."""
-    with _database() as connection:
-        queued = connection.execute(
-            "SELECT COUNT(*) FROM workflow_runs WHERE status = 'queued'"
-        ).fetchone()[0]
-        running = connection.execute(
-            "SELECT COUNT(*) FROM workflow_runs WHERE status = 'running'"
-        ).fetchone()[0]
-        return queued, running
+        row = connection.execute(
+            """SELECT (SELECT COUNT(*) FROM workspaces) AS workspaces,
+                      COUNT(*) FILTER (WHERE status = 'queued') AS queued,
+                      COUNT(*) FILTER (WHERE status = 'running') AS running
+               FROM workflow_runs
+               WHERE status IN ('queued', 'running')"""
+        ).fetchone()
+        return row["workspaces"], row["queued"], row["running"]
 
 
 def list_workspaces() -> list[Workspace]:
