@@ -81,6 +81,6 @@ ChatGPT должен самостоятельно вести обычную ин
 
 ## 7. Последняя инженерная проверка — 2026-12-10
 
-- PR #179 остаётся Draft на ветке `request/workspace-file-git-access`, текущий HEAD `a7b9640b5c598e126047e482796bc6ea206561eb322bca9f3549584f3e6bd119`; merge и rollout не выполнялись.
+- PR #179 остаётся Draft на ветке `request/workspace-file-git-access`; merge и rollout не выполнялись. Актуальный HEAD фиксируется в метаданных PR, чтобы не дублировать изменяемый SHA в roadmap.
 - В PR review зафиксированы два замечания до квалификации: (1) сериализовать first-write provisioning внешнего Beads store на уровне workspace и добавить multiprocessing regression test; (2) не раскрывать `worker_image` и `check` из операторских test profiles через общий `dev_test_profiles` MCP tool.
 - Оба замечания остаются открытыми. Не закрывать `mcplab-accept` и не считать repository-to-review workflow принятым до исправления и свежей проверки.
