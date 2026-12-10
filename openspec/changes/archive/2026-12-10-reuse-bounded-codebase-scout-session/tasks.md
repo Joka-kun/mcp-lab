@@ -18,4 +18,4 @@
 ## 3. Catalog Git ownership
 
 - [x] Apply exact catalog trust to Scout Git preflight for registered roots. Preserve clean-tree and revision guards.
-- [ ] Verify rollout and a fresh index for a registered clean catalog project.
+- [x] Verify rollout and a fresh index for a registered clean catalog project.

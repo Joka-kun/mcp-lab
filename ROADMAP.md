@@ -2,7 +2,7 @@
 
 ## Executor and developer checks (2026-12-10)
 
-- Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/reuse-bounded-codebase-scout-session/verification.md)
+- Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture and on the live registered Home_Music/upstream project after Core-only rollout of `10efa946`. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)
 - Docker and broker are active on the mini-PC. The local coordinator qualification completed three isolated runs and all 12 worker isolation checks passed. Strict OpenSpec validation succeeded through the registered mini-PC workspace.
 - The designated Beads owner can read four ready tasks. The Core's read-only checkout bind prevents embedded Dolt from opening its lock file even with read ACLs. The ACL trial was reverted after this check. Live MCP task listing needs a supported Beads access design.
 
@@ -11,7 +11,7 @@
 - Core and broker are available. The built-in component health checks verified the installed Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 binaries and versions. Their integration qualification remains partial.
 - MCP Lab Beads ready-list currently fails because the container UID 65532 cannot read the owner-only `.beads/metadata.json` in the registered source checkout. The checkout bind is read-only. Determine a supported read-only task-store access method before changing permissions or storage.
 - Codebase Memory reports `missing`, `no_index_receipt` for MCP Lab. Search requires an index and coverage receipt for the exact revision.
-- Of 73 failed historical runs, 22 reported broker PID-budget admission, 3 rejected nonapplicable patches, 1 reported Git dubious ownership, 1 reported a broker-socket path, and 46 reported verification exit 1. The latter include the historical python-testing benchmark; full classification and current executor qualification remain open.
+- Of 73 failed historical runs, 22 reported broker PID-budget admission, 3 rejected nonapplicable patches, 1 reported Git dubious ownership, 1 reported a broker-socket path, and 46 reported verification exit 1. Of the 46, 45 were from the historical python-testing benchmark and one was a self-hosted proof with a later verified run. Current executor checks are recorded above.
 
 MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. Read current task status from the designated Beads database.
 
