@@ -311,6 +311,11 @@ def _parser() -> argparse.ArgumentParser:
     broker_run = broker_commands.add_parser("run", help="run the broker on a Unix Domain Socket")
     broker_run.add_argument("--socket", required=True, help="Unix Domain Socket path to listen on")
     broker_run.add_argument("--execution-root", required=True, help="directory that worker paths are confined to")
+    broker_run.add_argument(
+        "--workspace-root", type=Path,
+        default=Path(os.environ["MCP_LAB_PROJECTS_ROOT"]) if os.environ.get("MCP_LAB_PROJECTS_ROOT") else None,
+        help="registered project catalog root for the explicit local Git publication operation",
+    )
     broker_run.add_argument("--data-dir", required=True, help="directory for the broker's SQLite intents and audit trail")
     broker_run.add_argument("--docker-endpoint", default="unix:///var/run/docker.sock", help="Docker endpoint the broker drives")
     broker_run.add_argument("--image", action="append", default=[], help="allowlisted worker image (repeatable)")
@@ -745,6 +750,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 socket_path=Path(args.socket),
                 execution_root=Path(args.execution_root),
                 data_dir=Path(args.data_dir),
+                workspace_root=args.workspace_root,
                 docker_endpoint=args.docker_endpoint,
                 image_allowlist=tuple(args.image),
                 allowed_peer_uids=tuple(args.allow_peer_uid),
