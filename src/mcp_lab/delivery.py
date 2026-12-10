@@ -333,6 +333,13 @@ def publish_local_run(
             raise ValueError("only a verified run can be published locally")
         if run.get("delivery"):
             raise ValueError("GitHub publication has already started for this run")
+        project_id = run.get("project_id")
+        if project_id:
+            from mcp_lab.projects import get_project
+
+            project = get_project(project_id)
+            if project.repository:
+                raise ValueError("local branch publication is only available when no GitHub repository is bound")
         review = run.get("review") or {}
         if review.get("decision") != "approved":
             raise ValueError("independent review must approve the candidate before local publication")
@@ -351,7 +358,7 @@ def publish_local_run(
             raise ValueError("this run already has a local publication receipt for a different attempt")
 
         with _workflow_scratch(directory) as stage:
-            checkout, home, patch_path, tree = _snapshot(directory, stage, run)
+            _, _, patch_path, tree = _snapshot(directory, stage, run)
             if tree != expected_tree:
                 raise ValueError("candidate tree changed after independent review")
             patch = _read_patch(patch_path)
