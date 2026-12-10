@@ -1091,6 +1091,7 @@ class BrokerService:
             message = (
                 f"MCP Lab verified run {run_id}\n\n"
                 f"MCP-Lab-Run: {run_id}\n"
+                f"MCP-Lab-Attempt: {attempt_id}\n"
                 f"MCP-Lab-Base: {base_commit}\n"
                 f"MCP-Lab-Tree: {verified_tree}\n"
             )
@@ -1116,7 +1117,7 @@ class BrokerService:
                 "commit\n"
             ).encode("ascii")
             updated = git_run(
-                ["update-ref", "--stdin", "-m", f"MCP Lab verified run {run_id}"],
+                ["update-ref", "--stdin", "-m", f"MCP Lab verified run {run_id} attempt {attempt_id}"],
                 input_data=transaction,
             )
             if updated.returncode:
