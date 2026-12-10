@@ -320,14 +320,22 @@ def record_external_publication(
     expected_branch = f"mcp-lab/run-{run_id[:12]}"
     if branch != expected_branch:
         raise ValueError("publication branch does not match the run's deterministic branch hint")
+    if not isinstance(base, str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,255}", base):
+        raise ValueError("publication base branch is invalid")
+    branch_parts = base.split("/")
     if (
-        not isinstance(base, str)
-        or not re.fullmatch(r"[A-Za-z0-9._/-]{1,255}", base)
-        or base.startswith(("/", "-"))
-        or base.endswith(("/", ".lock"))
+        base.startswith(("/", "-", "."))
+        or base.endswith(("/", "."))
         or ".." in base
         or "//" in base
         or "@{" in base
+        or any(
+            not part
+            or part.startswith(".")
+            or part.endswith(".")
+            or part.endswith(".lock")
+            for part in branch_parts
+        )
     ):
         raise ValueError("publication base branch is invalid")
     if draft is not True:
