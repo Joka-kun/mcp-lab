@@ -431,6 +431,7 @@ def run_context(
             "attempts": [_bounded_attempt(item) for item in (run.get("attempts") or [])[-5:]],
             "review": run.get("review"),
             "pull_request": (run.get("delivery") or {}).get("pull_request"),
+            "local_publication": run.get("local_publication"),
             "beads_outcome": run.get("beads_outcome"),
             "ownership": _ownership_view(run, principal),
             "check_excerpt": _check_excerpt(run_id, run),
@@ -572,6 +573,27 @@ def publish_export(
     return delivery.export_run(run_id, require_beads_attempt=token)
 
 
+def publish_local(
+    run_id: str,
+    attempt_id: str,
+    *,
+    confirmed: bool,
+) -> dict[str, Any]:
+    """Create the reviewed local Git branch after explicit user confirmation."""
+    _validate_run(run_id)
+    if confirmed is not True:
+        raise ValueError("local Git publication requires explicit user confirmation")
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    from mcp_lab import delivery
+
+    return delivery.publish_local_run(
+        run_id,
+        require_beads_attempt=token,
+        confirmed=confirmed,
+    )
+
+
 def record_publication(
     run_id: str,
     attempt_id: str,
@@ -631,6 +653,7 @@ def run_results(
         "review_decision": review.get("decision"),
         "review_verified_tree": review.get("verified_tree"),
         "pull_request": delivery.get("pull_request"),
+        "local_publication": run.get("local_publication"),
         "beads_outcome": run.get("beads_outcome"),
         "ownership": _ownership_view(run, principal),
         "check_excerpt": _check_excerpt(run_id, run),
