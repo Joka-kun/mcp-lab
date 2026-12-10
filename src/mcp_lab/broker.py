@@ -921,6 +921,24 @@ class BrokerService:
         top = checked(["rev-parse", "--show-toplevel"])
         if Path(top).resolve(strict=True) != root:
             raise BrokerError("registered workspace is not the Git repository root", code="binding")
+        common_dir_text = checked(["rev-parse", "--git-common-dir"])
+        common_dir = Path(common_dir_text)
+        if not common_dir.is_absolute():
+            common_dir = root / common_dir
+        common_dir = common_dir.resolve(strict=True)
+        if not os.access(common_dir, os.R_OK | os.X_OK):
+            raise BrokerError("broker cannot traverse the Git metadata directory", code="forbidden")
+        for component in ("objects", "refs", "logs"):
+            metadata_path = common_dir / component
+            if (
+                not metadata_path.is_dir()
+                or not os.access(metadata_path, os.W_OK | os.X_OK)
+            ):
+                raise BrokerError(
+                    "broker lacks Git metadata write ACLs; run "
+                    "'sudo bash scripts/grant-git-publish-acl.sh <project-catalog>' once",
+                    code="forbidden",
+                )
         object_format = checked(["rev-parse", "--show-object-format"])
         if object_format not in {"sha1", "sha256"}:
             raise BrokerError("unsupported Git object format", code="unavailable")
