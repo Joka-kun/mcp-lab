@@ -80,7 +80,11 @@ class WorkspaceFileTests(unittest.TestCase):
             read_file(self.workspace_id, "hardlinked.txt", "worktree")
 
     def test_traversal_and_credential_paths_are_rejected(self):
-        for path in ("../outside.txt", "/etc/passwd", ".beads/metadata.json", ".env", "private.pem"):
+        for path in (
+            "../outside.txt", "/etc/passwd", ".beads/metadata.json", ".env",
+            "private.pem", ".pem", "credentials/token.txt", "secrets/secret.yaml",
+            ".kube/config",
+        ):
             with self.subTest(path=path), self.assertRaises(WorkspaceFileError):
                 read_file(self.workspace_id, path, "worktree")
 
