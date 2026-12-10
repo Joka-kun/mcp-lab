@@ -658,7 +658,22 @@ class BrokerService:
 
     def __init__(self, config: BrokerConfig, *, home: Path | None = None):
         self.config = config
-        config.execution_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if config.execution_root.is_symlink():
+            raise ValueError("broker execution_root must not be a symlink")
+        config.execution_root.mkdir(mode=0o710, parents=True, exist_ok=True)
+        self._execution_root = config.execution_root.resolve(strict=True)
+        execution_info = self._execution_root.lstat()
+        if (
+            not stat.S_ISDIR(execution_info.st_mode)
+            or execution_info.st_gid != os.getgid()
+            or not (stat.S_IMODE(execution_info.st_mode) & stat.S_IXGRP)
+            or not os.access(self._execution_root, os.W_OK | os.X_OK)
+        ):
+            raise ValueError(
+                "broker execution_root must be writable by Broker and group-traversable "
+                "by the Docker daemon; prepare the shared state directory first"
+            )
+        self._staging_gid = os.getgid()
         if config.workspace_root is not None:
             workspace_root = config.workspace_root.resolve(strict=True)
             if not workspace_root.is_dir():
@@ -670,7 +685,7 @@ class BrokerService:
             # Docker resolves bind-mount sources on the host, not inside this
             # process namespace. Keep staging under the configured execution
             # root so a sidecar can expose the same absolute host path.
-            self._home = config.execution_root.resolve(strict=True) / "broker-home"
+            self._home = self._execution_root / "broker-home"
             if self._home.is_symlink() or (self._home.exists() and not self._home.is_dir()):
                 raise ValueError("broker private home must be a real directory, not a symlink or file")
             self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -683,15 +698,28 @@ class BrokerService:
                 raise ValueError(
                     "broker private home must be an owner-only directory under execution_root"
                 )
+        self._staging_root = self._execution_root / "broker-staging"
+        if self._staging_root.is_symlink() or (
+            self._staging_root.exists() and not self._staging_root.is_dir()
+        ):
+            raise ValueError("broker staging root must be a real directory, not a symlink or file")
+        self._staging_root.mkdir(mode=0o2750, parents=True, exist_ok=True)
+        staging_info = self._staging_root.lstat()
+        if not stat.S_ISDIR(staging_info.st_mode) or staging_info.st_uid != os.getuid():
+            raise ValueError("broker staging root must be owned by the Broker identity")
+        if staging_info.st_gid != self._staging_gid:
+            os.chown(self._staging_root, -1, self._staging_gid)
+        os.chmod(self._staging_root, 0o2750)
         self._workers: dict[str, _Worker] = {}
         self._lock = threading.Lock()
         self._rootless = self._detect_rootless()
         self.reconcile()
 
     def close(self) -> None:
-        if self._owns_home:
-            import shutil
+        import shutil
 
+        shutil.rmtree(self._staging_root, ignore_errors=True)
+        if self._owns_home:
             shutil.rmtree(self._home, ignore_errors=True)
 
     # -- recovery ---------------------------------------------------------
@@ -705,7 +733,10 @@ class BrokerService:
         # private storage is only ever written by this service.
         import shutil
 
-        shutil.rmtree(self._home / "staged", ignore_errors=True)
+        shutil.rmtree(self._staging_root, ignore_errors=True)
+        self._staging_root.mkdir(mode=0o2750, parents=True, exist_ok=True)
+        os.chown(self._staging_root, -1, self._staging_gid)
+        os.chmod(self._staging_root, 0o2750)
         recovered = 0
         for intent in self._store.running_intents():
             container = intent.get("container")
@@ -1355,24 +1386,50 @@ class BrokerService:
         self._store.finish_intent(worker)
         return self._result_payload(worker)
 
-    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
-        """Copy the verified checkout into broker-private storage.
+    def _copy_stage_file(self, source: str, destination: str) -> str:
+        """Copy one regular file and grant only daemon/Worker group read access."""
+        import shutil
 
-        The copy and a fresh reading of the original must agree on the
-        pinned Git state (HEAD commit, tree, working status), the copy must
-        match the tree verified for this attempt, and the copy must satisfy
-        the staged-only-differences invariant: a mutation in the window
-        between the binding probe and the copy fails closed. The staging
-        directory is broker-private (0700) and removed after the worker
-        finishes; it is transient execution staging, not a snapshot or
-        versioning system.
+        shutil.copy2(source, destination)
+        path = Path(destination)
+        info = path.stat(follow_symlinks=False)
+        os.chown(path, -1, self._staging_gid)
+        mode = stat.S_IMODE(info.st_mode) | stat.S_IRUSR | stat.S_IRGRP
+        if mode & stat.S_IXUSR:
+            mode |= stat.S_IXGRP
+        os.chmod(path, mode)
+        return destination
+
+    def _make_stage_tree_daemon_readable(self, root: Path) -> None:
+        """Make the frozen stage traversable by rootless dockerd without write access."""
+        for current, _directories, _files in os.walk(root, topdown=False, followlinks=False):
+            path = Path(current)
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            os.chown(path, -1, self._staging_gid)
+            mode = (
+                stat.S_IMODE(info.st_mode)
+                | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
+                | stat.S_IRGRP | stat.S_IXGRP | stat.S_ISGID
+            )
+            os.chmod(path, mode)
+
+    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
+        """Copy the verified checkout into a private, daemon-readable staging tree.
+
+        Broker and Worker share the same mapped UID/GID. The Docker daemon
+        needs group-only traversal/read access to resolve the host bind source;
+        it receives no write access. The private Broker home remains 0700.
         """
         import shutil
 
-        stage_root = self._home / "staged"
-        stage_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stage_root = self._staging_root
         destination = stage_root / worker_id
-        shutil.copytree(checkout, destination, symlinks=True)
+        shutil.copytree(
+            checkout, destination, symlinks=True, copy_function=self._copy_stage_file,
+        )
+        self._make_stage_tree_daemon_readable(destination)
         copied_state = _checkout_git_state(destination)
         original_state = _checkout_git_state(checkout)
         if copied_state != original_state:
