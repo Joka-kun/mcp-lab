@@ -522,6 +522,7 @@ if eager:
                 self.assertEqual(listed["default_profile_id"], "python-tests")
                 self.assertEqual(listed["profiles"][0]["id"], "python-tests")
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertNotIn("dev_submit", tools)
                 properties = tools["dev_claim"].inputSchema["properties"]
                 self.assertIn("profile_id", properties)
                 self.assertNotIn("worker_image", properties)
