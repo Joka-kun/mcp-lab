@@ -199,8 +199,13 @@ execution path (broker qualification passed on rootful: bounded result,
 no-network isolation, audit trail, cancellation of a live worker). Rootless is
 fully qualified at the infrastructure level; its worker uid integration is
 implemented, unit-tested and qualified against a real rootless daemon
-(2026-12-07). Production is not switched to rootless until an operator makes
-the deployment decision. The residual risk of the rootful path
+(2026-12-07). That historical probe used the host-adapter default `--user 0:0`.
+The Broker now exposes `--rootless-worker-user` so a Compose sidecar can run
+Workers as its own mapped non-root UID/GID (for example `65532:65532`). The
+sidecar must use the same mapped identity for Broker-owned staging and Worker
+access; a regression test covers this handoff, but it is not yet qualified on
+the target mini-PC. Production is not switched to rootless until an operator
+makes the deployment decision. The residual risk of the rootful path
 (Docker-group access is host-root-equivalent) is mitigated by the broker's
 narrow fixed-argv surface, per-request authorization, path confinement, audit,
 and the absence of privileged containers; rootless (or daemon `userns-remap`)
