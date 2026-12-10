@@ -242,3 +242,35 @@ MCP Lab MUST expose independent review, a read-only publication preview and a bo
 - **THEN** MCP Lab verifies the current Beads attempt, project binding, base commit and verified tree
 - **AND** records the GitHub repository, branch, commit and Draft PR URL
 - **AND** rejects a stale attempt or a conflicting publication receipt
+
+### Requirement: Confirmed local Git publication
+
+MCP Lab MUST expose a local publication operation for a registered workspace when no GitHub destination is configured. The operation MUST require the current attempt token and explicit user confirmation. It MUST create a deterministic branch and commit whose sole parent is the recorded base commit and whose tree equals the independently verified tree. It MUST use a fixed host-broker operation, a temporary Git index and create-only ref update; it MUST NOT execute arbitrary shell commands or modify the user's current worktree or index.
+
+#### Scenario: Confirmed local branch creation
+
+- **WHEN** the user explicitly confirms the publication preview and ChatGPT calls `dev_publish_local` for the current attempt
+- **THEN** the broker creates `mcp-lab/run-<run-id>-attempt-<attempt-id>` in the registered repository
+- **AND** the commit parent equals the recorded base commit and its tree equals the verified tree
+- **AND** MCP Lab stores the branch, commit, base, tree and attempt in a local publication receipt
+- **AND** the current branch, worktree files and real Git index remain unchanged
+
+#### Scenario: Preserve unrelated local data and refuse path collisions
+
+- **GIVEN** the source worktree contains dirty tracked files, untracked files or ignored files
+- **WHEN** none of those paths overlap the candidate changes
+- **THEN** local publication preserves them unchanged
+- **WHEN** a candidate path overlaps one of those paths
+- **THEN** the broker refuses publication without creating or moving a branch
+
+#### Scenario: Reject stale base or conflicting local branch
+
+- **WHEN** the source HEAD no longer equals the recorded base, or the deterministic branch exists with a different parent or tree
+- **THEN** the broker refuses publication and does not move the existing ref
+
+#### Scenario: Fail closed without broker metadata permissions
+
+- **GIVEN** the broker workspace root is not configured or the broker cannot write Git objects, refs and reflogs
+- **WHEN** ChatGPT requests local publication
+- **THEN** MCP Lab returns an actionable configuration/ACL error
+- **AND** performs no worktree or index write
