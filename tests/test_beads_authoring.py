@@ -209,10 +209,14 @@ class BeadsAuthoringTests(unittest.TestCase):
 
     def test_search_is_bounded_and_matches_title_or_description(self):
         self.create()
+        calls = []
         with patch("mcp_lab.beads._reader") as reader:
             class Context:
                 def __enter__(self):
-                    return lambda *args: list(self_outer.fake.tasks.values())
+                    def read(*args):
+                        calls.append(args)
+                        return list(self_outer.fake.tasks.values())
+                    return read
                 def __exit__(self, *args):
                     return False
             self_outer = self
@@ -222,6 +226,10 @@ class BeadsAuthoringTests(unittest.TestCase):
             )
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["id"], next(iter(self.fake.tasks)))
+        self.assertEqual(calls, [
+            ("search", "autonomous", "--status", "all", "--json", "--limit", "10"),
+            ("list", "--all", "--desc-contains", "autonomous", "--json", "--flat", "--limit", "10"),
+        ])
 
 
 if __name__ == "__main__":
