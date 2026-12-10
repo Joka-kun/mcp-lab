@@ -141,6 +141,20 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertEqual(store, state / "beads" / workspace_id.id)
         self.assertFalse((workspace / ".beads").exists())
 
+    def test_read_only_resolution_rejects_a_partial_external_store(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-with-partial-store"
+        workspace.mkdir()
+        state = root / "partial-state"
+        with patch.dict("os.environ", {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Partial store fixture", workspace)
+            store = state / "beads" / workspace_id.id
+            store.mkdir(parents=True, mode=0o700)
+            with self.assertRaisesRegex(ValueError, "initialization is still in progress"):
+                beads.workspace_store_path(workspace_id.id)
+        self.assertTrue(store.is_dir())
+        self.assertFalse((workspace / ".beads").exists())
+
     def test_workspace_store_rejects_a_symlinked_local_beads_path(self):
         root = Path(self.temporary.name)
         workspace = root / "workspace-with-beads-link"
