@@ -137,14 +137,17 @@ def list_skills() -> dict[str, Any]:
         ):
             raise SuperpowersSkillError("invalid Superpowers skill pin")
         content, size = _read_pinned_file(path, blob_sha)
-        first = next((line.strip() for line in content.splitlines() if line.strip()), "")
+        frontmatter = content.split("---", 2)[1] if content.startswith("---\\n") and content.count("---") >= 2 else ""
+        match = re.search(r"(?m)^description:\\s*(.+)$", frontmatter)
+        heading = next((line.strip().lstrip("# ").strip() for line in content.splitlines() if line.startswith("# ")), "")
+        summary = (match.group(1).strip().strip("\\\"'") if match else heading)[:160]
         result.append({
             "id": skill_id,
             "version": version,
             "commit": commit,
             "blob_sha": blob_sha,
             "size_bytes": size,
-            "summary": first.lstrip("# ").strip()[:160],
+            "summary": summary,
         })
     return {"version": version, "commit": commit, "skills": result}
 

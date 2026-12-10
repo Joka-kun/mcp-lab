@@ -44,6 +44,7 @@ class SuperpowersSkillTests(unittest.TestCase):
         listed = superpowers.list_skills()
         self.assertEqual(listed["version"], "7.0.2")
         self.assertEqual([item["id"] for item in listed["skills"]], ["test-skill"])
+        self.assertEqual(listed["skills"][0]["summary"], "A pinned fixture skill.")
         read = superpowers.read_skill("test-skill")
         self.assertEqual(read["content"], self.content)
         self.assertFalse(read["executable"])
