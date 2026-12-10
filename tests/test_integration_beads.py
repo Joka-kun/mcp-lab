@@ -73,9 +73,14 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "PATH": os.defpath,
         }
 
+        beads_dir: Path | None = None
+
         def bd(*arguments: str, cwd: Path = repo) -> str:
+            environment = dict(git_env)
+            if beads_dir is not None:
+                environment["BEADS_DIR"] = str(beads_dir)
             return subprocess.run(
-                [BD, *arguments], cwd=str(cwd), env=git_env,
+                [BD, *arguments], cwd=str(cwd), env=environment,
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=120, check=True,
             ).stdout.strip()
@@ -104,9 +109,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "local", repo, repository="Joka-kun/mcp-lab", remote="origin",
         )
         workspace_id = project.workspace_id
-        bd("init", "--skip-agents", "--skip-hooks", "--non-interactive", "--prefix", "mcp")
-        task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
-        self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
+        beads_dir = root / "state" / "beads" / workspace_id
 
         installer = patch(
             "mcp_lab.artifacts.component_install_status", return_value=Path(BD),
@@ -121,6 +124,12 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         from mcp_lab.server import create_server
 
         async with Client(create_server()) as client:
+            uninitialized = await client.call_tool("dev_tasks", {
+                "workspace_id": workspace_id,
+            })
+            self.assertTrue(uninitialized.isError)
+            self.assertFalse(beads_dir.exists())
+
             agent_task = unwrap(await client.call_tool("dev_task_create", {
                 "workspace_id": workspace_id,
                 "title": "ChatGPT autonomous task creation fixture",
@@ -129,6 +138,11 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "priority": 2,
                 "issue_type": "task",
             }))
+            self.assertFalse((repo / ".beads").exists())
+            self.assertTrue((beads_dir / "embeddeddolt").is_dir())
+            task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
+            self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
+
             retried_task = unwrap(await client.call_tool("dev_task_create", {
                 "workspace_id": workspace_id,
                 "title": "ChatGPT autonomous task creation fixture",
