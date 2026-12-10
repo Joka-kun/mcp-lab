@@ -51,6 +51,8 @@ def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
     ):
         raise ValueError("MCP Lab Beads state directories must be owned, real and mode 0700")
     return True
+
+
 def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]:
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("a canonical registered workspace ID is required for Beads storage")
