@@ -37,7 +37,9 @@ MCP Lab MUST resolve worker images and verification argv from an operator-owned 
 
 - **WHEN** ChatGPT requests available test profiles
 - **THEN** MCP Lab returns only profiles configured by the operator
-- **AND** validates profile IDs and fixed executable argv before exposing them
+- **AND** exposes only each profile ID and whether it is the configured default
+- **AND** does not disclose worker-image references, executable paths, fixed argv or other operator configuration values
+- **AND** validates the full profile internally before exposing its safe metadata
 - **AND** the execution Broker independently enforces its worker-image allowlist at launch
 
 #### Scenario: Claim a task
