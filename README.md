@@ -247,16 +247,24 @@ Every image build stamps its Git SHA into `/opt/mcp-lab/build.json` via the `MCP
 
 `docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. Beads keeps one native Dolt store per registered workspace. Existing `<workspace>/.beads` stores are reused; when a workspace has no local store, the first task creation provisions a private external store under `beads/<workspace-id>` in MCP Lab's private state directory using `BEADS_DIR` and Beads `--stealth`. This leaves the source checkout read-only and does not add Git hooks or agent files. Superpowers is loaded by the operator's agent harness.
 
-### Live Beads store on the mini-PC
+### Mini-PC-specific Compose override
 
-The mini-PC Compose override uses the existing MCP Lab task store under
+The host-specific Compose file is opt-in so a generic checkout never auto-loads
+paths from another machine. On the prepared mini-PC, export this before running
+Compose commands or `scripts/compose-update.sh`:
+
+```sh
+export COMPOSE_FILE=compose.yaml:deploy/compose.minipc.yaml
+```
+
+The override retains the existing MCP Lab task store under
 `/olympus/hermes-data/projects/MCP_Lab/.beads`. Install and enable
 `deploy/mcp-lab-beads-access.service` after initializing Beads and its gate
 files as the checkout owner. The unit requires Linux ID-mapped bind support and
 maps the designated host owner (1000) to the Core's UID/GID (65532). Verify the
 unit before starting Core. Stop Core before removing the mapping or restoring
-the task store. This narrow ID-mapped bind is retained for the existing MCP_Lab
-project-local store; other workspaces use private external stores and need no
+the task store. This narrow ID-mapped bind is retained only for the existing
+mini-PC deployment; other workspaces use private external stores and need no
 per-project host mount.
 
 ### Repository-managed developer profile
