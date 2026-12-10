@@ -2,7 +2,7 @@
 
 ## Executor and developer checks (2026-12-10)
 
-- Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture and on the live registered Home_Music/upstream project after Core-only rollout of `10efa946`. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)
+- Scout now gives its Git checks and native subprocess exact trust for the selected registered catalog checkout. Native index, fresh coverage and MCP search passed on a disposable cross-UID mini-PC fixture and on the live registered Home_Music/upstream project after Core-only rollout of `10efa946`. The operator confirmed that hosted ChatGPT returned `embedder.app.geometry.facets` with verified coverage. The existing MCP Lab workspace still has a local edit to `compose.yaml`, so it needs a clean revision before indexing. [Evidence](openspec/changes/archive/2026-12-10-reuse-bounded-codebase-scout-session/verification.md)
 - Docker and broker are active on the mini-PC. The local coordinator qualification completed three isolated runs and all 12 worker isolation checks passed. Strict OpenSpec validation succeeded through the registered mini-PC workspace.
 - The designated Beads owner can read four ready tasks. The Core's read-only checkout bind prevents embedded Dolt from opening its lock file even with read ACLs. The ACL trial was reverted after this check. Live MCP task listing needs a supported Beads access design.
 
