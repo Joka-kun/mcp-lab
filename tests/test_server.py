@@ -539,6 +539,9 @@ if eager:
                 listed = unwrap_result(await client.call_tool("dev_test_profiles", {}))
                 self.assertEqual(listed["default_profile_id"], "python-tests")
                 self.assertEqual(listed["profiles"][0]["id"], "python-tests")
+                self.assertEqual(listed["profiles"], [{"id": "python-tests"}])
+                self.assertNotIn("worker_image", json.dumps(listed))
+                self.assertNotIn("check", json.dumps(listed))
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                 self.assertNotIn("dev_submit", tools)
                 self.assertNotIn("dev_publish", tools)
