@@ -296,6 +296,19 @@ class BrokerServiceTests(_BrokerTestCase):
         self.assertTrue(self.launches[-1]["rootless"])
         self.assertEqual(self.launches[-1]["rootless_user"], "65532:65532")
 
+    def test_broker_config_rejects_invalid_rootless_worker_identity_at_startup(self):
+        for value in ("65532", "65536:65532", "-1:0", "root:root", "1:2:3"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "rootless_worker_user"):
+                    BrokerConfig(
+                        socket_path=self.root / "invalid-broker.sock",
+                        execution_root=self.execution_root,
+                        data_dir=self.root / "invalid-broker-data",
+                        workspace_root=self.execution_root,
+                        image_allowlist=("fixture:latest",),
+                        rootless_worker_user=value,
+                    )
+
     def test_an_undetectable_daemon_degrades_to_the_rootful_default(self):
         # The shared fixture answers every probe with empty stdout.
         self.assertFalse(self.service._rootless)  # noqa: SLF001
