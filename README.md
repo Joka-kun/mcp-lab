@@ -154,8 +154,6 @@ uv sync --locked --no-dev
 . .venv/bin/activate
 mcp-lab --version
 mcp-lab status
-mcp-lab components list
-mcp-lab components health
 mcp-lab bootstrap --profile developer
 mcp-lab components list
 mcp-lab components health
