@@ -77,6 +77,7 @@ class BrokerConfig:
     socket_path: Path
     execution_root: Path
     data_dir: Path
+    workspace_root: Path | None = None
     docker_endpoint: str = "unix:///var/run/docker.sock"
     image_allowlist: tuple[str, ...] = ()
     max_memory_bytes: int = 8 * 1024 * 1024 * 1024
@@ -645,6 +646,10 @@ class BrokerService:
     def __init__(self, config: BrokerConfig, *, home: Path | None = None):
         self.config = config
         config.execution_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if config.workspace_root is not None:
+            workspace_root = config.workspace_root.resolve(strict=True)
+            if not workspace_root.is_dir():
+                raise ValueError("broker workspace_root must be an existing directory")
         self._store = BrokerStore(config.data_dir)
         self._home = home
         self._owns_home = home is None
@@ -851,10 +856,13 @@ class BrokerService:
         if not patch or len(patch) > _MAX_LOCAL_PATCH_BYTES or b"\0" in patch:
             raise BrokerError("candidate patch is empty or exceeds the 2 MiB limit", code="invalid")
 
-        execution_root = self.config.execution_root.resolve(strict=True)
+        configured_workspace_root = self.config.workspace_root
+        if configured_workspace_root is None:
+            raise BrokerError("broker workspace_root is not configured for local Git publication", code="unavailable")
+        workspace_root = configured_workspace_root.resolve(strict=True)
         root = root.resolve(strict=True)
-        if root == execution_root or not root.is_relative_to(execution_root):
-            raise BrokerError("local Git publication is limited to registered projects under the execution root", code="forbidden")
+        if root == workspace_root or not root.is_relative_to(workspace_root):
+            raise BrokerError("local Git publication is limited to registered projects under the configured workspace root", code="forbidden")
         git = shutil.which("git", path=os.defpath)
         if git is None:
             raise BrokerError("Git CLI is unavailable on the broker host", code="unavailable")
