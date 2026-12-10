@@ -564,9 +564,11 @@ def update_task(
     expected_assignee: str,
     status: str | None = None,
     priority: int | None = None,
+    title: str | None = None,
+    description: str | None = None,
     manifest_path: Path | None = None,
 ) -> dict[str, Any]:
-    """CAS-update native task status/priority; closure remains dev_complete-only."""
+    """CAS-update native Beads task fields; closure remains dev_complete-only."""
     if not TASK_ID.fullmatch(task_id):
         raise ValueError("use a valid Beads task ID")
     if not isinstance(principal, str) or not principal:
@@ -579,15 +581,22 @@ def update_task(
         raise ValueError("status must be open, in_progress, blocked or deferred; use dev_complete to close")
     if priority is not None and (type(priority) is not int or not 0 <= priority <= 4):
         raise ValueError("task priority must be an integer from 0 to 4")
-    if status is None and priority is None:
+    if title is not None:
+        title = _bounded_text(title, "task title", 256)
+    if description is not None:
+        description = _bounded_text(description, "task description", 20_000)
+    if all(value is None for value in (status, priority, title, description)):
         raise ValueError("at least one task field must be updated")
     with _writer(project_root, workspace_id, manifest_path) as run:
         current = _owned_issue(run, task_id)
         current_assignee = current.get("assignee") or ""
         if current.get("status") != expected_status or current_assignee != expected_assignee:
             raise OwnershipError("Beads task changed; refresh it and retry with the current status and assignee")
-        if (status is None or current.get("status") == status) and (
-            priority is None or current.get("priority") == priority
+        if (
+            (status is None or current.get("status") == status)
+            and (priority is None or current.get("priority") == priority)
+            and (title is None or current.get("title") == title)
+            and (description is None or current.get("description", "") == description)
         ):
             return {"changed": False, "task": _task_projection(current)}
         arguments = [
@@ -598,6 +607,10 @@ def update_task(
             arguments.extend(["--status", status])
         if priority is not None:
             arguments.extend(["--priority", str(priority)])
+        if title is not None:
+            arguments.extend(["--title", title])
+        if description is not None:
+            arguments.extend(["--description", description])
         arguments.append("--json")
         code, out, err = run(*arguments)
         if code == 13:
@@ -605,8 +618,11 @@ def update_task(
         if code:
             raise OwnershipError(f"Beads update failed (exit {code}): {(err or out)[-1000:]}")
         updated = _owned_issue(run, task_id)
-        if (status is not None and updated.get("status") != status) or (
-            priority is not None and updated.get("priority") != priority
+        if (
+            (status is not None and updated.get("status") != status)
+            or (priority is not None and updated.get("priority") != priority)
+            or (title is not None and updated.get("title") != title)
+            or (description is not None and updated.get("description", "") != description)
         ):
             raise RuntimeError("Beads did not confirm the requested task update")
         return {"changed": True, "task": _task_projection(updated)}

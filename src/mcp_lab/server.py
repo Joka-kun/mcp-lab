@@ -535,14 +535,16 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             expected_assignee: str,
             status: str | None = None,
             priority: int | None = None,
+            title: str | None = None,
+            description: str | None = None,
         ) -> dict[str, Any]:
-            """CAS-update native Beads status/priority; closing remains dev_complete-only."""
+            """CAS-update native Beads task fields; closing remains dev_complete-only."""
             from mcp_lab import developer
 
             return developer.update_task(
                 workspace_id, task_id,
                 expected_status=expected_status, expected_assignee=expected_assignee,
-                status=status, priority=priority,
+                status=status, priority=priority, title=title, description=description,
             )
 
         @server.tool()

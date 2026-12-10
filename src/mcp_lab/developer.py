@@ -142,12 +142,15 @@ def update_task(
     expected_assignee: str,
     status: str | None = None,
     priority: int | None = None,
+    title: str | None = None,
+    description: str | None = None,
 ) -> dict[str, Any]:
     """CAS-update native Beads task fields without bypassing verified completion."""
     return beads_service.update_task(
         _project_root(), workspace_id, task_id, server_principal(),
         expected_status=expected_status, expected_assignee=expected_assignee,
-        status=status, priority=priority, manifest_path=_manifest_path(),
+        status=status, priority=priority, title=title, description=description,
+        manifest_path=_manifest_path(),
     )
 
 

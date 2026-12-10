@@ -51,6 +51,10 @@ class FakeBeads:
                 task["status"] = values["--status"]
             if "--priority" in values:
                 task["priority"] = int(values["--priority"])
+            if "--title" in values:
+                task["title"] = values["--title"]
+            if "--description" in values:
+                task["description"] = values["--description"]
             return 0, "{}", ""
         if args[0] == "dep":
             operation = args[1]
@@ -142,6 +146,18 @@ class BeadsAuthoringTests(unittest.TestCase):
         )
         self.assertTrue(result["changed"])
         self.assertEqual(result["task"]["status"], "in_progress")
+        revised = beads.update_task(
+            self.project_root,
+            self.workspace_id,
+            task_id,
+            "mcp-lab-test-agent",
+            expected_status="in_progress",
+            expected_assignee="",
+            title="Revised task title",
+            description="Revised task description.",
+        )
+        self.assertEqual(revised["task"]["title"], "Revised task title")
+        self.assertEqual(revised["task"]["description"], "Revised task description.")
         with self.assertRaisesRegex(beads.OwnershipError, "changed"):
             beads.update_task(
                 self.project_root,
