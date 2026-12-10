@@ -209,6 +209,28 @@ class BeadsAuthoringTests(unittest.TestCase):
             command("restore", str(root / "backup"), "--force")
         ensure.assert_called_once_with(self.project_root, self.workspace_id)
 
+    def test_initialized_external_store_skips_provisioning_lock(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-with-initialized-beads"
+        workspace.mkdir()
+        state = root / "initialized-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Initialized Beads fixture", workspace)
+            beads_root = state / "beads"
+            beads_root.mkdir(mode=0o700)
+            store = beads_root / workspace_id.id
+            store.mkdir(mode=0o700)
+            (store / "embeddeddolt").mkdir(mode=0o700)
+            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            with patch(
+                "mcp_lab.beads._workspace_store_lock",
+                side_effect=AssertionError("initialized stores must not acquire the provisioning lock"),
+            ):
+                resolved = beads.ensure_workspace_store(self.project_root, workspace_id.id)
+
+        self.assertEqual(resolved, store)
+        self.assertFalse((workspace / ".beads").exists())
+
     def test_concurrent_first_writes_initialize_one_external_store(self):
         if "fork" not in multiprocessing.get_all_start_methods():
             self.skipTest("the MCP Lab runtime uses Linux process-level flock")
