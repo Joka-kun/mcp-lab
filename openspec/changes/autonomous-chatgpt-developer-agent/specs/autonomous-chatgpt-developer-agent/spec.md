@@ -50,6 +50,21 @@ MCP Lab MUST resolve worker images and verification argv from an operator-owned 
 - **AND** the Broker rejects any image absent from its own allowlist
 - **AND** does not accept model-supplied worker images, check commands, executors or local patch paths
 
+### Requirement: Broker staging paths remain host-visible and private
+
+MCP Lab MUST keep Broker-owned worker staging under the configured execution
+root, rather than a container-private temporary directory, so the Docker
+daemon can resolve bind-mount sources when the same host path is mounted into
+a future Broker sidecar.
+
+#### Scenario: Default Broker staging home
+
+- **WHEN** the Broker starts without an explicit staging-home override
+- **THEN** it creates `<execution_root>/broker-home` as an owner-only directory (0700)
+- **AND** refuses a symlink, non-directory, wrong-owner or overly permissive pre-existing path
+- **AND** stages frozen worker checkouts beneath that directory
+- **AND** startup reconciliation removes stale staging left by an interrupted process
+
 ### Requirement: ChatGPT can create and maintain native Beads tasks
 
 MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search, create, update and link tasks without creating a parallel task registry.

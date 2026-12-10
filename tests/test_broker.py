@@ -123,6 +123,33 @@ class _BrokerTestCase(unittest.TestCase):
         return request
 
 
+class BrokerServiceHomeTests(_BrokerTestCase):
+    def test_default_private_home_is_host_visible_and_owner_only(self):
+        service = BrokerService(self.config)
+        home = service._home
+        self.assertEqual(home, self.execution_root / "broker-home")
+        self.assertTrue(home.is_relative_to(self.execution_root))
+        info = home.lstat()
+        self.assertTrue(stat.S_ISDIR(info.st_mode))
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o700)
+        self.assertEqual(info.st_uid, os.getuid())
+        service.close()
+        self.assertFalse(home.exists())
+
+    def test_default_private_home_rejects_a_symlink(self):
+        home = self.execution_root / "broker-home"
+        home.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must be a real directory"):
+            BrokerService(self.config)
+
+    def test_default_private_home_rejects_overly_permissive_directory(self):
+        home = self.execution_root / "broker-home"
+        home.mkdir(mode=0o755)
+        home.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "owner-only directory"):
+            BrokerService(self.config)
+
+
 class BrokerServiceTests(_BrokerTestCase):
     def setUp(self):
         super().setUp()

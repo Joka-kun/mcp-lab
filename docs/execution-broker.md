@@ -36,6 +36,19 @@ explicitly selected local development mode
 backend, not a parallel launcher; the bounded local (non-Docker) check path
 is a separate, already-bounded mechanism inside the Core and is unchanged.
 
+## Host-visible staging
+
+The default private Broker home is `<execution_root>/broker-home`, created as
+an owner-only directory (0700). It is deliberately not placed under a
+container-private `/tmp`: Docker resolves bind-mount source paths on the host,
+so a future Compose sidecar must mount the execution root at the same absolute
+path inside the Broker container. Startup reconciliation removes stale
+`staged/` content after a crash; graceful shutdown removes the private home.
+
+This establishes path identity only. It does **not** qualify a Compose Broker:
+rootless UID/GID mapping, access to the rootless Docker socket and the
+metadata-only Git ACL boundary still require disposable host E2E coverage.
+
 ## Security model
 
 Threats and the controls that answer them:

@@ -654,7 +654,22 @@ class BrokerService:
         self._home = home
         self._owns_home = home is None
         if self._home is None:
-            self._home = Path(tempfile.mkdtemp(prefix="mcp-lab-broker-"))
+            # Docker resolves bind-mount sources on the host, not inside this
+            # process namespace. Keep staging under the configured execution
+            # root so a sidecar can expose the same absolute host path.
+            self._home = config.execution_root.resolve(strict=True) / "broker-home"
+            if self._home.is_symlink() or (self._home.exists() and not self._home.is_dir()):
+                raise ValueError("broker private home must be a real directory, not a symlink or file")
+            self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = self._home.lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700
+            ):
+                raise ValueError(
+                    "broker private home must be an owner-only directory under execution_root"
+                )
         self._workers: dict[str, _Worker] = {}
         self._lock = threading.Lock()
         self._rootless = self._detect_rootless()

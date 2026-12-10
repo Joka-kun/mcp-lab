@@ -63,6 +63,7 @@
 - [x] Expose `dev_publish_local` with explicit confirmation, current-attempt validation and an idempotent local publication receipt; keep GitHub publication optional.
 - [x] Add confirmed publication-receipt recording bound to the current attempt, base commit and verified tree.
 - [x] Scope broker Git writes and the resolved Git common directory (including linked worktrees) to the configured project catalog; keep the ACL setup limited to `.git/objects`, `.git/refs` and `.git/logs`.
+- [x] Keep the Broker's default private staging home under `execution_root` (0700) instead of container-private `/tmp`, with owner/symlink regression coverage for future identical-path sidecar mounts.
 - [x] Add regression tests for exact tree/parent, idempotency, stale HEAD, dirty/untracked collisions, rejection of external linked-worktree metadata, acceptance of in-catalog linked worktrees, audit receipt and unchanged worktree/index.
 - [x] Remove Core-local patch-path submission and direct Core GitHub publishing from the MCP tool surface.
 - [x] Add unit/integration coverage for file safety, content patch submit, review, preview, export and receipt handoff.
