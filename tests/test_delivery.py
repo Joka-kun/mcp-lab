@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import tempfile
 import unittest
@@ -63,3 +64,77 @@ class DeliveryPreviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class DeliveryLocalPublishTests(unittest.TestCase):
+    def test_publish_local_sends_reviewed_patch_and_persists_broker_receipt(self):
+        run_id = "a" * 32
+        attempt_id = "b" * 32
+        base_commit = "d" * 40
+        tree = "c" * 40
+        patch_bytes = b"diff --git a/value.txt b/value.txt\n"
+        run = {
+            "status": "verified",
+            "workspace_id": "workspace-1",
+            "base_commit": base_commit,
+            "beads_attempt": "lease-1",
+            "attempts": [{"id": attempt_id, "verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree, "summary": "approved"},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            patch_path = directory / "candidate.patch"
+            patch_path.write_bytes(patch_bytes)
+
+            @contextmanager
+            def locked(_run_id):
+                yield directory, run
+
+            @contextmanager
+            def scratch(_directory):
+                yield directory
+
+            broker_result = {
+                "status": "created",
+                "workspace_id": "workspace-1",
+                "attempt_id": attempt_id,
+                "branch": f"mcp-lab/run-{run_id}-attempt-{attempt_id}",
+                "commit_sha": "e" * 40,
+                "base_commit": base_commit,
+                "tree_sha": tree,
+                "worktree_modified": False,
+                "index_modified": False,
+            }
+            with (
+                patch.object(delivery, "_locked_run", locked),
+                patch.object(delivery, "_workflow_scratch", scratch),
+                patch.object(delivery, "_snapshot", return_value=(directory, directory, patch_path, tree)),
+                patch.object(delivery, "_save") as save,
+                patch("mcp_lab.broker.broker_socket_from_environment", return_value=Path("/run/mcp-lab/broker.sock")),
+                patch("mcp_lab.broker.BrokerClient") as broker_client,
+            ):
+                broker_client.return_value.call.return_value = broker_result
+                result = delivery.publish_local_run(
+                    run_id, require_beads_attempt="lease-1", confirmed=True,
+                )
+
+            request = broker_client.return_value.call.call_args.args[0]
+            self.assertEqual(request["operation"], "workspace.git.publish")
+            self.assertEqual(request["run_id"], run_id)
+            self.assertEqual(request["attempt_id"], attempt_id)
+            self.assertEqual(request["base_commit"], base_commit)
+            self.assertEqual(request["verified_tree"], tree)
+            self.assertEqual(request["patch_b64"], base64.b64encode(patch_bytes).decode("ascii"))
+            self.assertTrue(request["confirmed"])
+            self.assertEqual(result["local_publication"]["branch"], broker_result["branch"])
+            self.assertEqual(result["local_publication"]["commit_sha"], broker_result["commit_sha"])
+            self.assertFalse(result["local_publication"]["worktree_modified"])
+            self.assertFalse(result["local_publication"]["index_modified"])
+            self.assertEqual(run["local_publication"], result["local_publication"])
+            save.assert_called_once()
+
+    def test_publish_local_requires_explicit_confirmation(self):
+        with self.assertRaisesRegex(ValueError, "explicit confirmation"):
+            delivery.publish_local_run("a" * 32, confirmed=False)
+
