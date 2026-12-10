@@ -46,6 +46,7 @@ The canonical tool surface is defined by src/mcp_lab/server.py and its full/read
 - Use fixed executables and structured argv for subprocesses. Never accept arbitrary shell command strings.
 - Reuse `mcp_lab._process.run_bounded_process` for native process supervision; do not create per-adapter selector, timeout or process-group implementations. The shared runner terminates pipe-holding descendants promptly when the native leader exits.
 - Reuse `mcp_lab.state.resolve_workspace` for registered-root validation; do not duplicate workspace lookup/path-canonicalization logic in adapters.
+- Preserve Beads lock order: shared state maintenance barrier, then per-workspace lock. First external initialization takes the workspace lock exclusively and writes its owner-only readiness receipt only after validating embedded Dolt/config; native readers/writers hold the workspace lock shared. Backup/restore take the maintenance barrier exclusively. Read-only lookup may open an existing lock with `create=False`, but must never create lock/store state for an uninitialized workspace.
 - Keep fixed argv, registered-workspace validation, environment allowlists, timeout budgets, output limits and domain-specific error mapping in each adapter.
 - Scope file access to explicitly selected workspaces and reject traversal and symlink escapes.
 - Keep secrets out of Git, logs, test fixtures and generated artifacts.
