@@ -252,9 +252,16 @@ def export_run(
                 )
                 if "\x00" in content or "\ufffd" in content:
                     raise ValueError(f"candidate file is binary or not valid UTF-8: {path}")
-                payload_size = len(content.encode("utf-8"))
+                payload = content.encode("utf-8")
+                payload_size = len(payload)
                 if payload_size > 256 * 1024:
                     raise ValueError(f"candidate file exceeds the 256 KiB export limit: {path}")
+                digest = hashlib.sha1 if len(blob_sha) == 40 else hashlib.sha256
+                computed_blob_sha = digest(
+                    b"blob " + str(payload_size).encode("ascii") + b"\0" + payload
+                ).hexdigest()
+                if computed_blob_sha != blob_sha:
+                    raise ValueError(f"candidate file bytes do not match the Git index blob: {path}")
                 total_bytes += payload_size
                 if total_bytes > 2 * 1024 * 1024:
                     raise ValueError("candidate export exceeds the 2 MiB aggregate limit")
