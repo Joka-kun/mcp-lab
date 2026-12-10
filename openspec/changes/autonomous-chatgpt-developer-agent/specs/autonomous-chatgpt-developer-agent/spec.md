@@ -67,6 +67,14 @@ MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search
 - **THEN** MCP Lab reports that the store is not initialized
 - **AND** does not create or modify any persistent state
 
+#### Scenario: Concurrent first writes share one store
+
+- **WHEN** multiple clients create or update the first Beads task for the same registered workspace concurrently
+- **THEN** MCP Lab serializes external-store provisioning with a per-workspace process lock
+- **AND** exactly one native Beads initialization runs
+- **AND** every caller reuses the same validated store after the lock is released
+- **AND** unrelated workspaces can provision their stores independently
+
 #### Scenario: Reuse an existing task
 
 - **WHEN** ChatGPT searches for work matching a request
