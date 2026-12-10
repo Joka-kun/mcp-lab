@@ -120,6 +120,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     status_data = unwrap_result(status)
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
+                    self.assertEqual(status_data["mcp_interface_version"], 8)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Superpowers is the one manifest component verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 1)
