@@ -271,6 +271,86 @@ class BeadsAuthoringTests(unittest.TestCase):
         maintenance.assert_called_once_with()
         lock.assert_called_once_with(workspace_id, exclusive=False, create=False)
 
+    def test_beads_completion_holds_backup_barrier_for_native_update(self):
+        root = Path(self.temporary.name)
+        state = root / "completion-barrier-state"
+        run_directory = root / "completion-run"
+        run_directory.mkdir()
+        run_id = "a" * 32
+        attempt_id = "b" * 32
+        base_commit = "c" * 40
+        verified_tree = "d" * 40
+        expected_reason = f"MCP Lab run {run_id} base {base_commit} tree {verified_tree}"
+        run = {
+            "status": "verified",
+            "workspace_id": self.workspace_id,
+            "workspace_path": str(self.workspace),
+            "base_commit": base_commit,
+            "attempts": [{"id": attempt_id, "verified_tree": verified_tree}],
+            "review": {"decision": "approved", "verified_tree": verified_tree},
+            "beads_attempt": attempt_id,
+            "beads_admission": {"root": str(self.project_root), "manifest": None},
+            "beads_task": "demo-1",
+            "beads_principal": "fixture-agent",
+        }
+        held = []
+        closed = False
+
+        @contextmanager
+        def maintenance():
+            held.append("maintenance")
+            try:
+                yield
+            finally:
+                held.remove("maintenance")
+
+        @contextmanager
+        def workspace_lock(*args, **kwargs):
+            self.assertEqual(args, (self.workspace_id,))
+            self.assertEqual(kwargs, {"exclusive": False})
+            held.append("workspace")
+            try:
+                yield
+            finally:
+                held.remove("workspace")
+
+        @contextmanager
+        def locked_run(_run_id):
+            yield run_directory, run
+
+        def process(argv, **kwargs):
+            self.assertEqual(held, ["maintenance", "workspace"])
+            nonlocal closed
+            if "update" in argv:
+                closed = True
+                return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+            task_status = "closed" if closed else "in_progress"
+            notes = expected_reason if closed else ""
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"id": "demo-1", "status": task_status, "notes": notes}]),
+                stderr="",
+            )
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            with (
+                patch("mcp_lab.orchestrator._locked_run", locked_run),
+                patch("mcp_lab.orchestrator._save"),
+                patch(
+                    "mcp_lab.beads.resolve_workspace",
+                    return_value=(SimpleNamespace(name="fixture"), self.workspace),
+                ),
+                patch("mcp_lab.beads.workspace_store_path", return_value=self.workspace / ".beads"),
+                patch("mcp_lab.beads.maintenance_lock", maintenance),
+                patch("mcp_lab.beads._workspace_store_lock", workspace_lock),
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=process),
+            ):
+                result = beads.complete_run(run_id, require_beads_attempt=attempt_id)
+
+        self.assertEqual(held, [])
+        self.assertEqual(result["beads_outcome"]["reason"], expected_reason)
+
     def test_reader_rechecks_if_initialization_lock_appears_after_open(self):
         root = Path(self.temporary.name)
         workspace = root / "workspace-reader-lock-race"
