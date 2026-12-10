@@ -258,14 +258,28 @@ def prepare_state_acl(state_root: Path, broker_host_uid: int, socket_host_gid: i
     existed = state_root.exists()
     previous = state_root.stat() if existed else None
     parent_info = parent.stat()
+    for transient_name in ("broker-home", "broker-staging"):
+        transient = state_root / transient_name
+        if transient.is_symlink():
+            raise RuntimeError(f"transient Broker path must not be a symlink: {transient}")
+        if transient.exists() and transient.lstat().st_uid != broker_host_uid:
+            raise RuntimeError(
+                f"stale transient Broker directory is owned by UID {transient.lstat().st_uid}: {transient}; "
+                "stop the legacy Broker and remove only this transient directory before retrying"
+            )
     sudo("install", "-d", "-o", str(parent_info.st_uid),
          "-g", str(socket_host_gid), "-m", "2710", str(state_root))
     sudo("chgrp", str(socket_host_gid), str(state_root))
     sudo("chmod", "2710", str(state_root))
     sudo("setfacl", "-m", f"u:{broker_host_uid}:rwx,m::rwx", str(state_root))
-    # Existing state files may predate the rootless UID mapping. New files are
-    # created by Core/Broker with this same UID and need no default ACL.
-    sudo("setfacl", "-R", "-m", f"u:{broker_host_uid}:rwX", str(state_root))
+    # Existing Core/Broker state may predate the rootless UID mapping. Grant
+    # that UID access while leaving the private Broker home and bind staging
+    # tree owner/group modes under BrokerService's strict control.
+    sudo("find", str(state_root), "-mindepth", "1",
+         "(", "-path", str(state_root / "broker-home"), "-o",
+         "-path", str(state_root / "broker-staging"), ")", "-prune", "-o",
+         "(", "-type", "d", "-o", "-type", "f", ")", "-exec",
+         "setfacl", "-m", f"u:{broker_host_uid}:rwX", "{}", "+")
     return {
         "state_root_existed": existed,
         "state_root_uid": previous.st_uid if previous else parent_info.st_uid,
