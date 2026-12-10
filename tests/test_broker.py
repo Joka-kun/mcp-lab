@@ -522,22 +522,43 @@ class OrchestratorBrokerIntegrationTests(_BrokerTestCase):
 
 
 class CoreHasNoDockerSocketTests(unittest.TestCase):
-    def test_the_production_compose_topology_mounts_no_docker_socket_into_core(self):
+    def test_rootless_compose_mounts_docker_socket_only_into_broker(self):
         import re
 
         root = Path(__file__).resolve().parents[1]
-        compose = (root / "compose.yaml").read_text()
-        override_path = root / "compose.override.yaml"
-        override = override_path.read_text() if override_path.exists() else ""
-        # The hardened Core never reaches the Docker daemon: the Compose
-        # templates must not mount the socket anywhere. The Host Execution
-        # Broker is a separate deployment-host service (deploy/) and owns
-        # the only Docker access in the topology.
-        for name, text in (("compose.yaml", compose), ("compose.override.yaml", override)):
-            self.assertNotIn("docker.sock", text, f"{name} must not mount the Docker socket into Core")
-            self.assertNotRegex(text, re.compile(r"/var/run/docker"))
-        self.assertIn("MCP_LAB_EXECUTION_MODE: broker", compose,
-                      "the deployment template must select hardened broker execution")
+        base = (root / "compose.yaml").read_text()
+        override = (root / "deploy" / "compose.minipc.yaml").read_text()
+
+        def service_block(document: str, name: str) -> str:
+            match = re.search(rf"(?m)^  {re.escape(name)}:\\s*$", document)
+            self.assertIsNotNone(match, f"Compose service {name!r} is missing")
+            start = match.end()
+            following = re.search(r"(?m)^  [A-Za-z0-9_-]+:\\s*$", document[start:])
+            end = start + following.start() if following else len(document)
+            return document[start:end]
+
+        base_core = service_block(base, "mcp")
+        core = service_block(override, "mcp")
+        broker = service_block(override, "broker")
+
+        self.assertIn("MCP_LAB_EXECUTION_MODE: broker", base_core)
+        self.assertNotIn("docker.sock", base_core + core)
+        self.assertNotIn("/var/run/docker", base_core + core)
+        self.assertNotIn("MCP_LAB_DOCKER_SOCKET_DIR", core)
+        self.assertIn("MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock", core)
+        self.assertIn('user: "65532:${MCP_LAB_BROKER_DOCKER_GID', core)
+
+        self.assertIn("MCP_LAB_DOCKER_SOCKET_DIR", broker)
+        self.assertIn("target: /run/docker-host", broker)
+        self.assertIn("read_only: true", broker)
+        self.assertIn("unix:///run/docker-host/docker.sock", broker)
+        self.assertIn("network_mode: none", broker)
+        self.assertIn("cap_drop: [ALL]", broker)
+        self.assertIn("no-new-privileges:true", broker)
+        self.assertIn('user: "65532:${MCP_LAB_BROKER_DOCKER_GID', broker)
+        self.assertIn("--rootless-worker-user", broker)
+        self.assertIn('65532:${MCP_LAB_BROKER_DOCKER_GID', broker)
+        self.assertNotIn("docker.sock", core, "Core must never receive the Docker socket")
 
 
 class BrokerAdmissionTests(_BrokerTestCase):
