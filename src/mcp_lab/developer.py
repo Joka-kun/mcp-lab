@@ -141,6 +141,7 @@ def claim_task(
     check: list[str], *, agent_id: str | None = None, patch_path: str | None = None,
     executor: str | None = None, spec_change: str | None = None,
     project_id: str | None = None,
+    mcp_workflow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Atomically claim a Beads task for one session principal.
 
@@ -190,6 +191,7 @@ def claim_task(
         queue=queued, patch=Path(patch_path) if patch_path else None, executor=executor,
         beads_task=task_id, spec_change=spec_change,
         beads_root=project_root, beads_manifest=_manifest_path(),
+        mcp_workflow=mcp_workflow,
     )
     run_id = run["id"]
     deadline = time.monotonic() + _CLAIM_LOCK_TIMEOUT_SECONDS
@@ -253,7 +255,8 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
         path = Path(directory) / name
         try:
             if path.is_file() and not path.is_symlink():
-                excerpt = path.read_text(encoding="utf-8", errors="replace")[:MAX_EXCERPT_CHARS]
+                with path.open(encoding="utf-8", errors="replace") as stream:
+                    excerpt = stream.read(MAX_EXCERPT_CHARS)
                 if excerpt:
                     return excerpt
         except OSError:
@@ -306,6 +309,7 @@ def submit_result(
     run_id: str, *, patch_path: str | None = None, executor: str | None = None,
     principal: str | None = None, agent_id: str | None = None,
     attempt_id: str | None = None,
+    patch_content: bytes | None = None,
 ) -> dict[str, Any]:
     """Submit an implementation result and run the verification check.
 
@@ -314,13 +318,14 @@ def submit_result(
     """
     _validate_run(run_id)
     _validate_principal(principal)
-    if (patch_path is None) == (executor is None):
-        raise ValueError("exactly one of patch_path or executor is required")
+    if sum(item is not None for item in (patch_path, executor, patch_content)) != 1:
+        raise ValueError("exactly one candidate input is required")
     run = get_run(run_id)
     token = _require_attempt(run, attempt_id, principal)
     result = resume_run(
         run_id, Path(patch_path) if patch_path else None, executor,
         require_beads_attempt=token,
+        patch_content=patch_content,
     )
     attempts = result.get("attempts") or []
     return {

@@ -82,7 +82,9 @@ def reconcile_run(run_id: str) -> dict[str, Any]:
         return run
 
 
-def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dict[str, Any]:
+def publish_run(
+    run_id: str, repository: str, base: str, confirmed: bool, *, expected_tree: str | None = None,
+) -> dict[str, Any]:
     if not confirmed:
         raise ValueError("publishing pushes a branch and creates a draft PR; pass --confirm")
     repository = repository_name(repository)
@@ -90,6 +92,13 @@ def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dic
         review = run.get("review", {})
         if run["status"] != "verified" or review.get("decision") != "approved":
             raise ValueError("delivery requires a verified run and an approved independent review")
+        scoped = run.get("mcp_workflow")
+        if scoped and (
+            not expected_tree or scoped.get("destination") != [repository, base]
+        ):
+            raise ValueError("MCP delivery requires its configured destination and reviewed tree")
+        if expected_tree is not None and review.get("verified_tree") != expected_tree:
+            raise ValueError("the review has changed since publication was previewed")
         delivery = run.get("delivery")
         if delivery and (delivery["repository"], delivery["base"]) != (repository, base):
             raise ValueError("this run is already bound to another delivery destination")

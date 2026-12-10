@@ -254,6 +254,11 @@ _add(OperationDefinition(
     cancellation_supported=True, build_argv=_linux_fixed(["uname", "-a"]),
 ))
 _add(OperationDefinition(
+    id="linux.modules", provider="linux", risk="read-only", argument_names=(),
+    resource_argument=None, timeout_seconds=10, max_output_bytes=64 * 1024,
+    cancellation_supported=True, build_argv=_linux_fixed(["cat", "/proc/modules"]),
+))
+_add(OperationDefinition(
     id="linux.processes", provider="linux", risk="read-only", argument_names=("limit",),
     resource_argument=None, timeout_seconds=10, max_output_bytes=128 * 1024,
     cancellation_supported=True, build_argv=_linux_processes_build,

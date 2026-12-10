@@ -1,0 +1,5 @@
+## Decisions
+
+The authenticated stdio connection uses one tool catalog. The caller selects an existing workspace. One immutable worker image, trusted test argv and in-image reviewer are set by the operator. Delivery destinations are explicitly mapped to workspace IDs. Legacy read-only and attachment-only launch options retain their authorization ceilings at invocation so existing deployments gain no implicit write rights. The run store records the worker settings and native Beads owns the attempt lease. The orchestrator accepts candidate bytes through its existing locked verification path. The delivery preview binds the reviewed Git tree to a configured repository and base. The existing operator workflow publishes only on explicit approval and requires that exact tree under the delivery lock. A networked delivery channel must be provisioned independently of Core.
+
+Source reads use Git tree entries and bounded blob access; mode checks reject symlinks and gitlinks. Linux module inventory reads the fixed kernel interface through the existing policy and provider. Kernel changes require separate named actions and recovery policy.

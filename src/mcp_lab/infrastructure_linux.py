@@ -36,6 +36,21 @@ def _parse_host(stdout: str, limit: int) -> dict[str, Any]:
     return {"host": {"uname": bounded_field(stdout.strip(), 512)}}
 
 
+def _parse_modules(stdout: str, limit: int) -> dict[str, Any]:
+    modules = []
+    lines = stdout.splitlines()
+    for line in lines[:limit]:
+        fields = line.split()
+        if len(fields) < 3 or not all(value.isascii() and value.isdigit() for value in fields[1:3]):
+            continue
+        modules.append({
+            "name": bounded_field(fields[0], 128),
+            "size_bytes": int(bounded_field(fields[1], 16)),
+            "references": int(bounded_field(fields[2], 16)),
+        })
+    return {"modules": modules, "module_count": len(modules), "truncated": len(lines) > limit}
+
+
 def _parse_processes(stdout: str, limit: int) -> dict[str, Any]:
     processes = []
     for line in stdout.splitlines():
@@ -149,6 +164,7 @@ _SERVICE_EFFECTS: dict[str, Callable[[dict[str, str]], bool]] = {
 
 _LINUX_PARSERS: dict[str, Any] = {
     "linux.host": _parse_host,
+    "linux.modules": _parse_modules,
     "linux.processes": _parse_processes,
     "linux.services": _parse_services,
     "linux.journal": _parse_journal,
@@ -201,7 +217,7 @@ class LinuxAdapter:
     def execute(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
         definition = operation_definition(operation_id)
         _definition, normalized, _scope = normalize_operation(operation_id, self.provider, arguments)
-        limit = normalized.get("limit", 100)
+        limit = normalized.get("limit", 256 if operation_id == "linux.modules" else 100)
         if target.endpoint == "local":
             argv = [*self._service_prefix, *definition.build_argv(normalized)]
             stdout = self._run_local(

@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp import Client
+
+from mcp_lab import developer, orchestrator
+from mcp_lab._process import ProcessResult
+from mcp_lab.delivery import publish_run
+from mcp_lab.server import create_server
+from mcp_lab.state import register_workspace
+
+_IMAGE = "sha256:" + "a" * 64
+_REVIEWER = "/opt/mcp-lab-review/review"
+_PATCH = """diff --git a/value.txt b/value.txt
+--- a/value.txt
++++ b/value.txt
+@@ -1 +1 @@
+-before
++after
+"""
+
+
+class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        state = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(root / "state")})
+        state.start()
+        self.addCleanup(state.stop)
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        (self.repo / "value.txt").write_text("before\n")
+        (self.repo / "link.txt").symlink_to("value.txt")
+        (self.repo / "binary").write_bytes(b"\xff")
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "base")
+        self.workspace = register_workspace("scoped", self.repo)
+        check = ["/usr/local/bin/python", "-m", "unittest"]
+        self.check = check
+        configuration = patch.dict(os.environ, {
+            "MCP_LAB_WORKER_IMAGE": _IMAGE,
+            "MCP_LAB_WORKER_CHECK": json.dumps(check),
+            "MCP_LAB_WORKER_REVIEWER": _REVIEWER,
+            "MCP_LAB_BROKER_SOCKET": str(root / "broker.sock"),
+            "MCP_LAB_EXECUTION_MODE": "broker",
+            "MCP_LAB_DELIVERY_DESTINATIONS": json.dumps({self.workspace.id: ["example/project", "main"]}),
+        })
+        configuration.start()
+        self.addCleanup(configuration.stop)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, text=True, timeout=10).strip()
+
+    async def test_source_scope_and_schema(self):
+        (self.repo / "value.txt").write_text("dirty\n")
+        (self.repo / "untracked.txt").write_text("untracked\n")
+        legacy = orchestrator.start_run(self.workspace.id, "Legacy run", ["/usr/bin/true"])
+        async with Client(create_server()) as client:
+            tools = {item.name: item for item in (await client.list_tools()).tools}
+            self.assertEqual(set(tools["dev_claim"].input_schema["properties"]), {"task_id", "workspace_id"})
+            self.assertEqual(set(tools["dev_submit_patch"].input_schema["properties"]), {"run_id", "attempt_id", "patch"})
+            self.assertTrue({"dev_submit", "workspace_register"}.isdisjoint(tools))
+            source = await client.call_tool("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id})
+            self.assertEqual(source.structured_content["text"], "before\n")
+            self.assertEqual(source.structured_content["revision"], self.git("rev-parse", "HEAD"))
+            for path in ("../value.txt", "/etc/passwd", "link.txt", "untracked.txt", "binary", "*"):
+                result = await client.call_tool("dev_read_file", {"path": path, "workspace_id": self.workspace.id})
+                self.assertTrue(result.is_error, path)
+            for name, args in (
+                ("dev_read_file", {"path": "value.txt", "workspace_id": "unregistered"}),
+                ("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id, "run_id": legacy["id"]}),
+            ):
+                self.assertTrue((await client.call_tool(name, args)).is_error, name)
+
+    async def test_candidate_review_and_publication_guard(self):
+        with (
+            patch("mcp_lab.developer.beads_service.claim", return_value={
+                "status": "claimed", "owner": developer.server_principal(),
+            }),
+            patch("mcp_lab.developer.beads_service.owned_request", return_value="Change value"),
+            patch("mcp_lab.orchestrator._wait_for_beads", return_value=False),
+            patch.object(orchestrator._LeaseWatchdog, "start"),
+            patch.object(orchestrator._LeaseWatchdog, "stop", return_value=False),
+            patch("mcp_lab.orchestrator._launch") as launch,
+        ):
+            launch.side_effect = [
+                ProcessResult(0, "tests passed", ""),
+                ProcessResult(0, '{"decision":"approved","summary":"independent review"}', ""),
+            ]
+            async with Client(create_server()) as client:
+                claim = await client.call_tool("dev_claim", {"task_id": "fixture-accept", "workspace_id": self.workspace.id})
+                self.assertFalse(claim.is_error, claim)
+                keys = {key: claim.structured_content[key] for key in ("run_id", "attempt_id")}
+                invalid = await client.call_tool("dev_submit_patch", keys | {"patch": "я" * (1024 * 1024 + 1)})
+                self.assertTrue(invalid.is_error)
+                submitted = await client.call_tool("dev_submit_patch", keys | {"patch": _PATCH})
+                self.assertFalse(submitted.is_error, submitted)
+                self.assertEqual(submitted.structured_content["status"], "verified")
+                reviewed = await client.call_tool("dev_review", keys)
+                self.assertFalse(reviewed.is_error, reviewed)
+                self.assertEqual(reviewed.structured_content["decision"], "approved")
+                preview = await client.call_tool("dev_publish_preview", {"run_id": keys["run_id"]})
+                self.assertFalse(preview.is_error, preview)
+                receipt = preview.structured_content
+                self.assertEqual(receipt["diff"], _PATCH)
+                self.assertEqual(receipt["verified_tree"], launch.call_args.kwargs["expected_tree"])
+                self.assertEqual(launch.call_args.args[0], [_REVIEWER])
+                self.assertEqual(launch.call_args_list[0].args[0], self.check)
+                self.assertEqual((self.repo / "value.txt").read_text(), "before\n")
+                with self.assertRaisesRegex(ValueError, "configured destination"):
+                    publish_run(keys["run_id"], "elsewhere/project", "main", True, expected_tree=receipt["verified_tree"])
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    publish_run(keys["run_id"], "example/project", "main", True, expected_tree="old-tree")

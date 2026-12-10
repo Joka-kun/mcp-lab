@@ -30,6 +30,7 @@ _REMOTE_OPERATIONS = {
     "compose": ["compose.ps", "compose.config"],
     "linux": [
         "linux.host",
+        "linux.modules",
         "linux.processes",
         "linux.services",
         "linux.journal",

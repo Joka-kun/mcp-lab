@@ -1,10 +1,11 @@
 # MCP Lab roadmap
 
-## Hosted project execution gaps (2026-12-10)
+## Unified MCP catalog (2026-12-10)
 
-- Live Core advertised 16 read-only tools, 17 in project-management mode and 30 in full mode. The reported hosted catalog exposes 14. Relative to the live read-only list it omits `infrastructure_targets` and `workspace_unregister_preview`. Project-management mode adds `project_attach` only. Full mode already has task claim, submit, resume, heartbeat and complete, plus infrastructure plan, confirm, execute, recovery and reconciliation.
-- Complete the hosted change workflow around registered workspace IDs and isolated checkouts. Expose bounded file and Git reads, patch submission and fixed test profiles, and review and draft PR publication via the existing delivery flow. Compare each proposed tool against the current CLI and developer APIs. Beads task creation and list filters, OpenSpec reads and validation, and Codebase Memory status and indexing are separate gaps.
-- Qualify one explicitly granted mini-PC infrastructure target using the named operations already in the catalog. Docker inventory's SSH context and policy-controlled infrastructure targets are separate configuration items. Hosted acceptance remains a sandboxed source change, test, review and receipt through the hosted connection.
+- Interface v7 advertises one catalog for all registered projects. The work preserves invocation checks for older launch commands and replaces client-supplied test executables and host patch paths with inline diffs and an operator-pinned worker. Typed infrastructure operations retain named target grants.
+- Native Beads, the Unix broker, separate Docker verification and review, the exact-tree delivery preview and the unchanged original checkout passed in a disposable repository. [Verification](openspec/changes/unify-mcp-workflow/verification.md)
+- Live acceptance still needs the operator-approved worker and reviewer in the broker's image allowlist, hosted catalog refresh, and an explicitly approved draft publication. Docker and service management require a separately registered host target. Kernel module observation has been exercised on Olympus.
+- GitHub has only `main` and no open PRs as checked on this date. Publication of this change remains an explicit operator action.
 
 ## Live Beads recovery and Scout preflight (2026-12-10)
 

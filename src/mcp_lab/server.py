@@ -233,8 +233,12 @@ def lab_status_snapshot() -> LabStatus:
 
 
 def create_server(*, read_only: bool = False, project_management: bool = False) -> MCPServer:
-    allow_project_attachment = not read_only or project_management
-    read_only = read_only or project_management
+    def require_write(*, attachment: bool = False) -> None:
+        # Legacy launch flags preserve the permission ceiling of an existing
+        # connection. Every connection advertises the same tool catalog.
+        if read_only or (project_management and not attachment):
+            raise ValueError("this connection does not authorize the requested operation")
+
     server = MCPServer(
         "MCP Lab",
         instructions=(
@@ -300,47 +304,51 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return _policy_info(evaluate_operation(target_id, operation_id, arguments))
 
-    if not read_only:
-        @server.tool()
-        def infrastructure_plan(
-            target_id: str,
-            operation_id: str,
-            idempotency_key: str,
-            arguments: dict[str, Any] | None = None,
-            ttl_seconds: int = 300,
-        ) -> PlanInfo:
-            """Authorize and persist one exact operation intent; never executes it."""
-            from mcp_lab.infrastructure_control import prepare_operation
+    @server.tool()
+    def infrastructure_plan(
+        target_id: str,
+        operation_id: str,
+        idempotency_key: str,
+        arguments: dict[str, Any] | None = None,
+        ttl_seconds: int = 300,
+    ) -> PlanInfo:
+        """Authorize and persist one exact operation intent; never executes it."""
+        require_write()
+        from mcp_lab.infrastructure_control import prepare_operation
 
-            return _plan_info(prepare_operation(target_id, operation_id, arguments, idempotency_key, ttl_seconds=ttl_seconds))
+        return _plan_info(prepare_operation(target_id, operation_id, arguments, idempotency_key, ttl_seconds=ttl_seconds))
 
-        @server.tool()
-        def infrastructure_confirm(plan_id: str, confirmation_token: str) -> PlanInfo:
-            """Consume the one-time confirmation token for a destructive or critical plan."""
-            from mcp_lab.infrastructure_control import confirm_operation_plan
+    @server.tool()
+    def infrastructure_confirm(plan_id: str, confirmation_token: str) -> PlanInfo:
+        """Consume the one-time confirmation token for a destructive or critical plan."""
+        require_write()
+        from mcp_lab.infrastructure_control import confirm_operation_plan
 
-            return _plan_info(confirm_operation_plan(plan_id, confirmation_token))
+        return _plan_info(confirm_operation_plan(plan_id, confirmation_token))
 
-        @server.tool()
-        def infrastructure_recovery(plan_id: str, recovery: dict[str, Any]) -> PlanInfo:
-            """Attach the reviewed recovery path a critical plan must carry before execution."""
-            from mcp_lab.infrastructure_control import record_plan_recovery
+    @server.tool()
+    def infrastructure_recovery(plan_id: str, recovery: dict[str, Any]) -> PlanInfo:
+        """Attach the reviewed recovery path a critical plan must carry before execution."""
+        require_write()
+        from mcp_lab.infrastructure_control import record_plan_recovery
 
-            return _plan_info(record_plan_recovery(plan_id, recovery))
+        return _plan_info(record_plan_recovery(plan_id, recovery))
 
-        @server.tool()
-        def infrastructure_execute(plan_id: str) -> ExecutionInfo:
-            """Execute one confirmed plan through its registered provider adapter."""
-            from mcp_lab.infrastructure_control import execute_operation_plan
+    @server.tool()
+    def infrastructure_execute(plan_id: str) -> ExecutionInfo:
+        """Execute one confirmed plan through its registered provider adapter."""
+        require_write()
+        from mcp_lab.infrastructure_control import execute_operation_plan
 
-            return _execution_info(execute_operation_plan(plan_id))
+        return _execution_info(execute_operation_plan(plan_id))
 
-        @server.tool()
-        def infrastructure_reconcile() -> list[ReconciliationInfo]:
-            """Reconcile runs orphaned by a restart; never blindly replays destructive work."""
-            from mcp_lab.infrastructure_control import reconcile_interrupted_runs
+    @server.tool()
+    def infrastructure_reconcile() -> list[ReconciliationInfo]:
+        """Reconcile runs orphaned by a restart; never blindly replays destructive work."""
+        require_write()
+        from mcp_lab.infrastructure_control import reconcile_interrupted_runs
 
-            return [_reconciliation_info(item) for item in reconcile_interrupted_runs()]
+        return [_reconciliation_info(item) for item in reconcile_interrupted_runs()]
 
     @server.tool()
     def workspace_list() -> list[WorkspaceInfo]:
@@ -356,30 +364,24 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return WorkspaceUnregisterPreviewInfo(**asdict(preview_workspace_unregister(workspace_id)))
 
-    if not read_only:
-        @server.tool()
-        def workspace_register(name: str, path: str) -> WorkspaceInfo:
-            """Register one operator-selected existing absolute directory; no project files are read."""
-            from mcp_lab.state import register_workspace
+    @server.tool()
+    def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
+        """Rename a registered workspace and its matching project label. Confirm the exact current name."""
+        require_write()
+        from mcp_lab.state import rename_workspace
 
-            return _workspace_info(register_workspace(name, path))
+        return _workspace_info(rename_workspace(workspace_id, name, confirm_name))
 
-        @server.tool()
-        def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
-            """Rename a registered workspace and its matching project label. Confirm the exact current name."""
-            from mcp_lab.state import rename_workspace
+    @server.tool()
+    def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
+        """Unregister metadata only after exact-name confirmation and dependency checks."""
+        require_write()
+        from mcp_lab.state import unregister_workspace
 
-            return _workspace_info(rename_workspace(workspace_id, name, confirm_name))
-
-        @server.tool()
-        def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
-            """Unregister metadata only after exact-name confirmation and dependency checks."""
-            from mcp_lab.state import unregister_workspace
-
-            workspace = unregister_workspace(workspace_id, confirm_name)
-            if workspace is None:
-                raise ValueError("workspace is not registered")
-            return _workspace_info(workspace)
+        workspace = unregister_workspace(workspace_id, confirm_name)
+        if workspace is None:
+            raise ValueError("workspace is not registered")
+        return _workspace_info(workspace)
 
     @server.tool()
     def project_list() -> list[ProjectInfo]:
@@ -395,15 +397,15 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return [LocalProjectCandidate(**item) for item in discover_local_projects(query)]
 
-    if allow_project_attachment:
-        @server.tool()
-        def project_attach(name: str, path: str) -> ProjectInfo:
-            """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
-            from mcp_lab.projects import attach_project
+    @server.tool()
+    def project_attach(name: str, path: str) -> ProjectInfo:
+        """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
+        require_write(attachment=True)
+        from mcp_lab.projects import attach_project
 
-            return ProjectInfo(**asdict(attach_project(
-                name, path=Path(path), repository=None, remote=None, catalog_only=project_management,
-            )))
+        return ProjectInfo(**asdict(attach_project(
+            name, path=Path(path), repository=None, remote=None, catalog_only=True,
+        )))
 
     @server.tool()
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:
@@ -412,64 +414,9 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return developer.list_ready_tasks(workspace_id)
 
-    if not read_only:
-        @server.tool()
-        def dev_claim(
-            task_id: str, workspace_id: str, worker_image: str, check: list[str],
-            agent_id: str | None = None, patch_path: str | None = None,
-            executor: str | None = None, spec_change: str | None = None,
-            project_id: str | None = None,
-        ) -> dict[str, Any]:
-            """Atomically claim a ready Beads task with the native claim; an abandoned ownership reclaims on the same run and the result carries the attempt token."""
-            from mcp_lab import developer
+    from mcp_lab.mcp_workflow import register_workflow_tools
 
-            return developer.claim_task(
-                task_id, workspace_id, developer.server_principal(), worker_image, check,
-                agent_id=agent_id, patch_path=patch_path, executor=executor,
-                spec_change=spec_change, project_id=project_id,
-            )
-
-        @server.tool()
-        def dev_submit(
-            run_id: str, attempt_id: str,
-            patch_path: str | None = None, executor: str | None = None,
-            agent_id: str | None = None,
-        ) -> dict[str, Any]:
-            """Submit one implementation result (a patch path or an executor) and run the check; the current attempt token is mandatory."""
-            from mcp_lab import developer
-
-            return developer.submit_result(
-                run_id, patch_path=patch_path, executor=executor,
-                principal=developer.server_principal(), agent_id=agent_id,
-                attempt_id=attempt_id,
-            )
-
-        @server.tool()
-        def dev_heartbeat(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Explicitly renew the native ownership lease for long agent work; the authorized owner only."""
-            from mcp_lab import developer
-
-            return developer.heartbeat_work(
-                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-            )
-
-        @server.tool()
-        def dev_resume(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
-            from mcp_lab import developer
-
-            return developer.resume_work(
-                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-            )
-
-        @server.tool()
-        def dev_complete(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership."""
-            from mcp_lab import developer
-
-            return developer.complete_work(
-                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-            )
+    register_workflow_tools(server, require_write)
 
     @server.tool()
     def dev_context(

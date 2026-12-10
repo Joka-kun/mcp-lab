@@ -8,7 +8,10 @@ from pathlib import Path
 from mcp_lab._process import git_environment, run_bounded_process
 
 
-def run_git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | None = None) -> str:
+def run_git(
+    cwd: Path, home: Path, *args: str, environment: dict[str, str] | None = None,
+    exact_text: bool = False,
+) -> str:
     executable = shutil.which("git", path=os.defpath)
     if executable is None:
         raise ValueError("Git is required for local development runs")
@@ -18,8 +21,9 @@ def run_git(cwd: Path, home: Path, *args: str, environment: dict[str, str] | Non
         environment=git_environment(home) | (environment or {}),
         timeout_seconds=120,
         max_total_output_bytes=65536,
+        stdout_errors="strict" if exact_text else "replace",
     )
     if result.returncode:
         raise RuntimeError(f"Git {args[0]} failed: {result.stderr.strip()[:1000]}")
-    return result.stdout.removesuffix("\n")
+    return result.stdout if exact_text else result.stdout.removesuffix("\n")
 
