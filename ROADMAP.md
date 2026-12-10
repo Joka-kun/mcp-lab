@@ -1,5 +1,12 @@
 # MCP Lab roadmap
 
+## Live diagnostics (2026-12-10)
+
+- Core and broker are available. The built-in component health checks verified the installed Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 binaries and versions. Their integration qualification remains partial.
+- MCP Lab Beads ready-list currently fails because the container UID 65532 cannot read the owner-only `.beads/metadata.json` in the registered source checkout. The checkout bind is read-only. Determine a supported read-only task-store access method before changing permissions or storage.
+- Codebase Memory reports `missing`, `no_index_receipt` for MCP Lab. Search requires an index and coverage receipt for the exact revision.
+- Of 73 failed historical runs, 22 reported broker PID-budget admission, 3 rejected nonapplicable patches, 1 reported Git dubious ownership, 1 reported a broker-socket path, and 46 reported verification exit 1. The latter include the historical python-testing benchmark; full classification and current executor qualification remain open.
+
 MCP Lab is a standalone, local-first development system. OpenSpec owns requirements, Beads owns engineering tasks in the designated checkout, and SQLite owns execution state. New checkout-based runs use the ignored `.state/registry` directory. Existing XDG databases remain discoverable for compatibility. The [Beads seed](.beads/bootstrap.jsonl) supplies stable task IDs. Read current task status from the designated Beads database.
 
 ## VPN registry and full MCP profile (2026-12-10)
