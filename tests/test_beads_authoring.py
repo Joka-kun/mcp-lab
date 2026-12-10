@@ -226,6 +226,51 @@ class BeadsAuthoringTests(unittest.TestCase):
             command("restore", str(root / "backup"), "--force")
         ensure.assert_called_once_with(self.project_root, self.workspace_id)
 
+    def test_reader_holds_shared_maintenance_and_workspace_locks_for_native_read(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-reader-barrier"
+        (workspace / ".beads").mkdir(parents=True)
+        (workspace / ".beads" / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
+        state = root / "reader-barrier-state"
+        held = []
+
+        @contextmanager
+        def barrier():
+            held.append("maintenance")
+            try:
+                yield
+            finally:
+                held.remove("maintenance")
+
+        @contextmanager
+        def workspace_lock(*args, **kwargs):
+            self.assertEqual(args, (workspace_id,))
+            self.assertEqual(kwargs, {"exclusive": False, "create": False})
+            held.append("workspace")
+            try:
+                yield
+            finally:
+                held.remove("workspace")
+
+        def read_process(*args, **kwargs):
+            self.assertEqual(held, ["maintenance", "workspace"])
+            return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Reader barrier fixture", workspace).id
+            with (
+                patch("mcp_lab.beads.maintenance_lock", barrier) as maintenance,
+                patch("mcp_lab.beads._workspace_store_lock", workspace_lock) as lock,
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=read_process),
+            ):
+                with beads._reader(self.project_root, workspace_id, None) as read:
+                    self.assertEqual(read("list"), [])
+                    self.assertEqual(held, ["maintenance", "workspace"])
+                self.assertEqual(held, [])
+        maintenance.assert_called_once_with()
+        lock.assert_called_once_with(workspace_id, exclusive=False, create=False)
+
     def test_writer_holds_shared_maintenance_barrier_for_native_command(self):
         held = []
 
