@@ -302,9 +302,9 @@ def _parser() -> argparse.ArgumentParser:
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
     server_profile = server_run.add_mutually_exclusive_group()
-    server_profile.add_argument("--read-only", action="store_true", help="expose only read tools for a remote client")
+    server_profile.add_argument("--read-only", action="store_true", help="keep state-changing tools denied while preserving the shared catalog")
     server_profile.add_argument("--project-management", action="store_true",
-                                help="add catalog-scoped project attachment to the read-only profile")
+                                help="allow catalog-scoped project attachment while keeping other writes denied")
     server_run.set_defaults(handler="server_run")
     broker = commands.add_parser("broker", help="run the Host Execution Broker service")
     broker_commands = broker.add_subparsers(dest="broker_action", required=True)
