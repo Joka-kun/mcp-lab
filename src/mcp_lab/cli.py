@@ -324,6 +324,10 @@ def _parser() -> argparse.ArgumentParser:
     broker_run.add_argument("--max-total-cpus", default=8.0, type=float, help="aggregate CPU budget shared by all running workers")
     broker_run.add_argument("--max-total-memory-mib", default=8192, type=int, help="aggregate memory budget shared by all running workers")
     broker_run.add_argument("--max-total-pids", default=256, type=int, help="aggregate PIDs budget shared by all running workers")
+    broker_run.add_argument(
+        "--rootless-worker-user", default="0:0",
+        help="UID:GID for workers under a rootless daemon (default 0:0 for the host Broker adapter)",
+    )
     broker_run.set_defaults(handler="broker_run")
     return parser
 
@@ -758,6 +762,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_total_cpus=budgets["max_total_cpus"],
                 max_total_memory_bytes=budgets["max_total_memory_mib"] * 1024 * 1024,
                 max_total_pids=budgets["max_total_pids"],
+                rootless_worker_user=args.rootless_worker_user,
             )
             service = BrokerService(config)
             server = BrokerServer(service, config)
