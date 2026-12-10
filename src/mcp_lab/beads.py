@@ -9,12 +9,12 @@ import re
 import stat
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import run_bounded_process
-from mcp_lab.state import default_state_dir, maintenance_lock, private_state_dir, resolve_workspace
+from mcp_lab.state import default_state_dir, guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
@@ -260,15 +260,10 @@ def _reader(
     from mcp_lab.artifacts import component_install_status
 
     _, root = resolve_workspace(workspace_id)
-    candidate, external = _workspace_store_details(workspace_id, root)
-    lock = (
-        _workspace_store_lock(workspace_id, exclusive=False, create=False)
-        if external and candidate.exists()
-        else nullcontext()
-    )
-    # If a managed first-write is in progress, wait for its exclusive lock
-    # without creating a lock file for an otherwise read-only workspace.
-    with lock:
+    # A missing lock is a no-op: read-only discovery never creates lock state.
+    # If provisioning has created the lock but not the store yet, shared flock
+    # waits until the exclusive initializer has written its readiness receipt.
+    with _workspace_store_lock(workspace_id, exclusive=False, create=False):
         store = workspace_store_path(workspace_id, root)
         if store.is_symlink() or not store.is_dir():
             raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
@@ -291,6 +286,7 @@ def _reader(
             yield read
 
 
+@guarded_operation
 def complete_run(
     run_id: str, *, require_beads_attempt: str | None = None,
 ) -> dict[str, Any]:
@@ -342,59 +338,60 @@ def complete_run(
         _, workspace = resolve_workspace(run["workspace_id"])
         if str(workspace) != run["workspace_path"]:
             raise ValueError("registered workspace path changed after the run started")
-        store = workspace_store_path(run["workspace_id"], workspace)
-        if store.is_symlink() or not store.is_dir():
-            raise ValueError("the run's Beads store is missing or unavailable")
-        executable = component_install_status(project_root, "beads", manifest_path=manifest)
-        if executable is None:
-            raise ValueError("pinned Beads is not installed; run components install beads")
-        principal = run.get("beads_principal")
-        guarded = isinstance(principal, str)
+        with _workspace_store_lock(run["workspace_id"], exclusive=False):
+            store = workspace_store_path(run["workspace_id"], workspace)
+            if store.is_symlink() or not store.is_dir():
+                raise ValueError("the run's Beads store is missing or unavailable")
+            executable = component_install_status(project_root, "beads", manifest_path=manifest)
+            if executable is None:
+                raise ValueError("pinned Beads is not installed; run components install beads")
+            principal = run.get("beads_principal")
+            guarded = isinstance(principal, str)
 
-        with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
-            environment = _beads_environment(store, temporary)
+            with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
 
-            def command(*arguments: str) -> Any:
-                result = run_bounded_process(
-                    [str(executable), "--sandbox", *arguments],
-                    cwd=workspace, environment=environment, timeout_seconds=30,
-                    max_total_output_bytes=1024 * 1024,
-                )
-                if result.returncode:
-                    raise ValueError(f"Beads {arguments[0]} failed (exit {result.returncode})")
-                return json.loads(result.stdout) if "--json" in arguments else None
-
-            task = _exact_task(command, task_id)
-            if task.get("status") == "closed":
-                if task.get("close_reason") != reason and task.get("notes") != reason:
-                    raise ValueError("Beads task was closed with a different outcome")
-            else:
-                if previous is not None:
-                    raise ValueError("the Beads task was reopened after the recorded outcome")
-                if guarded:
+                def command(*arguments: str) -> Any:
                     result = run_bounded_process(
-                        [
-                            str(executable), "--sandbox", "--actor", principal,
-                            "update", task_id,
-                            "--if-assignee", principal, "--if-status", "in_progress",
-                            "--status", "closed", "--notes", reason, "--json",
-                        ],
+                        [str(executable), "--sandbox", *arguments],
                         cwd=workspace, environment=environment, timeout_seconds=30,
                         max_total_output_bytes=1024 * 1024,
                     )
-                    if result.returncode == 13:
-                        raise OwnershipError(
-                            "the task ownership was transferred before completion"
-                        )
                     if result.returncode:
-                        raise ValueError(f"Beads update failed (exit {result.returncode})")
-                else:
-                    command("close", task_id, "--reason", reason)
+                        raise ValueError(f"Beads {arguments[0]} failed (exit {result.returncode})")
+                    return json.loads(result.stdout) if "--json" in arguments else None
+
                 task = _exact_task(command, task_id)
-                if task.get("status") != "closed" or (
-                    task.get("close_reason") != reason and task.get("notes") != reason
-                ):
-                    raise RuntimeError("Beads did not confirm the requested outcome")
+                if task.get("status") == "closed":
+                    if task.get("close_reason") != reason and task.get("notes") != reason:
+                        raise ValueError("Beads task was closed with a different outcome")
+                else:
+                    if previous is not None:
+                        raise ValueError("the Beads task was reopened after the recorded outcome")
+                    if guarded:
+                        result = run_bounded_process(
+                            [
+                                str(executable), "--sandbox", "--actor", principal,
+                                "update", task_id,
+                                "--if-assignee", principal, "--if-status", "in_progress",
+                                "--status", "closed", "--notes", reason, "--json",
+                            ],
+                            cwd=workspace, environment=environment, timeout_seconds=30,
+                            max_total_output_bytes=1024 * 1024,
+                        )
+                        if result.returncode == 13:
+                            raise OwnershipError(
+                                "the task ownership was transferred before completion"
+                            )
+                        if result.returncode:
+                            raise ValueError(f"Beads update failed (exit {result.returncode})")
+                    else:
+                        command("close", task_id, "--reason", reason)
+                    task = _exact_task(command, task_id)
+                    if task.get("status") != "closed" or (
+                        task.get("close_reason") != reason and task.get("notes") != reason
+                    ):
+                        raise RuntimeError("Beads did not confirm the requested outcome")
         if previous is None:
             run["beads_outcome"] = receipt
             _save(directory, run)
@@ -510,27 +507,29 @@ def inspect_task(
 def _writer(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
 ) -> Iterator[Callable[..., Any]]:
-    """Run a bounded Beads mutation under the shared backup/restore barrier."""
+    """Run a bounded Beads mutation under backup and per-workspace shared locks."""
     from mcp_lab.artifacts import component_install_status
 
     with maintenance_lock():
-        store = ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
+        ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
         _, root = resolve_workspace(workspace_id)
-        executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-        if executable is None:
-            raise ValueError("pinned Beads is not installed; run components install beads")
-        with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
-            environment = _beads_environment(store, temporary)
+        with _workspace_store_lock(workspace_id, exclusive=False):
+            store = workspace_store_path(workspace_id, root)
+            executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+            if executable is None:
+                raise ValueError("pinned Beads is not installed; run components install beads")
+            with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
 
-            def run(*arguments: str) -> tuple[int, str, str]:
-                result = run_bounded_process(
-                    [str(executable), "--sandbox", *arguments],
-                    cwd=root, environment=environment, timeout_seconds=30,
-                    max_total_output_bytes=1024 * 1024,
-                )
-                return result.returncode, result.stdout, getattr(result, "stderr", "")
+                def run(*arguments: str) -> tuple[int, str, str]:
+                    result = run_bounded_process(
+                        [str(executable), "--sandbox", *arguments],
+                        cwd=root, environment=environment, timeout_seconds=30,
+                        max_total_output_bytes=1024 * 1024,
+                    )
+                    return result.returncode, result.stdout, getattr(result, "stderr", "")
 
-            yield run
+                yield run
 
 
 class OwnershipError(ValueError):
