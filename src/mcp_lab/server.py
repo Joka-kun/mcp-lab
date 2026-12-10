@@ -233,13 +233,18 @@ def lab_status_snapshot() -> LabStatus:
 
 
 def create_server(*, read_only: bool = False, project_management: bool = False) -> MCPServer:
-    allow_project_attachment = not read_only or project_management
-    read_only = read_only or project_management
+    def require_write(*, attachment: bool = False) -> None:
+        # Keep one stable tool catalog; legacy profiles enforce their permission
+        # ceiling at invocation rather than hiding tools from the client.
+        if read_only or (project_management and not attachment):
+            raise ValueError("this connection does not authorize the requested operation")
+
     server = MCPServer(
         "MCP Lab",
         instructions=(
             "MCP Lab is a standalone self-hosted AI developer and infrastructure platform. "
-            "It owns its local state and workspace registry; it does not depend on an installed "
+            "Every connection advertises the same tool catalog; read-only and project-management "
+            "profiles enforce their permission ceilings at invocation. It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
             "Use project_discover for an explicitly requested catalog lookup, then project_attach for the selected Git root. "
@@ -300,47 +305,51 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return _policy_info(evaluate_operation(target_id, operation_id, arguments))
 
-    if not read_only:
-        @server.tool()
-        def infrastructure_plan(
-            target_id: str,
-            operation_id: str,
-            idempotency_key: str,
-            arguments: dict[str, Any] | None = None,
-            ttl_seconds: int = 300,
-        ) -> PlanInfo:
-            """Authorize and persist one exact operation intent; never executes it."""
-            from mcp_lab.infrastructure_control import prepare_operation
+    @server.tool()
+    def infrastructure_plan(
+        target_id: str,
+        operation_id: str,
+        idempotency_key: str,
+        arguments: dict[str, Any] | None = None,
+        ttl_seconds: int = 300,
+    ) -> PlanInfo:
+        """Authorize and persist one exact operation intent; never executes it."""
+        require_write()
+        from mcp_lab.infrastructure_control import prepare_operation
 
-            return _plan_info(prepare_operation(target_id, operation_id, arguments, idempotency_key, ttl_seconds=ttl_seconds))
+        return _plan_info(prepare_operation(target_id, operation_id, arguments, idempotency_key, ttl_seconds=ttl_seconds))
 
-        @server.tool()
-        def infrastructure_confirm(plan_id: str, confirmation_token: str) -> PlanInfo:
-            """Consume the one-time confirmation token for a destructive or critical plan."""
-            from mcp_lab.infrastructure_control import confirm_operation_plan
+    @server.tool()
+    def infrastructure_confirm(plan_id: str, confirmation_token: str) -> PlanInfo:
+        """Consume the one-time confirmation token for a destructive or critical plan."""
+        require_write()
+        from mcp_lab.infrastructure_control import confirm_operation_plan
 
-            return _plan_info(confirm_operation_plan(plan_id, confirmation_token))
+        return _plan_info(confirm_operation_plan(plan_id, confirmation_token))
 
-        @server.tool()
-        def infrastructure_recovery(plan_id: str, recovery: dict[str, Any]) -> PlanInfo:
-            """Attach the reviewed recovery path a critical plan must carry before execution."""
-            from mcp_lab.infrastructure_control import record_plan_recovery
+    @server.tool()
+    def infrastructure_recovery(plan_id: str, recovery: dict[str, Any]) -> PlanInfo:
+        """Attach the reviewed recovery path a critical plan must carry before execution."""
+        require_write()
+        from mcp_lab.infrastructure_control import record_plan_recovery
 
-            return _plan_info(record_plan_recovery(plan_id, recovery))
+        return _plan_info(record_plan_recovery(plan_id, recovery))
 
-        @server.tool()
-        def infrastructure_execute(plan_id: str) -> ExecutionInfo:
-            """Execute one confirmed plan through its registered provider adapter."""
-            from mcp_lab.infrastructure_control import execute_operation_plan
+    @server.tool()
+    def infrastructure_execute(plan_id: str) -> ExecutionInfo:
+        """Execute one confirmed plan through its registered provider adapter."""
+        require_write()
+        from mcp_lab.infrastructure_control import execute_operation_plan
 
-            return _execution_info(execute_operation_plan(plan_id))
+        return _execution_info(execute_operation_plan(plan_id))
 
-        @server.tool()
-        def infrastructure_reconcile() -> list[ReconciliationInfo]:
-            """Reconcile runs orphaned by a restart; never blindly replays destructive work."""
-            from mcp_lab.infrastructure_control import reconcile_interrupted_runs
+    @server.tool()
+    def infrastructure_reconcile() -> list[ReconciliationInfo]:
+        """Reconcile runs orphaned by a restart; never blindly replays destructive work."""
+        require_write()
+        from mcp_lab.infrastructure_control import reconcile_interrupted_runs
 
-            return [_reconciliation_info(item) for item in reconcile_interrupted_runs()]
+        return [_reconciliation_info(item) for item in reconcile_interrupted_runs()]
 
     @server.tool()
     def workspace_list() -> list[WorkspaceInfo]:
@@ -356,23 +365,24 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return WorkspaceUnregisterPreviewInfo(**asdict(preview_workspace_unregister(workspace_id)))
 
-    if not read_only:
-        @server.tool()
-        def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
-            """Rename a registered workspace and its matching project label. Confirm the exact current name."""
-            from mcp_lab.state import rename_workspace
+    @server.tool()
+    def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
+        """Rename a registered workspace and its matching project label. Confirm the exact current name."""
+        require_write()
+        from mcp_lab.state import rename_workspace
 
-            return _workspace_info(rename_workspace(workspace_id, name, confirm_name))
+        return _workspace_info(rename_workspace(workspace_id, name, confirm_name))
 
-        @server.tool()
-        def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
-            """Unregister metadata only after exact-name confirmation and dependency checks."""
-            from mcp_lab.state import unregister_workspace
+    @server.tool()
+    def workspace_unregister(workspace_id: str, confirm_name: str) -> WorkspaceInfo:
+        """Unregister metadata only after exact-name confirmation and dependency checks."""
+        require_write()
+        from mcp_lab.state import unregister_workspace
 
-            workspace = unregister_workspace(workspace_id, confirm_name)
-            if workspace is None:
-                raise ValueError("workspace is not registered")
-            return _workspace_info(workspace)
+        workspace = unregister_workspace(workspace_id, confirm_name)
+        if workspace is None:
+            raise ValueError("workspace is not registered")
+        return _workspace_info(workspace)
 
     @server.tool()
     def project_list() -> list[ProjectInfo]:
@@ -388,15 +398,15 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return [LocalProjectCandidate(**item) for item in discover_local_projects(query)]
 
-    if allow_project_attachment:
-        @server.tool()
-        def project_attach(name: str, path: str) -> ProjectInfo:
-            """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
-            from mcp_lab.projects import attach_project
+    @server.tool()
+    def project_attach(name: str, path: str) -> ProjectInfo:
+        """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
+        require_write(attachment=True)
+        from mcp_lab.projects import attach_project
 
-            return ProjectInfo(**asdict(attach_project(
-                name, path=Path(path), repository=None, remote=None, catalog_only=project_management,
-            )))
+        return ProjectInfo(**asdict(attach_project(
+            name, path=Path(path), repository=None, remote=None, catalog_only=project_management,
+        )))
 
     @server.tool()
     def dev_test_profiles() -> dict[str, Any]:
@@ -415,6 +425,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_git_status(workspace_id: str) -> dict[str, Any]:
         """Inspect the selected workspace Git HEAD and tracked/staged/unstaged/untracked paths."""
+        require_write()
         from mcp_lab import developer
 
         return developer.workspace_git_status(workspace_id)
@@ -422,6 +433,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str, Any]:
         """Read one bounded UTF-8 file from HEAD or the explicitly selected safe worktree."""
+        require_write()
         from mcp_lab import developer
 
         return developer.read_workspace_file(workspace_id, path, revision)
@@ -429,6 +441,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_publish_preview(run_id: str) -> dict[str, Any]:
         """Preview files and diff stats for the exact verified candidate without publishing."""
+        require_write()
         from mcp_lab import developer
 
         return developer.publish_preview(run_id)
@@ -438,6 +451,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         run_id: str, attempt_id: str, confirmed: bool = False,
     ) -> dict[str, Any]:
         """Export the exact reviewed candidate for ChatGPT's GitHub connector after confirmation."""
+        require_write()
         from mcp_lab import developer
 
         return developer.publish_export(run_id, attempt_id, confirmed=confirmed)
@@ -518,195 +532,208 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             coverage_paths=tuple(coverage_paths or ()),
         )
 
-    if not read_only:
-        @server.tool()
-        def dev_task_create(
-            workspace_id: str,
-            title: str,
-            description: str,
-            idempotency_key: str,
-            priority: int = 2,
-            issue_type: str = "task",
-        ) -> dict[str, Any]:
-            """Create an idempotent native Beads task; retries return the same verified issue."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_task_create(
+        workspace_id: str,
+        title: str,
+        description: str,
+        idempotency_key: str,
+        priority: int = 2,
+        issue_type: str = "task",
+    ) -> dict[str, Any]:
+        """Create an idempotent native Beads task; retries return the same verified issue."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.create_task(
-                workspace_id, title, description,
-                idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
-            )
+        return developer.create_task(
+            workspace_id, title, description,
+            idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
+        )
 
-        @server.tool()
-        def dev_task_update(
-            workspace_id: str,
-            task_id: str,
-            expected_status: str,
-            expected_assignee: str,
-            status: str | None = None,
-            priority: int | None = None,
-            title: str | None = None,
-            description: str | None = None,
-        ) -> dict[str, Any]:
-            """CAS-update native Beads task fields; closing remains dev_complete-only."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_task_update(
+        workspace_id: str,
+        task_id: str,
+        expected_status: str,
+        expected_assignee: str,
+        status: str | None = None,
+        priority: int | None = None,
+        title: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        """CAS-update native Beads task fields; closing remains dev_complete-only."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.update_task(
-                workspace_id, task_id,
-                expected_status=expected_status, expected_assignee=expected_assignee,
-                status=status, priority=priority, title=title, description=description,
-            )
+        return developer.update_task(
+            workspace_id, task_id,
+            expected_status=expected_status, expected_assignee=expected_assignee,
+            status=status, priority=priority, title=title, description=description,
+        )
 
-        @server.tool()
-        def dev_task_dependency(
-            workspace_id: str,
-            task_id: str,
-            depends_on: str,
-            operation: str = "add",
-            dependency_type: str = "blocks",
-        ) -> dict[str, Any]:
-            """Add/remove one native Beads dependency with upstream cycle checking."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_task_dependency(
+        workspace_id: str,
+        task_id: str,
+        depends_on: str,
+        operation: str = "add",
+        dependency_type: str = "blocks",
+    ) -> dict[str, Any]:
+        """Add/remove one native Beads dependency with upstream cycle checking."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.set_task_dependency(
-                workspace_id, task_id, depends_on,
-                operation=operation, dependency_type=dependency_type,
-            )
+        return developer.set_task_dependency(
+            workspace_id, task_id, depends_on,
+            operation=operation, dependency_type=dependency_type,
+        )
 
-        @server.tool()
-        def openspec_create_change(workspace_id: str, change: str, summary: str) -> dict[str, Any]:
-            """Create a named OpenSpec change through the pinned native CLI."""
-            from mcp_lab import openspec
+    @server.tool()
+    def openspec_create_change(workspace_id: str, change: str, summary: str) -> dict[str, Any]:
+        """Create a named OpenSpec change through the pinned native CLI."""
+        require_write()
+        from mcp_lab import openspec
 
-            return openspec.create_change(current_project_root(), workspace_id, change, summary)
+        return openspec.create_change(current_project_root(), workspace_id, change, summary)
 
-        @server.tool()
-        def openspec_write_artifact(
-            workspace_id: str,
-            change: str,
-            artifact: str,
-            content: str,
-            expected_sha256: str | None = None,
-            capability: str | None = None,
-        ) -> dict[str, Any]:
-            """Atomically create/update an allowlisted OpenSpec artifact using SHA-256 compare-and-swap."""
-            from mcp_lab.openspec import write_artifact
+    @server.tool()
+    def openspec_write_artifact(
+        workspace_id: str,
+        change: str,
+        artifact: str,
+        content: str,
+        expected_sha256: str | None = None,
+        capability: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically create/update an allowlisted OpenSpec artifact using SHA-256 compare-and-swap."""
+        require_write()
+        from mcp_lab.openspec import write_artifact
 
-            return write_artifact(
-                workspace_id, change, artifact, content,
-                expected_sha256=expected_sha256, capability=capability,
-            )
+        return write_artifact(
+            workspace_id, change, artifact, content,
+            expected_sha256=expected_sha256, capability=capability,
+        )
 
-        @server.tool()
-        def openspec_archive(workspace_id: str, change: str, confirmed: bool = False) -> dict[str, Any]:
-            """Archive a completed OpenSpec change only after explicit confirmation."""
-            from mcp_lab import openspec
+    @server.tool()
+    def openspec_archive(workspace_id: str, change: str, confirmed: bool = False) -> dict[str, Any]:
+        """Archive a completed OpenSpec change only after explicit confirmation."""
+        require_write()
+        from mcp_lab import openspec
 
-            result = openspec.archive_change(
-                current_project_root(), workspace_id, change, confirmed=confirmed,
-            )
-            return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+        result = openspec.archive_change(
+            current_project_root(), workspace_id, change, confirmed=confirmed,
+        )
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
 
-        @server.tool()
-        def codebase_index(
-            workspace_id: str,
-            expected_head_sha: str,
-            coverage_paths: list[str],
-            mode: str = "fast",
-        ) -> dict[str, Any]:
-            """Index a clean registered workspace only when its Git HEAD matches the supplied revision."""
-            from mcp_lab.codebase import index_workspace
+    @server.tool()
+    def codebase_index(
+        workspace_id: str,
+        expected_head_sha: str,
+        coverage_paths: list[str],
+        mode: str = "fast",
+    ) -> dict[str, Any]:
+        """Index a clean registered workspace only when its Git HEAD matches the supplied revision."""
+        require_write()
+        from mcp_lab.codebase import index_workspace
 
-            return index_workspace(
-                current_project_root(), workspace_id,
-                expected_head_sha=expected_head_sha,
-                coverage_paths=tuple(coverage_paths),
-                mode=mode,
-            )
+        return index_workspace(
+            current_project_root(), workspace_id,
+            expected_head_sha=expected_head_sha,
+            coverage_paths=tuple(coverage_paths),
+            mode=mode,
+        )
 
-        @server.tool()
-        def dev_claim(
-            task_id: str,
-            workspace_id: str,
-            profile_id: str | None = None,
-            agent_id: str | None = None,
-            spec_change: str | None = None,
-            project_id: str | None = None,
-        ) -> dict[str, Any]:
-            """Claim a Beads task using only an operator-approved worker/test profile."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_claim(
+        task_id: str,
+        workspace_id: str,
+        profile_id: str | None = None,
+        agent_id: str | None = None,
+        spec_change: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Claim a Beads task using only an operator-approved worker/test profile."""
+        require_write()
+        from mcp_lab import developer
 
-            profile = developer.resolve_test_profile(profile_id)
-            return developer.claim_task(
-                task_id, workspace_id, developer.server_principal(),
-                profile["worker_image"], profile["check"],
-                agent_id=agent_id, spec_change=spec_change, project_id=project_id,
-            )
+        profile = developer.resolve_test_profile(profile_id)
+        return developer.claim_task(
+            task_id, workspace_id, developer.server_principal(),
+            profile["worker_image"], profile["check"],
+            agent_id=agent_id, spec_change=spec_change, project_id=project_id,
+        )
 
-        @server.tool()
-        def dev_submit_patch(run_id: str, attempt_id: str, patch: str) -> dict[str, Any]:
-            """Submit a UTF-8 unified diff directly from ChatGPT; no Core-local path is required."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_submit_patch(run_id: str, attempt_id: str, patch: str) -> dict[str, Any]:
+        """Submit a UTF-8 unified diff directly from ChatGPT; no Core-local path is required."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.submit_patch(run_id, attempt_id, patch)
+        return developer.submit_patch(run_id, attempt_id, patch)
 
-        @server.tool()
-        def dev_review(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Run the operator-configured independent reviewer against the exact verified tree."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_review(run_id: str, attempt_id: str) -> dict[str, Any]:
+        """Run the operator-configured independent reviewer against the exact verified tree."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.review_work(run_id, attempt_id)
+        return developer.review_work(run_id, attempt_id)
 
-        @server.tool()
-        def dev_record_publication(
-            run_id: str,
-            attempt_id: str,
-            repository: str,
-            base: str,
-            base_commit: str,
-            branch: str,
-            commit_sha: str,
-            tree_sha: str,
-            pull_request_url: str,
-            draft: bool,
-            confirmed: bool = False,
-        ) -> dict[str, Any]:
-            """Record a Draft PR created through ChatGPT's connected GitHub integration."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_record_publication(
+        run_id: str,
+        attempt_id: str,
+        repository: str,
+        base: str,
+        base_commit: str,
+        branch: str,
+        commit_sha: str,
+        tree_sha: str,
+        pull_request_url: str,
+        draft: bool,
+        confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """Record a Draft PR created through ChatGPT's connected GitHub integration."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.record_publication(
-                run_id, attempt_id,
-                repository=repository, base=base, base_commit=base_commit,
-                branch=branch, commit_sha=commit_sha, tree_sha=tree_sha,
-                pull_request_url=pull_request_url, draft=draft, confirmed=confirmed,
-            )
+        return developer.record_publication(
+            run_id, attempt_id,
+            repository=repository, base=base, base_commit=base_commit,
+            branch=branch, commit_sha=commit_sha, tree_sha=tree_sha,
+            pull_request_url=pull_request_url, draft=draft, confirmed=confirmed,
+        )
 
 
-        @server.tool()
-        def dev_heartbeat(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Explicitly renew the native ownership lease for long agent work; the authorized owner only."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_heartbeat(run_id: str, attempt_id: str) -> dict[str, Any]:
+        """Explicitly renew the native ownership lease for long agent work; the authorized owner only."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.heartbeat_work(
-                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-            )
+        return developer.heartbeat_work(
+            run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+        )
 
-        @server.tool()
-        def dev_resume(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_resume(run_id: str, attempt_id: str) -> dict[str, Any]:
+        """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.resume_work(
-                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-            )
+        return developer.resume_work(
+            run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+        )
 
-        @server.tool()
-        def dev_complete(run_id: str, attempt_id: str) -> dict[str, Any]:
-            """Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership."""
-            from mcp_lab import developer
+    @server.tool()
+    def dev_complete(run_id: str, attempt_id: str) -> dict[str, Any]:
+        """Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership."""
+        require_write()
+        from mcp_lab import developer
 
-            return developer.complete_work(
-                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-            )
+        return developer.complete_work(
+            run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+        )
 
     @server.tool()
     def dev_context(
