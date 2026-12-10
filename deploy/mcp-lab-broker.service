@@ -18,6 +18,10 @@
 #     expects /usr/local/bin/mcp-lab).
 #   - MCP_LAB_STATE_DIR for the broker resolves to the shared registry
 #     (the image default is /var/lib/mcp-lab/.state/registry).
+#   - The broker project root matches the Core catalog. Grant UID 65532
+#     write access only to each repository's .git/objects, .git/refs and
+#     .git/logs directories with scripts/grant-git-publish-acl.sh; the
+#     publisher never writes project worktree files or the user's index.
 #   - The broker socket directory /run/mcp-lab exists before the Compose
 #     stack starts: RuntimeDirectory creates it at service start, so start
 #     the broker before (re)creating the Core container.
@@ -43,7 +47,8 @@ Group=65532
 SupplementaryGroups=docker
 Environment=MCP_LAB_IMAGE=mcp-lab:local
 Environment=MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry
-ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE} --max-total-pids 512
+Environment=MCP_LAB_PROJECTS_ROOT=/olympus/hermes-data/projects
+ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --workspace-root ${MCP_LAB_PROJECTS_ROOT} --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE} --max-total-pids 512
 Restart=on-failure
 RestartSec=2
 RuntimeDirectory=mcp-lab
