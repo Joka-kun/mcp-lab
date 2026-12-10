@@ -6,10 +6,10 @@
 
 - Репозиторий: `Joka-kun/mcp-lab`; основная ветка: `main`.
 - Draft PR [#179](https://github.com/Joka-kun/mcp-lab/pull/179), ветка `request/workspace-file-git-access`: автономный Developer Agent и MCP Interface v8. PR открыт; merge и production rollout не выполнялись.
-- Действующий Core: 0.1.0, Core/State готовы, MCP Interface v7, build SHA `b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91`.
+- Последний записанный снимок legacy endpoint: Core 0.1.0, MCP Interface v7, build SHA b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91. Это историческая диагностика, не источник истины и не подтверждение состояния MCP Lab.
 - Кандидат в PR #179: единый каталог из 52 MCP-инструментов, Beads/OpenSpec/Superpowers/Codebase Memory, профили Worker, изолированное выполнение, ревью и подтверждаемая передача публикации. Кандидат ещё не развёрнут.
-- В текущем runtime: 12 зарегистрированных workspace, capacity 8, очередь и активные запуски пусты.
-- Компоненты: Beads 1.3.4, OpenSpec 2.3.0 и Codebase Memory 0.12.1 установлены, но их интеграционная квалификация частичная. Superpowers 7.0.2 — agent-side компонент; квалификация навыков есть, активное подключение профиля не подтверждено.
+- Runtime-квалификация должна опираться только на MCP Lab-owned state после подключения v8; не использовать установленный Home Lab, его реестр, endpoint или connector как источник истины.
+- Закреплённые версии компонентов и их checksums находятся в versions/components.lock.json; факт установки/готовности в legacy runtime не считается квалификацией MCP Lab.
 - Workspace `MCP_Lab` пока local-only: GitHub repository binding не настроен.
 
 ## 2. Главная цель — завершить PR #179
@@ -22,7 +22,7 @@ ChatGPT должен самостоятельно вести обычную ин
 
 ### Блокеры приёмки
 
-1. Live MCP endpoint всё ещё использует v7: в нём нет нового `dev_test_profiles`, а `dev_claim` не принимает `profile_id`. Поэтому новый workflow нельзя квалифицировать через текущий каталог инструментов.
+1. Последний записанный legacy endpoint использует v7; это не MCP Lab v8 и не источник истины. Кандидат v8 из PR #179 ещё не развёрнут/подключён, поэтому hosted acceptance должна выполняться только после подключения canonical MCP Lab-owned endpoint.
 2. Не подтверждена конфигурация операторских профилей `MCP_LAB_TEST_PROFILES_JSON` / `MCP_LAB_DEFAULT_TEST_PROFILE` и allowlist образов в Broker.
 3. Не настроен и не квалифицирован независимый reviewer через `MCP_LAB_REVIEWER`.
 4. Для `MCP_Lab` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
@@ -38,7 +38,7 @@ ChatGPT должен самостоятельно вести обычную ин
 - GitHub handoff после отдельного подтверждения создаёт Draft PR с тем же tree SHA; MCP Lab записывает publication receipt.
 - Beads закрывается только после успешной проверки и одобренного ревью с run ID, base commit и verified tree.
 
-## 3. Активные Beads-задачи
+## 3. Идентификаторы начального Beads backlog (live status не проверен)
 
 | ID | Приоритет | Работа |
 | --- | ---: | --- |
@@ -47,7 +47,7 @@ ChatGPT должен самостоятельно вести обычную ин
 | `mcplab-skills` | P2 | Квалифицировать Superpowers agent profile |
 | `mcplab-delivery` | P2 | Проверить GitHub delivery reconciliation |
 
-Не создавать дубли этих задач. После появления v8 использовать штатные Beads MCP-инструменты для поиска, создания и обновления задач.
+Эти ID взяты из начального backlog и не подтверждают текущие статусы в native Beads DB. Не создавать дубли; после подключения v8 проверять и обновлять их только штатными Beads MCP-инструментами.
 
 ## 4. Следующие этапы
 
