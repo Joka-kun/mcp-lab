@@ -1397,6 +1397,7 @@ class BrokerService:
         mode = stat.S_IMODE(info.st_mode) | stat.S_IRUSR | stat.S_IRGRP
         if mode & stat.S_IXUSR:
             mode |= stat.S_IXGRP
+        mode &= ~stat.S_IWGRP
         os.chmod(path, mode)
         return destination
 
@@ -1412,7 +1413,7 @@ class BrokerService:
                 stat.S_IMODE(info.st_mode)
                 | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
                 | stat.S_IRGRP | stat.S_IXGRP | stat.S_ISGID
-            )
+            ) & ~stat.S_IWGRP
             os.chmod(path, mode)
 
     def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
