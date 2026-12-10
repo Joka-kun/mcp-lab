@@ -217,6 +217,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }))
             self.assertEqual(preview["verified_tree"], tree)
             self.assertIn("value.txt", {item["path"] for item in preview["files"]})
+            self.assertIn("+after", preview["diff_preview"])
 
             denied_export = await client.call_tool("dev_publish_export", {
                 "run_id": run_id, "attempt_id": token,
