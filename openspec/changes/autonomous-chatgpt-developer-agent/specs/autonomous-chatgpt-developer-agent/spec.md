@@ -32,6 +32,17 @@ MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search
 - **THEN** MCP Lab validates both IDs and delegates cycle detection to Beads
 - **AND** retries do not create duplicate edges
 
+### Requirement: Beads completion records an exact source receipt
+
+MCP Lab MUST record the run identity, source base commit and approved verified tree in the native Beads completion receipt.
+
+#### Scenario: Complete a verified task
+
+- **WHEN** ChatGPT completes a task after a successful check and approved independent review
+- **THEN** the native Beads task is closed with a receipt containing the MCP Lab run ID, base commit and verified tree
+- **AND** a retry returns the same receipt without duplicating or changing the native close
+- **AND** a task closed with a different receipt is not silently adopted
+
 ### Requirement: ChatGPT can author OpenSpec changes
 
 MCP Lab MUST expose bounded OpenSpec authoring over registered workspaces using the pinned upstream CLI and safe content writes.
@@ -47,7 +58,7 @@ MCP Lab MUST expose bounded OpenSpec authoring over registered workspaces using 
 - **WHEN** ChatGPT reads or updates an allowlisted OpenSpec artifact
 - **THEN** MCP Lab limits access to the selected registered workspace and approved artifact paths
 - **AND** updates require the expected SHA-256 to match the current file
-- **AND** writes are atomic and reject symlink/hardlink escapes
+- **AND** writes are atomic and reject symlink/hardlink escapes, FIFOs, NUL bytes and unsupported control characters
 
 #### Scenario: Validate a change
 
@@ -105,7 +116,7 @@ MCP Lab MUST expose bounded Git status and file reads for one registered workspa
 
 - **WHEN** ChatGPT reads a file from HEAD or explicitly requests worktree mode
 - **THEN** MCP Lab confines the read to the selected workspace
-- **AND** rejects traversal, symlinks, hardlinks, binaries, secrets, ignored files and oversized content
+- **AND** rejects traversal, symlinks, hardlinks, FIFOs, binaries, secrets, ignored files and oversized content
 - **AND** returns the exact HEAD and content SHA-256
 
 #### Scenario: Submit a candidate patch
