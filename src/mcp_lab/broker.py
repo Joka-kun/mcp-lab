@@ -11,18 +11,23 @@ one isolated container per task through a fixed argv template, enforces
 resource limits, audits every operation, supports cancellation, and recovers
 in-flight work after a crash. The broker is scoped to the execution root and
 never runs an arbitrary host command: its only host-side execution surface is
-the fixed ``docker`` argv template assembled from validated parts.
+the fixed ``docker`` argv template assembled from validated parts, plus one
+explicit Git object/ref publication operation. The Git operation uses a temporary
+index, fixed Git subcommands and compare-and-swap ref creation; it never checks
+out files or writes to the user's worktree/index.
 
 The hardened container flags themselves live in :mod:`mcp_lab.docker_worker`,
 which this module calls as its execution backend rather than re-implementing.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import struct
@@ -41,11 +46,19 @@ _KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _MAX_ARGV = 64
 _MAX_ARG_LEN = 4096
 _MAX_INPUTS = 32
-_MAX_LINE = 1 << 20  # 1 MiB per request/response line
+_MAX_LINE = 4 << 20  # bounded 4 MiB request/response line for patch transfer
 _MAX_CONNECTIONS = 16  # one thread per connection; matches the listen backlog
 _MAX_RESULT_BYTES = 2 * 1024 * 1024
-_OPERATIONS = frozenset({"worker.start", "worker.status", "worker.cancel", "worker.result", "health"})
-_STATE_CHANGING_OPERATIONS = frozenset({"worker.start", "worker.cancel"})
+_OPERATIONS = frozenset({
+    "worker.start", "worker.status", "worker.cancel", "worker.result", "health",
+    "workspace.git.publish",
+})
+_STATE_CHANGING_OPERATIONS = frozenset({
+    "worker.start", "worker.cancel", "workspace.git.publish",
+})
+_RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
+_MAX_LOCAL_PATCH_BYTES = 2 * 1024 * 1024
+_MAX_LOCAL_PATCH_B64_CHARS = 3_000_000
 _TERMINAL_STATES = frozenset({"done", "failed", "cancelled", "interrupted"})
 
 
@@ -734,7 +747,7 @@ class BrokerService:
             resolved, root = resolve_workspace(workspace_id)
         except Exception as exc:  # WorkspaceResolutionError and friends
             raise BrokerError(f"workspace is not registered: {workspace_id}", code="forbidden") from exc
-        return str(resolved), root
+        return resolved.id, root
 
     # -- operations -------------------------------------------------------
     def handle(self, request: dict[str, Any], *, peer_uid: int | None, peer_pid: int | None) -> dict[str, Any]:
@@ -810,11 +823,249 @@ class BrokerService:
             ),
         }
 
+    def _publish_workspace_branch(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Create a verified local branch without touching the source worktree or index."""
+        if request.get("confirmed") is not True:
+            raise BrokerError("local Git publication requires explicit confirmation", code="forbidden")
+        workspace_id, root = self._require_workspace(request.get("workspace_id"))
+        run_id = request.get("run_id")
+        base_commit = request.get("base_commit")
+        verified_tree = request.get("verified_tree")
+        patch_b64 = request.get("patch_b64")
+        if not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id):
+            raise BrokerError("run_id must be a canonical 32-character hexadecimal ID", code="invalid")
+        if not isinstance(base_commit, str) or not _COMMIT_SHA.fullmatch(base_commit):
+            raise BrokerError("base_commit must be a full Git commit SHA", code="invalid")
+        if not isinstance(verified_tree, str) or not _COMMIT_SHA.fullmatch(verified_tree):
+            raise BrokerError("verified_tree must be a full Git tree SHA", code="invalid")
+        if (
+            not isinstance(patch_b64, str)
+            or not patch_b64
+            or len(patch_b64) > _MAX_LOCAL_PATCH_B64_CHARS
+        ):
+            raise BrokerError("candidate patch is missing or exceeds the transfer limit", code="invalid")
+        try:
+            patch = base64.b64decode(patch_b64, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise BrokerError("candidate patch is not valid base64", code="invalid") from exc
+        if not patch or len(patch) > _MAX_LOCAL_PATCH_BYTES or b"\0" in patch:
+            raise BrokerError("candidate patch is empty or exceeds the 2 MiB limit", code="invalid")
+
+        execution_root = self.config.execution_root.resolve(strict=True)
+        root = root.resolve(strict=True)
+        if root == execution_root or not root.is_relative_to(execution_root):
+            raise BrokerError("local Git publication is limited to registered projects under the execution root", code="forbidden")
+        git = shutil.which("git", path=os.defpath)
+        if git is None:
+            raise BrokerError("Git CLI is unavailable on the broker host", code="unavailable")
+
+        environment = {
+            "PATH": os.defpath,
+            "HOME": str(self._home),
+            "TMPDIR": str(self.config.data_dir),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "LC_ALL": "C",
+        }
+
+        def git_run(
+            arguments: list[str], *, env: dict[str, str] | None = None,
+            timeout: int = 30, output_limit: int = 256 * 1024,
+        ):
+            argv = [
+                git,
+                "-c", f"safe.directory={root}",
+                "-c", "core.hooksPath=/dev/null",
+                "-c", "core.fsmonitor=false",
+                "-c", "core.sparseCheckout=false",
+                "-c", "core.attributesFile=/dev/null",
+                "-c", "commit.gpgsign=false",
+                "-C", str(root),
+                *arguments,
+            ]
+            try:
+                return run_bounded_process(
+                    argv, cwd=root, environment=env or environment,
+                    timeout_seconds=timeout, max_total_output_bytes=output_limit,
+                )
+            except Exception as exc:  # noqa: BLE001 - typed broker refusal
+                raise BrokerError(f"bounded Git operation failed: {exc}", code="git_failed") from exc
+
+        def checked(
+            arguments: list[str], *, env: dict[str, str] | None = None,
+            output_limit: int = 256 * 1024,
+        ) -> str:
+            result = git_run(arguments, env=env, output_limit=output_limit)
+            if result.returncode:
+                detail = (result.stderr or result.stdout).strip()[:1000]
+                raise BrokerError(
+                    f"Git {arguments[0]} failed: {detail or 'no diagnostic output'}",
+                    code="git_failed",
+                )
+            return result.stdout.strip()
+
+        top = checked(["rev-parse", "--show-toplevel"])
+        if Path(top).resolve(strict=True) != root:
+            raise BrokerError("registered workspace is not the Git repository root", code="binding")
+        object_format = checked(["rev-parse", "--show-object-format"])
+        if object_format not in {"sha1", "sha256"}:
+            raise BrokerError("unsupported Git object format", code="unavailable")
+        zero_sha = "0" * (40 if object_format == "sha1" else 64)
+        branch = f"mcp-lab/run-{run_id}"
+        branch_ref = f"refs/heads/{branch}"
+
+        # Repeated publication for the same run is idempotent. Never move an
+        # existing branch unless it already contains this exact parent/tree.
+        existing = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
+        if existing.returncode == 0:
+            existing_commit = existing.stdout.strip()
+            existing_tree = checked(["rev-parse", f"{existing_commit}^{{tree}}"])
+            existing_parent = checked(["rev-parse", f"{existing_commit}^"])
+            if existing_tree == verified_tree and existing_parent == base_commit:
+                return {
+                    "status": "existing", "workspace_id": workspace_id,
+                    "branch": branch, "commit_sha": existing_commit,
+                    "base_commit": base_commit, "tree_sha": verified_tree,
+                    "worktree_modified": False, "index_modified": False,
+                    "conflicts_checked": True,
+                }
+            raise BrokerError("the deterministic local branch already exists with different content", code="conflict")
+        if existing.returncode != 1:
+            detail = (existing.stderr or existing.stdout).strip()[:1000]
+            raise BrokerError(f"could not inspect the local publication branch: {detail}", code="git_failed")
+
+        current_head = checked(["rev-parse", "HEAD"])
+        if current_head != base_commit:
+            raise BrokerError(
+                "workspace HEAD changed since verification; no local branch was created",
+                code="conflict",
+            )
+
+        from mcp_lab.workspace_files import _safe_relative_path
+
+        with tempfile.TemporaryDirectory(prefix="git-publish-", dir=self.config.data_dir) as temporary:
+            scratch = Path(temporary)
+            patch_path = scratch / "candidate.patch"
+            patch_path.write_bytes(patch)
+            index_path = scratch / "candidate.index"
+            index_environment = dict(environment, GIT_INDEX_FILE=str(index_path))
+            checked(["read-tree", base_commit], env=index_environment)
+            applied = git_run(
+                ["apply", "--cached", "--binary", "--whitespace=nowarn", "--", str(patch_path)],
+                env=index_environment, timeout=60, output_limit=64 * 1024,
+            )
+            if applied.returncode:
+                detail = (applied.stderr or applied.stdout).strip()[:1000]
+                raise BrokerError(
+                    f"candidate patch does not apply to the verified base: {detail or 'no diagnostic output'}",
+                    code="conflict",
+                )
+            names_result = git_run(
+                ["diff", "--cached", "--name-only", "--no-renames", "-z"],
+                env=index_environment, output_limit=256 * 1024,
+            )
+            if names_result.returncode:
+                detail = (names_result.stderr or names_result.stdout).strip()[:1000]
+                raise BrokerError(f"could not enumerate candidate paths: {detail}", code="git_failed")
+            candidate_paths = [path for path in names_result.stdout.split("\0") if path]
+            if not candidate_paths:
+                raise BrokerError("candidate patch contains no file changes", code="invalid")
+            if (
+                len(candidate_paths) > 500
+                or sum(len(path.encode("utf-8")) for path in candidate_paths) > 60_000
+            ):
+                raise BrokerError("candidate path list exceeds the local publication limit", code="invalid")
+            for path in candidate_paths:
+                try:
+                    _safe_relative_path(path)
+                except ValueError as exc:
+                    raise BrokerError("candidate contains an unsafe repository path", code="invalid") from exc
+
+            # Do not create a branch that would overwrite a dirty, untracked
+            # or ignored user file when the operator later switches to it.
+            pathspecs = [f":(literal){path}" for path in candidate_paths]
+            conflicts = git_run(
+                [
+                    "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                    "--ignored=matching", "--", *pathspecs,
+                ],
+                output_limit=256 * 1024,
+            )
+            if conflicts.returncode:
+                detail = (conflicts.stderr or conflicts.stdout).strip()[:1000]
+                raise BrokerError(f"could not check local file conflicts: {detail}", code="git_failed")
+            if conflicts.stdout:
+                raise BrokerError(
+                    "candidate paths overlap existing dirty, untracked or ignored user files; no local branch was created",
+                    code="conflict",
+                )
+
+            tree = checked(["write-tree"], env=index_environment)
+            if tree != verified_tree:
+                raise BrokerError("candidate tree does not match the independently verified tree", code="binding")
+            if checked(["rev-parse", "HEAD"]) != base_commit:
+                raise BrokerError("workspace HEAD changed during publication; no local branch was created", code="conflict")
+
+            message = (
+                f"MCP Lab verified run {run_id}\n\n"
+                f"MCP-Lab-Run: {run_id}\n"
+                f"MCP-Lab-Base: {base_commit}\n"
+                f"MCP-Lab-Tree: {verified_tree}\n"
+            )
+            commit_environment = dict(
+                environment,
+                GIT_AUTHOR_NAME="MCP Lab",
+                GIT_AUTHOR_EMAIL="mcp-lab@localhost",
+                GIT_COMMITTER_NAME="MCP Lab",
+                GIT_COMMITTER_EMAIL="mcp-lab@localhost",
+            )
+            commit = checked(
+                ["commit-tree", tree, "-p", base_commit, "-m", message],
+                env=commit_environment,
+            )
+            updated = git_run(
+                ["update-ref", "-m", f"MCP Lab verified run {run_id}", branch_ref, commit, zero_sha],
+            )
+            if updated.returncode:
+                # A concurrent identical request may have won the ref race.
+                raced = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
+                if raced.returncode == 0:
+                    raced_commit = raced.stdout.strip()
+                    raced_tree = checked(["rev-parse", f"{raced_commit}^{{tree}}"])
+                    raced_parent = checked(["rev-parse", f"{raced_commit}^"])
+                    if raced_tree == verified_tree and raced_parent == base_commit:
+                        return {
+                            "status": "existing", "workspace_id": workspace_id,
+                            "branch": branch, "commit_sha": raced_commit,
+                            "base_commit": base_commit, "tree_sha": verified_tree,
+                            "worktree_modified": False, "index_modified": False,
+                            "conflicts_checked": True,
+                        }
+                detail = (updated.stderr or updated.stdout).strip()[:1000]
+                raise BrokerError(f"could not create the local publication branch: {detail}", code="conflict")
+
+            final_tree = checked(["rev-parse", f"{branch_ref}^{{tree}}"])
+            final_parent = checked(["rev-parse", f"{branch_ref}^"])
+            if final_tree != verified_tree or final_parent != base_commit:
+                raise BrokerError("local branch receipt failed its post-write verification", code="error")
+            return {
+                "status": "created", "workspace_id": workspace_id,
+                "branch": branch, "commit_sha": commit,
+                "base_commit": base_commit, "tree_sha": verified_tree,
+                "worktree_modified": False, "index_modified": False,
+                "conflicts_checked": True,
+            }
+
     def _dispatch(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
         if operation == "health":
             return self.capacity()
         if operation == "worker.start":
             return self._start_worker(request)
+        if operation == "workspace.git.publish":
+            return self._publish_workspace_branch(request)
         if operation in {"worker.status", "worker.result", "worker.cancel"}:
             worker = self._locate(request)
             if operation == "worker.cancel":
@@ -1153,15 +1404,18 @@ class BrokerClient:
             if self._timeout is not None:
                 connection.settimeout(self._timeout)
             connection.connect(self._path)
-            connection.sendall((json.dumps(request, separators=(",", ":")) + "\n").encode())
+            encoded = (json.dumps(request, separators=(",", ":")) + "\n").encode()
+            if len(encoded) > _MAX_LINE:
+                raise BrokerError("broker request too large", code="invalid")
+            connection.sendall(encoded)
             buffer = b""
             while b"\n" not in buffer:
                 chunk = connection.recv(65536)
                 if not chunk:
                     break
                 buffer += chunk
-            if len(buffer) > _MAX_LINE:
-                raise BrokerError("broker response too large", code="error")
+                if len(buffer) > _MAX_LINE:
+                    raise BrokerError("broker response too large", code="error")
         except TimeoutError as exc:
             # A configured deadline must fail as a bounded broker error rather
             # than blocking the coordinator forever on a stalled peer.
