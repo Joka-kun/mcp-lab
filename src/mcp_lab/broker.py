@@ -668,13 +668,17 @@ class BrokerService:
 
     def __init__(self, config: BrokerConfig, *, home: Path | None = None):
         self.config = config
-        if config.execution_root.is_symlink():
-            raise ValueError("broker execution_root must not be a symlink")
-        config.execution_root.mkdir(mode=0o710, parents=True, exist_ok=True)
-        self._execution_root = config.execution_root.resolve(strict=True)
         self._staging_gid = config.staging_gid if config.staging_gid is not None else os.getgid()
         if self._staging_gid not in {os.getgid(), *os.getgroups()}:
             raise ValueError("broker process must be a member of staging_gid for Docker bind-source access")
+        if config.execution_root.is_symlink():
+            raise ValueError("broker execution_root must not be a symlink")
+        execution_root_created = not config.execution_root.exists()
+        config.execution_root.mkdir(mode=0o710, parents=True, exist_ok=True)
+        self._execution_root = config.execution_root.resolve(strict=True)
+        if execution_root_created:
+            os.chown(self._execution_root, -1, self._staging_gid)
+            os.chmod(self._execution_root, 0o2710)
         execution_info = self._execution_root.lstat()
         if (
             not stat.S_ISDIR(execution_info.st_mode)
