@@ -260,7 +260,7 @@ def _reader(
     from mcp_lab.artifacts import component_install_status
 
     _, root = resolve_workspace(workspace_id)
-    # A missing lock is a no-op: read-only discovery never creates lock state.
+    # A missing per-workspace lock is a no-op: read-only discovery never creates workspace lock state.
     # If provisioning has created the lock but not the store yet, shared flock
     # waits until the exclusive initializer has written its readiness receipt.
     with maintenance_lock():
