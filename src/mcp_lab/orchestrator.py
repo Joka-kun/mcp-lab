@@ -770,7 +770,7 @@ def _checkout(root: Path, directory: Path, base: str) -> tuple[Path, Path]:
 def _require_checkout(checkout: Path, home: Path, tree: str, base: str) -> None:
     if (
         _git(checkout, home, "write-tree") != tree
-        or _git(checkout, home, "diff", "--name-only", "--")
+        or _git(checkout, home, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--")
         or _git(checkout, home, "rev-parse", "HEAD") != base
     ):
         raise ValueError("the candidate checkout changed")
