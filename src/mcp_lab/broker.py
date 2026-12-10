@@ -928,6 +928,11 @@ class BrokerService:
         if not common_dir.is_absolute():
             common_dir = root / common_dir
         common_dir = common_dir.resolve(strict=True)
+        if common_dir != workspace_root and not common_dir.is_relative_to(workspace_root):
+            raise BrokerError(
+                "Git metadata directory escapes the configured workspace root",
+                code="forbidden",
+            )
         if not os.access(common_dir, os.R_OK | os.X_OK):
             raise BrokerError("broker cannot traverse the Git metadata directory", code="forbidden")
         for component in ("objects", "refs", "logs"):
