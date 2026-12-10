@@ -558,38 +558,55 @@ def publish_preview(run_id: str) -> dict[str, Any]:
     return preview_run(run_id)
 
 
-def publish_work(run_id: str, attempt_id: str, *, confirmed: bool) -> dict[str, Any]:
-    """Publish an approved run to its bound repository after explicit confirmation."""
+def publish_export(
+    run_id: str, attempt_id: str, *, confirmed: bool,
+) -> dict[str, Any]:
+    """Export a reviewed candidate for ChatGPT's connected GitHub integration after confirmation."""
     _validate_run(run_id)
     if not confirmed:
-        raise ValueError("inspect dev_publish_preview and obtain explicit user confirmation before publishing")
+        raise ValueError("publication export requires explicit user confirmation")
     run = get_run(run_id)
     token = _require_attempt(run, attempt_id, server_principal())
-    project_id = run.get("project_id")
-    if not isinstance(project_id, str):
-        raise ValueError("attach this workspace to a GitHub project before publication")
     from mcp_lab import delivery
-    from mcp_lab.projects import get_project, inspect_github_project
 
-    project = get_project(project_id)
-    if not project.repository or project.workspace_id != run.get("workspace_id"):
-        raise ValueError("the run needs a GitHub project binding to its registered workspace")
-    repository = project.repository
-    details = inspect_github_project(project_id, "repository")
-    base = details.get("default_branch") if isinstance(details, dict) else None
-    if not isinstance(base, str) or not base:
-        raise ValueError("the bound GitHub repository has no discoverable default branch")
-    published = delivery.publish_run(
-        run_id, repository, base, confirmed,
+    return delivery.export_run(run_id, require_beads_attempt=token)
+
+
+def record_publication(
+    run_id: str,
+    attempt_id: str,
+    *,
+    repository: str,
+    base: str,
+    base_commit: str,
+    branch: str,
+    commit_sha: str,
+    tree_sha: str,
+    pull_request_url: str,
+    draft: bool,
+    confirmed: bool,
+) -> dict[str, Any]:
+    """Record a Draft PR created by ChatGPT's connected GitHub integration."""
+    _validate_run(run_id)
+    if not confirmed:
+        raise ValueError("publication receipt requires explicit user confirmation")
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    from mcp_lab import delivery
+
+    return delivery.record_external_publication(
+        run_id,
+        repository=repository,
+        base=base,
+        base_commit=base_commit,
+        branch=branch,
+        commit_sha=commit_sha,
+        tree_sha=tree_sha,
+        pull_request_url=pull_request_url,
+        draft=draft,
+        confirmed=confirmed,
         require_beads_attempt=token,
     )
-    return {
-        "run_id": run_id,
-        "repository": repository,
-        "base": base,
-        "pull_request": (published.get("delivery") or {}).get("pull_request"),
-        "status": published.get("status"),
-    }
 
 
 def run_results(
