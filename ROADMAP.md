@@ -78,3 +78,9 @@ ChatGPT должен самостоятельно вести обычную ин
 - Контракт автономного агента: [implementation](docs/implementation/autonomous-chatgpt-developer-agent.md).
 
 Подробная историческая диагностика и устаревшие журналы развёртываний не дублируются в этом файле: история исходного текста остаётся в Git, а проверяемые результаты — в профильных документах и OpenSpec verification. Этот roadmap содержит только текущее состояние, активные блокеры и следующий порядок работ.
+
+## 7. Последняя инженерная проверка — 2026-12-10
+
+- PR #179 остаётся Draft на ветке `request/workspace-file-git-access`, текущий HEAD `a7b9640b5c598e126047e482796bc6ea206561eb322bca9f3549584f3e6bd119`; merge и rollout не выполнялись.
+- В PR review зафиксированы два замечания до квалификации: (1) сериализовать first-write provisioning внешнего Beads store на уровне workspace и добавить multiprocessing regression test; (2) не раскрывать `worker_image` и `check` из операторских test profiles через общий `dev_test_profiles` MCP tool.
+- Оба замечания остаются открытыми. Не закрывать `mcplab-accept` и не считать repository-to-review workflow принятым до исправления и свежей проверки.
