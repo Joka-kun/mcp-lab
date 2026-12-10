@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import run_bounded_process
-from mcp_lab.state import private_state_dir, resolve_workspace
+from mcp_lab.state import default_state_dir, private_state_dir, resolve_workspace
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
@@ -47,9 +47,7 @@ def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
     return True
 
 
-def _workspace_store_details(
-    workspace_id: str, root: Path, *, create_external: bool = False,
-) -> tuple[Path, bool]:
+def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]:
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("a canonical registered workspace ID is required for Beads storage")
     local = root / ".beads"
@@ -60,20 +58,16 @@ def _workspace_store_details(
             raise ValueError("the workspace .beads path is not a directory")
         return local, False
 
-    state = private_state_dir()
-    if state.is_relative_to(root):
+    configured_state = default_state_dir().resolve(strict=False)
+    if configured_state.is_relative_to(root):
         raise ValueError("MCP Lab state must be outside the selected workspace for external Beads storage")
+    state = private_state_dir()
     store_root = state / "beads"
     if store_root.exists() or store_root.is_symlink():
         _assert_private_directory(store_root)
-    elif create_external:
-        _assert_private_directory(store_root, create=True)
-
     store = store_root / workspace_id
     if store.exists() or store.is_symlink():
         _assert_private_directory(store)
-    elif create_external:
-        _assert_private_directory(store, create=True)
     return store, True
 
 
@@ -98,16 +92,18 @@ def ensure_workspace_store(
     from mcp_lab.artifacts import component_install_status
 
     workspace, root = resolve_workspace(workspace_id)
+    store, external = _workspace_store_details(workspace_id, root)
+    if not external:
+        return store
+    if store.is_dir() and (store / "embeddeddolt").is_dir():
+        return store
+    if store.exists() and any(store.iterdir()):
+        raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
     executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
     if executable is None:
         raise ValueError("pinned Beads is not installed; run components install beads")
-    store, external = _workspace_store_details(workspace_id, root, create_external=True)
-    if not external:
-        return store
-    if (store / "embeddeddolt").is_dir():
-        return store
-    if any(store.iterdir()):
-        raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
+    _assert_private_directory(store.parent, create=True)
+    _assert_private_directory(store, create=True)
     with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
         environment = _beads_environment(store, temporary)
         environment["BD_NON_INTERACTIVE"] = "1"
