@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import base64
 import hashlib
 import tempfile
 import unittest
@@ -145,12 +144,6 @@ class DeliveryLocalPublishTests(unittest.TestCase):
         save.assert_called_once()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
-class DeliveryLocalPublishTests(unittest.TestCase):
     def test_publish_local_sends_reviewed_patch_and_persists_broker_receipt(self):
         run_id = "a" * 32
         attempt_id = "b" * 32
@@ -188,6 +181,7 @@ class DeliveryLocalPublishTests(unittest.TestCase):
                 "tree_sha": tree,
                 "worktree_modified": False,
                 "index_modified": False,
+                "conflicts_checked": True,
             }
             with (
                 patch.object(delivery, "_locked_run", locked),
@@ -221,3 +215,6 @@ class DeliveryLocalPublishTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicit confirmation"):
             delivery.publish_local_run("a" * 32, confirmed=False)
 
+
+if __name__ == "__main__":
+    unittest.main()
