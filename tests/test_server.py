@@ -241,12 +241,12 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         "dev_git_status", {"workspace_id": attached["workspace_id"]},
                     ))
                     self.assertTrue(status["clean"])
-                    source = unwrap_result(await client.call_tool(
+                    denied_source = await client.call_tool(
                         "dev_read_file", {
                             "workspace_id": attached["workspace_id"], "path": "README.md",
                         },
-                    ))
-                    self.assertEqual(source["content"], "workspace read allowed")
+                    )
+                    self.assertTrue(denied_source.is_error)
                     denied = await client.call_tool("dev_task_create", {
                         "workspace_id": attached["workspace_id"],
                         "title": "not allowed", "description": "project-management profile",
@@ -553,7 +553,7 @@ if eager:
                 self.assertNotIn("patch_path", properties)
                 self.assertNotIn("executor", properties)
 
-    async def test_workspace_file_tools_are_available_in_read_only_profile(self):
+    async def test_workspace_git_status_is_available_but_source_reads_require_full_profile(self):
         from mcp_lab.state import register_workspace
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -568,30 +568,31 @@ if eager:
                 subprocess.run(["git", "config", "user.name", "MCP Lab Test"], cwd=repo, check=True, timeout=30)
                 subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo, check=True, timeout=30)
                 source = repo / "source.py"
-                source.write_text("value = 1\n", encoding="utf-8")
+                source.write_text("value = 1\\n", encoding="utf-8")
                 subprocess.run(["git", "add", "source.py"], cwd=repo, check=True, timeout=30)
                 subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True, timeout=30)
                 workspace_id = register_workspace("workspace read fixture", repo).id
-                async with Client(create_server(read_only=True)) as client:
-                    status = unwrap_result(await client.call_tool(
-                        "dev_git_status", {"workspace_id": workspace_id},
-                    ))
-                    self.assertTrue(status["clean"])
+                async with Client(create_server()) as client:
                     head = unwrap_result(await client.call_tool(
                         "dev_read_file", {"workspace_id": workspace_id, "path": "source.py"},
                     ))
-                    self.assertEqual(head["content"], "value = 1\n")
-                    source.write_text("value = 2\n", encoding="utf-8")
+                    self.assertEqual(head["content"], "value = 1\\n")
+                    source.write_text("value = 2\\n", encoding="utf-8")
                     worktree = unwrap_result(await client.call_tool(
                         "dev_read_file", {
                             "workspace_id": workspace_id, "path": "source.py", "revision": "worktree",
                         },
                     ))
-                    self.assertEqual(worktree["content"], "value = 2\n")
-                    dirty = unwrap_result(await client.call_tool(
+                    self.assertEqual(worktree["content"], "value = 2\\n")
+                async with Client(create_server(read_only=True)) as client:
+                    status = unwrap_result(await client.call_tool(
                         "dev_git_status", {"workspace_id": workspace_id},
                     ))
-                    self.assertFalse(dirty["clean"])
+                    self.assertFalse(status["clean"])
+                    denied_read = await client.call_tool(
+                        "dev_read_file", {"workspace_id": workspace_id, "path": "source.py"},
+                    )
+                    self.assertTrue(denied_read.is_error)
             finally:
                 environment.stop()
 
