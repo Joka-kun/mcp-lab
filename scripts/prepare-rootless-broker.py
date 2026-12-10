@@ -76,6 +76,7 @@ assert os.getuid() == expected_uid, (os.getuid(), expected_uid)
 assert os.getgid() == expected_gid, (os.getgid(), expected_gid)
 assert os.access(state, os.W_OK | os.X_OK), "Broker UID cannot write shared state"
 assert os.access(projects, os.R_OK | os.X_OK), "Broker UID cannot read project catalog"
+assert not os.access(projects, os.W_OK | os.X_OK), "Broker unexpectedly has project-catalog write access"
 assert (stage_probe / "readable.txt").read_text(encoding="utf-8") == "bind-source-ok"
 
 common_text = subprocess.check_output(
@@ -185,10 +186,12 @@ def validate_socket_directory(socket_dir: Path) -> tuple[Path, os.stat_result, o
     socket_mode = stat.S_IMODE(socket_info.st_mode)
     if directory_info.st_uid != os.getuid() or socket_info.st_uid != os.getuid():
         raise RuntimeError("dedicated Docker socket directory and socket must belong to the current user")
-    if directory_mode & 0o007 or directory_mode & 0o020 or not (directory_mode & 0o010):
-        raise RuntimeError("dedicated socket directory must be owner/group traversable and inaccessible to others")
-    if socket_mode & 0o007 or (socket_mode & 0o060) != 0o060:
-        raise RuntimeError("Docker socket must be group-readable/writable and inaccessible to others")
+    if directory_info.st_gid != socket_info.st_gid:
+        raise RuntimeError("dedicated socket directory and socket must use the same group")
+    if (directory_mode & 0o700) != 0o700 or directory_mode & 0o007 or directory_mode & 0o020:
+        raise RuntimeError("dedicated socket directory must be owner-rwx/group-traversable and inaccessible to others")
+    if (socket_mode & 0o600) != 0o600 or (socket_mode & 0o060) != 0o060 or socket_mode & 0o007:
+        raise RuntimeError("Docker socket must be owner/group read-write and inaccessible to others")
     return socket_dir, directory_info, socket_info
 
 
@@ -244,9 +247,15 @@ def sudo(*args: str) -> None:
 
 
 def prepare_state_acl(state_root: Path, broker_host_uid: int, socket_host_gid: int) -> dict[str, int | bool]:
+    if state_root.is_symlink():
+        raise RuntimeError("shared state root must not be a symlink")
+    parent = state_root.parent
+    if not parent.is_dir():
+        raise RuntimeError(f"shared state parent must already exist: {parent}")
     existed = state_root.exists()
     previous = state_root.stat() if existed else None
-    sudo("install", "-d", "-o", str(os.stat(socket_root := state_root.parent).st_uid),
+    parent_info = parent.stat()
+    sudo("install", "-d", "-o", str(parent_info.st_uid),
          "-g", str(socket_host_gid), "-m", "2710", str(state_root))
     sudo("chgrp", str(socket_host_gid), str(state_root))
     sudo("chmod", "2710", str(state_root))
@@ -257,8 +266,8 @@ def prepare_state_acl(state_root: Path, broker_host_uid: int, socket_host_gid: i
          "-m", f"d:u:{broker_host_uid}:rwX,d:g::r-x,d:m::rwx", "{}", "+")
     return {
         "state_root_existed": existed,
-        "state_root_uid": previous.st_uid if previous else os.stat(socket_root).st_uid,
-        "state_root_gid": previous.st_gid if previous else socket_host_gid,
+        "state_root_uid": previous.st_uid if previous else parent_info.st_uid,
+        "state_root_gid": previous.st_gid if previous else parent_info.st_gid,
         "state_root_mode": stat.S_IMODE(previous.st_mode) if previous else 0o700,
     }
 
@@ -277,7 +286,9 @@ def create_bind_probe(state_root: Path, broker_host_uid: int, socket_host_gid: i
     sudo("chown", f"{broker_host_uid}:{socket_host_gid}", str(probe))
     sudo("chmod", "2750", str(probe))
     probe_file = probe / "readable.txt"
-    temporary = Path(tempfile.mkstemp(prefix="mcp-lab-bind-probe-")[1])
+    descriptor, temporary_name = tempfile.mkstemp(prefix="mcp-lab-bind-probe-")
+    os.close(descriptor)
+    temporary = Path(temporary_name)
     try:
         temporary.write_text("bind-source-ok", encoding="utf-8")
         sudo("install", "-o", str(broker_host_uid), "-g", str(socket_host_gid),
@@ -323,6 +334,39 @@ def update_env_file(path: Path, values: dict[str, str]) -> None:
     os.replace(temporary, path)
 
 
+def remove_env_keys(path: Path, keys: set[str]) -> None:
+    if not path.exists():
+        return
+    if path.is_symlink():
+        raise RuntimeError("Compose env file must not be a symlink")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    kept = [line for line in lines if not any(line.startswith(f"{key}=") for key in keys)]
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text("\\n".join(kept).rstrip() + ("\\n" if kept else ""), encoding="utf-8")
+    os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
+    os.replace(temporary, path)
+
+
+def rollback_setup(receipt_path: Path, env_file: Path) -> None:
+    if not receipt_path.is_file() or receipt_path.is_symlink():
+        raise RuntimeError(f"setup receipt is missing or unsafe: {receipt_path}")
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    uid = int(receipt["broker_host_uid"])
+    projects_root = Path(receipt["projects_root"])
+    state_root = Path(receipt["state_root"])
+    # The mapped UID is allocated from the rootless daemon's subordinate range;
+    # these ACL entries were created by this setup and are safe to remove.
+    for root in (projects_root, state_root):
+        sudo("setfacl", "-R", "-x", f"u:{uid}", str(root))
+        sudo("find", str(root), "-type", "d", "-exec", "setfacl",
+             "-x", f"d:u:{uid}", "{}", "+")
+    sudo("chown", f"{receipt['state_root_uid']}:{receipt['state_root_gid']}", str(state_root))
+    sudo("chmod", oct(int(receipt["state_root_mode"]))[2:], str(state_root))
+    remove_env_keys(env_file, {"MCP_LAB_DOCKER_SOCKET_DIR", "MCP_LAB_BROKER_DOCKER_GID"})
+    receipt_path.unlink()
+    print("Rootless Broker ACL entries removed; project/state data was preserved.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--docker-socket-dir", type=Path,
@@ -339,9 +383,14 @@ def main() -> int:
     parser.add_argument("--container-uid", type=int, default=CONTAINER_UID)
     parser.add_argument("--container-gid", type=int, default=65532)
     parser.add_argument("--apply", action="store_true", help="apply ACLs and write Compose identity values to .env")
+    parser.add_argument("--rollback", action="store_true", help="remove this setup's ACL entries and restore state-root owner/mode")
+    parser.add_argument("--receipt-file", type=Path, default=Path(".mcp-lab-rootless-broker.json"))
     args = parser.parse_args()
 
     try:
+        if args.rollback:
+            rollback_setup(args.receipt_file, args.env_file)
+            return 0
         if not args.apply:
             raise RuntimeError("pass --apply to prepare ACLs and write the Compose environment")
         if os.geteuid() == 0:
@@ -370,7 +419,30 @@ def main() -> int:
         if projects_root != probe_repo and projects_root not in probe_repo.parents:
             raise RuntimeError("probe repository escapes the configured project catalog")
 
-        state_backup = prepare_state_acl(state_root, host_uid, socket_info.st_gid)
+        if args.receipt_file.exists():
+            if args.receipt_file.is_symlink():
+                raise RuntimeError("setup receipt must not be a symlink")
+            previous_receipt = json.loads(args.receipt_file.read_text(encoding="utf-8"))
+            if (previous_receipt.get("projects_root") != str(projects_root)
+                    or previous_receipt.get("state_root") != str(state_root)
+                    or int(previous_receipt.get("broker_host_uid", -1)) != host_uid):
+                raise RuntimeError("an existing setup receipt belongs to a different mapping; rollback it first")
+            state_backup = previous_receipt["state_root_before"]
+        else:
+            state_backup = prepare_state_acl(state_root, host_uid, socket_info.st_gid)
+        receipt = {
+            "docker_socket_dir": str(socket_dir),
+            "broker_host_uid": host_uid,
+            "socket_host_gid": socket_info.st_gid,
+            "projects_root": str(projects_root),
+            "state_root": str(state_root),
+            "state_root_before": state_backup,
+            "state_root_uid": int(state_backup["state_root_uid"]),
+            "state_root_gid": int(state_backup["state_root_gid"]),
+            "state_root_mode": int(state_backup["state_root_mode"]),
+        }
+        args.receipt_file.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+        os.chmod(args.receipt_file, 0o600)
         apply_project_acl(projects_root, host_uid)
         probe_dir = create_bind_probe(state_root, host_uid, socket_info.st_gid)
         try:
@@ -385,23 +457,20 @@ def main() -> int:
             "MCP_LAB_DOCKER_SOCKET_DIR": str(socket_dir),
             "MCP_LAB_BROKER_DOCKER_GID": str(container_socket_gid),
         })
-        receipt = {
+        receipt.update({
             "docker_server": daemon,
             "docker_image": args.image,
             "docker_image_id": image_id,
-            "docker_socket_dir": str(socket_dir),
             "docker_socket_inode": socket_info.st_ino,
             "docker_socket_mode": oct(stat.S_IMODE(socket_info.st_mode)),
             "docker_socket_owner_uid": socket_info.st_uid,
             "docker_socket_group_gid": socket_info.st_gid,
             "broker_container_uid": args.container_uid,
             "broker_container_gid": container_socket_gid,
-            "broker_host_uid": host_uid,
-            "state_root": str(state_root),
-            "state_root_before": state_backup,
-            "projects_root": str(projects_root),
             "probe_repository": str(probe_repo),
-        }
+            "qualified": True,
+        })
+        args.receipt_file.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
         print(json.dumps(receipt, indent=2, sort_keys=True))
         print(f"Compose identity written to {args.env_file}; restart Broker/Core with the Docker Compose deployment.")
         return 0
