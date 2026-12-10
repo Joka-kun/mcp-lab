@@ -13,7 +13,7 @@
 ## 3. Canonical MCP lifecycle
 
 - [x] 3.1 Expose a typed read-only preview in both MCP modes and a confirmed mutation only in full mode; verify tool sets, schemas, refusal and success through server tests.
-- [ ] 3.2 Run focused state/CLI/server tests and the complete unit suite; verify no existing workspace registration, project or run behavior regresses.
+- [x] 3.2 Run focused state/CLI/server tests and the complete unit suite; verify no existing workspace registration, project or run behavior regresses.
 
 ## 4. Qualification and guarded cleanup
 
@@ -25,4 +25,4 @@
 ## 5. Confirmed metadata rename
 
 - [x] 5.1 Add transactional rename and full MCP and CLI entry points. Verify collisions, retry, stable IDs and linked project naming.
-- [ ] 5.2 Verify the live rename, full MCP profile and backup evidence.
+- [x] 5.2 Verify the live rename, full MCP profile and backup evidence.

@@ -4,7 +4,7 @@ MCP Lab is a standalone, local-first development system. OpenSpec owns requireme
 
 ## VPN registry and full MCP profile (2026-12-10)
 
-- Renamed the VPN project and workspace atomically. Both IDs, the checkout path and 697 workflow records were preserved. Codex now selects the full profile over its existing authenticated SSH connection. [Verification](openspec/changes/retire-workspaces-safely/vpn-rename-verification.md)
+- Renamed the VPN project and workspace atomically. Both IDs, the checkout path and 697 workflow records were preserved. MCP v6 runs from `8579a9e2` and exposes 30 tools through the saved authenticated Codex connection. The full Docker suite found 625 tests with 2 skips and no failures. [Verification](openspec/changes/archive/2026-12-10-retire-workspaces-safely/vpn-rename-verification.md)
 
 ## Local project catalog (2026-12-10)
 

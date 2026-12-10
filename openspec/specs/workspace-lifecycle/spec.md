@@ -1,10 +1,10 @@
-# Spec Delta
+# workspace-lifecycle Specification
 
 ## Purpose
 
-Defines how operators inspect and unregister MCP Lab workspace registrations safely while preserving project files and historical execution records.
+Defines how operators inspect, rename and unregister MCP Lab workspace registrations safely while preserving project files and historical execution records.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Preview workspace unregister
 MCP Lab SHALL provide a bounded preview for a registered workspace without changing registry state or filesystem contents.
