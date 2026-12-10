@@ -23,6 +23,8 @@
 
 When ChatGPT is connected to the canonical MCP Lab server, the user supplies a natural-language request; ChatGPT owns the engineering orchestration. Do not ask the user to manually create Beads tasks, OpenSpec changes or Codebase Memory indexes for routine work.
 
+Use the full MCP connection for source-file reads and engineering mutations. Restricted read-only and project-management connections retain workspace Git metadata and other bounded reads, but source-file content reads are denied; project-management additionally permits only catalog-scoped project attachment. A permission denial is not evidence that a file is missing, and must never be bypassed with arbitrary host access.
+
 1. Select the registered workspace and inspect its Git status, AGENTS.md and README.md.
 2. Check Codebase Memory receipt status and coverage before making workspace changes. If fresh, use Scout search/trace. If missing or stale and the checkout is clean, index the exact Git HEAD before authoring OpenSpec artifacts. If already dirty, do not overwrite or index it; use direct source reads and preserve every user change.
 3. Search native Beads tasks for a matching open issue. Reuse it when appropriate; otherwise create one with a stable idempotency key. Break multi-step work into native Beads tasks and dependencies. Update status/priority/title/description with the expected current status and assignee. Only the verified completion operation may close the task.
