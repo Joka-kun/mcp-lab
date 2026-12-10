@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
+import os
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from contextlib import contextmanager
@@ -81,6 +84,15 @@ class FakeBeads:
         if args[0] == "list":
             return 0, json.dumps(list(self.tasks.values())), ""
         raise AssertionError(f"unexpected Beads argv: {args}")
+
+
+def _ensure_external_store_in_child(workspace_id, project_root, gate, results):
+    gate.wait(10)
+    try:
+        store = beads.ensure_workspace_store(Path(project_root), workspace_id)
+        results.put(("ok", str(store)))
+    except BaseException as exc:
+        results.put(("error", f"{type(exc).__name__}: {exc}"))
 
 
 class BeadsAuthoringTests(unittest.TestCase):
@@ -182,6 +194,76 @@ class BeadsAuthoringTests(unittest.TestCase):
             )
             command("restore", str(root / "backup"), "--force")
         ensure.assert_called_once_with(self.project_root, self.workspace_id)
+
+    def test_concurrent_first_writes_initialize_one_external_store(self):
+        if "fork" not in multiprocessing.get_all_start_methods():
+            self.skipTest("the MCP Lab runtime uses Linux process-level flock")
+
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-without-beads"
+        workspace.mkdir()
+        state = root / "external-state"
+        counter = root / "beads-init-calls"
+        workers = 4
+        context = multiprocessing.get_context("fork")
+        gate = context.Event()
+        results = context.Queue()
+        processes = [
+            context.Process(
+                target=_ensure_external_store_in_child,
+                args=(None, str(self.project_root), gate, results),
+            )
+            for _ in range(workers)
+        ]
+
+        def initialize(*args, environment, **kwargs):
+            descriptor = os.open(counter, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+            try:
+                os.write(descriptor, b"x")
+            finally:
+                os.close(descriptor)
+            time.sleep(0.2)
+            store = Path(environment["BEADS_DIR"])
+            (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
+            (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Concurrent Beads fixture", workspace)
+            processes = [
+                context.Process(
+                    target=_ensure_external_store_in_child,
+                    args=(workspace_id.id, str(self.project_root), gate, results),
+                )
+                for _ in range(workers)
+            ]
+            with (
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=initialize),
+            ):
+                try:
+                    for process in processes:
+                        process.start()
+                    gate.set()
+                    responses = [results.get(timeout=15) for _ in processes]
+                    for process in processes:
+                        process.join(15)
+                    self.assertTrue(all(process.exitcode == 0 for process in processes))
+                finally:
+                    gate.set()
+                    for process in processes:
+                        if process.is_alive():
+                            process.terminate()
+                        process.join()
+                    results.close()
+                    results.join_thread()
+
+        expected_store = state / "beads" / workspace_id.id
+        self.assertEqual(responses, [("ok", str(expected_store))] * workers)
+        self.assertEqual(counter.read_bytes(), b"x")
+        self.assertTrue((expected_store / "embeddeddolt").is_dir())
+        self.assertTrue((expected_store / "config.yaml").is_file())
+        self.assertFalse((workspace / ".beads").exists())
 
     def test_create_is_idempotent_and_uses_workspace_prefix(self):
         first = self.create()
