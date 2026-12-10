@@ -146,6 +146,7 @@ class BeadsAuthoringTests(unittest.TestCase):
         root = Path(self.temporary.name)
         store = root / "state" / "beads" / self.workspace_id
         (store / "embeddeddolt").mkdir(parents=True)
+        (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
         response = {"dolt": {"backup_url": "file:///private/beads-backup"}}
         with (
             patch("mcp_lab.beads.workspace_store_path", return_value=store),
@@ -167,6 +168,7 @@ class BeadsAuthoringTests(unittest.TestCase):
         root = Path(self.temporary.name)
         store = root / "state" / "beads" / self.workspace_id
         (store / "embeddeddolt").mkdir(parents=True)
+        (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
         with (
             patch("mcp_lab.beads.ensure_workspace_store", return_value=store) as ensure,
             patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
