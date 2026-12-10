@@ -426,7 +426,10 @@ def _issue_prefix(store: Path) -> str:
 def _task_projection(task: dict[str, Any]) -> dict[str, Any]:
     fields = ("id", "title", "description", "status", "priority", "issue_type",
               "assignee", "dependency_count", "dependencies")
-    return {field: task[field] for field in fields if field in task}
+    result = {field: task[field] for field in fields if field in task}
+    if isinstance(result.get("description"), str):
+        result["description"] = result["description"][:1000]
+    return result
 
 
 def search_tasks(
@@ -437,13 +440,25 @@ def search_tasks(
     limit: int = 20,
     manifest_path: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Search a bounded projection of native Beads issues for agent deduplication."""
+    """Search native Beads title/ID and description indexes for task deduplication."""
     if not isinstance(query, str) or len(query) > 256 or any(ord(c) < 32 for c in query):
         raise ValueError("task search query must be at most 256 printable characters")
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("task search limit must be an integer from 1 to 50")
     with _reader(project_root, workspace_id, manifest_path) as read:
-        rows = read("list", "--all", "--json", "--flat", "--limit", "200")
+        if query.strip():
+            title_rows = read("search", query.strip(), "--status", "all", "--json", "--limit", str(limit))
+            description_rows = read(
+                "search", "--status", "all", "--desc-contains", query.strip(),
+                "--json", "--limit", str(limit),
+            )
+            rows_by_id: dict[str, dict[str, Any]] = {}
+            for row in [*title_rows, *description_rows]:
+                if isinstance(row, dict) and isinstance(row.get("id"), str):
+                    rows_by_id[row["id"]] = row
+            rows = list(rows_by_id.values())
+        else:
+            rows = read("list", "--all", "--json", "--flat", "--limit", str(limit))
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError("Beads did not return a valid task list")
     needle = query.casefold().strip()
@@ -456,7 +471,7 @@ def search_tasks(
         if not isinstance(title, str):
             continue
         description = row.get("description") if isinstance(row.get("description"), str) else ""
-        if needle and needle not in (title + "\n" + description).casefold():
+        if needle and needle not in (title + "\n" + description + "\n" + task_id).casefold():
             continue
         selected.append(_task_projection(row))
         if len(selected) >= limit:
