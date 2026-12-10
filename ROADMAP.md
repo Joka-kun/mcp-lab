@@ -60,7 +60,7 @@ ChatGPT должен самостоятельно вести обычную ин
 ## 5. Архитектурные инварианты
 
 - MCP Lab — самостоятельный local-first продукт; не зависит от установленного Home Lab, внешнего реестра проектов или его API.
-- Docker-only runtime; минимальный Core, один канонический MCP tool catalog, один общий bounded process runner и единый resolver зарегистрированных workspace.
+- Core и Worker работают в Docker; текущий Broker остаётся отдельным host systemd service и является исключением из требования Docker-only. Следующий архитектурный аудит — проверить Broker sidecar в Compose с Docker socket только внутри Broker и идентичными host-path mounts; Core остаётся без Docker socket, root и host-network. Не переносить до disposable host E2E, доказывающего path confinement и восстановление после рестарта.
 - Beads владеет задачами; OpenSpec — требованиями и lifecycle changes; Codebase Memory — производным индексом и receipts; Superpowers — инструкциями; Git — историей исходников; SQLite — только run/attempt/lease/receipt metadata.
 - Нет второго task tracker, spec engine, index engine, Git engine, scheduler или snapshot store.
 - Workspace выбирается явно. Поддерживаются local-only, local Git, remote Git и hybrid; GitHub не обязателен.
