@@ -51,18 +51,17 @@ async def main() -> None:
                 "dev_context", "dev_results", "dev_queue",
                 "infrastructure_targets", "infrastructure_policy",
             }
-            if not read_only:
-                expected_tools.update({
-                    "workspace_unregister", "workspace_rename", "project_attach",
-                    "infrastructure_plan", "infrastructure_confirm",
-                    "infrastructure_recovery", "infrastructure_execute",
-                    "infrastructure_reconcile",
-                    "dev_claim", "dev_submit_patch", "dev_review",
-                    "dev_record_publication", "dev_task_create", "dev_task_update",
-                    "dev_task_dependency", "openspec_create_change",
-                    "openspec_write_artifact", "openspec_archive", "codebase_index",
-                    "dev_heartbeat", "dev_resume", "dev_complete",
-                })
+            expected_tools.update({
+                "workspace_unregister", "workspace_rename", "project_attach",
+                "infrastructure_plan", "infrastructure_confirm",
+                "infrastructure_recovery", "infrastructure_execute",
+                "infrastructure_reconcile",
+                "dev_claim", "dev_submit_patch", "dev_review",
+                "dev_record_publication", "dev_task_create", "dev_task_update",
+                "dev_task_dependency", "openspec_create_change",
+                "openspec_write_artifact", "openspec_archive", "codebase_index",
+                "dev_heartbeat", "dev_resume", "dev_complete",
+            })
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")
 
