@@ -226,6 +226,74 @@ class BeadsAuthoringTests(unittest.TestCase):
             command("restore", str(root / "backup"), "--force")
         ensure.assert_called_once_with(self.project_root, self.workspace_id)
 
+    def test_writer_holds_shared_maintenance_barrier_for_native_command(self):
+        held = []
+
+        @contextmanager
+        def barrier():
+            held.append(True)
+            try:
+                yield
+            finally:
+                held.pop()
+
+        with (
+            patch("mcp_lab.beads.maintenance_lock", barrier),
+            patch("mcp_lab.beads.ensure_workspace_store", return_value=self.workspace / ".beads") as ensure,
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+            patch(
+                "mcp_lab.beads.run_bounded_process",
+                return_value=SimpleNamespace(returncode=0, stdout="{}", stderr=""),
+            ) as process,
+        ):
+            with beads._writer(self.project_root, self.workspace_id, None) as run:
+                self.assertEqual(held, [True])
+                self.assertEqual(run("status"), (0, "{}", ""))
+                self.assertEqual(held, [True])
+            self.assertEqual(held, [])
+
+        ensure.assert_called_once_with(self.project_root, self.workspace_id, manifest_path=None)
+        process.assert_called_once()
+
+    def test_first_external_provisioning_refuses_during_backup_maintenance(self):
+        if "spawn" not in multiprocessing.get_all_start_methods():
+            self.skipTest("the MCP Lab runtime uses multiprocessing spawn")
+
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-during-backup"
+        workspace.mkdir()
+        state = root / "backup-barrier-state"
+        context = multiprocessing.get_context("spawn")
+        gate = context.Event()
+        gate.set()
+        results = context.Queue()
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Backup barrier fixture", workspace)
+            process = context.Process(
+                target=_ensure_external_store_in_child,
+                args=(workspace_id.id, str(self.project_root), gate, results),
+            )
+            started = False
+            try:
+                with maintenance_lock(exclusive=True):
+                    process.start()
+                    started = True
+                    response = results.get(timeout=15)
+                    process.join(15)
+                self.assertEqual(response[0], "error")
+                self.assertIn("MCP Lab state is busy with maintenance", response[1])
+                self.assertEqual(process.exitcode, 0)
+                self.assertFalse((state / "beads" / workspace_id.id).exists())
+                self.assertFalse((state / f"beads-{workspace_id.id}.lock").exists())
+            finally:
+                if started:
+                    if process.is_alive():
+                        process.terminate()
+                    process.join()
+                results.close()
+                results.join_thread()
+
     def test_initialized_external_store_skips_provisioning_lock(self):
         root = Path(self.temporary.name)
         workspace = root / "workspace-with-initialized-beads"
