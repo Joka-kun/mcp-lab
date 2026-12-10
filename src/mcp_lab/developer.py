@@ -257,13 +257,13 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
 
 
 def list_test_profiles() -> dict[str, Any]:
-    """List the operator-approved worker/test profiles without accepting arbitrary commands."""
+    """List safe profile identifiers without disclosing operator execution configuration."""
     default_id, profiles = _load_test_profiles()
     return {
         "default_profile_id": default_id,
         "profiles": [
-            {"id": profile_id, **profile}
-            for profile_id, profile in sorted(profiles.items())
+            {"id": profile_id, "default": profile_id == default_id}
+            for profile_id in sorted(profiles)
         ],
     }
 
