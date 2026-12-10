@@ -59,11 +59,9 @@
 - [x] Add content-based unified-diff submission without a Core-local patch path.
 - [x] Bind review and publication to the current Beads attempt.
 - [x] Add exact verified-tree publication preview and bounded UTF-8 candidate export.
-- [x] Add Host Execution Broker local branch publication with base-HEAD CAS, exact-tree verification, safe path/file-mode checks, dirty/untracked/ignored conflict detection and no worktree/index mutation.
-- [x] Expose `dev_publish_local` with explicit confirmation, current-attempt validation and a persisted local publication receipt; keep GitHub publication optional.
+- [x] Add Host Execution Broker local branch publication using a temporary index and create-only/CAS ref update, base-HEAD CAS, exact-tree verification, safe path/file-mode allowlist, dirty/untracked/ignored conflict checks and no worktree/index mutation.
+- [x] Expose `dev_publish_local` with explicit confirmation, current-attempt validation and an idempotent local publication receipt; keep GitHub publication optional.
 - [x] Add confirmed publication-receipt recording bound to the current attempt, base commit and verified tree.
-- [x] Add fixed broker-side local Git publication using a temporary index, exact-tree verification, path-collision checks and create-only branch refs.
-- [x] Add `dev_publish_local` with current-attempt lease and explicit confirmation; persist the local branch/commit receipt.
 - [x] Scope broker Git writes to the configured project catalog and add an ACL setup script limited to `.git/objects`, `.git/refs` and `.git/logs`.
 - [x] Add regression tests for exact tree/parent, idempotency, stale HEAD, dirty/untracked collisions, audit receipt and unchanged worktree/index.
 - [x] Remove Core-local patch-path submission and direct Core GitHub publishing from the MCP tool surface.
