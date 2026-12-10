@@ -271,6 +271,49 @@ class BeadsAuthoringTests(unittest.TestCase):
         maintenance.assert_called_once_with()
         lock.assert_called_once_with(workspace_id, exclusive=False, create=False)
 
+    def test_reader_rechecks_if_initialization_lock_appears_after_open(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-reader-lock-race"
+        workspace.mkdir()
+        state = root / "reader-lock-race-state"
+        lock_calls = []
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Reader lock race fixture", workspace).id
+            store_root = state / "beads"
+            store_root.mkdir(mode=0o700)
+            store = store_root / workspace_id
+            store.mkdir(mode=0o700)
+            (store / "embeddeddolt").mkdir(mode=0o700)
+            (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
+            lock_path = state / f"beads-{workspace_id}.lock"
+
+            @contextmanager
+            def workspace_lock(*args, **kwargs):
+                lock_calls.append((args, kwargs))
+                if len(lock_calls) == 1:
+                    lock_path.write_bytes(b"lock")
+                    lock_path.chmod(0o600)
+                    yield False
+                else:
+                    yield True
+
+            def read_process(*args, **kwargs):
+                self.assertEqual(len(lock_calls), 2)
+                return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+
+            with (
+                patch("mcp_lab.beads._workspace_store_lock", side_effect=workspace_lock),
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=read_process),
+            ):
+                with beads._reader(self.project_root, workspace_id, None) as read:
+                    self.assertEqual(read("list"), [])
+
+        self.assertEqual(len(lock_calls), 2)
+        self.assertEqual(lock_calls[0][1], {"exclusive": False, "create": False})
+        self.assertEqual(lock_calls[1][1], {"exclusive": False, "create": False})
+
     def test_writer_holds_shared_maintenance_and_workspace_locks_for_native_command(self):
         held = []
 
