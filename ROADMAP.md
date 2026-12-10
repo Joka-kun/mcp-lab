@@ -4,28 +4,28 @@
 
 ## 1. Текущее состояние
 
-- Репозиторий: \`Joka-kun/mcp-lab\`; основная ветка: \`main\`.
-- Draft PR [#179](https://github.com/Joka-kun/mcp-lab/pull/179), ветка \`request/workspace-file-git-access\`: автономный Developer Agent и MCP Interface v8. PR открыт; merge и production rollout не выполнялись.
-- Действующий Core: 0.1.0, Core/State готовы, MCP Interface v7, build SHA \`b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91\`.
+- Репозиторий: `Joka-kun/mcp-lab`; основная ветка: `main`.
+- Draft PR [#179](https://github.com/Joka-kun/mcp-lab/pull/179), ветка `request/workspace-file-git-access`: автономный Developer Agent и MCP Interface v8. PR открыт; merge и production rollout не выполнялись.
+- Действующий Core: 0.1.0, Core/State готовы, MCP Interface v7, build SHA `b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91`.
 - Кандидат в PR #179: единый каталог из 52 MCP-инструментов, Beads/OpenSpec/Superpowers/Codebase Memory, профили Worker, изолированное выполнение, ревью и подтверждаемая передача публикации. Кандидат ещё не развёрнут.
 - В текущем runtime: 12 зарегистрированных workspace, capacity 8, очередь и активные запуски пусты.
 - Компоненты: Beads 1.3.4, OpenSpec 2.3.0 и Codebase Memory 0.12.1 установлены, но их интеграционная квалификация частичная. Superpowers 7.0.2 — agent-side компонент; квалификация навыков есть, активное подключение профиля не подтверждено.
-- Workspace \`MCP_Lab\` пока local-only: GitHub repository binding не настроен.
+- Workspace `MCP_Lab` пока local-only: GitHub repository binding не настроен.
 
 ## 2. Главная цель — завершить PR #179
 
 ChatGPT должен самостоятельно вести обычную инженерную задачу:
 
-\`Beads → OpenSpec (для значимых изменений) → Superpowers → Codebase Memory → patch → изолированный Worker → независимое ревью → preview → подтверждение пользователя → Draft PR → receipt → Beads completion\`.
+`Beads → OpenSpec (для значимых изменений) → Superpowers → Codebase Memory → patch → изолированный Worker → независимое ревью → preview → подтверждение пользователя → Draft PR → receipt → Beads completion`.
 
 Пользователь не должен вручную создавать обычные Beads-задачи, OpenSpec changes или индексы. GitHub — необязательный путь публикации, а не обязательный тип проекта.
 
 ### Блокеры приёмки
 
-1. Live MCP endpoint всё ещё использует v7: в нём нет нового \`dev_test_profiles\`, а \`dev_claim\` не принимает \`profile_id\`. Поэтому новый workflow нельзя квалифицировать через текущий каталог инструментов.
-2. Не подтверждена конфигурация операторских профилей \`MCP_LAB_TEST_PROFILES_JSON\` / \`MCP_LAB_DEFAULT_TEST_PROFILE\` и allowlist образов в Broker.
-3. Не настроен и не квалифицирован независимый reviewer через \`MCP_LAB_REVIEWER\`.
-4. Для \`MCP_Lab\` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
+1. Live MCP endpoint всё ещё использует v7: в нём нет нового `dev_test_profiles`, а `dev_claim` не принимает `profile_id`. Поэтому новый workflow нельзя квалифицировать через текущий каталог инструментов.
+2. Не подтверждена конфигурация операторских профилей `MCP_LAB_TEST_PROFILES_JSON` / `MCP_LAB_DEFAULT_TEST_PROFILE` и allowlist образов в Broker.
+3. Не настроен и не квалифицирован независимый reviewer через `MCP_LAB_REVIEWER`.
+4. Для `MCP_Lab` не создана GitHub project binding; handoff Draft PR и publication receipt не проверены.
 5. Полная цепочка Beads → patch → Worker → review → preview → подтверждённая публикация → completion ещё не прошла на живом каталоге v8.
 
 ### Критерии приёмки
@@ -42,10 +42,10 @@ ChatGPT должен самостоятельно вести обычную ин
 
 | ID | Приоритет | Работа |
 | --- | ---: | --- |
-| \`mcplab-accept\` | P1 | Квалифицировать repository-to-review workflow |
-| \`mcplab-recovery\` | P2 | Квалифицировать repository-managed backup/restore |
-| \`mcplab-skills\` | P2 | Квалифицировать Superpowers agent profile |
-| \`mcplab-delivery\` | P2 | Проверить GitHub delivery reconciliation |
+| `mcplab-accept` | P1 | Квалифицировать repository-to-review workflow |
+| `mcplab-recovery` | P2 | Квалифицировать repository-managed backup/restore |
+| `mcplab-skills` | P2 | Квалифицировать Superpowers agent profile |
+| `mcplab-delivery` | P2 | Проверить GitHub delivery reconciliation |
 
 Не создавать дубли этих задач. После появления v8 использовать штатные Beads MCP-инструменты для поиска, создания и обновления задач.
 
@@ -71,7 +71,7 @@ ChatGPT должен самостоятельно вести обычную ин
 
 ## 6. Проверенные свидетельства
 
-- Self-hosted isolation run \`f3c077fce7e644dab214cbbed08208d6\` завершился успешно: network isolated, Docker socket отсутствует, rootfs read-only, non-root, capabilities отсутствуют. Это доказывает изоляцию Worker, но не полный repository-to-review workflow.
+- Self-hosted isolation run `f3c077fce7e644dab214cbbed08208d6` завершился успешно: network isolated, Docker socket отсутствует, rootfs read-only, non-root, capabilities отсутствуют. Это доказывает изоляцию Worker, но не полный repository-to-review workflow.
 - Ранее измеренное ускорение status и benchmark-результаты сохранены в [docs/performance.md](docs/performance.md).
 - Процедуры восстановления описаны в [docs/recovery.md](docs/recovery.md).
 - Требования и незавершённые пункты реализации PR #179: [OpenSpec tasks](openspec/changes/autonomous-chatgpt-developer-agent/tasks.md).

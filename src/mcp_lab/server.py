@@ -410,7 +410,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     @server.tool()
     def dev_test_profiles() -> dict[str, Any]:
-        """List operator-approved worker/test profiles; model input cannot define images or commands."""
+        """List safe profile IDs/default markers; never expose worker images or check argv."""
         from mcp_lab import developer
 
         return developer.list_test_profiles()

@@ -42,10 +42,10 @@ No second tracker, spec engine, index engine, Git engine, snapshot store, schedu
 
 PR #179 adds 28 developer capabilities to the existing catalog. The resulting 52-tool catalog is identical across full, read-only and project-management connections. Permission ceilings are enforced at invocation: read-only denies state changes, source-file reads and publication handoff; project-management allows only catalog-scoped project attachment. No tool disappears from the advertised schema when a legacy profile is selected.
 
-- Beads: dev_task_search, dev_task_create, dev_task_update, dev_task_dependency; existing dev_tasks and ownership/completion lifecycle remain.
+- Beads: dev_task_search, dev_task_create, dev_task_update, dev_task_dependency; existing dev_tasks and ownership/completion lifecycle remain. First-time external store provisioning is serialized by a private per-workspace process lock, so concurrent first writers converge on one initialized Dolt store.
 - Workspace/Git: dev_git_status, dev_read_file, dev_submit_patch.
 - Review/publication handoff: dev_review, dev_publish_preview, dev_publish_export, dev_record_publication. The MCP Core never performs GitHub network writes; ChatGPT's connected GitHub integration creates the Draft PR after explicit confirmation.
-- Test profiles: dev_test_profiles lists only operator-configured worker images and fixed argv; dev_claim accepts a profile ID, never arbitrary commands or images.
+- Test profiles: dev_test_profiles returns only profile IDs and default flags; worker images and fixed argv remain private to the resolver. dev_claim accepts only a profile ID, never arbitrary commands or images.
 - OpenSpec: openspec_list, openspec_show, openspec_instructions, openspec_read_artifact, openspec_validate, openspec_create_change, openspec_write_artifact, openspec_archive.
 - Superpowers: developer_skills_list, developer_skill_read.
 - Codebase Memory: codebase_status and codebase_index, alongside existing search/trace.
@@ -59,7 +59,7 @@ All operations are workspace-scoped and bounded. File reads reject traversal, sy
 
 ## Operator test-profile configuration
 
-The operator supplies `MCP_LAB_TEST_PROFILES_JSON` to the MCP container as a JSON object whose profile entries contain exactly `worker_image` and `check` (an argv array). Optionally set `MCP_LAB_DEFAULT_TEST_PROFILE`. Docker Compose passes both variables through; it does not invent an image or command. The read-only `dev_test_profiles` tool exposes the configured profiles, and `dev_claim` accepts only a profile ID. The host Execution Broker independently checks every selected image against its `--image` allowlist, so each profile image must also be present there. A missing, malformed or unknown profile fails closed. Before invoking the fixed argv, the worker binds `MCP_LAB_ROOT` to its staged `/tmp/work` checkout and `MCP_LAB_STATE_DIR` to ephemeral writable `/tmp/mcp-lab-state`; tests cannot accidentally inspect the image's baked-in product root or persistent state.
+The operator supplies `MCP_LAB_TEST_PROFILES_JSON` to the MCP container as a JSON object whose profile entries contain exactly `worker_image` and `check` (an argv array). Optionally set `MCP_LAB_DEFAULT_TEST_PROFILE`. Docker Compose passes both variables through; it does not invent an image or command. The read-only `dev_test_profiles` tool returns only profile IDs and default flags; it never exposes worker images or argv. `dev_claim` accepts only a profile ID. The host Execution Broker independently checks every selected image against its `--image` allowlist, so each profile image must also be present there. A missing, malformed or unknown profile fails closed. Before invoking the fixed argv, the worker binds `MCP_LAB_ROOT` to its staged `/tmp/work` checkout and `MCP_LAB_STATE_DIR` to ephemeral writable `/tmp/mcp-lab-state`; tests cannot accidentally inspect the image's baked-in product root or persistent state.
 
 Example shape only — replace the image and executable with values already qualified for the operator's worker image:
 

@@ -551,6 +551,7 @@ if eager:
                     serialized = json.dumps(listed)
                     self.assertNotIn("worker_image", serialized)
                     self.assertNotIn('"check"', serialized)
+                    self.assertNotIn("mcp-lab:test-worker", serialized)
                     self.assertNotIn("/usr/local/bin/python", serialized)
 
             async with Client(create_server()) as client:
