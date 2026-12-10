@@ -36,6 +36,19 @@ class OperatorTestProfileTests(unittest.TestCase):
             self.assertEqual(resolved["check"], ["/usr/local/bin/python", "-m", "pytest"])
             self.assertEqual(developer.resolve_test_profile("lint")["worker_image"], "mcp-lab:lint-worker")
 
+    def test_profile_discovery_never_discloses_worker_images_or_commands(self):
+        with self.profile_environment():
+            listed = developer.list_test_profiles()
+            self.assertEqual(
+                listed["profiles"],
+                [{"id": "lint"}, {"id": "python-tests"}],
+            )
+            serialized = json.dumps(listed)
+            self.assertNotIn("worker_image", serialized)
+            self.assertNotIn("check", serialized)
+            self.assertNotIn("mcp-lab:test-worker", serialized)
+            self.assertNotIn("/usr/local/bin/python", serialized)
+
     def test_missing_or_malformed_profile_configuration_fails_closed(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "MCP_LAB_TEST_PROFILES_JSON"):
