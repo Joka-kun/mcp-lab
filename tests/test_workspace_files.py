@@ -79,6 +79,12 @@ class WorkspaceFileTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceFileError, "single-link"):
             read_file(self.workspace_id, "hardlinked.txt", "worktree")
 
+    def test_fifo_paths_are_rejected_without_blocking(self):
+        fifo = self.repo / "pipe.txt"
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(WorkspaceFileError, "regular"):
+            read_file(self.workspace_id, "pipe.txt", "worktree")
+
     def test_traversal_and_credential_paths_are_rejected(self):
         for path in (
             "../outside.txt", "/etc/passwd", ".beads/metadata.json", ".env",
