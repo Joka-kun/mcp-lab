@@ -149,11 +149,10 @@ def preview_run(run_id: str) -> dict[str, Any]:
                 raw_diff = _git(
                     checkout, home, "diff", "--cached", "--no-color",
                     "--no-ext-diff", "--no-textconv", "--unified=3", "--",
-                    max_output_bytes=64 * 1024,
                 )
                 diff_preview = raw_diff[:32 * 1024]
                 diff_truncated = len(raw_diff) > 32 * 1024
-            except ValueError:
+            except (ValueError, RuntimeError):
                 diff_preview = ""
                 diff_truncated = True
             if len(names) > 60_000:
