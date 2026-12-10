@@ -93,28 +93,10 @@ def _external_store_ready_marker(workspace_id: str) -> Path:
 
 
 def _external_store_is_initialized(store: Path, workspace_id: str) -> bool:
-    if not _external_store_is_valid(store):
-        return False
-    marker = _external_store_ready_marker(workspace_id)
-    try:
-        info = marker.lstat()
-        payload = marker.read_bytes()
-    except OSError:
-        return False
-    expected = b"mcp-lab-beads-store-v1\\n"
-    return (
-        stat.S_ISREG(info.st_mode)
-        and info.st_uid == os.getuid()
-        and stat.S_IMODE(info.st_mode) == 0o600
-        and info.st_nlink == 1
-        and info.st_size == len(expected)
-        and payload == expected
-    )
-
-
+    return _external_store_is_valid(store) and _external_store_is_ready_marker_valid(workspace_id)
 def _write_external_store_ready_marker(workspace_id: str) -> None:
     marker = _external_store_ready_marker(workspace_id)
-    payload = b"mcp-lab-beads-store-v1\\n"
+    payload = b"mcp-lab-beads-store-v1\n"
     try:
         descriptor = os.open(
             marker,
@@ -143,7 +125,7 @@ def _external_store_is_ready_marker_valid(workspace_id: str) -> bool:
         payload = marker.read_bytes()
     except OSError:
         return False
-    expected = b"mcp-lab-beads-store-v1\\n"
+    expected = b"mcp-lab-beads-store-v1\n"
     return (
         stat.S_ISREG(info.st_mode)
         and info.st_uid == os.getuid()
