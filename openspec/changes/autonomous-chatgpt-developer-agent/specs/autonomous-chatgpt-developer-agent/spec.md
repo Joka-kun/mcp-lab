@@ -10,13 +10,15 @@ MCP Lab MUST resolve worker images and verification argv from an operator-owned 
 
 - **WHEN** ChatGPT requests available test profiles
 - **THEN** MCP Lab returns only profiles configured by the operator
-- **AND** validates each worker image and fixed argv before exposing it
+- **AND** validates profile IDs and fixed executable argv before exposing them
+- **AND** the execution Broker independently enforces its worker-image allowlist at launch
 
 #### Scenario: Claim a task
 
 - **WHEN** ChatGPT claims a Beads task using a profile ID
 - **THEN** MCP Lab resolves the worker image and check argv from the operator configuration
 - **AND** rejects an unknown profile
+- **AND** the Broker rejects any image absent from its own allowlist
 - **AND** does not accept model-supplied worker images, check commands, executors or local patch paths
 
 ### Requirement: ChatGPT can create and maintain native Beads tasks
