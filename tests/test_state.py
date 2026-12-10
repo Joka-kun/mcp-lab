@@ -216,6 +216,66 @@ class WorkspaceRegistryTests(unittest.TestCase):
         self.assertEqual(list_workspaces(), [workspace])
         self.assertEqual(artifact.read_text(), "verified patch")
 
+    def test_managed_beads_backup_and_restore_round_trip(self):
+        from types import SimpleNamespace
+
+        from mcp_lab import backup
+
+        workspace_path = self.make_workspace("managed-beads-workspace")
+        store = workspace_path / ".beads"
+        (store / "embeddeddolt").mkdir(parents=True)
+        (store / "config.yaml").write_text("issue-prefix: managed\\n", encoding="utf-8")
+        workspace = register_workspace("managed backup", workspace_path)
+
+        project_root = self.root / "mcp-lab"
+        project_root.mkdir()
+        native_backup = self.root / "native-beads-backup"
+        native_backup.mkdir(mode=0o700)
+        payload = native_backup / "dolt-table"
+        payload.touch(mode=0o600)
+        payload.write_text("native Beads snapshot", encoding="utf-8")
+        destination = self.root / "managed-bundle"
+        calls = []
+
+        def run_native(argv, *, cwd, environment, **kwargs):
+            calls.append({
+                "argv": list(argv),
+                "cwd": cwd,
+                "beads_dir": environment["BEADS_DIR"],
+            })
+            if "status" in argv:
+                stdout = json.dumps({"dolt": {"backup_url": native_backup.resolve().as_uri()}})
+            elif "sync" in argv:
+                stdout = json.dumps({"synced": True})
+            else:
+                stdout = "{}"
+            return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+        with (
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+            patch("mcp_lab.backup.run_bounded_process", side_effect=run_native),
+        ):
+            bundle = backup.create_backup(
+                destination,
+                managed_beads=(project_root, workspace.id, native_backup),
+            )
+            manifest = backup.verify_backup(bundle)
+            self.assertEqual(
+                manifest["beads_workspace"],
+                {"id": workspace.id, "path": str(workspace_path)},
+            )
+            self.assertIn("dolt-table", manifest["beads_files"])
+
+            with patch("mcp_lab.beads.ensure_workspace_store", return_value=store) as ensure:
+                backup.restore_beads(bundle, project_root=project_root, workspace_id=workspace.id)
+
+        ensure.assert_called_once_with(project_root, workspace.id)
+        self.assertEqual([call["argv"][3] for call in calls], ["status", "sync", "restore"])
+        self.assertTrue(all(call["cwd"] == workspace_path for call in calls))
+        self.assertTrue(all(call["beads_dir"] == str(store) for call in calls))
+        self.assertEqual(calls[-1]["argv"][5], "--force")
+        self.assertEqual(calls[-1]["argv"][4].rsplit("/", 1)[-1], "beads")
+
     def test_maintenance_barrier_blocks_registry_operations_across_processes(self):
         import subprocess
         import sys
