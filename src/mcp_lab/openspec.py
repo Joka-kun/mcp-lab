@@ -497,6 +497,8 @@ def read_artifact(
         os.close(parent_fd)
     if data is None:
         raise OpenSpecError(f"OpenSpec artifact does not exist: {relative}")
+    if b"\x00" in data:
+        raise OpenSpecError("OpenSpec artifact contains a NUL byte")
     try:
         content = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -535,6 +537,8 @@ def write_artifact(
         raise OpenSpecError("OpenSpec artifact exceeds the 256 KiB safety limit")
     if b"\x00" in payload:
         raise OpenSpecError("OpenSpec artifact contains a NUL byte")
+    if any(ord(character) < 32 and character not in "\n\r\t" for character in content):
+        raise OpenSpecError("OpenSpec artifact contains unsupported control characters")
     if expected_sha256 is not None and (
         not isinstance(expected_sha256, str)
         or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
