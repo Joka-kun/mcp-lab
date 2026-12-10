@@ -358,13 +358,6 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     if not read_only:
         @server.tool()
-        def workspace_register(name: str, path: str) -> WorkspaceInfo:
-            """Register one operator-selected existing absolute directory; no project files are read."""
-            from mcp_lab.state import register_workspace
-
-            return _workspace_info(register_workspace(name, path))
-
-        @server.tool()
         def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
             """Rename a registered workspace and its matching project label. Confirm the exact current name."""
             from mcp_lab.state import rename_workspace
