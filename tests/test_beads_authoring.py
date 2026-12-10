@@ -208,14 +208,6 @@ class BeadsAuthoringTests(unittest.TestCase):
         context = multiprocessing.get_context("fork")
         gate = context.Event()
         results = context.Queue()
-        processes = [
-            context.Process(
-                target=_ensure_external_store_in_child,
-                args=(None, str(self.project_root), gate, results),
-            )
-            for _ in range(workers)
-        ]
-
         def initialize(*args, environment, **kwargs):
             descriptor = os.open(counter, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             try:
