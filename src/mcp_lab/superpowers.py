@@ -86,7 +86,7 @@ def _read_pinned_file(path_value: str, expected_blob_sha: str) -> tuple[str, int
                 dir_fd=current_fd,
             )
         except OSError as exc:
-            raise SuperpowersSkillError("pinned Superpowers skill file cannot be opened safely") from exc
+            raise SuperpowersSkillError("pinned Superpowers skill file is a symlink or cannot be opened safely") from exc
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _MAX_SKILL_BYTES:
