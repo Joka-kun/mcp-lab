@@ -480,6 +480,7 @@ class DeveloperServiceTests(unittest.TestCase):
         local_branch = f"mcp-lab/run-{run_id}-attempt-{token}"
         local_commit = "a" * 40
         local_receipt = {
+            "workspace_id": verified_record["workspace_id"],
             "attempt_id": token,
             "branch": local_branch,
             "commit_sha": local_commit,
