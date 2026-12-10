@@ -661,20 +661,6 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
             return developer.publish_work(run_id, attempt_id, confirmed=confirmed)
 
-        @server.tool()
-        def dev_submit(
-            run_id: str, attempt_id: str,
-            patch_path: str | None = None, executor: str | None = None,
-            agent_id: str | None = None,
-        ) -> dict[str, Any]:
-            """Submit one implementation result (a patch path or an executor) and run the check; the current attempt token is mandatory."""
-            from mcp_lab import developer
-
-            return developer.submit_result(
-                run_id, patch_path=patch_path, executor=executor,
-                principal=developer.server_principal(), agent_id=agent_id,
-                attempt_id=attempt_id,
-            )
 
         @server.tool()
         def dev_heartbeat(run_id: str, attempt_id: str) -> dict[str, Any]:
