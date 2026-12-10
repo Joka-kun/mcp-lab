@@ -66,6 +66,13 @@ class OperatorTestProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "trusted absolute executable"):
                 developer.list_test_profiles()
 
+    def test_empty_default_profile_is_treated_as_unset(self):
+        with self.profile_environment(default=""):
+            listed = developer.list_test_profiles()
+            self.assertIsNone(listed["default_profile_id"])
+            with self.assertRaisesRegex(ValueError, "select a configured test profile"):
+                developer.resolve_test_profile()
+
     def test_invalid_default_and_unlisted_profile_are_rejected(self):
         with self.profile_environment(default="not-configured"):
             with self.assertRaisesRegex(ValueError, "DEFAULT_TEST_PROFILE"):
