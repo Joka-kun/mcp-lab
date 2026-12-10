@@ -312,12 +312,11 @@ class BeadsAuthoringTests(unittest.TestCase):
         state = root / "backup-barrier-state"
         workspace_id = "11111111-1111-4111-8111-111111111111"
         store = state / "beads" / workspace_id
-        script = (
-            "from mcp_lab.state import maintenance_lock\\n"
-            "with maintenance_lock(exclusive=True):\\n"
-            "    print('locked', flush=True)\\n"
-            "    input()\\n"
-        )
+        script = """from mcp_lab.state import maintenance_lock
+with maintenance_lock(exclusive=True):
+    print("locked", flush=True)
+    input()
+"""
 
         with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
             child = subprocess.Popen(
