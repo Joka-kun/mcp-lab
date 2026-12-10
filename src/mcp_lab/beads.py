@@ -152,49 +152,51 @@ def ensure_workspace_store(
     store, external = _workspace_store_details(workspace_id, root)
     if not external:
         return store
-    # The common path is read-only and lock-free after initialization. Only
-    # the first write pays for cross-process coordination.
+    # The common path skips the per-workspace provisioning flock. The caller's
+    # shared maintenance barrier still prevents backup/restore from racing writes.
     if _external_store_is_initialized(store):
         return store
 
-    # Re-resolve and re-check only after taking the per-workspace process lock:
-    # another Core process may have completed initialization while we waited.
-    with maintenance_lock(), _workspace_store_lock(workspace_id):
-        workspace, root = resolve_workspace(workspace_id)
-        store, external = _workspace_store_details(workspace_id, root)
-        if not external:
-            return store
-        if _external_store_is_initialized(store):
-            return store
-        if store.exists() and any(store.iterdir()):
-            raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
-        executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-        if executable is None:
-            raise ValueError("pinned Beads is not installed; run components install beads")
-        _assert_private_directory(store.parent, create=True)
-        _assert_private_directory(store, create=True)
-        with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
-            environment = _beads_environment(store, temporary)
-            environment["BD_NON_INTERACTIVE"] = "1"
-            result = run_bounded_process(
-                [
-                    str(executable), "init", "--sandbox", "--quiet", "--stealth",
-                    "--skip-agents", "--skip-hooks", "--non-interactive",
-                    "--init-if-missing", "--prefix", _workspace_prefix(workspace.name),
-                ],
-                cwd=Path(temporary),
-                environment=environment,
-                timeout_seconds=120,
-                max_total_output_bytes=1024 * 1024,
-            )
-            if result.returncode:
-                detail = (getattr(result, "stderr", "") or result.stdout)[-1000:]
-                raise ValueError(
-                    f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+    # Lock order is always maintenance barrier -> workspace provisioning lock.
+    # Backup/restore takes the exclusive maintenance barrier first, so it cannot
+    # observe or snapshot a store while its first native initialization is active.
+    with maintenance_lock():
+        with _workspace_store_lock(workspace_id):
+            workspace, root = resolve_workspace(workspace_id)
+            store, external = _workspace_store_details(workspace_id, root)
+            if not external:
+                return store
+            if _external_store_is_initialized(store):
+                return store
+            if store.exists() and any(store.iterdir()):
+                raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
+            executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+            if executable is None:
+                raise ValueError("pinned Beads is not installed; run components install beads")
+            _assert_private_directory(store.parent, create=True)
+            _assert_private_directory(store, create=True)
+            with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
+                environment["BD_NON_INTERACTIVE"] = "1"
+                result = run_bounded_process(
+                    [
+                        str(executable), "init", "--sandbox", "--quiet", "--stealth",
+                        "--skip-agents", "--skip-hooks", "--non-interactive",
+                        "--init-if-missing", "--prefix", _workspace_prefix(workspace.name),
+                    ],
+                    cwd=Path(temporary),
+                    environment=environment,
+                    timeout_seconds=120,
+                    max_total_output_bytes=1024 * 1024,
                 )
-        if not _external_store_is_initialized(store):
-            raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
-        return store
+                if result.returncode:
+                    detail = (getattr(result, "stderr", "") or result.stdout)[-1000:]
+                    raise ValueError(
+                        f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+                    )
+            if not _external_store_is_initialized(store):
+                raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
+            return store
 
 
 @contextmanager
@@ -454,31 +456,27 @@ def inspect_task(
 def _writer(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
 ) -> Iterator[Callable[..., Any]]:
-    """A bounded sandboxed Beads command runner for native ownership writes."""
+    """Run a bounded Beads mutation under the shared backup/restore barrier."""
     from mcp_lab.artifacts import component_install_status
 
-    # Backup/restore takes the exclusive maintenance barrier. Keep the shared
-    # barrier for the whole native mutation, and a shared workspace lock so
-    # normal writers can overlap but cannot race a first-time initialization.
     with maintenance_lock():
         store = ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
         _, root = resolve_workspace(workspace_id)
         executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
         if executable is None:
             raise ValueError("pinned Beads is not installed; run components install beads")
-        with _workspace_store_lock(workspace_id, exclusive=False):
-            with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
-                environment = _beads_environment(store, temporary)
+        with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
+            environment = _beads_environment(store, temporary)
 
-                def run(*arguments: str) -> tuple[int, str, str]:
-                    result = run_bounded_process(
-                        [str(executable), "--sandbox", *arguments],
-                        cwd=root, environment=environment, timeout_seconds=30,
-                        max_total_output_bytes=1024 * 1024,
-                    )
-                    return result.returncode, result.stdout, getattr(result, "stderr", "")
+            def run(*arguments: str) -> tuple[int, str, str]:
+                result = run_bounded_process(
+                    [str(executable), "--sandbox", *arguments],
+                    cwd=root, environment=environment, timeout_seconds=30,
+                    max_total_output_bytes=1024 * 1024,
+                )
+                return result.returncode, result.stdout, getattr(result, "stderr", "")
 
-                yield run
+            yield run
 
 
 class OwnershipError(ValueError):
