@@ -96,6 +96,15 @@ class BrokerConfig:
     # can read the sidecar-owned staging tree without running as container root.
     rootless_worker_user: str = "0:0"
 
+    def __post_init__(self) -> None:
+        value = self.rootless_worker_user
+        if (
+            not isinstance(value, str)
+            or not re.fullmatch(r"[0-9]{1,5}:[0-9]{1,5}", value)
+            or any(int(part) > 65535 for part in value.split(":"))
+        ):
+            raise ValueError("rootless_worker_user must be a numeric UID:GID pair in the range 0..65535")
+
 
 @dataclass
 class _Worker:
