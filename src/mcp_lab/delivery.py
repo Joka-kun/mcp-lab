@@ -351,9 +351,7 @@ def publish_local_run(
             checkout, home, patch_path, tree = _snapshot(directory, stage, run)
             if tree != expected_tree:
                 raise ValueError("candidate tree changed after independent review")
-            patch = patch_path.read_bytes()
-            if not patch or len(patch) > 2 * 1024 * 1024:
-                raise ValueError("candidate patch is empty or exceeds the 2 MiB local publication limit")
+            patch = _read_patch(patch_path)
             request = {
                 "operation": "workspace.git.publish",
                 "workspace_id": run["workspace_id"],
@@ -377,28 +375,45 @@ def publish_local_run(
             or result.get("tree_sha") != expected_tree
             or result.get("worktree_modified") is not False
             or result.get("index_modified") is not False
+            or result.get("conflicts_checked") is not True
             or not isinstance(result.get("commit_sha"), str)
             or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", result["commit_sha"])
         ):
             raise ValueError("host broker returned an invalid local publication receipt")
 
-        previous = run.get("local_publication") or {}
-        published_at = (
-            previous.get("published_at")
-            if previous.get("attempt_id") == attempt_id
-            and previous.get("tree_sha") == expected_tree
-            else time.time()
-        )
+        previous = run.get("local_publication")
+        if previous is not None:
+            same_publication = (
+                previous.get("workspace_id") == run["workspace_id"]
+                and previous.get("attempt_id") == attempt_id
+                and previous.get("branch") == branch
+                and previous.get("commit_sha") == result["commit_sha"]
+                and previous.get("base_commit") == run["base_commit"]
+                and previous.get("tree_sha") == expected_tree
+                and previous.get("worktree_modified") is False
+                and previous.get("index_modified") is False
+                and previous.get("conflicts_checked") is True
+            )
+            if not same_publication:
+                raise ValueError("this run already has a different local publication receipt")
+            return {
+                "run_id": run_id,
+                "status": run["status"],
+                "changed": False,
+                "local_publication": previous,
+                "review": run.get("review"),
+            }
+        timestamp = time.time()
         receipt = {
-            "status": result["status"],
+            "status": "published",
             "workspace_id": run["workspace_id"],
             "attempt_id": attempt_id,
             "branch": branch,
             "commit_sha": result["commit_sha"],
             "base_commit": run["base_commit"],
             "tree_sha": expected_tree,
-            "published_at": published_at,
-            "confirmed_at": time.time(),
+            "published_at": timestamp,
+            "confirmed_at": timestamp,
             "worktree_modified": False,
             "index_modified": False,
             "conflicts_checked": True,
@@ -408,6 +423,7 @@ def publish_local_run(
         return {
             "run_id": run_id,
             "status": run["status"],
+            "changed": True,
             "local_publication": receipt,
             "review": run.get("review"),
         }
