@@ -441,7 +441,7 @@ def _read_at(parent_fd: int, filename: str) -> bytes | None:
 
 @contextmanager
 def _artifact_lock(root: Path, relative_path: str):
-    identity = hashlib.sha256((str(root) + "\\0" + relative_path).encode("utf-8")).hexdigest()
+    identity = hashlib.sha256((str(root) + "\0" + relative_path).encode("utf-8")).hexdigest()
     lock_path = private_state_dir() / f"openspec-artifact-{identity}.lock"
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -533,7 +533,7 @@ def write_artifact(
         raise OpenSpecError("OpenSpec artifact content is not valid UTF-8") from exc
     if len(payload) > _MAX_ARTIFACT_BYTES:
         raise OpenSpecError("OpenSpec artifact exceeds the 256 KiB safety limit")
-    if b"\\x00" in payload:
+    if b"\x00" in payload:
         raise OpenSpecError("OpenSpec artifact contains a NUL byte")
     if expected_sha256 is not None and (
         not isinstance(expected_sha256, str)
@@ -620,7 +620,7 @@ def create_change(
     name = _validate_item_name(change)
     if not isinstance(summary, str) or not summary.strip() or len(summary) > 512:
         raise OpenSpecError("change summary must contain 1-512 characters")
-    if any(ord(character) < 32 and character not in "\\n\\r\\t" for character in summary):
+    if any(ord(character) < 32 and character not in "\n\r\t" for character in summary):
         raise OpenSpecError("change summary contains unsupported control characters")
     root = _workspace_root(workspace_id)
     change_dir = root / "openspec" / "changes" / name
