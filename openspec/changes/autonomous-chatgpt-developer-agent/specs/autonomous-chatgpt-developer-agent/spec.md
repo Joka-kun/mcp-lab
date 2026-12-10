@@ -13,7 +13,6 @@ MCP Lab MUST advertise the same tool names and schemas to full, read-only and pr
 - **AND** state-changing operations, source-file reads and publication handoff are denied at invocation
 - **AND** read-only status, task, specification and diagnostics operations remain available
 - **AND** bounded workspace Git status remains available
-- **AND** source-file reads remain denied at invocation
 
 #### Scenario: Project-management connection
 
