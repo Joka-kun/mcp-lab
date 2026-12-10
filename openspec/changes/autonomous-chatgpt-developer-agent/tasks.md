@@ -43,17 +43,19 @@
 - [x] Add bounded Git status and safe HEAD/worktree file reads.
 - [x] Add content-based unified-diff submission without a Core-local patch path.
 - [x] Bind review and publication to the current Beads attempt.
-- [x] Add exact verified-tree publication preview and explicit-confirmation draft publication.
-- [x] Add unit/integration coverage for file safety, patch submit, review and preview.
+- [x] Add exact verified-tree publication preview and bounded UTF-8 candidate export.
+- [x] Add confirmed publication-receipt recording bound to the current attempt, base commit and verified tree.
+- [x] Remove Core-local patch-path submission and direct Core GitHub publishing from the MCP tool surface.
+- [x] Add unit/integration coverage for file safety, content patch submit, review, preview, export and receipt handoff.
 - [x] Disable Git external diff/textconv drivers in workspace status and candidate preview.
 - [ ] Configure and qualify the operator-owned reviewer executable.
-- [ ] Qualify the bound GitHub project publication path against a disposable repository.
+- [ ] Qualify the connected GitHub Draft PR handoff against a disposable repository and verify exact tree SHA.
 
 ## 6. MCP contract and qualification
 
 - [x] Extend full and read-only tool sets with explicit authority boundaries.
-- [x] Add canonical MCP server tool-call tests for Beads, workspace files, skills, patch submit, review and preview.
+- [x] Add canonical MCP server tool-call tests for Beads, workspace files, skills, operator profiles, content patch submit, review, preview, export and publication receipt.
 - [ ] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
 - [ ] Reconcile the deployed build identity with the source commit before rollout.
-- [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed draft PR → Beads completion.
+- [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed GitHub-connector Draft PR → publication receipt → Beads completion.
 - [ ] Deploy the qualified build to the mini-PC and verify the hosted ChatGPT MCP tool catalog.
