@@ -62,7 +62,7 @@ The tool surface is organized into a few domain families:
 - Core status, component inventory and bounded host diagnostics.
 - Explicit workspace/project discovery, attachment and metadata.
 - Native Developer Ecosystem operations: Beads tasks and ownership, workspace Git/files, OpenSpec lifecycle, Codebase Memory and Superpowers skills.
-- Isolated workflow execution: operator-approved profile discovery, claim, content patch submission, verification, independent review, preview/export and publication receipts.
+- Isolated workflow execution: operator-approved profile discovery, claim, content patch submission, verification, independent review, preview, confirmed local Git branch publication, GitHub export and publication receipts.
 - Typed infrastructure target discovery, policy evaluation, plan/confirm/execute and interrupted-run reconciliation.
 
 The actual tool names, argument schemas and permission checks remain defined by the server implementation and its contract tests.
