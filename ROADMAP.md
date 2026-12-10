@@ -54,7 +54,7 @@ ChatGPT должен самостоятельно вести обычную ин
 1. **Квалификация PR #179.** Выполнить локальные тесты и package checks; затем нативные Beads/OpenSpec/Codebase smoke, проверку профилей Worker и независимого reviewer. Не считать статус GitHub Actions результатом тестирования кода.
 2. **Rollout кандидата.** После прохождения локальных gates развернуть согласованный build на mini-PC, сверить build SHA, обновить ChatGPT tool catalog и проверить v9 через реальный MCP-вызов.
 3. **Hosted end-to-end.** Подключить Superpowers, операторские профили, reviewer и GitHub binding; провести полный сценарий от Beads-задачи до publication receipt и завершения задачи.
-4. **Local-only publication.** Broker primitive и MCP tool `dev_publish_local` реализованы: отдельная ветка на run/attempt, base-HEAD CAS, exact-tree verification, regular-file allowlist, dirty/untracked/ignored conflict checks, explicit confirmation и отсутствие изменений worktree/index. Осталось прогнать unit tests и host Broker E2E на disposable registered workspace; не развёртывать до квалификации v9.
+4. **Local-only publication.** Broker primitive и MCP tool `dev_publish_local` реализованы: отдельная ветка на run/attempt, base-HEAD CAS, exact-tree verification, regular-file allowlist, dirty/untracked/ignored conflict checks, explicit confirmation и отсутствие изменений worktree/index. Повторная публикация с receipt другой попытки отклоняется до вызова Broker; unit test покрывает отсутствие побочных эффектов. Осталось прогнать unit tests и host Broker E2E на disposable registered workspace; не развёртывать до квалификации v9.
 5. **Надёжность.** Завершить backup/restore и delivery reconciliation; Superpowers profile должен быть доступен непосредственно агенту.
 
 ## 5. Архитектурные инварианты
