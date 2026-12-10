@@ -36,6 +36,7 @@
 - [x] Add an operator-owned JSON profile allowlist for worker images and fixed test argv.
 - [x] Expose profile discovery and accept only profile IDs in the MCP claim tool.
 - [x] Add unit and MCP schema tests proving arbitrary model-supplied commands/images are rejected.
+- [x] Bind each worker to its staged candidate root and ephemeral writable state, and assert both in the self-hosted isolation proof.
 - [ ] Configure and qualify the production worker/test profiles on the canonical deployment.
 
 ## 4b. Stable tool catalog and permission ceilings
