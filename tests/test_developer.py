@@ -370,6 +370,67 @@ class DeveloperServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nothing to resume"):
             developer.resume_work(run_id, principal="mcplab-session-a", attempt_id=token)
 
+    def test_confirmed_local_publication_records_attempt_bound_receipt(self):
+        principal = developer.server_principal()
+        verified = self.verified_run(principal)
+        run_id, attempt_id = verified["run_id"], verified["attempt_id"]
+
+        with self.assertRaisesRegex(ValueError, "explicit user confirmation"):
+            developer.publish_local(run_id, attempt_id, confirmed=False)
+
+        from mcp_lab.orchestrator import _locked_run, _save
+
+        with _locked_run(run_id) as (directory, run):
+            tree = run["attempts"][-1]["verified_tree"]
+            run["review"] = {
+                "decision": "approved",
+                "verified_tree": tree,
+                "summary": "independent review approved the exact tree",
+            }
+            base_commit = run["base_commit"]
+            _save(directory, run)
+
+        requests = []
+
+        class FakeBrokerClient:
+            def __init__(self, socket_path, *, timeout=None):
+                self.socket_path = socket_path
+                self.timeout = timeout
+
+            def call(self, request):
+                requests.append(request)
+                return {
+                    "status": "created",
+                    "workspace_id": request["workspace_id"],
+                    "attempt_id": request["attempt_id"],
+                    "branch": f"mcp-lab/run-{request['run_id']}-attempt-{request['attempt_id']}",
+                    "commit_sha": "a" * 40,
+                    "base_commit": request["base_commit"],
+                    "tree_sha": request["verified_tree"],
+                    "worktree_modified": False,
+                    "index_modified": False,
+                    "conflicts_checked": True,
+                }
+
+        with (
+            patch("mcp_lab.broker.broker_socket_from_environment", return_value=self.root / "broker.sock"),
+            patch("mcp_lab.broker.BrokerClient", FakeBrokerClient),
+        ):
+            result = developer.publish_local(run_id, attempt_id, confirmed=True)
+
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["operation"], "workspace.git.publish")
+        self.assertEqual(requests[0]["run_id"], run_id)
+        self.assertEqual(requests[0]["attempt_id"], attempt_id)
+        self.assertEqual(requests[0]["base_commit"], base_commit)
+        self.assertEqual(requests[0]["verified_tree"], tree)
+        self.assertIs(requests[0]["confirmed"], True)
+        self.assertEqual(result["local_publication"]["branch"], f"mcp-lab/run-{run_id}-attempt-{attempt_id}")
+        self.assertEqual(result["local_publication"]["tree_sha"], tree)
+        stored = get_run(run_id)
+        self.assertEqual(stored["local_publication"]["attempt_id"], attempt_id)
+        self.assertEqual(stored["local_publication"]["commit_sha"], "a" * 40)
+
     def test_failed_runs_retry_and_succeed_after_correction(self):
         first_claim = self.claim()
         run_id, token = first_claim["run_id"], first_claim["attempt_id"]
