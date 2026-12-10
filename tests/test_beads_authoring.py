@@ -4,6 +4,7 @@ import json
 import multiprocessing
 import os
 import tempfile
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab import backup, beads
-from mcp_lab.state import register_workspace
+from mcp_lab.state import maintenance_lock, register_workspace
 
 
 class FakeBeads:
@@ -230,6 +231,63 @@ class BeadsAuthoringTests(unittest.TestCase):
 
         self.assertEqual(resolved, store)
         self.assertFalse((workspace / ".beads").exists())
+
+    def test_first_external_store_provisioning_respects_backup_barrier(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-during-backup"
+        workspace.mkdir()
+        state = root / "backup-barrier-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Backup barrier fixture", workspace).id
+            entered = threading.Event()
+            release = threading.Event()
+
+            def hold_backup_barrier():
+                with maintenance_lock(exclusive=True):
+                    entered.set()
+                    release.wait(10)
+
+            backup_thread = threading.Thread(target=hold_backup_barrier)
+            backup_thread.start()
+            try:
+                self.assertTrue(entered.wait(5), "backup barrier did not start")
+                with patch("mcp_lab.beads.run_bounded_process") as initialize:
+                    with self.assertRaisesRegex(RuntimeError, "state is busy"):
+                        beads.ensure_workspace_store(self.project_root, workspace_id)
+                    initialize.assert_not_called()
+                self.assertFalse((state / "beads" / workspace_id).exists())
+            finally:
+                release.set()
+                backup_thread.join(5)
+            self.assertFalse(backup_thread.is_alive())
+
+            def initialize_store(*args, environment, **kwargs):
+                store = Path(environment["BEADS_DIR"])
+                (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
+                (store / "config.yaml").write_text("issue-prefix: fixture\\n", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with (
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=initialize_store),
+            ):
+                store = beads.ensure_workspace_store(self.project_root, workspace_id)
+
+        self.assertTrue((store / "embeddeddolt").is_dir())
+        self.assertTrue((store / "config.yaml").is_file())
+        self.assertFalse((workspace / ".beads").exists())
+
+    def test_writer_holds_shared_backup_and_workspace_locks(self):
+        with (
+            patch("mcp_lab.beads.ensure_workspace_store", return_value=self.workspace / ".beads"),
+            patch("mcp_lab.beads.maintenance_lock") as maintenance,
+            patch("mcp_lab.beads._workspace_store_lock") as workspace_lock,
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+        ):
+            with beads._writer(self.project_root, self.workspace_id, None) as run:
+                self.assertTrue(callable(run))
+        maintenance.assert_called_once_with()
+        workspace_lock.assert_called_once_with(self.workspace_id, exclusive=False)
 
     def test_concurrent_first_writes_initialize_one_external_store(self):
         if "fork" not in multiprocessing.get_all_start_methods():
