@@ -144,9 +144,9 @@ MCP Lab MUST expose bounded Git status and file reads for one registered workspa
 - **THEN** MCP Lab stages the content in private run state and applies it only to the disposable checkout
 - **AND** the original user worktree, tracked modifications and untracked files remain unchanged
 
-### Requirement: ChatGPT can review and publish a verified candidate
+### Requirement: ChatGPT can review and hand off a verified candidate
 
-MCP Lab MUST expose independent review and a read-only publication preview for the exact verified tree, and require explicit confirmation before publishing.
+MCP Lab MUST expose independent review, a read-only publication preview and a bounded export of the exact approved candidate. GitHub network writes MUST be performed by ChatGPT's connected GitHub integration, not by the network-isolated MCP Core. The publication receipt MUST be recorded only after explicit user confirmation.
 
 #### Scenario: Independent review
 
@@ -160,10 +160,23 @@ MCP Lab MUST expose independent review and a read-only publication preview for t
 - **THEN** MCP Lab returns changed paths, diff statistics, base commit, verified tree and project binding
 - **AND** performs no remote write
 
-#### Scenario: Confirmed draft publication
+#### Scenario: Confirmed candidate export
 
-- **WHEN** ChatGPT publishes an approved candidate with explicit confirmation
-- **THEN** MCP Lab uses only the registered project's GitHub repository and default branch
-- **AND** creates or reuses the exact matching draft PR
-- **AND** rejects a stale attempt, moved base or conflicting delivery branch
+- **WHEN** the user explicitly confirms publication and ChatGPT requests an export for the current attempt
+- **THEN** MCP Lab exports only bounded UTF-8 regular-file operations for the approved verified tree
+- **AND** returns the bound repository, exact base commit, verified tree and deterministic branch hint
+- **AND** rejects stale attempts, unapproved reviews, binary/oversized files and unregistered repositories
 
+#### Scenario: Connected GitHub Draft PR
+
+- **WHEN** ChatGPT uses its connected GitHub integration after explicit confirmation
+- **THEN** it requires the bound default branch head to equal the exported base commit
+- **AND** creates the tree from exported file operations and requires the GitHub tree SHA to equal the verified tree
+- **AND** creates a deterministic branch and Draft PR without granting network access to MCP Core
+
+#### Scenario: Publication receipt
+
+- **WHEN** ChatGPT records the created Draft PR
+- **THEN** MCP Lab verifies the current Beads attempt, project binding, base commit and verified tree
+- **AND** records the GitHub repository, branch, commit and Draft PR URL
+- **AND** rejects a stale attempt or a conflicting publication receipt
