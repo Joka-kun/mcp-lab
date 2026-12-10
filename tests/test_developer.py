@@ -477,8 +477,25 @@ class DeveloperServiceTests(unittest.TestCase):
         verified_record = get_run(run_id)
         tree = verified_record["attempts"][-1]["verified_tree"]
         base_commit = verified_record["base_commit"]
+        local_branch = f"mcp-lab/run-{run_id}-attempt-{token}"
+        local_commit = "a" * 40
+        local_receipt = {
+            "attempt_id": token,
+            "branch": local_branch,
+            "commit_sha": local_commit,
+            "base_commit": base_commit,
+            "tree_sha": tree,
+        }
         with _locked_run(run_id) as (directory, run):
             run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
+            run["local_publication"] = {
+                "status": "published",
+                "workspace_id": run["workspace_id"],
+                **local_receipt,
+                "worktree_modified": False,
+                "index_modified": False,
+                "conflicts_checked": True,
+            }
             from mcp_lab.orchestrator import _save
 
             _save(directory, run)
@@ -499,9 +516,10 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["beads_outcome"], {
             "task_id": self.TASK,
-            "reason": f"MCP Lab run {run_id} base {base_commit} tree {tree}",
+            "reason": f"MCP Lab run {run_id} base {base_commit} tree {tree} local branch {local_branch} commit {local_commit}",
             "base_commit": base_commit,
             "verified_tree": tree,
+            "local_publication": local_receipt,
         })
         repeated = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])
