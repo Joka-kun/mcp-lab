@@ -55,7 +55,7 @@ All operations are workspace-scoped and bounded. File reads reject traversal, sy
 
 ## Superpowers pin
 
-15 upstream skill documents are mirrored from obra/superpowers v7.0.2 commit 22f0b463e7a5e579904dd6211a520321035526f7. The upstream MIT license is included. The component manifest records each upstream Git blob SHA, and the MCP reader verifies the content before returning it.
+15 upstream skill documents are mirrored from obra/superpowers v7.0.2 commit 22f0b463e7a5e579904dd6211a520321035526f7. The upstream MIT license is included. The component manifest records each upstream Git blob SHA, and the MCP reader verifies the content before returning it. A source-level audit on 2026-12-10 compared all 15 vendored files byte-for-byte with that upstream commit and confirmed every manifest blob SHA plus the MIT license. Runtime discovery through the deployed MCP v8 catalog remains pending.
 
 ## Operator test-profile configuration
 
