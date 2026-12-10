@@ -51,7 +51,7 @@
 - [x] Advertise one canonical tool catalog across full, read-only and project-management connections.
 - [x] Enforce write, source-read and publication permissions at invocation time.
 - [x] Keep arbitrary workspace registration out of MCP; use catalog discovery and selected project attachment.
-- [x] Pin the 52-tool catalog and restricted-profile behavior in unit and CI smoke tests.
+- [x] Pin the 53-tool catalog and restricted-profile behavior in unit and CI smoke tests.
 
 ## 5. Workspace, patch, review and delivery
 
@@ -59,6 +59,8 @@
 - [x] Add content-based unified-diff submission without a Core-local patch path.
 - [x] Bind review and publication to the current Beads attempt.
 - [x] Add exact verified-tree publication preview and bounded UTF-8 candidate export.
+- [x] Add Host Execution Broker local branch publication with base-HEAD CAS, exact-tree verification, safe path/file-mode checks, dirty/untracked/ignored conflict detection and no worktree/index mutation.
+- [x] Expose `dev_publish_local` with explicit confirmation, current-attempt validation and a persisted local publication receipt; keep GitHub publication optional.
 - [x] Add confirmed publication-receipt recording bound to the current attempt, base commit and verified tree.
 - [x] Remove Core-local patch-path submission and direct Core GitHub publishing from the MCP tool surface.
 - [x] Add unit/integration coverage for file safety, content patch submit, review, preview, export and receipt handoff.
@@ -70,6 +72,7 @@
 
 - [x] Extend full and read-only tool sets with explicit authority boundaries.
 - [x] Add canonical MCP server tool-call tests for Beads, workspace files, skills, operator profiles, content patch submit, review, preview, export and publication receipt.
+- [x] Add MCP schema/authority, delivery receipt, and Broker local branch regression coverage for `dev_publish_local`.
 - [ ] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
 - [ ] Reconcile the deployed build identity with the source commit before rollout.
 - [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed GitHub-connector Draft PR → publication receipt → Beads completion.
