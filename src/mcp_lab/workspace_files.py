@@ -92,7 +92,11 @@ def _read_worktree(root: Path, parts: tuple[str, ...]) -> bytes:
             os.close(current)
             current = next_fd
         try:
-            fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=current)
+            fd = os.open(
+                parts[-1],
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=current,
+            )
         except OSError as exc:
             raise WorkspaceFileError("file is missing, a symlink or not readable") from exc
         try:
