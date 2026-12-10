@@ -470,9 +470,6 @@ def search_tasks(
             raise ValueError("Beads returned an invalid task ID")
         if not isinstance(title, str):
             continue
-        description = row.get("description") if isinstance(row.get("description"), str) else ""
-        if needle and needle not in (title + "\n" + description + "\n" + task_id).casefold():
-            continue
         selected.append(_task_projection(row))
         if len(selected) >= limit:
             break
