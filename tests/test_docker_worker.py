@@ -81,6 +81,11 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         index = argv.index("--user")
         self.assertEqual(argv[index + 1], "0:0")
 
+    def test_bootstrap_binds_checkout_and_state_to_disposable_paths(self):
+        self.assertIn('os.environ["MCP_LAB_ROOT"] = "/tmp/work"', docker_worker._BOOT)
+        self.assertIn('os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"', docker_worker._BOOT)
+        self.assertIn('Path(os.environ["MCP_LAB_STATE_DIR"]).mkdir', docker_worker._BOOT)
+
 
 if __name__ == "__main__":
     unittest.main()
