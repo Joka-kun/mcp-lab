@@ -77,7 +77,7 @@ def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]
     return store, True
 
 
-def _external_store_is_initialized(store: Path) -> bool:
+def _external_store_is_valid(store: Path) -> bool:
     return (
         not store.is_symlink()
         and store.is_dir()
@@ -85,6 +85,72 @@ def _external_store_is_initialized(store: Path) -> bool:
         and (store / "embeddeddolt").is_dir()
         and not (store / "config.yaml").is_symlink()
         and (store / "config.yaml").is_file()
+    )
+
+
+def _external_store_ready_marker(workspace_id: str) -> Path:
+    return private_state_dir() / f"beads-{workspace_id}.ready"
+
+
+def _external_store_is_initialized(store: Path, workspace_id: str) -> bool:
+    if not _external_store_is_valid(store):
+        return False
+    marker = _external_store_ready_marker(workspace_id)
+    try:
+        info = marker.lstat()
+        payload = marker.read_bytes()
+    except OSError:
+        return False
+    expected = b"mcp-lab-beads-store-v1\\n"
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == os.getuid()
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and info.st_nlink == 1
+        and info.st_size == len(expected)
+        and payload == expected
+    )
+
+
+def _write_external_store_ready_marker(workspace_id: str) -> None:
+    marker = _external_store_ready_marker(workspace_id)
+    payload = b"mcp-lab-beads-store-v1\\n"
+    try:
+        descriptor = os.open(
+            marker,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
+            0o600,
+        )
+    except FileExistsError:
+        if _external_store_is_ready_marker_valid(workspace_id):
+            return
+        raise ValueError("Beads workspace readiness marker exists but is invalid")
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
+
+
+def _external_store_is_ready_marker_valid(workspace_id: str) -> bool:
+    marker = _external_store_ready_marker(workspace_id)
+    try:
+        info = marker.lstat()
+        payload = marker.read_bytes()
+    except OSError:
+        return False
+    expected = b"mcp-lab-beads-store-v1\\n"
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_uid == os.getuid()
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and info.st_nlink == 1
+        and info.st_size == len(expected)
+        and payload == expected
     )
 
 
@@ -132,7 +198,7 @@ def workspace_store_path(workspace_id: str, workspace_root: Path | None = None) 
     if workspace_root is not None and Path(workspace_root) != root:
         raise ValueError("workspace root changed while resolving its Beads store")
     store, external = _workspace_store_details(workspace_id, root)
-    if external and store.exists() and not _external_store_is_initialized(store):
+    if external and store.exists() and not _external_store_is_valid(store):
         raise ValueError("external Beads store is not initialized or initialization is still in progress")
     return store
 
@@ -154,7 +220,7 @@ def ensure_workspace_store(
         return store
     # The common path skips the per-workspace provisioning flock. The caller's
     # shared maintenance barrier still prevents backup/restore from racing writes.
-    if _external_store_is_initialized(store):
+    if _external_store_is_initialized(store, workspace_id):
         return store
 
     # Lock order is always maintenance barrier -> workspace provisioning lock.
@@ -166,7 +232,12 @@ def ensure_workspace_store(
             store, external = _workspace_store_details(workspace_id, root)
             if not external:
                 return store
-            if _external_store_is_initialized(store):
+            if _external_store_is_initialized(store, workspace_id):
+                return store
+            # Upgrade a valid pre-marker store once under the same lock. The
+            # readiness receipt is written only after native initialization is complete.
+            if _external_store_is_valid(store):
+                _write_external_store_ready_marker(workspace_id)
                 return store
             if store.exists() and any(store.iterdir()):
                 raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
@@ -194,8 +265,9 @@ def ensure_workspace_store(
                     raise ValueError(
                         f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
                     )
-            if not _external_store_is_initialized(store):
+            if not _external_store_is_valid(store):
                 raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
+            _write_external_store_ready_marker(workspace_id)
             return store
 
 
