@@ -800,8 +800,12 @@ def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, 
     return checkout, home, patch, tree
 
 
-def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
+def review_run(
+    run_id: str, reviewer: str, *, require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
         reviewer = _workflow_executable(reviewer, run.get("worker_image"))
         if run.get("delivery"):
             raise ValueError("review is locked after publication starts")

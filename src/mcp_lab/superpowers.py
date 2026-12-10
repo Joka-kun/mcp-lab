@@ -1,0 +1,146 @@
+"""Read-only, integrity-checked access to the pinned Superpowers skill bundle."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import stat
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from mcp_lab.components import load_manifest
+
+_MAX_SKILL_BYTES = 64 * 1024
+_SKILL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+class SuperpowersSkillError(RuntimeError):
+    """The pinned Superpowers skill bundle is missing or failed integrity checks."""
+
+
+def _pins() -> tuple[str, str, list[dict[str, Any]]]:
+    manifest = load_manifest()
+    component = next((item for item in manifest["components"] if item["id"] == "superpowers"), None)
+    if not isinstance(component, dict):
+        raise SuperpowersSkillError("Superpowers is missing from the validated component manifest")
+    version = component.get("version")
+    commit = component.get("commit")
+    skills = component.get("skills")
+    if (
+        not isinstance(version, str)
+        or not isinstance(commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", commit)
+        or not isinstance(skills, list)
+    ):
+        raise SuperpowersSkillError("Superpowers skill pins are invalid")
+    return version, commit, skills
+
+
+def _read_pinned_file(path_value: str, expected_blob_sha: str) -> tuple[str, int]:
+    relative = PurePosixPath(path_value)
+    if relative.is_absolute() or not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
+        raise SuperpowersSkillError("unsafe Superpowers package path")
+    package_root = Path(__file__).resolve().parent
+    current = package_root
+    for index, part in enumerate(relative.parts):
+        current = current / part
+        try:
+            info = current.lstat()
+        except OSError as exc:
+            raise SuperpowersSkillError("pinned Superpowers skill file is missing") from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise SuperpowersSkillError("pinned Superpowers skill path contains a symlink")
+        if index < len(relative.parts) - 1:
+            if not stat.S_ISDIR(info.st_mode):
+                raise SuperpowersSkillError("pinned Superpowers skill parent is not a real directory")
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SuperpowersSkillError("pinned Superpowers skill must be a private regular file")
+            if info.st_size > _MAX_SKILL_BYTES:
+                raise SuperpowersSkillError("pinned Superpowers skill exceeds the 64 KiB limit")
+    try:
+        fd = os.open(current, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as exc:
+        raise SuperpowersSkillError("pinned Superpowers skill file cannot be opened safely") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _MAX_SKILL_BYTES:
+            raise SuperpowersSkillError("pinned Superpowers skill must be a bounded single-link regular file")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(16 * 1024, _MAX_SKILL_BYTES + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > _MAX_SKILL_BYTES:
+                raise SuperpowersSkillError("pinned Superpowers skill exceeds the 64 KiB limit")
+        data = b"".join(chunks)
+    finally:
+        os.close(fd)
+    git_blob_sha = hashlib.sha1(
+        b"blob " + str(len(data)).encode("ascii") + b"\0" + data
+    ).hexdigest()
+    if git_blob_sha != expected_blob_sha:
+        raise SuperpowersSkillError("pinned Superpowers skill content does not match its upstream Git blob SHA")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SuperpowersSkillError("pinned Superpowers skill is not UTF-8 text") from exc
+    return content, len(data)
+
+
+def list_skills() -> dict[str, Any]:
+    """List only skills explicitly pinned in the validated component manifest."""
+    version, commit, skills = _pins()
+    result = []
+    for item in skills:
+        if not isinstance(item, dict):
+            raise SuperpowersSkillError("invalid Superpowers skill entry")
+        skill_id = item.get("id")
+        path = item.get("path")
+        blob_sha = item.get("blob_sha")
+        if (
+            not isinstance(skill_id, str)
+            or not _SKILL_ID.fullmatch(skill_id)
+            or not isinstance(path, str)
+            or not isinstance(blob_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", blob_sha)
+        ):
+            raise SuperpowersSkillError("invalid Superpowers skill pin")
+        content, size = _read_pinned_file(path, blob_sha)
+        first = next((line.strip() for line in content.splitlines() if line.strip()), "")
+        result.append({
+            "id": skill_id,
+            "version": version,
+            "commit": commit,
+            "blob_sha": blob_sha,
+            "size_bytes": size,
+            "summary": first.lstrip("# ").strip()[:160],
+        })
+    return {"version": version, "commit": commit, "skills": result}
+
+
+def read_skill(skill_id: str) -> dict[str, Any]:
+    """Return one verified upstream skill document as inert UTF-8 instructions."""
+    if not isinstance(skill_id, str) or not _SKILL_ID.fullmatch(skill_id):
+        raise SuperpowersSkillError("invalid Superpowers skill ID")
+    version, commit, skills = _pins()
+    selected = next((item for item in skills if item.get("id") == skill_id), None)
+    if not isinstance(selected, dict):
+        raise SuperpowersSkillError("Superpowers skill is not in the pinned allowlist")
+    path = selected.get("path")
+    blob_sha = selected.get("blob_sha")
+    if not isinstance(path, str) or not isinstance(blob_sha, str):
+        raise SuperpowersSkillError("invalid Superpowers skill pin")
+    content, size = _read_pinned_file(path, blob_sha)
+    return {
+        "id": skill_id,
+        "version": version,
+        "commit": commit,
+        "blob_sha": blob_sha,
+        "size_bytes": size,
+        "content": content,
+        "executable": False,
+    }

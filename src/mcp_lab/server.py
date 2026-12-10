@@ -412,7 +412,206 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return developer.list_ready_tasks(workspace_id)
 
+    @server.tool()
+    def dev_git_status(workspace_id: str) -> dict[str, Any]:
+        """Inspect the selected workspace Git HEAD and tracked/staged/unstaged/untracked paths."""
+        from mcp_lab import developer
+
+        return developer.workspace_git_status(workspace_id)
+
+    @server.tool()
+    def dev_read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str, Any]:
+        """Read one bounded UTF-8 file from HEAD or the explicitly selected safe worktree."""
+        from mcp_lab import developer
+
+        return developer.read_workspace_file(workspace_id, path, revision)
+
+    @server.tool()
+    def dev_publish_preview(run_id: str) -> dict[str, Any]:
+        """Preview files and diff stats for the exact verified candidate without publishing."""
+        from mcp_lab import developer
+
+        return developer.publish_preview(run_id)
+
+    @server.tool()
+    def dev_task_search(workspace_id: str, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
+        """Search a bounded projection of native Beads tasks so ChatGPT can reuse existing work."""
+        from mcp_lab import developer
+
+        return developer.search_tasks(workspace_id, query, limit=limit)
+
+    @server.tool()
+    def openspec_list(workspace_id: str, item_type: str = "changes", sort: str = "recent") -> dict[str, Any]:
+        """List native OpenSpec changes or specs in one registered workspace."""
+        if item_type not in {"changes", "specs"}:
+            raise ValueError("item_type must be changes or specs")
+        from mcp_lab import openspec
+
+        result = openspec.list_items(
+            current_project_root(), workspace_id, specs=item_type == "specs", sort=sort,
+        )
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+    @server.tool()
+    def openspec_show(workspace_id: str, item_name: str, item_type: str | None = None) -> dict[str, Any]:
+        """Show one native OpenSpec change or spec as bounded JSON."""
+        from mcp_lab import openspec
+
+        result = openspec.show_item(current_project_root(), workspace_id, item_name, item_type=item_type)
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+    @server.tool()
+    def openspec_instructions(workspace_id: str, artifact: str, change: str | None = None) -> dict[str, Any]:
+        """Retrieve pinned OpenSpec authoring/apply instructions for ChatGPT."""
+        from mcp_lab import openspec
+
+        result = openspec.instructions(current_project_root(), workspace_id, artifact, change=change)
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+    @server.tool()
+    def openspec_read_artifact(
+        workspace_id: str, change: str, artifact: str, capability: str | None = None,
+    ) -> dict[str, Any]:
+        """Read one allowlisted OpenSpec artifact with its SHA-256 revision."""
+        from mcp_lab.openspec import read_artifact
+
+        return read_artifact(workspace_id, change, artifact, capability=capability)
+
+    @server.tool()
+    def openspec_validate(workspace_id: str, change: str) -> dict[str, Any]:
+        """Run pinned strict native OpenSpec validation without mutating the workspace."""
+        from mcp_lab import openspec
+
+        result = openspec.validate_item(current_project_root(), workspace_id, change)
+        return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+    @server.tool()
+    def developer_skills_list() -> dict[str, Any]:
+        """List the pinned, integrity-checked Superpowers skills available to ChatGPT."""
+        from mcp_lab.superpowers import list_skills
+
+        return list_skills()
+
+    @server.tool()
+    def developer_skill_read(skill_id: str) -> dict[str, Any]:
+        """Read one pinned Superpowers skill as inert UTF-8 instructions; no code is executed."""
+        from mcp_lab.superpowers import read_skill
+
+        return read_skill(skill_id)
+
+    @server.tool()
+    def codebase_status(workspace_id: str, coverage_paths: list[str] | None = None) -> dict[str, Any]:
+        """Check exact-revision Codebase Memory receipt freshness for a registered workspace."""
+        from mcp_lab.codebase import index_status
+
+        return index_status(
+            current_project_root(), workspace_id,
+            coverage_paths=tuple(coverage_paths or ()),
+        )
+
     if not read_only:
+        @server.tool()
+        def dev_task_create(
+            workspace_id: str,
+            title: str,
+            description: str,
+            idempotency_key: str,
+            priority: int = 2,
+            issue_type: str = "task",
+        ) -> dict[str, Any]:
+            """Create an idempotent native Beads task; retries return the same verified issue."""
+            from mcp_lab import developer
+
+            return developer.create_task(
+                workspace_id, title, description,
+                idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
+            )
+
+        @server.tool()
+        def dev_task_update(
+            workspace_id: str,
+            task_id: str,
+            expected_status: str,
+            expected_assignee: str,
+            status: str | None = None,
+            priority: int | None = None,
+        ) -> dict[str, Any]:
+            """CAS-update native Beads status/priority; closing remains dev_complete-only."""
+            from mcp_lab import developer
+
+            return developer.update_task(
+                workspace_id, task_id,
+                expected_status=expected_status, expected_assignee=expected_assignee,
+                status=status, priority=priority,
+            )
+
+        @server.tool()
+        def dev_task_dependency(
+            workspace_id: str,
+            task_id: str,
+            depends_on: str,
+            operation: str = "add",
+            dependency_type: str = "blocks",
+        ) -> dict[str, Any]:
+            """Add/remove one native Beads dependency with upstream cycle checking."""
+            from mcp_lab import developer
+
+            return developer.set_task_dependency(
+                workspace_id, task_id, depends_on,
+                operation=operation, dependency_type=dependency_type,
+            )
+
+        @server.tool()
+        def openspec_create_change(workspace_id: str, change: str, summary: str) -> dict[str, Any]:
+            """Create a named OpenSpec change through the pinned native CLI."""
+            from mcp_lab import openspec
+
+            return openspec.create_change(current_project_root(), workspace_id, change, summary)
+
+        @server.tool()
+        def openspec_write_artifact(
+            workspace_id: str,
+            change: str,
+            artifact: str,
+            content: str,
+            expected_sha256: str | None = None,
+            capability: str | None = None,
+        ) -> dict[str, Any]:
+            """Atomically create/update an allowlisted OpenSpec artifact using SHA-256 compare-and-swap."""
+            from mcp_lab.openspec import write_artifact
+
+            return write_artifact(
+                workspace_id, change, artifact, content,
+                expected_sha256=expected_sha256, capability=capability,
+            )
+
+        @server.tool()
+        def openspec_archive(workspace_id: str, change: str, confirmed: bool = False) -> dict[str, Any]:
+            """Archive a completed OpenSpec change only after explicit confirmation."""
+            from mcp_lab import openspec
+
+            result = openspec.archive_change(
+                current_project_root(), workspace_id, change, confirmed=confirmed,
+            )
+            return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+        @server.tool()
+        def codebase_index(
+            workspace_id: str,
+            expected_head_sha: str,
+            coverage_paths: list[str],
+            mode: str = "fast",
+        ) -> dict[str, Any]:
+            """Index a clean registered workspace only when its Git HEAD matches the supplied revision."""
+            from mcp_lab.codebase import index_workspace
+
+            return index_workspace(
+                current_project_root(), workspace_id,
+                expected_head_sha=expected_head_sha,
+                coverage_paths=tuple(coverage_paths),
+                mode=mode,
+            )
+
         @server.tool()
         def dev_claim(
             task_id: str, workspace_id: str, worker_image: str, check: list[str],
@@ -428,6 +627,27 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
                 agent_id=agent_id, patch_path=patch_path, executor=executor,
                 spec_change=spec_change, project_id=project_id,
             )
+
+        @server.tool()
+        def dev_submit_patch(run_id: str, attempt_id: str, patch: str) -> dict[str, Any]:
+            """Submit a UTF-8 unified diff directly from ChatGPT; no Core-local path is required."""
+            from mcp_lab import developer
+
+            return developer.submit_patch(run_id, attempt_id, patch)
+
+        @server.tool()
+        def dev_review(run_id: str, attempt_id: str) -> dict[str, Any]:
+            """Run the operator-configured independent reviewer against the exact verified tree."""
+            from mcp_lab import developer
+
+            return developer.review_work(run_id, attempt_id)
+
+        @server.tool()
+        def dev_publish(run_id: str, attempt_id: str, confirmed: bool = False) -> dict[str, Any]:
+            """Create a draft PR for the bound GitHub project; explicit confirmation is mandatory."""
+            from mcp_lab import developer
+
+            return developer.publish_work(run_id, attempt_id, confirmed=confirmed)
 
         @server.tool()
         def dev_submit(

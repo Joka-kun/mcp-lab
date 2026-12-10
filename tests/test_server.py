@@ -37,17 +37,39 @@ _BASE_TOOLS = {
     "docker_inventory",
     "codebase_search",
     "codebase_trace",
+    "codebase_status",
+    "openspec_list",
+    "openspec_show",
+    "openspec_instructions",
+    "openspec_read_artifact",
+    "openspec_validate",
+    "developer_skills_list",
+    "developer_skill_read",
 }
 # The read/authority boundary: the state-changing developer tools are
 # behind the read-only flag, the pure reads stay available in both modes.
 _DEV_READ_TOOLS = {
+    "dev_git_status",
+    "dev_read_file",
+    "dev_publish_preview",
     "dev_tasks",
+    "dev_task_search",
     "dev_context",
     "dev_results",
     "dev_queue",
 }
 _DEV_WRITE_TOOLS = {
     "dev_claim",
+    "dev_submit_patch",
+    "dev_review",
+    "dev_publish",
+    "dev_task_create",
+    "dev_task_update",
+    "dev_task_dependency",
+    "openspec_create_change",
+    "openspec_write_artifact",
+    "openspec_archive",
+    "codebase_index",
     "dev_submit",
     "dev_heartbeat",
     "dev_resume",
@@ -482,6 +504,60 @@ if eager:
                 check=False,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_workspace_file_tools_are_available_in_read_only_profile(self):
+        from mcp_lab.state import register_workspace
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / "state"
+            repo = root / "repo"
+            repo.mkdir()
+            environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}, clear=False)
+            environment.start()
+            try:
+                subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=30)
+                subprocess.run(["git", "config", "user.name", "MCP Lab Test"], cwd=repo, check=True, timeout=30)
+                subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo, check=True, timeout=30)
+                source = repo / "source.py"
+                source.write_text("value = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "source.py"], cwd=repo, check=True, timeout=30)
+                subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True, timeout=30)
+                workspace_id = register_workspace("workspace read fixture", repo).id
+                async with Client(create_server(read_only=True)) as client:
+                    status = unwrap_result(await client.call_tool(
+                        "dev_git_status", {"workspace_id": workspace_id},
+                    ))
+                    self.assertTrue(status["clean"])
+                    head = unwrap_result(await client.call_tool(
+                        "dev_read_file", {"workspace_id": workspace_id, "path": "source.py"},
+                    ))
+                    self.assertEqual(head["content"], "value = 1\n")
+                    source.write_text("value = 2\n", encoding="utf-8")
+                    worktree = unwrap_result(await client.call_tool(
+                        "dev_read_file", {
+                            "workspace_id": workspace_id, "path": "source.py", "revision": "worktree",
+                        },
+                    ))
+                    self.assertEqual(worktree["content"], "value = 2\n")
+                    dirty = unwrap_result(await client.call_tool(
+                        "dev_git_status", {"workspace_id": workspace_id},
+                    ))
+                    self.assertFalse(dirty["clean"])
+            finally:
+                environment.stop()
+
+    async def test_pinned_superpowers_skills_are_available_in_read_only_profile(self):
+        async with Client(create_server(read_only=True)) as client:
+            listed = unwrap_result(await client.call_tool("developer_skills_list", {}))
+            self.assertEqual(listed["version"], "7.0.2")
+            self.assertEqual(len(listed["skills"]), 15)
+            skill = unwrap_result(await client.call_tool(
+                "developer_skill_read", {"skill_id": "test-driven-development"},
+            ))
+            self.assertEqual(skill["commit"], "22f0b463e7a5e579904dd6211a520321035526f7")
+            self.assertFalse(skill["executable"])
+            self.assertIn("RED", skill["content"])
 
     async def test_real_stdio_initialize_list_and_call(self):
         with tempfile.TemporaryDirectory() as state_dir, _clean_root_with_manifest() as root:

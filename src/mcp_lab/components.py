@@ -108,6 +108,26 @@ def validate_manifest(data: Any) -> None:
         if component_id == "superpowers":
             if not isinstance(component.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}", component["commit"]):
                 raise ValueError("superpowers must pin an exact Git commit")
+            skills = component.get("skills")
+            if not isinstance(skills, list) or not skills:
+                raise ValueError("superpowers must declare its pinned skill bundle")
+            skill_ids: list[str] = []
+            for skill in skills:
+                if not isinstance(skill, dict):
+                    raise ValueError("each Superpowers skill pin must be an object")
+                skill_id = skill.get("id")
+                expected_path = f"_vendor/superpowers/skills/{skill_id}/SKILL.md"
+                if (
+                    not isinstance(skill_id, str)
+                    or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", skill_id)
+                    or skill.get("path") != expected_path
+                    or not isinstance(skill.get("blob_sha"), str)
+                    or not re.fullmatch(r"[0-9a-f]{40}", skill["blob_sha"])
+                ):
+                    raise ValueError("Superpowers skill pins require a safe ID, package-relative path and Git blob SHA")
+                skill_ids.append(skill_id)
+            if len(set(skill_ids)) != len(skill_ids):
+                raise ValueError("Superpowers skill IDs must be unique")
             continue
         _validate_artifact_map(component_id, artifacts)
         catalog = component.get("version_catalog")

@@ -1,0 +1,219 @@
+"""Workspace-scoped, bounded Git status and source-file reads for MCP agents."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import stat
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from mcp_lab._process import git_environment, run_bounded_process
+from mcp_lab.projects import catalog_git_paths
+from mcp_lab.state import private_state_dir, resolve_workspace
+
+_MAX_FILE_BYTES = 256 * 1024
+_MAX_STATUS_ENTRIES = 500
+_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_PROTECTED_DIRS = {".git", ".beads", ".state", ".mcp-lab"}
+_SECRET_NAMES = {
+    ".env", ".npmrc", ".pypirc", "credentials.json", "secrets.json",
+    "id_rsa", "id_ed25519", "known_hosts",
+}
+_SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".token"}
+
+
+class WorkspaceFileError(RuntimeError):
+    """A bounded workspace read/status operation was refused or failed."""
+
+
+def _git(root: Path, *arguments: str, max_output: int = 65_536) -> str:
+    executable = shutil.which("git", path=os.defpath)
+    if executable is None:
+        raise WorkspaceFileError("Git is required for workspace inspection")
+    trusted = ("-c", f"safe.directory={root}") if catalog_git_paths(root) else ()
+    try:
+        result = run_bounded_process(
+            [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *trusted, *arguments],
+            cwd=root,
+            environment=git_environment(private_state_dir()),
+            timeout_seconds=30,
+            max_total_output_bytes=max_output,
+        )
+    except (OSError, RuntimeError) as exc:
+        raise WorkspaceFileError(f"Git inspection failed: {exc}") from exc
+    if result.returncode:
+        raise WorkspaceFileError(f"Git {arguments[0]} failed: {result.stderr.strip()[:1000]}")
+    return result.stdout
+
+
+def _workspace(workspace_id: str) -> Path:
+    try:
+        _, root = resolve_workspace(workspace_id)
+    except (OSError, ValueError) as exc:
+        raise WorkspaceFileError("unknown or unavailable registered workspace") from exc
+    top = Path(_git(root, "rev-parse", "--show-toplevel").strip())
+    if top != root:
+        raise WorkspaceFileError("registered workspace is not the Git repository root")
+    return root
+
+
+def _safe_relative_path(value: str) -> tuple[str, ...]:
+    if not isinstance(value, str) or not value or len(value) > 1024:
+        raise WorkspaceFileError("path must be a non-empty relative path of at most 1024 characters")
+    if "\x00" in value or "\\" in value or any(ord(char) < 32 for char in value):
+        raise WorkspaceFileError("path contains unsupported characters")
+    path = PurePosixPath(value)
+    if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
+        raise WorkspaceFileError("path must stay inside the selected workspace")
+    if any(part in _PROTECTED_DIRS for part in path.parts):
+        raise WorkspaceFileError("workspace metadata and control directories are not readable")
+    name = path.name.casefold()
+    if name in _SECRET_NAMES or (name.startswith(".env.") and name not in {".env.example", ".env.sample", ".env.template"}):
+        raise WorkspaceFileError("credential and environment files are not readable")
+    if Path(name).suffix in _SECRET_SUFFIXES:
+        raise WorkspaceFileError("credential and key files are not readable")
+    return path.parts
+
+
+def _read_worktree(root: Path, parts: tuple[str, ...]) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        current = os.open(root, flags)
+    except OSError as exc:
+        raise WorkspaceFileError("workspace root is not a real directory") from exc
+    try:
+        for part in parts[:-1]:
+            try:
+                next_fd = os.open(part, flags, dir_fd=current)
+            except OSError as exc:
+                raise WorkspaceFileError("file path contains a symlink or missing directory") from exc
+            os.close(current)
+            current = next_fd
+        try:
+            fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=current)
+        except OSError as exc:
+            raise WorkspaceFileError("file is missing, a symlink or not readable") from exc
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise WorkspaceFileError("only regular single-link files can be read")
+            if info.st_size > _MAX_FILE_BYTES:
+                raise WorkspaceFileError("file exceeds the 256 KiB read limit")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, min(64 * 1024, _MAX_FILE_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > _MAX_FILE_BYTES:
+                    raise WorkspaceFileError("file exceeds the 256 KiB read limit")
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(current)
+
+
+def _head_blob(root: Path, path: str) -> bytes:
+    listing = _git(root, "ls-tree", "-z", "HEAD", "--", path, max_output=16_384)
+    if not listing:
+        raise WorkspaceFileError("file does not exist in the current Git HEAD")
+    record = listing.split("\0", 1)[0]
+    try:
+        metadata, listed_path = record.split("\t", 1)
+        mode, kind, object_id = metadata.split(" ")
+    except ValueError as exc:
+        raise WorkspaceFileError("Git returned an invalid tree entry") from exc
+    if listed_path != path or kind != "blob" or mode not in {"100644", "100755"} or not _SHA.fullmatch(object_id):
+        raise WorkspaceFileError("only committed regular text files can be read from HEAD")
+    content = _git(root, "show", f"HEAD:{path}", max_output=_MAX_FILE_BYTES + 1024)
+    if "\ufffd" in content:
+        raise WorkspaceFileError("file is not valid UTF-8 text")
+    return content.encode("utf-8")
+
+
+def git_status(workspace_id: str) -> dict[str, Any]:
+    """Return bounded tracked/staged/unstaged/untracked state without file contents."""
+    root = _workspace(workspace_id)
+    head = _git(root, "rev-parse", "HEAD").strip()
+    if not _SHA.fullmatch(head):
+        raise WorkspaceFileError("Git did not return a valid HEAD object ID")
+    try:
+        branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD").strip()
+    except WorkspaceFileError:
+        branch = None
+    raw = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", max_output=65_536)
+    entries = raw.split("\0")
+    changes: list[dict[str, Any]] = []
+    index = 0
+    while index < len(entries) and entries[index]:
+        entry = entries[index]
+        index += 1
+        if len(entry) < 4:
+            raise WorkspaceFileError("Git returned an invalid porcelain status entry")
+        xy, path = entry[:2], entry[3:]
+        if any(ord(char) < 32 for char in path):
+            raise WorkspaceFileError("Git status contains a path with unsupported control characters")
+        if "R" in xy or "C" in xy:
+            index += 1  # -z emits the original path as the next NUL-delimited record
+        changes.append({
+            "path": path,
+            "index_status": xy[0],
+            "worktree_status": xy[1],
+            "staged": xy[0] != " " and xy[0] != "?",
+            "unstaged": xy[1] != " " and xy[1] != "?",
+            "untracked": xy == "??",
+        })
+        if len(changes) >= _MAX_STATUS_ENTRIES:
+            break
+    return {
+        "workspace_id": workspace_id,
+        "head_sha": head,
+        "branch": branch,
+        "clean": not changes,
+        "changed_files": changes,
+        "truncated": len(changes) >= _MAX_STATUS_ENTRIES,
+        "unstaged_diff_stat": _git(root, "diff", "--stat", "--", max_output=16_384),
+        "staged_diff_stat": _git(root, "diff", "--cached", "--stat", "--", max_output=16_384),
+    }
+
+
+def read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str, Any]:
+    """Read one bounded UTF-8 regular file from HEAD or the safe current worktree."""
+    parts = _safe_relative_path(path)
+    if revision not in {"head", "worktree"}:
+        raise WorkspaceFileError("revision must be head or worktree")
+    root = _workspace(workspace_id)
+    head = _git(root, "rev-parse", "HEAD").strip()
+    if not _SHA.fullmatch(head):
+        raise WorkspaceFileError("Git did not return a valid HEAD object ID")
+    if revision == "head":
+        data = _head_blob(root, path)
+        source = "head"
+    else:
+        tracked = _git(root, "ls-files", "--stage", "--", path, max_output=16_384)
+        if not tracked:
+            untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", path, max_output=16_384)
+            if not untracked:
+                raise WorkspaceFileError("file is not tracked or visible as a non-ignored untracked file")
+        data = _read_worktree(root, parts)
+        source = "worktree"
+    if len(data) > _MAX_FILE_BYTES or b"\x00" in data:
+        raise WorkspaceFileError("file is binary or exceeds the 256 KiB text limit")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise WorkspaceFileError("file is not UTF-8 text") from exc
+    return {
+        "workspace_id": workspace_id,
+        "path": path,
+        "source": source,
+        "head_sha": head,
+        "file_sha256": hashlib.sha256(data).hexdigest(),
+        "size_bytes": len(data),
+        "content": content,
+    }

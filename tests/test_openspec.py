@@ -18,9 +18,13 @@ from mcp_lab.openspec import (
     _run_native,
     _workspace_root,
     archive_change,
+    create_change,
+    instructions,
     list_items,
+    read_artifact,
     show_item,
     validate_item,
+    write_artifact,
 )
 from mcp_lab.state import register_workspace, resolve_workspace
 
@@ -36,6 +40,7 @@ class OpenSpecAdapterTests(unittest.TestCase):
         self.specs.mkdir(parents=True)
         self.change = self.changes / "add-feature"
         self.change.mkdir()
+        (self.change / ".openspec.yaml").write_text("schema: spec-driven\n", encoding="utf-8")
         self.binary = self.root / "openspec"
         self.binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         self.binary.chmod(0o755)
@@ -429,6 +434,87 @@ class OpenSpecAdapterTests(unittest.TestCase):
         run_native.assert_not_called()
 
     @patch("mcp_lab.openspec.run_bounded_process")
+    def test_artifact_create_read_update_uses_sha256_compare_and_swap(self):
+        created = write_artifact(
+            self.workspace_id, "add-feature", "proposal",
+            "# Proposal\n\nInitial content.\n",
+        )
+        self.assertEqual(created["status"], "created")
+        read = read_artifact(self.workspace_id, "add-feature", "proposal")
+        self.assertEqual(read["content"], "# Proposal\n\nInitial content.\n")
+        updated = write_artifact(
+            self.workspace_id, "add-feature", "proposal",
+            "# Proposal\n\nUpdated content.\n",
+            expected_sha256=read["sha256"],
+        )
+        self.assertEqual(updated["status"], "updated")
+        with self.assertRaisesRegex(OpenSpecError, "changed"):
+            write_artifact(
+                self.workspace_id, "add-feature", "proposal",
+                "# Proposal\n\nStale overwrite.\n",
+                expected_sha256=read["sha256"],
+            )
+
+    def test_spec_delta_write_creates_only_allowlisted_subdirectories(self):
+        result = write_artifact(
+            self.workspace_id, "add-feature", "spec_delta",
+            "## ADDED Requirements\n\n### Requirement: Example\n",
+            capability="example-capability",
+        )
+        self.assertTrue(result["path"].endswith("specs/example-capability/spec.md"))
+        read = read_artifact(
+            self.workspace_id, "add-feature", "spec_delta",
+            capability="example-capability",
+        )
+        self.assertEqual(read["sha256"], result["sha256"])
+
+    def test_artifact_reader_and_writer_reject_symlinks_and_traversal(self):
+        outside = self.root / "outside.md"
+        outside.write_text("outside\n", encoding="utf-8")
+        target = self.change / "proposal.md"
+        target.symlink_to(outside)
+        with self.assertRaisesRegex(OpenSpecError, "symlink"):
+            read_artifact(self.workspace_id, "add-feature", "proposal")
+        with self.assertRaisesRegex(OpenSpecError, "symlink"):
+            write_artifact(
+                self.workspace_id, "add-feature", "proposal",
+                "overwrite\n",
+            )
+        with self.assertRaises(OpenSpecError):
+            write_artifact(
+                self.workspace_id, "add-feature", "spec_delta",
+                "bad\n", capability="../outside",
+            )
+
+    @patch("mcp_lab.openspec._run")
+    def test_create_change_uses_fixed_native_new_change_arguments(self, run_native):
+        def create(*args, **kwargs):
+            change_dir = self.changes / "new-agent-change"
+            change_dir.mkdir()
+            (change_dir / ".openspec.yaml").write_text("schema: spec-driven\n", encoding="utf-8")
+            return ProcessResult(0, "created", "")
+        run_native.side_effect = create
+        result = create_change(
+            self.project_root, self.workspace_id, "new-agent-change",
+            "Expose autonomous ChatGPT authoring",
+        )
+        self.assertTrue(result["created"])
+        self.assertEqual(
+            run_native.call_args.args[2],
+            ["new", "change", "new-agent-change", "--goal", "Expose autonomous ChatGPT authoring"],
+        )
+
+    @patch("mcp_lab.openspec._run")
+    def test_instructions_uses_pinned_noninteractive_json_contract(self, run_native):
+        run_native.return_value = ProcessResult(0, "{}", "")
+        instructions(
+            self.project_root, self.workspace_id, "proposal", change="add-feature",
+        )
+        self.assertEqual(
+            run_native.call_args.args[2],
+            ["instructions", "proposal", "--json", "--change", "add-feature"],
+        )
+
     def test_native_runner_returns_the_shared_process_result(self, run_process):
         expected = ProcessResult(0, "listed", "")
         run_process.return_value = expected

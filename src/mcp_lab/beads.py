@@ -1,6 +1,7 @@
 """Read task details from the pinned Beads CLI in one registered workspace."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -386,3 +387,293 @@ def owned_request(
         return previous["request"]
     with _reader(project_root, workspace_id, manifest_path) as read:
         return _request(_exact_task(read, task_id))
+
+
+# Agent-facing task authoring deliberately stays on the native Beads CLI.
+# These helpers do not mirror task state into MCP Lab's SQLite database.
+_TASK_STATUSES = {"open", "in_progress", "blocked", "deferred"}
+_TASK_TYPES = {"bug", "task", "feature", "chore", "epic", "decision", "story"}
+_DEPENDENCY_TYPES = {"blocks", "tracks", "related", "parent-child", "discovered-from", "until", "caused-by", "validates", "relates-to", "supersedes"}
+_MAX_TASK_TEXT = 20_000
+
+
+def _bounded_text(value: str, label: str, maximum: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(f"{label} must contain 1-{maximum} characters")
+    if "\x00" in value or any(ord(char) < 32 and char not in "\n\r\t" for char in value):
+        raise ValueError(f"{label} contains unsupported control characters")
+    return value.strip()
+
+
+def _issue_prefix(store: Path) -> str:
+    config = store / "config.yaml"
+    try:
+        info = config.lstat()
+    except OSError as exc:
+        raise ValueError("the Beads store needs a readable config.yaml with issue-prefix") from exc
+    if not os.path.isfile(config) or config.is_symlink() or info.st_nlink != 1 or info.st_size > 16_384:
+        raise ValueError("Beads config.yaml must be a private regular file")
+    try:
+        raw = config.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError("Beads config.yaml is not readable UTF-8") from exc
+    match = re.search(r"(?m)^\s*issue-prefix\s*:\s*['\"]?([a-z][a-z0-9-]{0,30})['\"]?\s*(?:#.*)?$", raw)
+    if match is None:
+        raise ValueError("Beads config.yaml must declare a valid issue-prefix")
+    return match.group(1)
+
+
+def _task_projection(task: dict[str, Any]) -> dict[str, Any]:
+    fields = ("id", "title", "description", "status", "priority", "issue_type",
+              "assignee", "dependency_count", "dependencies")
+    return {field: task[field] for field in fields if field in task}
+
+
+def search_tasks(
+    project_root: Path,
+    workspace_id: str,
+    query: str = "",
+    *,
+    limit: int = 20,
+    manifest_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Search a bounded projection of native Beads issues for agent deduplication."""
+    if not isinstance(query, str) or len(query) > 256 or any(ord(c) < 32 for c in query):
+        raise ValueError("task search query must be at most 256 printable characters")
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("task search limit must be an integer from 1 to 50")
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        rows = read("list", "--all", "--json", "--flat", "--limit", "200")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Beads did not return a valid task list")
+    needle = query.casefold().strip()
+    selected = []
+    for row in rows:
+        task_id = row.get("id")
+        title = row.get("title")
+        if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
+            raise ValueError("Beads returned an invalid task ID")
+        if not isinstance(title, str):
+            continue
+        description = row.get("description") if isinstance(row.get("description"), str) else ""
+        if needle and needle not in (title + "\n" + description).casefold():
+            continue
+        selected.append(_task_projection(row))
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+def create_task(
+    project_root: Path,
+    workspace_id: str,
+    principal: str,
+    title: str,
+    description: str,
+    *,
+    idempotency_key: str,
+    priority: int = 2,
+    issue_type: str = "task",
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """Create one native Beads issue with a deterministic ID and safe retry semantics."""
+    title = _bounded_text(title, "task title", 200)
+    description = _bounded_text(description, "task description", _MAX_TASK_TEXT)
+    if not isinstance(principal, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,95}", principal):
+        raise ValueError("a valid Beads actor principal is required")
+    if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{7,127}", idempotency_key):
+        raise ValueError("idempotency_key must contain 8-128 safe characters")
+    if type(priority) is not int or not 0 <= priority <= 4:
+        raise ValueError("task priority must be an integer from 0 to 4")
+    if issue_type not in _TASK_TYPES:
+        raise ValueError("unsupported Beads task type")
+    key_digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        # The prefix is read from the selected Beads store, not guessed from
+        # MCP Lab's own repository configuration.
+        _, workspace = resolve_workspace(workspace_id)
+        store = workspace / ".beads"
+        task_id = f"{_issue_prefix(store)}-{key_digest[:16]}"
+        try:
+            existing = _owned_issue(run, task_id)
+        except OwnershipError:
+            existing = None
+        if existing is not None:
+            matches = (
+                existing.get("title") == title
+                and existing.get("description", "") == description
+                and existing.get("priority") == priority
+                and existing.get("issue_type") == issue_type
+            )
+            if not matches:
+                raise OwnershipError("idempotency key already belongs to a different Beads task")
+            return {"created": False, "task": _task_projection(existing)}
+        code, out, err = run(
+            "--actor", principal, "create", title,
+            "--id", task_id, "--type", issue_type, "--priority", str(priority),
+            "--description", description, "--json",
+        )
+        if code:
+            # A lost response after a successful native write is safe to retry:
+            # the deterministic ID is checked before surfacing the failure.
+            try:
+                existing = _owned_issue(run, task_id)
+            except OwnershipError:
+                existing = None
+            if existing is not None:
+                matches = (
+                    existing.get("title") == title
+                    and existing.get("description", "") == description
+                    and existing.get("priority") == priority
+                    and existing.get("issue_type") == issue_type
+                )
+                if matches:
+                    return {"created": False, "task": _task_projection(existing)}
+            detail = (err or out)[-1000:]
+            raise OwnershipError(f"Beads create failed (exit {code}): {detail}")
+        created = _owned_issue(run, task_id)
+        if (
+            created.get("title") != title
+            or created.get("description", "") != description
+            or created.get("priority") != priority
+            or created.get("issue_type") != issue_type
+        ):
+            raise RuntimeError("Beads did not confirm the requested task content")
+        return {"created": True, "task": _task_projection(created)}
+
+
+def update_task(
+    project_root: Path,
+    workspace_id: str,
+    task_id: str,
+    principal: str,
+    *,
+    expected_status: str,
+    expected_assignee: str,
+    status: str | None = None,
+    priority: int | None = None,
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """CAS-update native task status/priority; closure remains dev_complete-only."""
+    if not TASK_ID.fullmatch(task_id):
+        raise ValueError("use a valid Beads task ID")
+    if not isinstance(principal, str) or not principal:
+        raise ValueError("a Beads actor principal is required")
+    if expected_status not in _TASK_STATUSES | {"closed"}:
+        raise ValueError("expected_status is invalid")
+    if not isinstance(expected_assignee, str) or len(expected_assignee) > 96:
+        raise ValueError("expected_assignee must be a string (empty when unassigned)")
+    if status is not None and status not in _TASK_STATUSES:
+        raise ValueError("status must be open, in_progress, blocked or deferred; use dev_complete to close")
+    if priority is not None and (type(priority) is not int or not 0 <= priority <= 4):
+        raise ValueError("task priority must be an integer from 0 to 4")
+    if status is None and priority is None:
+        raise ValueError("at least one task field must be updated")
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        current = _owned_issue(run, task_id)
+        current_assignee = current.get("assignee") or ""
+        if current.get("status") != expected_status or current_assignee != expected_assignee:
+            raise OwnershipError("Beads task changed; refresh it and retry with the current status and assignee")
+        if (status is None or current.get("status") == status) and (
+            priority is None or current.get("priority") == priority
+        ):
+            return {"changed": False, "task": _task_projection(current)}
+        arguments = [
+            "--actor", principal, "update", task_id,
+            "--if-status", expected_status, "--if-assignee", expected_assignee,
+        ]
+        if status is not None:
+            arguments.extend(["--status", status])
+        if priority is not None:
+            arguments.extend(["--priority", str(priority)])
+        arguments.append("--json")
+        code, out, err = run(*arguments)
+        if code == 13:
+            raise OwnershipError("Beads task ownership or status changed before the update")
+        if code:
+            raise OwnershipError(f"Beads update failed (exit {code}): {(err or out)[-1000:]}")
+        updated = _owned_issue(run, task_id)
+        if (status is not None and updated.get("status") != status) or (
+            priority is not None and updated.get("priority") != priority
+        ):
+            raise RuntimeError("Beads did not confirm the requested task update")
+        return {"changed": True, "task": _task_projection(updated)}
+
+
+def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[dict[str, Any]]:
+    code, out, err = run("dep", "list", task_id, "--json")
+    if code:
+        raise OwnershipError(f"Beads dependency listing failed (exit {code}): {(err or out)[-1000:]}")
+    try:
+        rows = json.loads(out)
+    except ValueError as exc:
+        raise OwnershipError("Beads returned invalid dependency JSON") from exc
+    if isinstance(rows, dict):
+        rows = rows.get("dependencies", rows.get("items"))
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise OwnershipError("Beads returned an invalid dependency list")
+    return rows
+
+
+def set_dependency(
+    project_root: Path,
+    workspace_id: str,
+    task_id: str,
+    depends_on: str,
+    principal: str,
+    *,
+    operation: str = "add",
+    dependency_type: str = "blocks",
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """Add/remove one native Beads edge, preserving upstream cycle checks."""
+    if not TASK_ID.fullmatch(task_id) or not TASK_ID.fullmatch(depends_on):
+        raise ValueError("both task IDs must be valid Beads IDs")
+    if task_id == depends_on:
+        raise ValueError("a task cannot depend on itself")
+    if not isinstance(principal, str) or not principal:
+        raise ValueError("a Beads actor principal is required")
+    if operation not in {"add", "remove"}:
+        raise ValueError("dependency operation must be add or remove")
+    if dependency_type not in _DEPENDENCY_TYPES:
+        raise ValueError("unsupported Beads dependency type")
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        _owned_issue(run, task_id)
+        _owned_issue(run, depends_on)
+        rows = _dependency_rows(run, task_id)
+        matching = [
+            row for row in rows
+            if row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
+        ]
+        if operation == "add" and matching:
+            return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
+        if operation == "remove" and not matching:
+            return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
+        if operation == "remove":
+            pair = [row for row in rows if row.get("depends_on_id") == depends_on]
+            if len(pair) != 1:
+                raise OwnershipError("dependency removal is ambiguous; inspect the native dependency graph first")
+            code, out, err = run("--actor", principal, "dep", "remove", task_id, depends_on)
+        else:
+            code, out, err = run(
+                "--actor", principal, "dep", "add", task_id, depends_on,
+                "--type", dependency_type, "--json",
+            )
+        if code:
+            # A lost response on add is safe when the exact edge now exists.
+            refreshed = _dependency_rows(run, task_id)
+            exists = any(
+                row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
+                for row in refreshed
+            )
+            if operation == "add" and exists:
+                return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
+            raise OwnershipError(f"Beads dependency {operation} failed (exit {code}): {(err or out)[-1000:]}")
+        refreshed = _dependency_rows(run, task_id)
+        exists = any(
+            row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
+            for row in refreshed
+        )
+        if exists != (operation == "add"):
+            raise RuntimeError("Beads did not confirm the requested dependency change")
+        return {"changed": True, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}

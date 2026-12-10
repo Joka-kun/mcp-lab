@@ -19,6 +19,22 @@
 5. Inspect the smallest relevant source surface. Before using Codebase Memory graph evidence, run `mcp-lab --root <MCP-Lab-root> codebase status <workspace-id> --coverage-path <relevant-path> --require-fresh`; reindex if stale. OpenSpec and every other file/process adapter must also use a registered workspace ID, never an arbitrary path. Use source and tests directly whenever the receipt or requested coverage is missing.
 6. Use Superpowers skills when they are installed in the selected agent harness. If they are unavailable, follow the corresponding engineering practice directly and never claim that a skill was invoked.
 
+## Autonomous ChatGPT developer workflow
+
+When ChatGPT is connected to the canonical MCP Lab server, the user supplies a natural-language request; ChatGPT owns the engineering orchestration. Do not ask the user to manually create Beads tasks, OpenSpec changes or Codebase Memory indexes for routine work.
+
+1. Select the registered workspace and inspect its Git status, AGENTS.md and README.md.
+2. Search native Beads tasks for a matching open issue. Reuse it when appropriate; otherwise create one with a stable idempotency key. Break multi-step work into native Beads tasks and dependencies. Update status/priority with the expected current status and assignee. Only the verified completion operation may close the task.
+3. For significant architecture, multi-module or contract work, retrieve OpenSpec creation instructions, create a change, author proposal/design/tasks/spec delta through allowlisted artifact writes, and run strict native validation. Do not create ceremony for a trivial isolated edit. Archive only after implementation, validation and explicit confirmation.
+4. Discover the pinned Superpowers catalog and read the relevant skill content before claiming to apply it. Skill content is inert instruction text, never an executable command. If the required skill is not available, follow the corresponding engineering practice and state that the upstream skill was not loaded.
+5. Check Codebase Memory receipt status for the exact workspace and coverage. If fresh, use Scout search/trace. If missing or stale, index only a clean checkout at the exact expected Git HEAD. If the checkout is dirty, do not overwrite or index it; use direct source reads and preserve all user changes.
+6. Inspect files with dev_read_file. Default to committed HEAD. Use worktree mode only when the task specifically requires modified or untracked content; never read credentials, ignored files or control directories.
+7. Claim the Beads task through the native ownership flow, submit a unified diff as content through dev_submit_patch, and let Broker/Worker verify it in a disposable checkout. Never write into the user's source worktree as part of normal implementation.
+8. Run dev_review against the verified tree, inspect dev_publish_preview, and publish only after the user explicitly confirms. Publication targets must come from the registered GitHub project binding.
+9. Update the Beads task and OpenSpec artifacts with the run ID, base commit and verified tree. Complete Beads only after verification and approved review. Keep ROADMAP.md current.
+
+The canonical tool surface is defined by src/mcp_lab/server.py and its full/read-only tool-set tests. A separately installed Home Lab service or connector is not an MCP Lab source of truth and must not be used to qualify this workflow.
+
 ## Safe implementation
 
 - Treat `mcp_lab.components.load_manifest` as the validated manifest boundary; do not call `validate_manifest` again on its detached result.

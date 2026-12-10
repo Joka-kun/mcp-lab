@@ -11,7 +11,9 @@ the token is verified under the same lock as the mutation it authorises.
 """
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -30,7 +32,7 @@ from mcp_lab.orchestrator import (
     start_run,
 )
 from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
-from mcp_lab.state import default_state_dir
+from mcp_lab.state import default_state_dir, private_state_dir
 
 AGENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -102,6 +104,66 @@ def list_ready_tasks(workspace_id: str) -> list[dict[str, Any]]:
     """Bounded ready-task listing for agent discovery."""
     return beads_service.list_ready(
         _project_root(), workspace_id, manifest_path=_manifest_path()
+    )
+
+
+def search_tasks(
+    workspace_id: str, query: str = "", *, limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Search native Beads tasks for autonomous task deduplication."""
+    return beads_service.search_tasks(
+        _project_root(), workspace_id, query, limit=limit,
+        manifest_path=_manifest_path(),
+    )
+
+
+def create_task(
+    workspace_id: str,
+    title: str,
+    description: str,
+    *,
+    idempotency_key: str,
+    priority: int = 2,
+    issue_type: str = "task",
+) -> dict[str, Any]:
+    """Create an idempotent native Beads task as the current server principal."""
+    return beads_service.create_task(
+        _project_root(), workspace_id, server_principal(), title, description,
+        idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
+        manifest_path=_manifest_path(),
+    )
+
+
+def update_task(
+    workspace_id: str,
+    task_id: str,
+    *,
+    expected_status: str,
+    expected_assignee: str,
+    status: str | None = None,
+    priority: int | None = None,
+) -> dict[str, Any]:
+    """CAS-update native Beads task fields without bypassing verified completion."""
+    return beads_service.update_task(
+        _project_root(), workspace_id, task_id, server_principal(),
+        expected_status=expected_status, expected_assignee=expected_assignee,
+        status=status, priority=priority, manifest_path=_manifest_path(),
+    )
+
+
+def set_task_dependency(
+    workspace_id: str,
+    task_id: str,
+    depends_on: str,
+    *,
+    operation: str = "add",
+    dependency_type: str = "blocks",
+) -> dict[str, Any]:
+    """Create/remove a native Beads dependency with upstream cycle checking."""
+    return beads_service.set_dependency(
+        _project_root(), workspace_id, task_id, depends_on, server_principal(),
+        operation=operation, dependency_type=dependency_type,
+        manifest_path=_manifest_path(),
     )
 
 
@@ -328,6 +390,118 @@ def submit_result(
         "status": result.get("status"),
         "attempt": _bounded_attempt(attempts[-1]) if attempts else None,
         "verified_tree": attempts[-1].get("verified_tree") if attempts else None,
+    }
+
+
+def read_workspace_file(
+    workspace_id: str, path: str, revision: str = "head",
+) -> dict[str, Any]:
+    """Read one bounded registered-workspace text file."""
+    from mcp_lab.workspace_files import read_file
+
+    return read_file(workspace_id, path, revision)
+
+
+def workspace_git_status(workspace_id: str) -> dict[str, Any]:
+    """Return bounded tracked/staged/unstaged/untracked Git state."""
+    from mcp_lab.workspace_files import git_status
+
+    return git_status(workspace_id)
+
+
+def submit_patch(
+    run_id: str, attempt_id: str, patch_content: str,
+) -> dict[str, Any]:
+    """Submit UTF-8 unified diff content without requiring a Core-local path."""
+    if not isinstance(patch_content, str):
+        raise ValueError("patch must be UTF-8 unified diff text")
+    try:
+        payload = patch_content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("patch must be valid UTF-8") from exc
+    if not payload or len(payload) > 2 * 1024 * 1024 or b"\0" in payload:
+        raise ValueError("patch must contain 1 byte to 2 MiB of UTF-8 text without NUL")
+    if not (payload.startswith(b"diff --git ") or payload.startswith(b"--- ")):
+        raise ValueError("patch must use unified diff format")
+    descriptor, name = tempfile.mkstemp(
+        prefix="mcp-agent-patch-", suffix=".diff", dir=private_state_dir(),
+    )
+    path = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as target:
+            os.fchmod(target.fileno(), 0o600)
+            target.write(payload)
+            target.flush()
+            os.fsync(target.fileno())
+        return submit_result(
+            run_id, patch_path=str(path), principal=server_principal(),
+            attempt_id=attempt_id,
+        )
+    finally:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
+    """Run the operator-configured independent reviewer for the current attempt."""
+    _validate_run(run_id)
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    reviewer = os.environ.get("MCP_LAB_REVIEWER")
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        raise ValueError("MCP_LAB_REVIEWER must name the operator-approved reviewer executable")
+    from mcp_lab.orchestrator import review_run
+
+    reviewed = review_run(run_id, reviewer, require_beads_attempt=token)
+    review = reviewed.get("review") or {}
+    return {
+        "run_id": run_id,
+        "status": reviewed.get("status"),
+        "decision": review.get("decision"),
+        "verified_tree": review.get("verified_tree"),
+        "summary": _excerpt(review.get("summary"), 2000),
+        "error": _excerpt(review.get("error"), 1000),
+    }
+
+
+def publish_preview(run_id: str) -> dict[str, Any]:
+    """Preview the exact verified candidate and bound GitHub destination."""
+    from mcp_lab.delivery import preview_run
+
+    return preview_run(run_id)
+
+
+def publish_work(run_id: str, attempt_id: str, *, confirmed: bool) -> dict[str, Any]:
+    """Publish an approved run to its bound repository after explicit confirmation."""
+    _validate_run(run_id)
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    project_id = run.get("project_id")
+    if not isinstance(project_id, str):
+        raise ValueError("attach this workspace to a GitHub project before publication")
+    from mcp_lab import delivery
+    from mcp_lab.projects import get_project, inspect_github_project
+
+    project = get_project(project_id)
+    if not project.repository or project.workspace_id != run.get("workspace_id"):
+        raise ValueError("the run needs a GitHub project binding to its registered workspace")
+    repository = project.repository
+    details = inspect_github_project(project_id, "repository")
+    base = details.get("default_branch") if isinstance(details, dict) else None
+    if not isinstance(base, str) or not base:
+        raise ValueError("the bound GitHub repository has no discoverable default branch")
+    published = delivery.publish_run(
+        run_id, repository, base, confirmed,
+        require_beads_attempt=token,
+    )
+    return {
+        "run_id": run_id,
+        "repository": repository,
+        "base": base,
+        "pull_request": (published.get("delivery") or {}).get("pull_request"),
+        "status": published.get("status"),
     }
 
 

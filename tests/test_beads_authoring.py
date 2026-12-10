@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp_lab import beads
+from mcp_lab.state import register_workspace
+
+
+class FakeBeads:
+    def __init__(self):
+        self.tasks: dict[str, dict] = {}
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str):
+        if args and args[0] == "--actor":
+            args = args[2:]
+        self.calls.append(tuple(args))
+        if args[0] == "show":
+            task_id = args[1]
+            task = self.tasks.get(task_id)
+            return (0, json.dumps([task]), "") if task else (1, "", "not found")
+        if args[0] == "create":
+            title = args[1]
+            values = dict(zip(args[2::2], args[3::2]))
+            task_id = values["--id"]
+            self.tasks[task_id] = {
+                "id": task_id,
+                "title": title,
+                "description": values["--description"],
+                "priority": int(values["--priority"]),
+                "issue_type": values["--type"],
+                "status": "open",
+                "assignee": None,
+                "dependencies": [],
+            }
+            return 0, "{}", ""
+        if args[0] == "update":
+            task_id = args[1]
+            task = self.tasks[task_id]
+            values = dict(zip(args[2::2], args[3::2]))
+            if task["status"] != values["--if-status"]:
+                return 13, "", "status conflict"
+            if (task.get("assignee") or "") != values["--if-assignee"]:
+                return 13, "", "assignee conflict"
+            if "--status" in values:
+                task["status"] = values["--status"]
+            if "--priority" in values:
+                task["priority"] = int(values["--priority"])
+            return 0, "{}", ""
+        if args[0] == "dep":
+            operation = args[1]
+            if operation == "list":
+                return 0, json.dumps(self.tasks[args[2]]["dependencies"]), ""
+            task_id, depends_on = args[2:4]
+            task = self.tasks[task_id]
+            if operation == "add":
+                dependency_type = args[args.index("--type") + 1]
+                edge = {
+                    "issue_id": task_id,
+                    "depends_on_id": depends_on,
+                    "type": dependency_type,
+                }
+                if edge not in task["dependencies"]:
+                    task["dependencies"].append(edge)
+            elif operation == "remove":
+                task["dependencies"] = [
+                    row for row in task["dependencies"]
+                    if row["depends_on_id"] != depends_on
+                ]
+            return 0, "{}", ""
+        if args[0] == "list":
+            return 0, json.dumps(list(self.tasks.values())), ""
+        raise AssertionError(f"unexpected Beads argv: {args}")
+
+
+class BeadsAuthoringTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.workspace = root / "workspace"
+        (self.workspace / ".beads").mkdir(parents=True)
+        (self.workspace / ".beads" / "config.yaml").write_text(
+            "issue-prefix: demo\n", encoding="utf-8"
+        )
+        self.project_root = root / "mcp-lab"
+        self.project_root.mkdir()
+        self.workspace_id = register_workspace("Beads authoring fixture", self.workspace).id
+        self.fake = FakeBeads()
+
+        @contextmanager
+        def writer(*args, **kwargs):
+            yield self.fake
+
+        self.writer_patch = patch("mcp_lab.beads._writer", writer)
+        self.writer_patch.start()
+        self.addCleanup(self.writer_patch.stop)
+
+    def create(self, key="request-001", title="Implement autonomous task flow"):
+        return beads.create_task(
+            self.project_root,
+            self.workspace_id,
+            "mcp-lab-test-agent",
+            title,
+            "Add native task authoring for ChatGPT.",
+            idempotency_key=key,
+            priority=1,
+            issue_type="feature",
+        )
+
+    def test_create_is_idempotent_and_uses_workspace_prefix(self):
+        first = self.create()
+        second = self.create()
+        self.assertTrue(first["created"])
+        self.assertFalse(second["created"])
+        self.assertEqual(first["task"]["id"], second["task"]["id"])
+        self.assertTrue(first["task"]["id"].startswith("demo-"))
+        self.assertEqual(len(self.fake.tasks), 1)
+
+    def test_create_rejects_reuse_of_key_with_different_content(self):
+        self.create()
+        with self.assertRaisesRegex(beads.OwnershipError, "different Beads task"):
+            self.create(title="A different task")
+
+    def test_update_uses_native_compare_and_swap(self):
+        created = self.create()
+        task_id = created["task"]["id"]
+        result = beads.update_task(
+            self.project_root,
+            self.workspace_id,
+            task_id,
+            "mcp-lab-test-agent",
+            expected_status="open",
+            expected_assignee="",
+            status="in_progress",
+            priority=2,
+        )
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["task"]["status"], "in_progress")
+        with self.assertRaisesRegex(beads.OwnershipError, "changed"):
+            beads.update_task(
+                self.project_root,
+                self.workspace_id,
+                task_id,
+                "mcp-lab-test-agent",
+                expected_status="open",
+                expected_assignee="",
+                status="blocked",
+            )
+
+    def test_update_cannot_close_a_task_around_verified_completion(self):
+        created = self.create()
+        with self.assertRaisesRegex(ValueError, "dev_complete"):
+            beads.update_task(
+                self.project_root,
+                self.workspace_id,
+                created["task"]["id"],
+                "mcp-lab-test-agent",
+                expected_status="open",
+                expected_assignee="",
+                status="closed",
+            )
+
+    def test_dependency_add_and_remove_are_retry_safe(self):
+        first = self.create(key="request-001")
+        second = self.create(key="request-002", title="Implement the follow-up")
+        left, right = first["task"]["id"], second["task"]["id"]
+        added = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="add", dependency_type="blocks",
+        )
+        repeated = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="add", dependency_type="blocks",
+        )
+        removed = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="remove", dependency_type="blocks",
+        )
+        repeated_remove = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="remove", dependency_type="blocks",
+        )
+        self.assertTrue(added["changed"])
+        self.assertFalse(repeated["changed"])
+        self.assertTrue(removed["changed"])
+        self.assertFalse(repeated_remove["changed"])
+
+    def test_search_is_bounded_and_matches_title_or_description(self):
+        self.create()
+        with patch("mcp_lab.beads._reader") as reader:
+            class Context:
+                def __enter__(self):
+                    return lambda *args: list(self_outer.fake.tasks.values())
+                def __exit__(self, *args):
+                    return False
+            self_outer = self
+            reader.return_value = Context()
+            results = beads.search_tasks(
+                self.project_root, self.workspace_id, "autonomous", limit=10,
+            )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["id"], next(iter(self.fake.tasks)))
+
+
+if __name__ == "__main__":
+    unittest.main()

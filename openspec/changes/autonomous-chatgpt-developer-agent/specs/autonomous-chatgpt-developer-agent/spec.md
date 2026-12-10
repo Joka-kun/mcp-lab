@@ -1,0 +1,139 @@
+# Autonomous ChatGPT Developer Agent Specification
+
+## ADDED Requirements
+
+### Requirement: ChatGPT can create and maintain native Beads tasks
+
+MCP Lab MUST expose bounded native Beads operations that allow ChatGPT to search, create, update and link tasks without creating a parallel task registry.
+
+#### Scenario: Reuse an existing task
+
+- **WHEN** ChatGPT searches for work matching a request
+- **THEN** MCP Lab returns a bounded projection of matching native Beads tasks
+- **AND** ChatGPT can continue an existing task instead of creating a duplicate
+
+#### Scenario: Create a task idempotently
+
+- **WHEN** ChatGPT creates a task with a stable idempotency key
+- **THEN** MCP Lab creates the native Beads issue with a deterministic ID
+- **AND** a retry with the same key returns the same issue only when its identity and content match
+- **AND** a conflicting reuse of the key is rejected
+
+#### Scenario: Update task state safely
+
+- **WHEN** ChatGPT updates a task with the expected current status and assignee
+- **THEN** MCP Lab uses native conditional update semantics
+- **AND** a concurrent ownership/status change returns a conflict
+- **AND** task closure remains guarded by a verified run receipt
+
+#### Scenario: Link task dependencies
+
+- **WHEN** ChatGPT adds or removes a dependency between two native tasks
+- **THEN** MCP Lab validates both IDs and delegates cycle detection to Beads
+- **AND** retries do not create duplicate edges
+
+### Requirement: ChatGPT can author OpenSpec changes
+
+MCP Lab MUST expose bounded OpenSpec authoring over registered workspaces using the pinned upstream CLI and safe content writes.
+
+#### Scenario: Create a significant change
+
+- **WHEN** ChatGPT creates an OpenSpec change for substantial engineering work
+- **THEN** MCP Lab creates it through the pinned native OpenSpec CLI
+- **AND** returns the change ID and next-artifact instructions
+
+#### Scenario: Read and update an artifact
+
+- **WHEN** ChatGPT reads or updates an allowlisted OpenSpec artifact
+- **THEN** MCP Lab limits access to the selected registered workspace and approved artifact paths
+- **AND** updates require the expected SHA-256 to match the current file
+- **AND** writes are atomic and reject symlink/hardlink escapes
+
+#### Scenario: Validate a change
+
+- **WHEN** ChatGPT validates a change
+- **THEN** MCP Lab runs pinned strict native validation without mutating the workspace
+
+### Requirement: ChatGPT can load pinned Superpowers skills
+
+MCP Lab MUST make the selected pinned upstream Superpowers instructions available to ChatGPT as read-only content.
+
+#### Scenario: Discover skills
+
+- **WHEN** ChatGPT requests the skill catalog
+- **THEN** MCP Lab lists only skills pinned in the validated component manifest
+- **AND** reports the exact upstream version, commit and content digest
+
+#### Scenario: Read a skill
+
+- **WHEN** ChatGPT requests one allowlisted skill by ID
+- **THEN** MCP Lab verifies its Git blob SHA against the pinned manifest before returning UTF-8 content
+- **AND** does not execute or interpret the skill as a command
+
+### Requirement: ChatGPT can refresh Codebase Memory safely
+
+MCP Lab MUST expose exact-revision status and indexing for registered workspaces while preserving Codebase Memory as a derived index.
+
+#### Scenario: Inspect index freshness
+
+- **WHEN** ChatGPT checks a workspace and requested coverage
+- **THEN** MCP Lab returns fresh/stale/missing status and structured reasons from the existing receipt verifier
+
+#### Scenario: Index a clean revision
+
+- **WHEN** ChatGPT requests indexing with an expected Git HEAD
+- **THEN** MCP Lab indexes only a clean registered workspace at that exact revision
+- **AND** publishes a receipt only if Git remains unchanged throughout indexing
+
+#### Scenario: Refuse dirty or stale source
+
+- **WHEN** the workspace is dirty or HEAD differs from the expected revision
+- **THEN** MCP Lab refuses indexing and publishes no receipt
+
+
+### Requirement: ChatGPT can inspect and patch a registered workspace
+
+MCP Lab MUST expose bounded Git status and file reads for one registered workspace and accept patch content without requiring a Core-local filesystem path.
+
+#### Scenario: Inspect repository state
+
+- **WHEN** ChatGPT requests Git status for a registered workspace
+- **THEN** MCP Lab returns HEAD, branch, staged, unstaged and untracked path metadata
+- **AND** does not return file contents or ignored paths
+
+#### Scenario: Read a source file
+
+- **WHEN** ChatGPT reads a file from HEAD or explicitly requests worktree mode
+- **THEN** MCP Lab confines the read to the selected workspace
+- **AND** rejects traversal, symlinks, hardlinks, binaries, secrets, ignored files and oversized content
+- **AND** returns the exact HEAD and content SHA-256
+
+#### Scenario: Submit a candidate patch
+
+- **WHEN** ChatGPT submits a UTF-8 unified diff with the current run and attempt token
+- **THEN** MCP Lab stages the content in private run state and applies it only to the disposable checkout
+- **AND** the original user worktree, tracked modifications and untracked files remain unchanged
+
+### Requirement: ChatGPT can review and publish a verified candidate
+
+MCP Lab MUST expose independent review and a read-only publication preview for the exact verified tree, and require explicit confirmation before publishing.
+
+#### Scenario: Independent review
+
+- **WHEN** ChatGPT requests review for the current attempt
+- **THEN** MCP Lab uses the operator-configured reviewer executable
+- **AND** the reviewer is bound to the exact verified tree and current attempt token
+
+#### Scenario: Publication preview
+
+- **WHEN** ChatGPT requests a preview
+- **THEN** MCP Lab returns changed paths, diff statistics, base commit, verified tree and project binding
+- **AND** performs no remote write
+
+#### Scenario: Confirmed draft publication
+
+- **WHEN** ChatGPT publishes an approved candidate with explicit confirmation
+- **THEN** MCP Lab uses only the registered project's GitHub repository and default branch
+- **AND** creates or reuses the exact matching draft PR
+- **AND** rejects a stale attempt, moved base or conflicting delivery branch
+

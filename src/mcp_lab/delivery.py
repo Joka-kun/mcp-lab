@@ -82,11 +82,66 @@ def reconcile_run(run_id: str) -> dict[str, Any]:
         return run
 
 
-def publish_run(run_id: str, repository: str, base: str, confirmed: bool) -> dict[str, Any]:
+def preview_run(run_id: str) -> dict[str, Any]:
+    """Return a read-only summary of the exact verified candidate tree."""
+    with _locked_run(run_id) as (directory, run):
+        if run.get("status") != "verified":
+            raise ValueError("the workflow must pass verification before preview")
+        with _workflow_scratch(directory) as stage:
+            checkout, home, patch, tree = _snapshot(directory, stage, run)
+            names = _git(checkout, home, "diff", "--cached", "--name-status", "--")
+            diff_stat = _git(checkout, home, "diff", "--cached", "--stat", "--")
+            files = []
+            for line in names.splitlines():
+                fields = line.split("\t")
+                if len(fields) >= 2:
+                    files.append({"status": fields[0], "path": fields[-1]})
+                if len(files) >= 500:
+                    break
+            if len(names) > 60_000:
+                raise ValueError("candidate file list exceeds the preview limit")
+            review = run.get("review") or {}
+            delivery = run.get("delivery") or {}
+            project = None
+            if run.get("project_id"):
+                from mcp_lab.projects import get_project
+
+                bound = get_project(run["project_id"])
+                project = {
+                    "project_id": bound.id,
+                    "repository": bound.repository,
+                    "mode": bound.mode,
+                }
+            return {
+                "run_id": run_id,
+                "status": run["status"],
+                "workspace_id": run["workspace_id"],
+                "base_commit": run["base_commit"],
+                "verified_tree": tree,
+                "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),
+                "files": files,
+                "diff_stat": diff_stat,
+                "review": {
+                    "decision": review.get("decision"),
+                    "verified_tree": review.get("verified_tree"),
+                    "summary": review.get("summary"),
+                },
+                "project": project,
+                "pull_request": delivery.get("pull_request"),
+                "publication_started": bool(delivery),
+            }
+
+
+def publish_run(
+    run_id: str, repository: str, base: str, confirmed: bool, *,
+    require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
     if not confirmed:
         raise ValueError("publishing pushes a branch and creates a draft PR; pass --confirm")
     repository = repository_name(repository)
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
         review = run.get("review", {})
         if run["status"] != "verified" or review.get("decision") != "approved":
             raise ValueError("delivery requires a verified run and an approved independent review")

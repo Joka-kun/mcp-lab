@@ -40,7 +40,6 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_dev_tools_drive_a_native_beads_task_end_to_end(self):
         from mcp import Client
         from mcp_lab import beads
-        from mcp_lab.orchestrator import _locked_run, _save
         from mcp_lab.state import register_workspace
 
         temporary = tempfile.TemporaryDirectory()
@@ -49,6 +48,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(root / "state"),
             "MCP_LAB_ROOT": str(root),
+            "MCP_LAB_REVIEWER": "/usr/local/bin/mcp-lab-reviewer",
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -92,8 +92,6 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
         self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
 
-        patch_file = root / "candidate.patch"
-        patch_file.write_text(PATCH)
         workspace_id = register_workspace("local", repo).id
 
         installer = patch(
@@ -109,6 +107,54 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         from mcp_lab.server import create_server
 
         async with Client(create_server()) as client:
+            agent_task = unwrap(await client.call_tool("dev_task_create", {
+                "workspace_id": workspace_id,
+                "title": "ChatGPT autonomous task creation fixture",
+                "description": "Exercise deterministic Beads task creation through MCP.",
+                "idempotency_key": "chatgpt-autonomy-001",
+                "priority": 2,
+                "issue_type": "task",
+            }))
+            retried_task = unwrap(await client.call_tool("dev_task_create", {
+                "workspace_id": workspace_id,
+                "title": "ChatGPT autonomous task creation fixture",
+                "description": "Exercise deterministic Beads task creation through MCP.",
+                "idempotency_key": "chatgpt-autonomy-001",
+                "priority": 2,
+                "issue_type": "task",
+            }))
+            self.assertTrue(agent_task["created"])
+            self.assertFalse(retried_task["created"])
+            agent_task_id = agent_task["task"]["id"]
+            self.assertEqual(agent_task_id, retried_task["task"]["id"])
+
+            matches = unwrap(await client.call_tool("dev_task_search", {
+                "workspace_id": workspace_id, "query": "autonomous task creation", "limit": 10,
+            }))
+            self.assertIn(agent_task_id, {item["id"] for item in matches})
+
+            updated_task = unwrap(await client.call_tool("dev_task_update", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "expected_status": "open", "expected_assignee": "", "priority": 3,
+            }))
+            self.assertEqual(updated_task["task"]["priority"], 3)
+
+            edge = unwrap(await client.call_tool("dev_task_dependency", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
+            }))
+            self.assertTrue(edge["changed"])
+            duplicate_edge = unwrap(await client.call_tool("dev_task_dependency", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
+            }))
+            self.assertFalse(duplicate_edge["changed"])
+            removed_edge = unwrap(await client.call_tool("dev_task_dependency", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "depends_on": task_id, "operation": "remove", "dependency_type": "blocks",
+            }))
+            self.assertTrue(removed_edge["changed"])
+
             listed = unwrap(await client.call_tool(
                 "dev_tasks", {"workspace_id": workspace_id},
             ))
@@ -118,7 +164,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "task_id": task_id, "workspace_id": workspace_id,
                 "worker_image": "fixture",
                 "check": ["/usr/local/bin/python", "-m", "pytest"],
-                "patch_path": str(patch_file),
+                "patch": PATCH,
             }))
             self.assertEqual(claimed["status"], "claimed", claimed)
             run_id, token = claimed["run_id"], claimed["attempt_id"]
@@ -133,9 +179,9 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
                 stdout="checked\n", stderr="", returncode=0,
             )):
-                submitted = unwrap(await client.call_tool("dev_submit", {
+                submitted = unwrap(await client.call_tool("dev_submit_patch", {
                     "run_id": run_id, "attempt_id": token,
-                    "patch_path": str(patch_file),
+                    "patch": PATCH,
                 }))
             self.assertEqual(submitted["status"], "verified", submitted)
 
@@ -144,12 +190,21 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }))
             self.assertTrue(renewed["ownership_current"], renewed)
 
+            with patch("mcp_lab.orchestrator._launch", return_value=SimpleNamespace(
+                stdout=json.dumps({"decision": "approved", "summary": "independent fixture review"}),
+                stderr="", returncode=0,
+            )):
+                reviewed = unwrap(await client.call_tool("dev_review", {
+                    "run_id": run_id, "attempt_id": token,
+                }))
+            self.assertEqual(reviewed["decision"], "approved", reviewed)
             tree = get_run_tree(run_id)
-            with _locked_run(run_id) as (directory, run):
-                run["review"] = {
-                    "decision": "approved", "verified_tree": tree, "summary": "ok",
-                }
-                _save(directory, run)
+
+            preview = unwrap(await client.call_tool("dev_publish_preview", {
+                "run_id": run_id,
+            }))
+            self.assertEqual(preview["verified_tree"], tree)
+            self.assertIn("value.txt", {item["path"] for item in preview["files"]})
 
             completed = unwrap(await client.call_tool("dev_complete", {
                 "run_id": run_id, "attempt_id": token,
