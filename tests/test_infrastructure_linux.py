@@ -18,6 +18,7 @@ from mcp_lab.infrastructure_state import register_target, set_target_permissions
 
 _LINUX_OPERATIONS = [
     "linux.host",
+    "linux.modules",
     "linux.processes",
     "linux.services",
     "linux.journal",
@@ -81,6 +82,15 @@ class LinuxAdapterUnitTests(unittest.TestCase):
         adapter = LinuxAdapter(runner=_FakeRunner(stdout="Linux host 6.1.0 #1 SMP\n"))
         result = adapter.execute(self.target, "linux.host", {})
         self.assertIn("Linux host", result["host"]["uname"])
+
+    def test_module_inventory_uses_fixed_argv_and_excludes_addresses(self):
+        runner = _FakeRunner(stdout="snd_hda_intel 65536 2 - Live 0x01234\n")
+        adapter = LinuxAdapter(runner=runner)
+        result = adapter.execute(self.target, "linux.modules", {})
+        self.assertEqual(runner.calls, [["cat", "/proc/modules"]])
+        self.assertEqual(result["modules"], [{"name": "snd_hda_intel", "size_bytes": 65536, "references": 2}])
+        with self.assertRaises(InfrastructureOperationError):
+            adapter.execute(self.target, "linux.modules", {"path": "/proc/kallsyms"})
 
     def test_journal_pagination(self):
         stdout = "\n".join(f"Jan 01 00:00:{i:02d} host svc[{i}]: line" for i in range(20))

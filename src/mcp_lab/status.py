@@ -13,7 +13,7 @@ from mcp_lab import __version__
 
 
 # Version of the MCP tool contract. Version 6 adds full-mode workspace_rename.
-MCP_INTERFACE_VERSION = 6
+MCP_INTERFACE_VERSION = 7
 
 
 def current_project_root() -> Path:

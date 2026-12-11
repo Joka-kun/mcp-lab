@@ -134,6 +134,7 @@ def run_bounded_process(
     max_total_output_bytes: int | None = None,
     max_stream_output_bytes: int | None = None,
     input: bytes | None = None,
+    stdout_errors: str = "replace",
 ) -> ProcessResult:
     """Run fixed argv without a shell, draining both pipes under strict bounds.
 
@@ -292,6 +293,6 @@ def run_bounded_process(
 
     return ProcessResult(
         returncode=returncode,
-        stdout=output["stdout"].decode("utf-8", errors="replace"),
+        stdout=output["stdout"].decode("utf-8", errors=stdout_errors),
         stderr=output["stderr"].decode("utf-8", errors="replace"),
     )

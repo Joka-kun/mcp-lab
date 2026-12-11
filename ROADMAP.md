@@ -1,8 +1,34 @@
 # MCP Lab roadmap
 
+## Current session
+
+- The Sky MCP bridge exposes `sky_compare_pr` for direct, read-only comparison of the live MCP Lab checkout and a GitHub pull request. Verified through a fresh MCP session against PR #179: open draft, local HEAD `044b6047`, PR HEAD `81e63294`, 9 local-only and 417 PR-only commits.
+
+- Sky patch `50bf36f` is installed on the Sky host. A fresh MCP connection completed `git status --short` in OCI (run `run-9b113500402fbfb40eda9062d90f57ce`). The command reports the isolated snapshot with a temporary Git directory and explicitly identifies its scope. Source checkout status and history are separate.
+
+- `AGENTS.md` now states that Sky or its check environment should be repaired directly when needed, and that explicitly requested direct actions include agent-instruction updates.
+- Sky's check image now includes Git, pinned as `sha256:08911d37d86f1638f76ed687e29ed17bb93962ac44e11954b91723c171adc382`; the previous engine config is saved as `runtime/engine.before-git.json`. Doctor and Sky job `sky-git-repair-verification-20261211` passed; the job checked Git and Python. Sky still prohibits delegated changes to `AGENTS.md`.
+- Sky run `run-6d0b6b9599814708ae73e9077d5ea089` confirms `git status` fails because the sealed file snapshot has no Git repository. Sky source is available at `https://github.com/teo-nex/Sky` (installed source commit `50dead168bc34334a1093824f047fcdc9cb913d3`). Its contract denies `.git` paths and checks for extra files, so real checkout status needs an explicitly scoped design that preserves isolation. Do not treat a newly initialized repository as the original checkout.
+- Read-only reconciliation: GitHub `main` is `9ba815b9d19acbb8e00b1c9047176967cf03a19c13075fff2a847728981f115a`; PR #178 is merged and PR #179 is open as a draft. Local branch `fix/mcp-project-registration` is at `044b6047b9d7fa714bfaa6cc131573d8d43fa70de901823a486ca77e112bf675`, diverging from `main` by 1 main-only commit and 9 local-only commits, with uncommitted changes. Sky `git status` exits 128 in the isolated snapshot. Running production container `mcp-lab-live-mcp-1`, image `sha256:f9f30798db5e42b5fa7be40b0f234e9c96b4bf52af2514e2bcb0b57e2ae83aa4`, reports product `0.1.0`, interface 7, and `git_sha` `b92158b0dbcdb8031b9ca4d2ce3002d7d2a79bf6ee35b056e1e097ddaf761a91`. This reported 64-character value is not shown to be equivalent to the 40-character GitHub SHA; source equivalence is unconfirmed.
+
+## Draft PR #179 acceptance (MCP v9)
+
+- Local integration candidate `codex/pr179-integration` builds on PR head `81e63294` (main base `9ba815b9`). In a disposable environment, the full suite passed 711 of 713 tests (2 skipped) after fixing the Broker stat import, Compose regex and three stale Beads fixtures; separate infrastructure tests passed 170 of 171 (1 skipped). Strict pinned OpenSpec 2.3.0 validation passed 18/18, as did scratch list/show/validate/archive. Wheel and sdist builds and compileall passed. These are local candidate results, not live acceptance.
+- PR #178 is merged. Integration of draft [PR #179](https://github.com/Joka-kun/mcp-lab/pull/179) must retain typed host/system access within the infrastructure-control scope: registered named targets, fixed typed operations (never caller shell), scoped authorization, bounded audited execution and recovery. Keep existing Linux service/process/log observations and bounded network tools discoverable; do not replace them with a generic command interface. Authorization constraints remain; Core must remain unprivileged with no host root access or unrestricted host socket.
+- The effective PR Compose configuration (repository base plus mini-PC override) sets `network_mode: none` for both Core and Broker. The operator reports their running Core has network; that live state is distinct from candidate Compose and is not established by these local checks. On deployment, test the route from the running Core to the registered host path. No live acceptance or merge is claimed; operator review, rootless-broker and mini-PC MCP v9 end-to-end verification remain open.
+- Driver and OS update operations remain gaps. Any proposed driver/package operation needs a named target grant, typed preview, explicit confirmation for mutation, durable audit and a recovery/rollback path.
+
+## Unified MCP catalog (2026-12-10)
+
+- Interface v7 advertises one catalog for all registered projects. The work preserves invocation checks for older launch commands and replaces client-supplied test executables and host patch paths with inline diffs and an operator-pinned worker. Typed infrastructure operations retain named target grants.
+- Native Beads, the Unix broker, separate Docker verification and review, the exact-tree delivery preview and the unchanged original checkout passed in a disposable repository. [Verification](openspec/changes/unify-mcp-workflow/verification.md)
+- Olympus runs Core `b92158b0` (v7) and the existing tunnel now starts the unified server. Its stdio command returned 32 tools, 12 workspaces, four ready Beads tasks, a committed README and all 125 kernel modules. The operator confirmed the hosted ChatGPT file read. Production worker/reviewer configuration, an authenticated delivery channel and a Docker host target remain open.
+- The hosted catalog exposed `dev_read_file`. The client used the registered name instead of the UUID. The file adapter now accepts either selector and reports the canonical workspace ID. The workspace label was aligned with project `MCP_Lab` in place and the exact hosted parameters passed over the deployed stdio command.
+- GitHub has only `main` and no open PRs as checked on this date. Publication of this change remains an explicit operator action.
+
 ## Live Beads recovery and Scout preflight (2026-12-10)
 
-- Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The hosted Beads tool call remains to be checked. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
+- Verified the existing Dolt store and both coordination gates through UID-mapped mounts. Native ownership contention, backup and restore, and a cross-owner write followed by host read passed. MCP returned four ready tasks on deployed Core `b78ef292`. The operator confirmed the hosted ChatGPT call returned the same four tasks without errors. [Verification](openspec/changes/archive/2026-12-10-enable-live-beads-store/verification.md)
 - Dirty-tree Scout preflight measured 184.17 → 22.60 ms median by moving binary hashing after the clean-tree check. Shared Beads process environment across all three paths. Removed six generated package metadata files.
 - GitHub Actions rejected both PR checks before running a job because of account payment or spending limits. Local Docker tests, native qualification and Gitleaks completed.
 

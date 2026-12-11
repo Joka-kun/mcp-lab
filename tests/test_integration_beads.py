@@ -3,7 +3,7 @@
 Unlike the FakeBeads unit tests, this drives the real pinned ``bd``
 binary, the real SQLite run store and the real MCP tool surface: a task
 is created in a native Beads store, claimed through ``dev_claim``, the
-result is verified through ``dev_submit``, the lease is renewed through
+result is verified through ``dev_submit_patch``, the lease is renewed through
 ``dev_heartbeat`` and the task is CAS-closed through ``dev_complete``.
 
 Skipped unless ``MCP_LAB_TEST_BEADS_BIN`` points to the pinned ``bd``
@@ -49,6 +49,11 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(root / "state"),
             "MCP_LAB_ROOT": str(root),
+            "MCP_LAB_EXECUTION_MODE": "broker",
+            "MCP_LAB_BROKER_SOCKET": str(root / "broker.sock"),
+            "MCP_LAB_WORKER_IMAGE": "sha256:" + "a" * 64,
+            "MCP_LAB_WORKER_CHECK": '["/usr/local/bin/python", "-m", "unittest"]',
+            "MCP_LAB_WORKER_REVIEWER": "/opt/mcp-lab-review/review",
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -92,8 +97,6 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
         self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
 
-        patch_file = root / "candidate.patch"
-        patch_file.write_text(PATCH)
         workspace_id = register_workspace("local", repo).id
 
         installer = patch(
@@ -116,9 +119,6 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             claimed = unwrap(await client.call_tool("dev_claim", {
                 "task_id": task_id, "workspace_id": workspace_id,
-                "worker_image": "fixture",
-                "check": ["/usr/local/bin/python", "-m", "pytest"],
-                "patch_path": str(patch_file),
             }))
             self.assertEqual(claimed["status"], "claimed", claimed)
             run_id, token = claimed["run_id"], claimed["attempt_id"]
@@ -130,12 +130,12 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 beads_service_principal(),
             )
 
-            with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+            with patch("mcp_lab.orchestrator._launch", return_value=SimpleNamespace(
                 stdout="checked\n", stderr="", returncode=0,
             )):
-                submitted = unwrap(await client.call_tool("dev_submit", {
+                submitted = unwrap(await client.call_tool("dev_submit_patch", {
                     "run_id": run_id, "attempt_id": token,
-                    "patch_path": str(patch_file),
+                    "patch": PATCH,
                 }))
             self.assertEqual(submitted["status"], "verified", submitted)
 

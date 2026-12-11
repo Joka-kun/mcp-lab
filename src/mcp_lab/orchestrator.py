@@ -119,6 +119,7 @@ def start_run(
     resource_memory_bytes: int | None = None,
     resource_cpus: float | None = None,
     resource_timeout_seconds: int | None = None,
+    mcp_workflow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     request = request.strip()
     if not request or len(request) > 16000:
@@ -180,6 +181,8 @@ def start_run(
         ]
         if spec_change is not None:
             identity.append(spec_change)
+        if mcp_workflow:
+            identity.append(mcp_workflow)
         fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         previous = run_store.find_submission(workspace_id, request_key)
         if previous is not None:
@@ -204,6 +207,8 @@ def start_run(
     }
     if beads_task is not None:
         run["beads_task"] = beads_task
+    if mcp_workflow:
+        run["mcp_workflow"] = mcp_workflow
     if beads_root is not None:
         run["beads_admission"] = {
             "root": str(beads_root.resolve()),
@@ -613,6 +618,7 @@ class _LeaseWatchdog:
 def resume_run(
     run_id: str, patch: Path | None, executor: str | None, *,
     recover: bool = False, require_beads_attempt: str | None = None,
+    patch_content: bytes | None = None,
 ) -> dict[str, Any]:
     from mcp_lab.broker import BrokerError
     with _locked_run(run_id) as (directory, run):
@@ -626,7 +632,7 @@ def resume_run(
             raise ValueError("cancelled workflow runs cannot be resumed")
         if run["status"] == "verified":
             revising = run.get("review", {}).get("decision") == "changes_requested"
-            if not revising or (patch is None and executor is None):
+            if not revising or (patch is None and executor is None and patch_content is None):
                 return run
         attempts = run["attempts"]
         if run["status"] == "running" and attempts:
@@ -639,10 +645,12 @@ def resume_run(
                 _save(directory, run)
                 return run
             raise ValueError("attempt limit reached; retained evidence is available through status")
-        if patch is not None and executor is not None:
+        if sum(item is not None for item in (patch, executor, patch_content)) > 1:
             raise ValueError("choose either a patch or an executor")
         selected_executor = _workflow_executable(executor, run.get("worker_image")) if executor is not None else None
-        candidate = _read_patch(patch) if patch is not None else None
+        candidate = _read_patch(patch) if patch is not None else patch_content
+        if candidate is not None and not 0 < len(candidate) <= _MAX_PATCH:
+            raise ValueError("candidate must be a non-empty patch of at most 2 MiB")
         if candidate is None and selected_executor is None:
             saved = _saved_candidate(directory, run)
             if saved is not None:
@@ -776,16 +784,8 @@ def _require_checkout(checkout: Path, home: Path, tree: str, base: str) -> None:
         raise ValueError("the candidate checkout changed")
 
 
-def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, Path, Path, str]:
-    if run["status"] != "verified":
-        raise ValueError("the workflow must pass verification first")
-    _, root = resolve_workspace(run["workspace_id"])
-    if str(root) != run["workspace_path"] or stage.is_relative_to(root):
-        raise ValueError("registered workspace path changed after the run started")
+def _verified_patch(directory: Path, run: dict[str, Any]) -> bytes:
     attempt = run["attempts"][-1]
-    tree = attempt["verified_tree"]
-    checkout, home = _checkout(root, stage, run["base_commit"])
-    patch = stage / "verified.patch"
     result_path = (
         directory / f"attempt-{len(run['attempts'])}" / "candidate.patch"
         if attempt.get("input") in {"patch", "executor"}
@@ -794,14 +794,31 @@ def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, 
     result = _read_patch(result_path)
     if "result_sha256" in run and run["result_sha256"] != hashlib.sha256(result).hexdigest():
         raise ValueError("the verified patch checksum changed")
+    return result
+
+
+def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, Path, Path, str]:
+    if run["status"] != "verified":
+        raise ValueError("the workflow must pass verification first")
+    _, root = resolve_workspace(run["workspace_id"])
+    if str(root) != run["workspace_path"] or stage.is_relative_to(root):
+        raise ValueError("registered workspace path changed after the run started")
+    tree = run["attempts"][-1]["verified_tree"]
+    checkout, home = _checkout(root, stage, run["base_commit"])
+    patch = stage / "verified.patch"
+    result = _verified_patch(directory, run)
     _write(patch, result)
     _git(checkout, home, "apply", "--index", "--", str(patch))
     _require_checkout(checkout, home, tree, run["base_commit"])
     return checkout, home, patch, tree
 
 
-def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
+def review_run(
+    run_id: str, reviewer: str, *, require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
         reviewer = _workflow_executable(reviewer, run.get("worker_image"))
         if run.get("delivery"):
             raise ValueError("review is locked after publication starts")
@@ -819,7 +836,7 @@ def review_run(run_id: str, reviewer: str) -> dict[str, Any]:
                     [reviewer], checkout, home, image=run.get("worker_image"),
                     memory_bytes=run.get("resource_memory_bytes"),
                     workspace_id=run["workspace_id"],
-                    idempotency_key=f"{run['id']}:review",
+                    idempotency_key=f"{run['id']}:review:{run['attempts'][-1]['id']}",
                     expected_tree=tree,
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),

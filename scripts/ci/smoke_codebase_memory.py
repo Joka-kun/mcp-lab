@@ -305,7 +305,7 @@ async def verify_mcp_lab_gateway(
     async with Client(params) as client:
         listing = await asyncio.wait_for(client.list_tools(), timeout=90)
         names = {tool.name for tool in listing.tools}
-        required = {"workspace_register", "codebase_search", "codebase_trace"}
+        required = {"workspace_list", "codebase_search", "codebase_trace"}
         missing = required - names
         if missing:
             raise RuntimeError(f"MCP Lab graph gateway tools missing: {sorted(missing)}")

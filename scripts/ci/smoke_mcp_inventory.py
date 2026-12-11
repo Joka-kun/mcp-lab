@@ -47,15 +47,14 @@ async def main() -> None:
                 "infrastructure_targets", "infrastructure_policy",
                 "dev_tasks", "dev_context", "dev_results", "dev_queue",
             }
-            if not read_only:
-                expected_tools.update({
-                    "workspace_register", "workspace_unregister", "workspace_rename", "project_attach",
-                    "infrastructure_plan", "infrastructure_confirm",
-                    "infrastructure_recovery", "infrastructure_execute",
-                    "infrastructure_reconcile",
-                    "dev_claim", "dev_submit", "dev_heartbeat",
-                    "dev_resume", "dev_complete",
-                })
+            expected_tools.update({
+                "workspace_unregister", "workspace_rename", "project_attach",
+                "infrastructure_plan", "infrastructure_confirm",
+                "infrastructure_recovery", "infrastructure_execute",
+                "infrastructure_reconcile",
+                "dev_claim", "dev_submit_patch", "dev_heartbeat",
+                "dev_resume", "dev_complete", "dev_read_file", "dev_review", "dev_publish_preview",
+            })
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")
 
@@ -144,7 +143,7 @@ async def main() -> None:
 
     print(
         "MCP Lab canonical STDIO: "
-        f"{14 if read_only else 26} tools, three installed candidates, "
+        f"{len(names)} tools, three installed candidates, "
         "one agent-side integration: PASS"
     )
 

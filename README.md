@@ -21,10 +21,10 @@ MCP Lab includes:
 - A project-local artifact installer that verifies pinned release SHA-256 and byte size, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable from the archive.
 - A wheel that includes the canonical component manifest and can run without a source checkout.
 - An MCP Lab-owned workspace registry backed by embedded SQLite in the user's state directory.
-- Explicit workspace add/list operations in both CLI and MCP, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
+- Explicit workspace add on the CLI and catalog attachment in MCP, with workspace listing in both, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-Interface v6 serves 30 tools in full mode, 16 in read-only mode and 17 in project-management mode. They are the status and inventory reads (lab_status, developer_components, workspace_list, workspace_unregister_preview, host_diagnostics, docker_inventory, codebase_search, codebase_trace), the workflow reads and writes (dev_tasks, dev_context, dev_results, dev_queue, dev_claim, dev_submit, dev_heartbeat, dev_resume, dev_complete), workspace registration and guarded removal (workspace_register, workspace_rename, workspace_unregister), project listing and discovery (project_list, project_discover), local Git attachment (project_attach), and the infrastructure tools (infrastructure_targets, infrastructure_policy, plus infrastructure_plan, infrastructure_confirm, infrastructure_recovery, infrastructure_execute and infrastructure_reconcile outside read-only mode). Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool sets are pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
+Interface v7 serves a single tool catalog for project discovery, attachment, source-to-review, diagnostics and typed infrastructure operations. The canonical tool catalog is pinned by `tests/test_server.py`. Each call checks its registered workspace, target grant or task lease as applicable. Docker inventory requires an explicitly configured SSH context and never falls back to the local socket. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then optionally publish it as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
@@ -85,9 +85,9 @@ mcp-lab project attach team-tool --path /absolute/path/to/team-tool --repo owner
 mcp-lab project list
 ~~~
 
-Call `project_discover(query)` to find Git roots inside the read-only directory configured by `MCP_LAB_PROJECTS_ROOT`. Search matches relative paths and existing project names. Select the desired result and pass its name and path to `project_attach(name, path)`. Discovery and listing are available in every profile. Attachment reuses the same SQLite registry as the CLI.
+Call `project_discover(query)` to find Git roots inside the read-only directory configured by `MCP_LAB_PROJECTS_ROOT`. Search matches relative paths and existing project names. Select the desired result and pass its name and path to `project_attach(name, path)`. Discovery and listing are available on every connection. Attachment reuses the same SQLite registry as the CLI.
 
-For an authenticated client that only needs project writes, start the canonical server with `mcp-lab server run --project-management`. This profile constrains attachment to the configured catalog and keeps all other tools read-only. Catalog traversal covers two levels and skips hidden entries, symlinks and linked Git metadata. Remote-only and hybrid attachment remain CLI operations.
+Catalog traversal covers two levels and skips hidden entries, symlinks and linked Git metadata. Remote-only and hybrid attachment remain CLI operations.
 
 The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
 
@@ -169,11 +169,11 @@ docker compose run --rm -T mcp status
 docker compose run --rm -T mcp server run
 ~~~
 
-Use the last command as the MCP client's stdio transport. The container runs as UID 65532 with a read-only filesystem, a dedicated state volume, no network and no exposed ports. The default profile can report status and persist the registry without any external service. Native components and repository mounts require an explicit operator configuration. The source-install route above supports component installation and local workspaces.
+Use the last command as the MCP client's stdio transport. The container runs as UID 65532 with a read-only filesystem, a dedicated state volume, no network and no exposed ports. The server can report status and persist the registry without any external service. Native components and repository mounts require an explicit operator configuration. The source-install route above supports component installation and local workspaces.
 
-For a private ChatGPT connection, run the official `tunnel-client` on the host and use `mcp-lab server run --read-only` as its stdio command. If using Compose, the equivalent command is `docker compose run --rm -T mcp server run --read-only` from the directory containing the Compose file. The tunnel client uses a Platform Tunnel ID and a runtime API key with tunnel access. In ChatGPT, select that Tunnel ID in the workspace's custom MCP connection. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+For a private ChatGPT connection, run the official `tunnel-client` on the host and use `mcp-lab server run` as its stdio command. In the Compose deployment use `docker compose exec -T mcp mcp-lab server run`. The tunnel client uses a Platform Tunnel ID and a runtime API key with tunnel access. In ChatGPT, select that Tunnel ID in the workspace's custom MCP connection. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
-For project management, use a standalone authenticated connection with `mcp-lab server run --project-management` as its stdio command. In the Compose deployment the command is `docker compose exec -T mcp mcp-lab server run --project-management`. Refresh the client tool catalog after configuring this profile and confirm that it publishes `project_discover`, `project_list` and `project_attach`.
+Existing launch flags `--read-only` and `--project-management` preserve the authorization ceiling for old connections. The catalog is identical across connections. After updating the launch command, refresh the client tool catalog. [Workflow and operator setup](docs/mcp-workflow.md)
 
 The deployment binds the configured project catalog at its identical host path with read-only access. Other installations can opt in by setting `MCP_LAB_PROJECTS_ROOT` to their approved local catalog. Project registration stores metadata. Code indexing is a separate, explicit operation.
 
@@ -209,7 +209,7 @@ If draft publication loses its response, `mcp-lab workflow list` shows pending p
 
 Use `mcp-lab doctor` on the operator host for CPU, disk, state directory and Docker availability indicators.
 
-To qualify a prebuilt image with fresh product state and no network, run `MCP_LAB_IMAGE=mcp-lab:local bash scripts/ci/accept_clean_room.sh` on a native Docker host. It checks the engine and image architectures match, boots with a disposable state volume, verifies the bundled component health, and checks the read-only MCP STDIO surface using the SDK inside the image. It does not build or download the image. Native ARM64 qualification requires an ARM64 Docker Engine.
+To qualify a prebuilt image with fresh product state and no network, run `MCP_LAB_IMAGE=mcp-lab:local bash scripts/ci/accept_clean_room.sh` on a native Docker host. It checks the engine and image architectures match, boots with a disposable state volume, verifies the bundled component health, and checks the MCP STDIO catalog with a read-only connection using the SDK inside the image. It does not build or download the image. Native ARM64 qualification requires an ARM64 Docker Engine.
 
 See [backup and recovery](docs/recovery.md) for a tested restore and rollback procedure.
 

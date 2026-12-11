@@ -67,6 +67,14 @@ def _parser() -> argparse.ArgumentParser:
     infra_targets = infra_commands.add_parser("targets", help="list registered infrastructure targets and grants")
     infra_targets.add_argument("--include-disabled", action="store_true")
     infra_targets.set_defaults(handler="infra_targets")
+    infra_register = infra_commands.add_parser("register", help="register one read-only diagnostic target")
+    infra_register.add_argument("name")
+    infra_register.add_argument("--provider", choices=("linux", "docker"), required=True)
+    infra_register.add_argument("--endpoint", required=True, help="local or a pinned ssh:// target")
+    infra_register.add_argument("--host-key-sha256")
+    infra_register.add_argument("--credential-ref")
+    infra_register.add_argument("--operation", action="append", required=True, help="explicit read-only grant")
+    infra_register.set_defaults(handler="infra_register")
     infra_policy = infra_commands.add_parser("policy", help="evaluate one target/operation policy without executing")
     infra_policy.add_argument("target_id")
     infra_policy.add_argument("operation_id")
@@ -287,6 +295,7 @@ def _parser() -> argparse.ArgumentParser:
     workflow_publish.add_argument("--repo", required=True, help="GitHub repository in owner/name form")
     workflow_publish.add_argument("--base", required=True, help="target GitHub branch")
     workflow_publish.add_argument("--confirm", action="store_true")
+    workflow_publish.add_argument("--expected-tree", help="exact tree from the approved delivery preview")
     workflow_publish.set_defaults(handler="workflow_publish")
 
     workflow_reconcile = workflow_commands.add_parser("reconcile", help="find a draft PR for a recorded publication without writing to GitHub")
@@ -302,9 +311,9 @@ def _parser() -> argparse.ArgumentParser:
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
     server_profile = server_run.add_mutually_exclusive_group()
-    server_profile.add_argument("--read-only", action="store_true", help="expose only read tools for a remote client")
+    server_profile.add_argument("--read-only", action="store_true", help="retain the read-only permission ceiling for an existing connection")
     server_profile.add_argument("--project-management", action="store_true",
-                                help="add catalog-scoped project attachment to the read-only profile")
+                                help="retain the attachment-only permission ceiling for an existing connection")
     server_run.set_defaults(handler="server_run")
     broker = commands.add_parser("broker", help="run the Host Execution Broker service")
     broker_commands = broker.add_subparsers(dest="broker_action", required=True)
@@ -477,7 +486,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.handler == "workflow_publish":
                 from mcp_lab.delivery import publish_run
 
-                run = publish_run(args.run_id, args.repo, args.base, args.confirm)
+                run = publish_run(args.run_id, args.repo, args.base, args.confirm, expected_tree=args.expected_tree)
             elif args.handler == "workflow_reconcile":
                 from mcp_lab.delivery import reconcile_run
 
@@ -516,6 +525,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             from mcp_lab.infrastructure_state import list_targets
 
             _print_json([asdict(item) for item in list_targets(include_disabled=args.include_disabled)])
+            return 0
+        if args.handler == "infra_register":
+            from mcp_lab.infrastructure_operations import operation_definition
+            from mcp_lab.infrastructure_state import register_target
+
+            if any(operation_definition(item).risk != "read-only" for item in args.operation):
+                raise ValueError("diagnostic target registration accepts read-only operations")
+            target = register_target(
+                args.name, args.provider, args.endpoint, host_key_sha256=args.host_key_sha256,
+                credential_ref=args.credential_ref, allowed_operations=args.operation,
+            )
+            _print_json(asdict(target))
             return 0
         if args.handler == "infra_policy":
             from mcp_lab.infrastructure_control import evaluate_operation
