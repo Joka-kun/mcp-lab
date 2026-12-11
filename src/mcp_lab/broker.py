@@ -111,10 +111,14 @@ class BrokerConfig:
         if any(not isinstance(group, int) or group < 0 or group > 65535
                for group in self.rootless_worker_groups):
             raise ValueError("rootless_worker_groups must contain numeric GIDs in the range 0..65535")
+        # staging_gid names the shared staging/execution group on the host: a
+        # non-rootless broker uses a host GID (e.g. the Docker socket group),
+        # which may exceed the 16-bit container GID range that applies to
+        # rootless_worker_groups.
         if self.staging_gid is not None and (
-            not isinstance(self.staging_gid, int) or self.staging_gid < 0 or self.staging_gid > 65535
+            not isinstance(self.staging_gid, int) or self.staging_gid < 0 or self.staging_gid > 2147483647
         ):
-            raise ValueError("staging_gid must be a numeric GID in the range 0..65535")
+            raise ValueError("staging_gid must be a numeric GID in the range 0..2147483647")
 
 
 @dataclass
