@@ -50,7 +50,10 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["product"], "MCP Lab")
         self.assertEqual(payload["core_status"], "ready")
         self.assertEqual(payload["state_status"], "ready")
-        self.assertEqual(payload["component_integrity_status"], "not_checked")
+        # Nothing is installed under the disposable test root, so binary components
+        # are unavailable while the vendored Superpowers bundle verifies by pinned
+        # blob SHA; the real aggregate is therefore partial, not not_checked.
+        self.assertEqual(payload["component_integrity_status"], "partial")
         self.assertEqual(payload["registered_workspace_count"], 0)
         self.assertEqual(payload["developer_component_count"], 4)
         self.assertEqual(payload["qualified_developer_component_count"], 4)

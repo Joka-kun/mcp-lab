@@ -134,7 +134,13 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     component_data = unwrap_result(components)
                     self.assertEqual(len(component_data), 4)
                     self.assertTrue(all(item["installed"] is False for item in component_data))
-                    self.assertTrue(all(item["integrity_verified"] is False for item in component_data))
+                    # Binary components are not installed in the disposable root
+                    # (unavailable), while the agent-side Superpowers bundle verifies
+                    # by its pinned Git blob SHAs.
+                    self.assertTrue(all(
+                        item["integrity_verified"] is (item["id"] == "superpowers")
+                        for item in component_data
+                    ))
 
                     workspace_data = register_workspace("example", Path(workspace))
                     self.assertEqual(workspace_data.name, "example")
@@ -483,7 +489,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 ]) as inventory:
                     status = lab_status_snapshot()
             inventory.assert_called_once_with(ROOT, verify_integrity=False)
-            self.assertEqual(status.component_integrity_status, "not_checked")
+            # The integrity aggregate runs independently of the patched inventory:
+            # with nothing installed under the repository root it reports partial.
+            self.assertEqual(status.component_integrity_status, "partial")
 
     def test_server_initialize_and_tools_list_defer_domain_adapter_imports(self):
         with tempfile.TemporaryDirectory() as state_dir:
@@ -647,7 +655,10 @@ if eager:
                     self.assertEqual(status["core_status"], "ready")
                     self.assertEqual(status["state_status"], "ready")
                     self.assertEqual(status["installed_developer_component_count"], 0)
-                    self.assertEqual(status["component_integrity_status"], "not_checked")
+                    # Nothing is installed under the disposable root, so the real
+                    # aggregate is partial (binary components unavailable, vendored
+                    # Superpowers verified by blob SHA), not not_checked.
+                    self.assertEqual(status["component_integrity_status"], "partial")
                     self.assertEqual(status["agent_side_developer_component_count"], 1)
                     self.assertEqual(status["registered_workspace_count"], 0)
 
