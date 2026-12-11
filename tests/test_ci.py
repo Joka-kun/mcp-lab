@@ -77,6 +77,17 @@ class WorkflowCITests(unittest.TestCase):
         self.responses(self.check())
         self.assertEqual(inspect_run_ci("test-run", [])["status"], "observed")
 
+    def test_object_receipt_extracts_the_same_pull_request_number(self):
+        self.run["delivery"]["pull_request"] = {
+            "url": "https://github.com/Example/Project/pull/42", "number": 42, "draft": True,
+        }
+        self.responses(self.check())
+        result = inspect_run_ci("test-run", ["tests"])
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["pull_request"], "https://github.com/Example/Project/pull/42")
+        calls = [call.args[3:] for call in self.github.call_args_list]
+        self.assertEqual(calls[0], ("--method", "GET", "repos/example/project/pulls/42"))
+
 
 if __name__ == "__main__":
     unittest.main()

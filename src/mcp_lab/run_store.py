@@ -189,6 +189,8 @@ def recent_runs(limit: int) -> list[dict[str, Any]]:
                       json_extract(payload, '$.spec_change') AS spec_change,
                       CASE WHEN json_type(payload, '$.delivery') = 'object'
                            THEN CASE WHEN json_type(payload, '$.delivery.pull_request') = 'text'
+                                       OR (json_type(payload, '$.delivery.pull_request') = 'object'
+                                           AND json_type(payload, '$.delivery.pull_request.url') = 'text')
                                      THEN 'published' ELSE 'pending' END
                            END AS delivery_status
                FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",

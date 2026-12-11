@@ -124,8 +124,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status_data["state_status"], "ready")
                     self.assertEqual(status_data["mcp_interface_version"], 9)
                     self.assertEqual(status_data["developer_component_count"], 4)
-                    # Beads, OpenSpec and Superpowers are the manifest components verified as qualified.
-                    self.assertEqual(status_data["qualified_developer_component_count"], 3)
+                    # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
+                    self.assertEqual(status_data["qualified_developer_component_count"], 4)
                     self.assertEqual(status_data["registered_workspace_count"], 0)
                     self.assertEqual(status_data["build_git_sha"], "unknown")
 
