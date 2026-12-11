@@ -20,11 +20,25 @@ from mcp_lab.state import (
 )
 
 
-def _inventory(root: Path, *, hash_files: bool = True) -> dict[str, str]:
-    _assert_owned_private(root, directory=True)
+def _inventory(root: Path, *, hash_files: bool = True, owner_only: bool = True) -> dict[str, str]:
+    def check(path: Path) -> None:
+        if owner_only:
+            _assert_owned_private(path, directory=path.is_dir())
+            return
+        # Derived component state (Codebase Memory, Beads) keeps its own
+        # permissive modes; only the type and owner invariants are enforced.
+        info = path.lstat()
+        if path.is_dir() != stat.S_ISDIR(info.st_mode) or (
+            not path.is_dir() and not stat.S_ISREG(info.st_mode)
+        ):
+            raise PermissionError(f"MCP Lab backup path has an unsafe file type: {path.name}")
+        if info.st_uid != os.getuid():
+            raise PermissionError(f"MCP Lab backup path is not owned by the current user: {path.name}")
+
+    check(root)
     records = {}
     for path in sorted(root.rglob("*")):
-        _assert_owned_private(path, directory=path.is_dir())
+        check(path)
         if hash_files and path.is_file():
             with path.open("rb") as stream:
                 records[path.relative_to(root).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -180,12 +194,12 @@ def create_backup(
             shutil.copytree(cbm_source, cbm_destination, ignore=shutil.ignore_patterns("runtime"))
         manifest = {"schema": 1, "state_dir": str(source), "files": _inventory(content)}
         if cbm_destination.is_dir():
-            manifest["codebase_memory_files"] = _inventory(cbm_destination)
+            manifest["codebase_memory_files"] = _inventory(cbm_destination, owner_only=False)
         if managed_beads is not None:
             manifest["beads_workspace"] = {"id": workspace_id, "path": str(workspace)}
         if beads_backup is not None:
             _copy_beads_backup(beads_backup, bundle / "beads")
-            manifest["beads_files"] = _inventory(bundle / "beads")
+            manifest["beads_files"] = _inventory(bundle / "beads", owner_only=False)
             if not manifest["beads_files"]:
                 raise ValueError("the Beads backup directory is empty")
         receipt = bundle / "manifest.json"
@@ -211,7 +225,7 @@ def _read_manifest(bundle: Path) -> dict:
         raise ValueError("backup manifest or file checksums do not match")
     beads = bundle / "beads"
     if "beads_files" in manifest or beads.exists() or beads.is_symlink():
-        if not isinstance(manifest.get("beads_files"), dict) or _inventory(beads) != manifest["beads_files"]:
+        if not isinstance(manifest.get("beads_files"), dict) or _inventory(beads, owner_only=False) != manifest["beads_files"]:
             raise ValueError("Beads backup file checksums do not match")
     return manifest
 
@@ -224,7 +238,7 @@ def verify_backup(bundle: Path) -> dict:
     _check_database(content / "state.sqlite3")
     if "codebase_memory_files" in manifest:
         cbm = (bundle / "codebase-memory").absolute()
-        if _inventory(cbm) != manifest["codebase_memory_files"]:
+        if _inventory(cbm, owner_only=False) != manifest["codebase_memory_files"]:
             raise ValueError("Codebase Memory backup checksums do not match")
     return manifest
 
@@ -250,7 +264,7 @@ def restore_backup(bundle: Path) -> Path:
         if cbm_destination.exists() or cbm_destination.is_symlink():
             raise ValueError("move the current Codebase Memory state aside before restoring")
         shutil.copytree(bundle / "codebase-memory", cbm_destination)
-        if _inventory(cbm_destination) != manifest["codebase_memory_files"]:
+        if _inventory(cbm_destination, owner_only=False) != manifest["codebase_memory_files"]:
             raise ValueError("Codebase Memory backup checksums do not match")
     return destination
 
@@ -266,7 +280,7 @@ def restore_beads(bundle: Path, *, project_root: Path, workspace_id: str) -> Non
             raise ValueError("the bundle does not contain a Beads backup")
         staged = Path(temp) / "beads"
         _copy_beads_backup(bundle / "beads", staged)
-        if _inventory(staged) != manifest["beads_files"]:
+        if _inventory(staged, owner_only=False) != manifest["beads_files"]:
             raise ValueError("Beads backup file checksums do not match")
         command = _beads_runner(project_root, workspace_id, workspace, temp, initialize=True)
         command("restore", str(staged), "--force")
