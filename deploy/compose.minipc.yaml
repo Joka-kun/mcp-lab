@@ -15,6 +15,9 @@ services:
       MCP_LAB_TEST_PROFILES_JSON: >-
         {"python-unit":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","-c","import sys,unittest; sys.path.insert(0,'src'); suite=unittest.defaultTestLoader.discover('tests'); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"]},"selfhost-proof":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","/source/scripts/selfhost/check.py"]}}
       MCP_LAB_DEFAULT_TEST_PROFILE: python-unit
+      # Independent reviewer for dev_review: runs inside the worker image and
+      # re-runs the unit suite in the isolated review checkout.
+      MCP_LAB_REVIEWER: /opt/mcp-lab-review/review
       # The project repo is owned by core (1000); the Core runs as 65532.
       # Scoped safe.directory lets the Core fetch from the repo without
       # git refusing dubious ownership. Targeted to the single repo path.

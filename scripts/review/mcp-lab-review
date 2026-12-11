@@ -1,0 +1,77 @@
+#!/opt/mcp-lab/.venv/bin/python
+"""Independent reviewer for MCP Lab developer-workflow candidates.
+
+The orchestrator launches this executable inside the isolated review
+checkout (the base commit with the verified patch applied) with
+``MCP_LAB_REQUEST_FILE`` and ``MCP_LAB_PATCH_FILE`` set. It re-runs the
+project's unit test suite against the patched tree and prints exactly one
+JSON verdict on stdout:
+
+    {"decision": "approved" | "changes_requested", "summary": "..."}
+
+A verdict always exits 0 — the decision travels inside the JSON. Infrastructure
+failures (missing inputs, checkout drift, suite crash or budget overrun) exit
+non-zero so the orchestrator records the review as failed instead of
+approving blindly. The reviewer never writes to the checkout or the patch.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+# Same interpreter and discovery strategy as the python-unit worker profile;
+# sys.executable is the pinned venv interpreter that launched this reviewer.
+CHECK = [
+    sys.executable, "-c",
+    "import sys,unittest; sys.path.insert(0,'src'); "
+    "suite=unittest.defaultTestLoader.discover('tests'); "
+    "result=unittest.TextTestRunner(verbosity=1).run(suite); "
+    "sys.exit(not result.wasSuccessful())",
+]
+# The broker budgets the whole reviewer at 180s; stay under it so a slow suite
+# still yields an explicit verdict instead of being killed mid-run.
+SUITE_TIMEOUT_SECONDS = 170
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60)
+
+
+def main() -> int:
+    patch_file = os.environ.get("MCP_LAB_PATCH_FILE", "")
+    if not patch_file or not Path(patch_file).is_file():
+        print(f"reviewer: missing MCP_LAB_PATCH_FILE ({patch_file!r})", file=sys.stderr)
+        return 2
+    # The orchestrator applies the verified patch before launching us; confirm
+    # the checkout really carries it before trusting the suite results.
+    applied = _git("apply", "--reverse", "--check", "--", patch_file)
+    if applied.returncode != 0:
+        detail = (applied.stderr or applied.stdout).strip()
+        print(f"reviewer: verified patch is not applied to the checkout: {detail}", file=sys.stderr)
+        return 2
+    try:
+        suite = subprocess.run(CHECK, capture_output=True, text=True, timeout=SUITE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        verdict = {
+            "decision": "changes_requested",
+            "summary": f"unit test suite exceeded the {SUITE_TIMEOUT_SECONDS}s review budget.",
+        }
+        print(json.dumps(verdict))
+        return 0
+    output = (suite.stderr or "") + (suite.stdout or "")
+    tail = output[-4000:]
+    if suite.returncode == 0:
+        summary = f"unit test suite passed on the patched checkout.\n{tail}"
+        decision = "approved"
+    else:
+        summary = f"unit test suite failed on the patched checkout (exit {suite.returncode}).\n{tail}"
+        decision = "changes_requested"
+    print(json.dumps({"decision": decision, "summary": summary}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
