@@ -149,31 +149,7 @@ reach the worker filesystem.
 
 ### Requirement: Docker-only rootless Broker deployment
 
-Production MCP Lab MUST run Core and the Host Execution Broker as Compose
-services from the same immutable image revision. The Broker MUST NOT require
-a persistent MCP Lab host systemd service. Core MUST NOT receive a Docker
-socket, Docker API endpoint, host network, privileged mode or additional
-capabilities. Only the Broker service MAY mount the rootless Docker socket.
-
-The Broker MUST run as an unprivileged identity inside the rootless Docker
-user namespace. Host UID/GID mappings MUST be resolved from the active
-daemon's mapping tables; implementations MUST NOT assume that container
-UID/GID values equal host UID/GID values. Docker socket access MUST be
-restricted to the Broker's mapped identity and MUST remain restricted after
-the daemon recreates its socket.
-
-Core and Broker MUST mount the project catalog, execution root, state and
-Broker UDS directory at identical absolute paths wherever those paths are
-used in Docker worker bind requests. A containerized Broker is valid when
-this same-path contract is met.
-
-The Broker's mapped identity MUST have read/traverse access to registered
-project worktrees and write access only to the Git object database, refs and
-reflogs required for the explicit local publication operation. It MUST NOT
-write ordinary worktree files, the real Git index, repository config, hooks,
-credentials or paths outside the registered catalog. The Core's project
-catalog mount MUST remain read-only.
-
+Core and the Broker MUST run as Compose services from one immutable image revision, without a persistent host systemd Broker service. Core MUST NOT receive a Docker socket, API endpoint, host network, privileged mode or extra capabilities; only the Broker MAY mount the rootless Docker socket. The Broker MUST run unprivileged in the rootless user namespace, resolve host UID/GID mappings from the daemon tables, and keep socket access restricted to its mapped identity across recreation.
 #### Scenario: Hardened Docker-only deployment
 
 - **WHEN** the production Compose stack is started

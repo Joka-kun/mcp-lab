@@ -261,7 +261,7 @@ MCP Lab MUST expose independent review, a read-only publication preview, a bound
 
 ### Requirement: Confirmed local Git publication
 
-MCP Lab MUST expose a local publication operation for a registered workspace when no GitHub destination is configured. The operation MUST require the current attempt token and explicit user confirmation. It MUST create a deterministic branch and commit whose sole parent is the recorded base commit and whose tree equals the independently verified tree. It MUST use a fixed host-broker operation, a temporary Git index and create-only ref update; it MUST NOT execute arbitrary shell commands or modify the user's current worktree or index.
+MCP Lab MUST expose a local publication operation for a registered workspace with no GitHub destination. It MUST require the current attempt token and explicit user confirmation, and create a deterministic branch and commit whose sole parent is the recorded base and whose tree equals the independently verified tree, using a fixed broker operation, a temporary Git index and create-only ref update; it MUST NOT run arbitrary shell commands or modify the user's worktree or index.
 
 #### Scenario: Confirmed local branch creation
 

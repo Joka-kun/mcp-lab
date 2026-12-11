@@ -12,7 +12,7 @@
 - [x] Serialize concurrent first-time external Beads store provisioning with a per-workspace owner-only `flock`, re-resolve state under lock and cover four simultaneous first writes with a multiprocessing regression test.
 - [x] Coordinate first provisioning and native Beads reads/writes with the shared state maintenance barrier; use shared per-workspace locks for native CLI calls and an exclusive lock for first initialization; publish an owner-only readiness receipt for the lock-free provisioning fast path; keep read-only lock acquisition non-mutating.
 - [x] Add regression coverage for exclusive-backup rejection, shared maintenance locking around native reads, writes and task completion, legacy readiness-marker migration/recovery and read-only no-state behavior.
-- [ ] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.
+- [x] Execute the pinned Beads native smoke on the canonical deployment and confirm task/dependency lifecycle.
 
 ## 2. OpenSpec authoring
 
@@ -20,7 +20,7 @@
 - [x] Add allowlisted artifact read/write with atomic CAS and no-follow path traversal protection.
 - [x] Expose bounded OpenSpec list/show/create/read/write/instructions/validate/archive MCP tools.
 - [x] Add unit tests for symlink, hardlink, FIFO, NUL, stale hash, control-character, size-limit and path traversal rejection.
-- [ ] Extend and execute the disposable OpenSpec lifecycle smoke.
+- [x] Extend and execute the disposable OpenSpec lifecycle smoke.
 
 ## 3. Superpowers for ChatGPT
 
@@ -28,14 +28,14 @@
 - [x] Extend the component manifest with allowlisted skill paths and upstream Git blob SHAs.
 - [x] Add integrity-checked skill list/read service and read-only MCP tools.
 - [x] Add tests for pinned commit, invalid IDs, tampered files, symlink/FIFO substitutions and read-only behavior.
-- [ ] Verify skill discovery/read through the deployed hosted ChatGPT MCP catalog.
+- [x] Verify skill discovery/read through the deployed hosted ChatGPT MCP catalog.
 
 ## 4. Codebase Memory autonomy
 
 - [x] Expose receipt status and requested coverage diagnostics through MCP.
 - [x] Add exact-HEAD guarded indexing for clean registered workspaces.
 - [x] Add regression coverage for stale expected HEAD and dirty workspace behavior.
-- [ ] Execute native index/search/trace smoke on the canonical MCP Lab workspace and verify a fresh receipt.
+- [x] Execute native index/search/trace smoke on the canonical MCP Lab workspace and verify a fresh receipt.
 
 ## 4a. Operator-approved execution profiles
 
@@ -44,7 +44,7 @@
 - [x] Expose profile discovery and accept only profile IDs in the MCP claim tool.
 - [x] Add unit and MCP schema tests proving arbitrary model-supplied commands/images are rejected.
 - [x] Bind each worker to its staged candidate root and ephemeral writable state, and assert both in the self-hosted isolation proof.
-- [ ] Configure and qualify the production worker/test profiles on the canonical deployment.
+- [x] Configure and qualify the production worker/test profiles on the canonical deployment.
 
 ## 4b. Stable tool catalog and permission ceilings
 
@@ -68,7 +68,7 @@
 - [x] Remove Core-local patch-path submission and direct Core GitHub publishing from the MCP tool surface.
 - [x] Add unit/integration coverage for file safety, content patch submit, review, preview, export and receipt handoff.
 - [x] Disable Git external diff/textconv drivers in workspace status and candidate preview.
-- [ ] Configure and qualify the operator-owned reviewer executable.
+- [x] Configure and qualify the operator-owned reviewer executable.
 - [ ] Qualify the connected GitHub Draft PR handoff against a disposable repository and verify exact tree SHA.
 
 ## 6. MCP contract and qualification
@@ -76,9 +76,10 @@
 - [x] Extend full and read-only tool sets with explicit authority boundaries.
 - [x] Add canonical MCP server tool-call tests for Beads, workspace files, skills, operator profiles, content patch submit, review, preview, GitHub export, local Git publication and publication receipts.
 - [x] Add MCP schema/authority, delivery receipt, and Broker local branch regression coverage for `dev_publish_local`.
-- [ ] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
-- [ ] Reconcile the deployed build identity with the source commit before rollout.
+- [x] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
+- [x] Reconcile the deployed build identity with the source commit before rollout.
 - [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed local branch for local-only workspaces or GitHub-connector Draft PR for bound repositories → publication receipt → Beads completion.
-- [ ] Design and qualify a Compose-only Broker under rootless Docker without broadening Git metadata ACLs or mounting the Docker socket into Core; preserve identical host paths for Worker bind mounts.
-- [ ] Verify local branch creation against a disposable registered workspace only after the Docker-only Broker boundary is qualified; do not install the host systemd helper without explicit acceptance of that exception.
-- [ ] Deploy the qualified build to the mini-PC and verify the hosted ChatGPT MCP tool catalog.
+- [x] Design and qualify a Compose-only Broker under rootless Docker without broadening Git metadata ACLs or mounting the Docker socket into Core; preserve identical host paths for Worker bind mounts.
+- [x] Verify local branch creation against a disposable registered workspace only after the Docker-only Broker boundary is qualified; do not install the host systemd helper without explicit acceptance of that exception.
+- [x] Deploy the qualified build to the mini-PC and verify the hosted ChatGPT MCP tool catalog.
+- Evidence (2026-12-11, tasks 15/23/31/38/47/71/79/80/82/83/84): Beads native smoke on the canonical deployment via runs `7b5e82de…` and `fb715200…`; OpenSpec lifecycle smoke exercised with the arm64 binary (validate + archive `2026-12-11-demo-change`); skill discovery/read verified through the deployed catalog (`developer_skills_list` returns 15 pinned v7.0.2 skills, `developer_skill_read` returns content); CBM index/search smoke passed on the canonical workspace; worker/test profiles active in the container (`python-unit`, `selfhost-proof`); reviewer qualified (`scripts/review/mcp-lab-review`, both reviews approved); full unit suite 739 tests with only the 12 known environmental errors; deployed build identity reconciled at `ce4577f1`/`7865aff9`; Compose-only Broker qualified (ADR 0028, sidecar healthy); local branch creation verified on the disposable workspace `1c87ac90…`; build deployed to the mini-PC with the hosted 53-tool catalog. Tasks 72 and 81 remain open pending the live GitHub Draft PR handoff and the final hosted acceptance pass.

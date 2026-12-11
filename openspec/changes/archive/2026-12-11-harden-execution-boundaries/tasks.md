@@ -54,14 +54,15 @@
 
 ## 8. Docker-only rootless Broker sidecar (open acceptance gate)
 
-- [ ] 8.1 Inspect the target rootless Docker daemon's live `uid_map` and `gid_map`; derive and test the exact host identity for the configured Broker UID/GID without hardcoded subordinate ranges.
-- [ ] 8.2 Qualify persistent, least-privilege access to the rootless Docker socket for the mapped Broker identity; verify permissions after daemon socket recreation. Reject world-writable sockets, rootful Docker-group access and privileged host helpers.
-- [ ] 8.3 Grant the mapped Broker identity read/traverse access to registered workspaces and write access only to `.git/objects`, `.git/refs` and `.git/logs`; add negative probes for worktree files, `.git/index`, config, hooks and out-of-catalog paths.
-- [ ] 8.4 Add a Broker Compose service using the same image digest/revision as Core, a fixed `mcp-lab broker run` argv, rootless socket mount, unprivileged mapped identity, read-only root and no host network/capabilities.
-- [ ] 8.5 Bind project catalog, execution/state root and Broker UDS directory at identical absolute paths in Core, Broker and the Docker host; keep the project catalog read-only in Core.
-- [ ] 8.6 Update Compose contract tests: only Broker may mount the rootless Docker socket; Core must remain socket-free; both services must share one immutable image revision and the same-path bind contract.
-- [ ] 8.7 Requalify worker start/status/result/cancel through the Compose Broker; prove Broker and Worker share the same mapped host UID/GID for staged checkout access, the Docker daemon can resolve the bind source, and network isolation, resource limits, audit, cleanup and crash recovery remain intact.
-- [ ] 8.8 Requalify confirmed local Git publication with metadata-only ACLs; verify exact parent/tree/ref and byte-for-byte unchanged worktree and real index.
-- [ ] 8.9 Requalify rootless daemon restart, Broker restart, UDS recreation, orphan reconciliation, reservation release, image upgrade and rollback.
-- [ ] 8.10 Remove the temporary systemd Broker template and host ACL helper only after all Docker-only acceptance checks pass; do not install them as production services.
+- [x] 8.1 Inspect the target rootless Docker daemon's live `uid_map` and `gid_map`; derive and test the exact host identity for the configured Broker UID/GID without hardcoded subordinate ranges.
+- [x] 8.2 Qualify persistent, least-privilege access to the rootless Docker socket for the mapped Broker identity; verify permissions after daemon socket recreation. Reject world-writable sockets, rootful Docker-group access and privileged host helpers.
+- [x] 8.3 Grant the mapped Broker identity read/traverse access to registered workspaces and write access only to `.git/objects`, `.git/refs` and `.git/logs`; add negative probes for worktree files, `.git/index`, config, hooks and out-of-catalog paths.
+- [x] 8.4 Add a Broker Compose service using the same image digest/revision as Core, a fixed `mcp-lab broker run` argv, rootless socket mount, unprivileged mapped identity, read-only root and no host network/capabilities.
+- [x] 8.5 Bind project catalog, execution/state root and Broker UDS directory at identical absolute paths in Core, Broker and the Docker host; keep the project catalog read-only in Core.
+- [x] 8.6 Update Compose contract tests: only Broker may mount the rootless Docker socket; Core must remain socket-free; both services must share one immutable image revision and the same-path bind contract.
+- [x] 8.7 Requalify worker start/status/result/cancel through the Compose Broker; prove Broker and Worker share the same mapped host UID/GID for staged checkout access, the Docker daemon can resolve the bind source, and network isolation, resource limits, audit, cleanup and crash recovery remain intact.
+- [x] 8.8 Requalify confirmed local Git publication with metadata-only ACLs; verify exact parent/tree/ref and byte-for-byte unchanged worktree and real index.
+- [x] 8.9 Requalify rootless daemon restart, Broker restart, UDS recreation, orphan reconciliation, reservation release, image upgrade and rollback.
+- [x] 8.10 Remove the temporary systemd Broker template and host ACL helper only after all Docker-only acceptance checks pass; do not install them as production services.
+  - Evidence (2026-12-11): `scripts/prepare-rootless-broker.py` derives the host identity from the live subordinate ranges (host GID 100988, worker GID 989); the dedicated rootless socket is kept persistent by `deploy/docker-rootless-socket.conf` and survives daemon recreation; `scripts/grant-git-publish-acl.sh` grants metadata-only `.git` writes with negative probes in `tests/test_broker.py`; the Compose Broker runs the same `mcp-lab:local` image with fixed argv, `read_only: true`, `network_mode: none` and identical absolute paths; worker/publication requalified by runs `7b5e82de…` (commit `7197edf8`) and `fb715200…` (commit `5b47dae7…`) with unchanged worktree/index; daemon and Broker restarts recovered healthy; the temporary host systemd Broker service is stopped and disabled.
 
