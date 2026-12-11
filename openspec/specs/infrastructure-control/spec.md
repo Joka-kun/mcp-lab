@@ -118,3 +118,10 @@ Infrastructure management MUST use the canonical MCP Lab Core, local SQLite exec
 #### Scenario: MCP Lab runs without a remote target
 - **WHEN** no remote targets are configured or the network is unavailable
 - **THEN** local development and local diagnostics remain usable and no remote dependency is required
+
+### Requirement: Bounded Linux module observation
+The Linux provider SHALL support an explicitly granted read-only kernel module inventory using a fixed command without caller arguments.
+
+#### Scenario: Granted Linux module inventory
+- **WHEN** an authorized operator runs the named observation for a Linux target
+- **THEN** the result returns bounded module names, sizes and reference counts and issues no module changes.
