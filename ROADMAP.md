@@ -1,6 +1,8 @@
 # MCP Lab roadmap
 
 ## Current session
+- Local checkout reconciled with GitHub: uncommitted `AGENTS.md`/`ROADMAP.md`/`compose.yaml` changes committed as `3c4a74b5`, branch `fix/mcp-project-registration` merged into `main` as `b8d9390e` (clean merge, 10 commits) and pushed (`9ba815b9..b8d9390e`).
+- Olympus mini-PC deployment updated via `scripts/compose-update.sh --confirm`: image rebuilt from `b8d9390e` (`sha256:44be206aa69b`), offline upgrade/rollback acceptance passed, state backed up to `/var/lib/mcp-lab/.state/upgrade-backup-20261211T122150625603530Z`, container `mcp-lab-live-mcp-1` recreated and healthy with json-file log rotation (10m x 3). Rollback image retained as `mcp-lab:rollback`.
 
 - The Sky MCP bridge exposes `sky_compare_pr` for direct, read-only comparison of the live MCP Lab checkout and a GitHub pull request. Verified through a fresh MCP session against PR #179: open draft, local HEAD `044b6047`, PR HEAD `81e63294`, 9 local-only and 417 PR-only commits.
 
