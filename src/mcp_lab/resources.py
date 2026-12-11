@@ -27,7 +27,7 @@ from pathlib import Path
 # Docker worker container flags and for capacity detection; changing one
 # without the other is a bug.
 RUN_MEMORY_BYTES = 512 * 1024 * 1024   # docker run --memory=512m
-RUN_TMPFS_BYTES = 256 * 1024 * 1024    # tmpfs /tmp size=256m (charged to the container memory limit)
+RUN_TMPFS_BYTES = 1024 * 1024 * 1024  # tmpfs /tmp size=1g (charged to the container memory limit)
 RUN_CPUS = 1                           # docker run --cpus=1
 RUN_PIDS_LIMIT = 64                    # docker run --pids-limit=64
 # Checkout scratch, verification artifacts and the worker input staging on
