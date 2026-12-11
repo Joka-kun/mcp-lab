@@ -4,15 +4,15 @@ Use the same authenticated stdio endpoint for all registered workspaces with `mc
 
 | Variable | Example or requirement |
 | --- | --- |
-| `MCP_LAB_WORKER_IMAGE` | Immutable Docker image ID or repository digest, present in the broker's image allowlist |
-| `MCP_LAB_WORKER_CHECK` | JSON array with the approved executable and its fixed arguments |
-| `MCP_LAB_WORKER_REVIEWER` | Trusted executable in the pinned image under `/opt/mcp-lab-review` that emits the existing reviewer JSON verdict |
+| `MCP_LAB_TEST_PROFILES_JSON` | Operator-approved worker/test profiles keyed by profile ID; `dev_claim` selects one via `profile_id` |
+| `MCP_LAB_DEFAULT_TEST_PROFILE` | Default profile ID used when `dev_claim` omits `profile_id` |
+| `MCP_LAB_REVIEWER` | Trusted reviewer executable in the pinned worker image that emits the reviewer JSON verdict |
 | `MCP_LAB_BROKER_SOCKET` | Existing host broker socket |
 | `MCP_LAB_DELIVERY_DESTINATIONS` | Optional JSON mapping workspace IDs to GitHub repository and base pairs, such as `{"workspace-id":["owner/repo","main"]}` |
 
 Build the reviewer into the worker image from a trusted source. It must load its own code and dependencies independently of the candidate checkout. A reviewer's executable in the candidate checkout is outside the trusted image.
 
-Use `dev_tasks` and `dev_context` to select a task. `dev_claim` returns the run ID and attempt token for the current channel. `dev_read_file` accepts the registered workspace name or UUID and reads a regular committed UTF-8 file up to 60 KiB, from the run's base revision when a run ID is supplied. `dev_submit_patch` sends a diff up to 2 MiB to the broker-backed verification flow. `dev_review` runs the trusted reviewer on the tested tree. `dev_results` returns the test outcome, and `dev_publish_preview` returns the reviewed tree, diff excerpt and digest. A new connection has a different ownership principal and may have to wait for the Beads lease before reclaiming.
+Use `dev_tasks` and `dev_context` to select a task. `dev_claim` returns the run ID and attempt token for the current channel. `dev_read_file` accepts the registered workspace name or UUID and reads a regular UTF-8 file up to 256 KiB from HEAD or the current worktree. `dev_submit_patch` sends a diff up to 2 MiB to the broker-backed verification flow. `dev_review` runs the trusted reviewer on the tested tree. `dev_results` returns the test outcome, and `dev_publish_preview` returns the reviewed tree, diff excerpt and digest. A new connection has a different ownership principal and may have to wait for the Beads lease before reclaiming.
 
 After approving the preview, an operator with access to the same run state and workspace can run the existing delivery command on a networked, GitHub-authenticated channel:
 

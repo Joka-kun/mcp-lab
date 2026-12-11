@@ -47,8 +47,6 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
         check = ["/usr/local/bin/python", "-m", "unittest"]
         self.check = check
         configuration = patch.dict(os.environ, {
-            "MCP_LAB_WORKER_IMAGE": _IMAGE,
-            "MCP_LAB_WORKER_CHECK": json.dumps(check),
             "MCP_LAB_REVIEWER": _REVIEWER,
             "MCP_LAB_BROKER_SOCKET": str(root / "broker.sock"),
             "MCP_LAB_EXECUTION_MODE": "broker",

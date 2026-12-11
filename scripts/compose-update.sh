@@ -24,10 +24,10 @@ if [[ ! "$image_ref" =~ ^[A-Za-z0-9._/:@-]+$ || "$image_ref" == -* ]]; then
     echo "MCP_LAB_IMAGE must be a plain local image reference" >&2
     exit 2
 fi
-# Default compose file detection (compose.yaml + compose.override.yaml): the
-# deployment's project name and volume layout come from the override, so an
-# explicit base-only -f would resolve a different project and operate on the
-# wrong stack.
+# Default compose file detection (compose.yaml plus the opt-in
+# deploy/compose.minipc.yaml override): the deployment's project name and
+# volume layout come from the compose files, so an explicit base-only -f would
+# resolve a different project and operate on the wrong stack.
 compose=(docker compose --project-directory "$root")
 "${compose[@]}" config --quiet
 
