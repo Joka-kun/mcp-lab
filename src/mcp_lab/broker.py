@@ -11,20 +11,26 @@ one isolated container per task through a fixed argv template, enforces
 resource limits, audits every operation, supports cancellation, and recovers
 in-flight work after a crash. The broker is scoped to the execution root and
 never runs an arbitrary host command: its only host-side execution surface is
-the fixed ``docker`` argv template assembled from validated parts.
+the fixed ``docker`` argv template assembled from validated parts, plus one
+explicit Git object/ref publication operation. The Git operation uses a temporary
+index, fixed Git subcommands and compare-and-swap ref creation; it never checks
+out files or writes to the user's worktree/index.
 
 The hardened container flags themselves live in :mod:`mcp_lab.docker_worker`,
 which this module calls as its execution backend rather than re-implementing.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
+import stat
 import struct
 import tempfile
 import threading
@@ -41,11 +47,19 @@ _KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _MAX_ARGV = 64
 _MAX_ARG_LEN = 4096
 _MAX_INPUTS = 32
-_MAX_LINE = 1 << 20  # 1 MiB per request/response line
+_MAX_LINE = 4 << 20  # bounded 4 MiB request/response line for patch transfer
 _MAX_CONNECTIONS = 16  # one thread per connection; matches the listen backlog
 _MAX_RESULT_BYTES = 2 * 1024 * 1024
-_OPERATIONS = frozenset({"worker.start", "worker.status", "worker.cancel", "worker.result", "health"})
-_STATE_CHANGING_OPERATIONS = frozenset({"worker.start", "worker.cancel"})
+_OPERATIONS = frozenset({
+    "worker.start", "worker.status", "worker.cancel", "worker.result", "health",
+    "workspace.git.publish",
+})
+_STATE_CHANGING_OPERATIONS = frozenset({
+    "worker.start", "worker.cancel", "workspace.git.publish",
+})
+_RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
+_MAX_LOCAL_PATCH_BYTES = 2 * 1024 * 1024
+_MAX_LOCAL_PATCH_B64_CHARS = 3_000_000
 _TERMINAL_STATES = frozenset({"done", "failed", "cancelled", "interrupted"})
 
 
@@ -64,6 +78,7 @@ class BrokerConfig:
     socket_path: Path
     execution_root: Path
     data_dir: Path
+    workspace_root: Path | None = None
     docker_endpoint: str = "unix:///var/run/docker.sock"
     image_allowlist: tuple[str, ...] = ()
     max_memory_bytes: int = 8 * 1024 * 1024 * 1024
@@ -77,6 +92,29 @@ class BrokerConfig:
     max_total_memory_bytes: int = 8 * 1024 * 1024 * 1024
     max_total_pids: int = 256
     allowed_peer_uids: tuple[int, ...] = ()  # empty = any peer that can reach the socket
+    # Host adapter defaults to namespace root; the rootless sidecar uses
+    # the same non-root UID/GID as Broker and adds only the Docker socket group.
+    rootless_worker_user: str = "0:0"
+    rootless_worker_groups: tuple[int, ...] = ()
+    # Group shared with rootless dockerd for bind-source traversal. The Broker
+    # must belong to it; workers receive the same supplementary group.
+    staging_gid: int | None = None
+
+    def __post_init__(self) -> None:
+        value = self.rootless_worker_user
+        if (
+            not isinstance(value, str)
+            or not re.fullmatch(r"[0-9]{1,5}:[0-9]{1,5}", value)
+            or any(int(part) > 65535 for part in value.split(":"))
+        ):
+            raise ValueError("rootless_worker_user must be a numeric UID:GID pair in the range 0..65535")
+        if any(not isinstance(group, int) or group < 0 or group > 65535
+               for group in self.rootless_worker_groups):
+            raise ValueError("rootless_worker_groups must contain numeric GIDs in the range 0..65535")
+        if self.staging_gid is not None and (
+            not isinstance(self.staging_gid, int) or self.staging_gid < 0 or self.staging_gid > 65535
+        ):
+            raise ValueError("staging_gid must be a numeric GID in the range 0..65535")
 
 
 @dataclass
@@ -631,21 +669,74 @@ class BrokerService:
 
     def __init__(self, config: BrokerConfig, *, home: Path | None = None):
         self.config = config
-        config.execution_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._staging_gid = config.staging_gid if config.staging_gid is not None else os.getgid()
+        if self._staging_gid not in {os.getgid(), *os.getgroups()}:
+            raise ValueError("broker process must be a member of staging_gid for Docker bind-source access")
+        if config.execution_root.is_symlink():
+            raise ValueError("broker execution_root must not be a symlink")
+        execution_root_created = not config.execution_root.exists()
+        config.execution_root.mkdir(mode=0o710, parents=True, exist_ok=True)
+        self._execution_root = config.execution_root.resolve(strict=True)
+        if execution_root_created:
+            os.chown(self._execution_root, -1, self._staging_gid)
+            os.chmod(self._execution_root, 0o2710)
+        execution_info = self._execution_root.lstat()
+        if (
+            not stat.S_ISDIR(execution_info.st_mode)
+            or execution_info.st_gid != self._staging_gid
+            or not (stat.S_IMODE(execution_info.st_mode) & stat.S_IXGRP)
+            or not os.access(self._execution_root, os.W_OK | os.X_OK)
+        ):
+            raise ValueError(
+                "broker execution_root must be writable by Broker and group-traversable "
+                "by the Docker daemon; prepare the shared state directory first"
+            )
+        if config.workspace_root is not None:
+            workspace_root = config.workspace_root.resolve(strict=True)
+            if not workspace_root.is_dir():
+                raise ValueError("broker workspace_root must be an existing directory")
         self._store = BrokerStore(config.data_dir)
         self._home = home
         self._owns_home = home is None
         if self._home is None:
-            self._home = Path(tempfile.mkdtemp(prefix="mcp-lab-broker-"))
+            # Docker resolves bind-mount sources on the host, not inside this
+            # process namespace. Keep staging under the configured execution
+            # root so a sidecar can expose the same absolute host path.
+            self._home = self._execution_root / "broker-home"
+            if self._home.is_symlink() or (self._home.exists() and not self._home.is_dir()):
+                raise ValueError("broker private home must be a real directory, not a symlink or file")
+            self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = self._home.lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700
+            ):
+                raise ValueError(
+                    "broker private home must be an owner-only directory under execution_root"
+                )
+        self._staging_root = self._execution_root / "broker-staging"
+        if self._staging_root.is_symlink() or (
+            self._staging_root.exists() and not self._staging_root.is_dir()
+        ):
+            raise ValueError("broker staging root must be a real directory, not a symlink or file")
+        self._staging_root.mkdir(mode=0o2750, parents=True, exist_ok=True)
+        staging_info = self._staging_root.lstat()
+        if not stat.S_ISDIR(staging_info.st_mode) or staging_info.st_uid != os.getuid():
+            raise ValueError("broker staging root must be owned by the Broker identity")
+        if staging_info.st_gid != self._staging_gid:
+            os.chown(self._staging_root, -1, self._staging_gid)
+        os.chmod(self._staging_root, 0o2750)
         self._workers: dict[str, _Worker] = {}
         self._lock = threading.Lock()
         self._rootless = self._detect_rootless()
         self.reconcile()
 
     def close(self) -> None:
-        if self._owns_home:
-            import shutil
+        import shutil
 
+        shutil.rmtree(self._staging_root, ignore_errors=True)
+        if self._owns_home:
             shutil.rmtree(self._home, ignore_errors=True)
 
     # -- recovery ---------------------------------------------------------
@@ -659,7 +750,10 @@ class BrokerService:
         # private storage is only ever written by this service.
         import shutil
 
-        shutil.rmtree(self._home / "staged", ignore_errors=True)
+        shutil.rmtree(self._staging_root, ignore_errors=True)
+        self._staging_root.mkdir(mode=0o2750, parents=True, exist_ok=True)
+        os.chown(self._staging_root, -1, self._staging_gid)
+        os.chmod(self._staging_root, 0o2750)
         recovered = 0
         for intent in self._store.running_intents():
             container = intent.get("container")
@@ -697,11 +791,12 @@ class BrokerService:
     def _detect_rootless(self) -> bool:
         """One-time structured probe: is the configured Docker daemon rootless?
 
-        A rootless worker must run as namespace root (--user 0:0): uid 0 maps
-        to the host user and stays non-root on the host, while the image's
-        non-root default USER would map to a subuid that cannot read the
-        host-owned execution areas. Rootful workers keep the explicit
-        non-root host user.
+        Rootless worker identity is operator-configurable. The host-side
+        Broker adapter defaults to namespace root (--user 0:0), which maps to
+        the daemon account; a Compose sidecar must set the worker UID/GID to
+        its own mapped non-root identity so the Worker can read the
+        Broker-owned staging tree without running as namespace root. Rootful
+        workers keep the explicit non-root host user.
         The signal is structured (SecurityOptions), never text-scraped, and an
         undetectable daemon degrades to the rootful default.
         """
@@ -734,7 +829,7 @@ class BrokerService:
             resolved, root = resolve_workspace(workspace_id)
         except Exception as exc:  # WorkspaceResolutionError and friends
             raise BrokerError(f"workspace is not registered: {workspace_id}", code="forbidden") from exc
-        return str(resolved), root
+        return resolved.id, root
 
     # -- operations -------------------------------------------------------
     def handle(self, request: dict[str, Any], *, peer_uid: int | None, peer_pid: int | None) -> dict[str, Any]:
@@ -810,11 +905,341 @@ class BrokerService:
             ),
         }
 
+    def _publish_workspace_branch(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Create a verified local branch without touching the source worktree or index."""
+        if request.get("confirmed") is not True:
+            raise BrokerError("local Git publication requires explicit confirmation", code="forbidden")
+        workspace_id, root = self._require_workspace(request.get("workspace_id"))
+        run_id = request.get("run_id")
+        attempt_id = request.get("attempt_id")
+        base_commit = request.get("base_commit")
+        verified_tree = request.get("verified_tree")
+        patch_b64 = request.get("patch_b64")
+        if not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id):
+            raise BrokerError("run_id must be a canonical 32-character hexadecimal ID", code="invalid")
+        if not isinstance(attempt_id, str) or not _RUN_ID.fullmatch(attempt_id):
+            raise BrokerError("attempt_id must be a canonical 32-character hexadecimal ID", code="invalid")
+        if not isinstance(base_commit, str) or not _COMMIT_SHA.fullmatch(base_commit):
+            raise BrokerError("base_commit must be a full Git commit SHA", code="invalid")
+        if not isinstance(verified_tree, str) or not _COMMIT_SHA.fullmatch(verified_tree):
+            raise BrokerError("verified_tree must be a full Git tree SHA", code="invalid")
+        if (
+            not isinstance(patch_b64, str)
+            or not patch_b64
+            or len(patch_b64) > _MAX_LOCAL_PATCH_B64_CHARS
+        ):
+            raise BrokerError("candidate patch is missing or exceeds the transfer limit", code="invalid")
+        try:
+            patch = base64.b64decode(patch_b64, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise BrokerError("candidate patch is not valid base64", code="invalid") from exc
+        if not patch or len(patch) > _MAX_LOCAL_PATCH_BYTES or b"\0" in patch:
+            raise BrokerError("candidate patch is empty or exceeds the 2 MiB limit", code="invalid")
+
+        configured_workspace_root = self.config.workspace_root
+        if configured_workspace_root is None:
+            raise BrokerError("broker workspace_root is not configured for local Git publication", code="unavailable")
+        workspace_root = configured_workspace_root.resolve(strict=True)
+        root = root.resolve(strict=True)
+        if root == workspace_root or not root.is_relative_to(workspace_root):
+            raise BrokerError("local Git publication is limited to registered projects under the configured workspace root", code="forbidden")
+        git = shutil.which("git", path=os.defpath)
+        if git is None:
+            raise BrokerError("Git CLI is unavailable on the broker host", code="unavailable")
+
+        environment = {
+            "PATH": os.defpath,
+            "HOME": str(self._home),
+            "TMPDIR": str(self.config.data_dir),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "LC_ALL": "C",
+        }
+
+        def git_run(
+            arguments: list[str], *, env: dict[str, str] | None = None,
+            timeout: int = 30, output_limit: int = 256 * 1024,
+            input_data: bytes | None = None,
+        ):
+            argv = [
+                git,
+                "-c", f"safe.directory={root}",
+                "-c", "core.hooksPath=/dev/null",
+                "-c", "core.fsmonitor=false",
+                "-c", "core.sparseCheckout=false",
+                "-c", "core.attributesFile=/dev/null",
+                "-c", "commit.gpgsign=false",
+                "-C", str(root),
+                *arguments,
+            ]
+            try:
+                return run_bounded_process(
+                    argv, cwd=root, environment=env or environment,
+                    timeout_seconds=timeout, max_total_output_bytes=output_limit,
+                    input=input_data,
+                )
+            except Exception as exc:  # noqa: BLE001 - typed broker refusal
+                raise BrokerError(f"bounded Git operation failed: {exc}", code="git_failed") from exc
+
+        def checked(
+            arguments: list[str], *, env: dict[str, str] | None = None,
+            output_limit: int = 256 * 1024,
+        ) -> str:
+            result = git_run(arguments, env=env, output_limit=output_limit)
+            if result.returncode:
+                detail = (result.stderr or result.stdout).strip()[:1000]
+                raise BrokerError(
+                    f"Git {arguments[0]} failed: {detail or 'no diagnostic output'}",
+                    code="git_failed",
+                )
+            return result.stdout.strip()
+
+        top = checked(["rev-parse", "--show-toplevel"])
+        if Path(top).resolve(strict=True) != root:
+            raise BrokerError("registered workspace is not the Git repository root", code="binding")
+        common_dir_text = checked(["rev-parse", "--git-common-dir"])
+        common_dir = Path(common_dir_text)
+        if not common_dir.is_absolute():
+            common_dir = root / common_dir
+        common_dir = common_dir.resolve(strict=True)
+        if common_dir != workspace_root and not common_dir.is_relative_to(workspace_root):
+            raise BrokerError(
+                "Git metadata directory escapes the configured workspace root",
+                code="forbidden",
+            )
+        if not os.access(common_dir, os.R_OK | os.X_OK):
+            raise BrokerError("broker cannot traverse the Git metadata directory", code="forbidden")
+        for component in ("objects", "refs", "logs"):
+            metadata_path = common_dir / component
+            if (
+                not metadata_path.is_dir()
+                or not os.access(metadata_path, os.W_OK | os.X_OK)
+            ):
+                raise BrokerError(
+                    "broker lacks Git metadata write ACLs; run "
+                    "'sudo bash scripts/grant-git-publish-acl.sh <project-catalog>' once",
+                    code="forbidden",
+                )
+        object_format = checked(["rev-parse", "--show-object-format"])
+        if object_format not in {"sha1", "sha256"}:
+            raise BrokerError("unsupported Git object format", code="unavailable")
+        branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
+        branch_ref = f"refs/heads/{branch}"
+
+        # Repeated publication for the same run is idempotent. Never move an
+        # existing branch unless it already contains this exact parent/tree.
+        existing = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
+        if existing.returncode == 0:
+            existing_commit = existing.stdout.strip()
+            existing_tree = checked(["rev-parse", f"{existing_commit}^{{tree}}"])
+            existing_parent = checked(["rev-parse", f"{existing_commit}^"])
+            if existing_tree == verified_tree and existing_parent == base_commit:
+                return {
+                    "status": "existing", "workspace_id": workspace_id, "attempt_id": attempt_id,
+                    "branch": branch, "commit_sha": existing_commit,
+                    "base_commit": base_commit, "tree_sha": verified_tree,
+                    "worktree_modified": False, "index_modified": False,
+                    "conflicts_checked": True,
+                }
+            raise BrokerError("the deterministic local branch already exists with different content", code="conflict")
+        if existing.returncode != 1:
+            detail = (existing.stderr or existing.stdout).strip()[:1000]
+            raise BrokerError(f"could not inspect the local publication branch: {detail}", code="git_failed")
+
+        current_head = checked(["rev-parse", "HEAD"])
+        if current_head != base_commit:
+            raise BrokerError(
+                "workspace HEAD changed since verification; no local branch was created",
+                code="conflict",
+            )
+
+        from mcp_lab.workspace_files import WorkspaceFileError, _safe_relative_path
+
+        with tempfile.TemporaryDirectory(prefix="git-publish-", dir=self.config.data_dir) as temporary:
+            scratch = Path(temporary)
+            patch_path = scratch / "candidate.patch"
+            patch_path.write_bytes(patch)
+            index_path = scratch / "candidate.index"
+            index_environment = dict(environment, GIT_INDEX_FILE=str(index_path))
+            checked(["read-tree", base_commit], env=index_environment)
+            applied = git_run(
+                ["apply", "--cached", "--binary", "--whitespace=nowarn", "--", str(patch_path)],
+                env=index_environment, timeout=60, output_limit=64 * 1024,
+            )
+            if applied.returncode:
+                detail = (applied.stderr or applied.stdout).strip()[:1000]
+                raise BrokerError(
+                    f"candidate patch does not apply to the verified base: {detail or 'no diagnostic output'}",
+                    code="conflict",
+                )
+            names_result = git_run(
+                ["diff", "--cached", "--name-only", "--no-renames", "-z"],
+                env=index_environment, output_limit=256 * 1024,
+            )
+            if names_result.returncode:
+                detail = (names_result.stderr or names_result.stdout).strip()[:1000]
+                raise BrokerError(f"could not enumerate candidate paths: {detail}", code="git_failed")
+            candidate_paths = [path for path in names_result.stdout.split("\0") if path]
+            if not candidate_paths:
+                raise BrokerError("candidate patch contains no file changes", code="invalid")
+            if (
+                len(candidate_paths) > 500
+                or sum(len(path.encode("utf-8")) for path in candidate_paths) > 60_000
+            ):
+                raise BrokerError("candidate path list exceeds the local publication limit", code="invalid")
+            for path in candidate_paths:
+                try:
+                    _safe_relative_path(path)
+                except (ValueError, WorkspaceFileError) as exc:
+                    raise BrokerError("candidate contains an unsafe repository path", code="invalid") from exc
+
+            # Only regular files are publishable. Git symlinks and gitlinks
+            # can alter host filesystem behavior when a user later checks out
+            # the branch, so reject them before creating the ref.
+            staged_result = git_run(
+                ["ls-files", "--stage", "-z", "--", *[f":(literal){path}" for path in candidate_paths]],
+                env=index_environment,
+                output_limit=256 * 1024,
+            )
+            if staged_result.returncode:
+                detail = (staged_result.stderr or staged_result.stdout).strip()[:1000]
+                raise BrokerError(f"could not inspect candidate file modes: {detail}", code="git_failed")
+            staged_paths: set[str] = set()
+            for record in staged_result.stdout.split("\0"):
+                if not record:
+                    continue
+                try:
+                    metadata, path = record.split("\t", 1)
+                    mode, blob_sha, stage_index = metadata.split(" ")
+                except ValueError as exc:
+                    raise BrokerError("Git returned an invalid staged file record", code="git_failed") from exc
+                if stage_index != "0" or mode not in {"100644", "100755"}:
+                    raise BrokerError("candidate contains a symlink, submodule or non-regular file", code="invalid")
+                staged_paths.add(path)
+            deleted_result = git_run(
+                ["diff", "--cached", "--diff-filter=D", "--name-only", "-z"],
+                env=index_environment,
+                output_limit=256 * 1024,
+            )
+            if deleted_result.returncode:
+                detail = (deleted_result.stderr or deleted_result.stdout).strip()[:1000]
+                raise BrokerError(f"could not inspect deleted candidate paths: {detail}", code="git_failed")
+            deleted_paths = {path for path in deleted_result.stdout.split("\0") if path}
+            if set(candidate_paths) != staged_paths | deleted_paths:
+                raise BrokerError("candidate contains an unsupported or unmerged Git entry", code="invalid")
+
+            # Do not create a branch that would overwrite a dirty, untracked
+            # or ignored user file when the operator later switches to it.
+            # Include every ancestor: an untracked file named "a" conflicts
+            # with a candidate addition at "a/b", even though the exact
+            # candidate pathspec would not report that file.
+            conflict_paths = set(candidate_paths)
+            for path in candidate_paths:
+                parts = path.split("/")
+                conflict_paths.update(
+                    "/".join(parts[:index]) for index in range(1, len(parts))
+                )
+            pathspecs = [f":(literal){path}" for path in sorted(conflict_paths)]
+            conflicts = git_run(
+                [
+                    "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                    "--ignored=matching", "--", *pathspecs,
+                ],
+                output_limit=256 * 1024,
+            )
+            if conflicts.returncode:
+                detail = (conflicts.stderr or conflicts.stdout).strip()[:1000]
+                raise BrokerError(f"could not check local file conflicts: {detail}", code="git_failed")
+            if conflicts.stdout:
+                raise BrokerError(
+                    "candidate paths overlap existing dirty, untracked or ignored user files; no local branch was created",
+                    code="conflict",
+                )
+
+            tree = checked(["write-tree"], env=index_environment)
+            if tree != verified_tree:
+                raise BrokerError("candidate tree does not match the independently verified tree", code="binding")
+            if checked(["rev-parse", "HEAD"]) != base_commit:
+                raise BrokerError("workspace HEAD changed during publication; no local branch was created", code="conflict")
+
+            message = (
+                f"MCP Lab verified run {run_id}\n\n"
+                f"MCP-Lab-Run: {run_id}\n"
+                f"MCP-Lab-Attempt: {attempt_id}\n"
+                f"MCP-Lab-Base: {base_commit}\n"
+                f"MCP-Lab-Tree: {verified_tree}\n"
+            )
+            commit_environment = dict(
+                environment,
+                GIT_AUTHOR_NAME="MCP Lab",
+                GIT_AUTHOR_EMAIL="mcp-lab@localhost",
+                GIT_COMMITTER_NAME="MCP Lab",
+                GIT_COMMITTER_EMAIL="mcp-lab@localhost",
+            )
+            commit = checked(
+                ["commit-tree", tree, "-p", base_commit, "-m", message],
+                env=commit_environment,
+            )
+            # Verify the source HEAD and create the new branch in one Git ref
+            # transaction. A plain HEAD check followed by update-ref leaves a
+            # race in which another process can advance HEAD between the two.
+            transaction = (
+                f"start\n"
+                f"verify HEAD {base_commit}\n"
+                f"create {branch_ref} {commit}\n"
+                "prepare\n"
+                "commit\n"
+            ).encode("ascii")
+            updated = git_run(
+                ["update-ref", "--stdin", "-m", f"MCP Lab verified run {run_id} attempt {attempt_id}"],
+                input_data=transaction,
+            )
+            if updated.returncode:
+                detail = (updated.stderr or updated.stdout).strip()[:1000]
+                if "HEAD" in detail and "expected" in detail:
+                    raise BrokerError(
+                        "workspace HEAD changed during publication; no local branch was created",
+                        code="conflict",
+                    )
+                # A concurrent identical request may have won the ref race.
+                raced = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
+                if raced.returncode == 0:
+                    raced_commit = raced.stdout.strip()
+                    raced_tree = checked(["rev-parse", f"{raced_commit}^{{tree}}"])
+                    raced_parent = checked(["rev-parse", f"{raced_commit}^"])
+                    if raced_tree == verified_tree and raced_parent == base_commit:
+                        return {
+                            "status": "existing", "workspace_id": workspace_id, "attempt_id": attempt_id,
+                            "branch": branch, "commit_sha": raced_commit,
+                            "base_commit": base_commit, "tree_sha": verified_tree,
+                            "worktree_modified": False, "index_modified": False,
+                            "conflicts_checked": True,
+                        }
+                detail = (updated.stderr or updated.stdout).strip()[:1000]
+                raise BrokerError(f"could not create the local publication branch: {detail}", code="conflict")
+
+            final_tree = checked(["rev-parse", f"{branch_ref}^{{tree}}"])
+            final_parent = checked(["rev-parse", f"{branch_ref}^"])
+            if final_tree != verified_tree or final_parent != base_commit:
+                raise BrokerError("local branch receipt failed its post-write verification", code="error")
+            return {
+                "status": "created", "workspace_id": workspace_id, "attempt_id": attempt_id,
+                "branch": branch, "commit_sha": commit,
+                "base_commit": base_commit, "tree_sha": verified_tree,
+                "worktree_modified": False, "index_modified": False,
+                "conflicts_checked": True,
+            }
+
     def _dispatch(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
         if operation == "health":
             return self.capacity()
         if operation == "worker.start":
             return self._start_worker(request)
+        if operation == "workspace.git.publish":
+            return self._publish_workspace_branch(request)
         if operation in {"worker.status", "worker.result", "worker.cancel"}:
             worker = self._locate(request)
             if operation == "worker.cancel":
@@ -950,7 +1375,8 @@ class BrokerService:
                 timeout_seconds=limits["timeout_seconds"],
                 pids_limit=limits["pids_limit"],
                 docker_host=self.config.docker_endpoint, container=worker.container,
-                rootless=self._rootless,
+                rootless=self._rootless, rootless_user=self.config.rootless_worker_user,
+                rootless_groups=self.config.rootless_worker_groups,
             )
         except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
             with worker.lock:
@@ -978,24 +1404,51 @@ class BrokerService:
         self._store.finish_intent(worker)
         return self._result_payload(worker)
 
-    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
-        """Copy the verified checkout into broker-private storage.
+    def _copy_stage_file(self, source: str, destination: str) -> str:
+        """Copy one regular file and grant only daemon/Worker group read access."""
+        import shutil
 
-        The copy and a fresh reading of the original must agree on the
-        pinned Git state (HEAD commit, tree, working status), the copy must
-        match the tree verified for this attempt, and the copy must satisfy
-        the staged-only-differences invariant: a mutation in the window
-        between the binding probe and the copy fails closed. The staging
-        directory is broker-private (0700) and removed after the worker
-        finishes; it is transient execution staging, not a snapshot or
-        versioning system.
+        shutil.copy2(source, destination)
+        path = Path(destination)
+        info = path.stat(follow_symlinks=False)
+        os.chown(path, -1, self._staging_gid)
+        mode = stat.S_IMODE(info.st_mode) | stat.S_IRUSR | stat.S_IRGRP
+        if mode & stat.S_IXUSR:
+            mode |= stat.S_IXGRP
+        mode &= ~stat.S_IWGRP
+        os.chmod(path, mode)
+        return destination
+
+    def _make_stage_tree_daemon_readable(self, root: Path) -> None:
+        """Make the frozen stage traversable by rootless dockerd without write access."""
+        for current, _directories, _files in os.walk(root, topdown=False, followlinks=False):
+            path = Path(current)
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            os.chown(path, -1, self._staging_gid)
+            mode = (
+                stat.S_IMODE(info.st_mode)
+                | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
+                | stat.S_IRGRP | stat.S_IXGRP | stat.S_ISGID
+            ) & ~stat.S_IWGRP
+            os.chmod(path, mode)
+
+    def _stage_checkout(self, checkout: Path, worker_id: str, expected_tree: str) -> Path:
+        """Copy the verified checkout into a private, daemon-readable staging tree.
+
+        Broker and Worker share the same mapped UID/GID. The Docker daemon
+        needs group-only traversal/read access to resolve the host bind source;
+        it receives no write access. The private Broker home remains 0700.
         """
         import shutil
 
-        stage_root = self._home / "staged"
-        stage_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stage_root = self._staging_root
         destination = stage_root / worker_id
-        shutil.copytree(checkout, destination, symlinks=True)
+        shutil.copytree(
+            checkout, destination, symlinks=True, copy_function=self._copy_stage_file,
+        )
+        self._make_stage_tree_daemon_readable(destination)
         copied_state = _checkout_git_state(destination)
         original_state = _checkout_git_state(checkout)
         if copied_state != original_state:
@@ -1153,15 +1606,18 @@ class BrokerClient:
             if self._timeout is not None:
                 connection.settimeout(self._timeout)
             connection.connect(self._path)
-            connection.sendall((json.dumps(request, separators=(",", ":")) + "\n").encode())
+            encoded = (json.dumps(request, separators=(",", ":")) + "\n").encode()
+            if len(encoded) > _MAX_LINE:
+                raise BrokerError("broker request too large", code="invalid")
+            connection.sendall(encoded)
             buffer = b""
             while b"\n" not in buffer:
                 chunk = connection.recv(65536)
                 if not chunk:
                     break
                 buffer += chunk
-            if len(buffer) > _MAX_LINE:
-                raise BrokerError("broker response too large", code="error")
+                if len(buffer) > _MAX_LINE:
+                    raise BrokerError("broker response too large", code="error")
         except TimeoutError as exc:
             # A configured deadline must fail as a bounded broker error rather
             # than blocking the coordinator forever on a stalled peer.

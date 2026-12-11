@@ -370,6 +370,68 @@ class DeveloperServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nothing to resume"):
             developer.resume_work(run_id, principal="mcplab-session-a", attempt_id=token)
 
+    def test_confirmed_local_publication_records_attempt_bound_receipt(self):
+        principal = developer.server_principal()
+        verified = self.verified_run(principal)
+        run_id, attempt_id = verified["run_id"], verified["attempt_id"]
+        attempt_record_id = get_run(run_id)["attempts"][-1]["id"]
+
+        with self.assertRaisesRegex(ValueError, "explicit user confirmation"):
+            developer.publish_local(run_id, attempt_id, confirmed=False)
+
+        from mcp_lab.orchestrator import _locked_run, _save
+
+        with _locked_run(run_id) as (directory, run):
+            tree = run["attempts"][-1]["verified_tree"]
+            run["review"] = {
+                "decision": "approved",
+                "verified_tree": tree,
+                "summary": "independent review approved the exact tree",
+            }
+            base_commit = run["base_commit"]
+            _save(directory, run)
+
+        requests = []
+
+        class FakeBrokerClient:
+            def __init__(self, socket_path, *, timeout=None):
+                self.socket_path = socket_path
+                self.timeout = timeout
+
+            def call(self, request):
+                requests.append(request)
+                return {
+                    "status": "created",
+                    "workspace_id": request["workspace_id"],
+                    "attempt_id": request["attempt_id"],
+                    "branch": f"mcp-lab/run-{request['run_id']}-attempt-{request['attempt_id']}",
+                    "commit_sha": "a" * 40,
+                    "base_commit": request["base_commit"],
+                    "tree_sha": request["verified_tree"],
+                    "worktree_modified": False,
+                    "index_modified": False,
+                    "conflicts_checked": True,
+                }
+
+        with (
+            patch("mcp_lab.broker.broker_socket_from_environment", return_value=self.root / "broker.sock"),
+            patch("mcp_lab.broker.BrokerClient", FakeBrokerClient),
+        ):
+            result = developer.publish_local(run_id, attempt_id, confirmed=True)
+
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["operation"], "workspace.git.publish")
+        self.assertEqual(requests[0]["run_id"], run_id)
+        self.assertEqual(requests[0]["attempt_id"], attempt_record_id)
+        self.assertEqual(requests[0]["base_commit"], base_commit)
+        self.assertEqual(requests[0]["verified_tree"], tree)
+        self.assertIs(requests[0]["confirmed"], True)
+        self.assertEqual(result["local_publication"]["branch"], f"mcp-lab/run-{run_id}-attempt-{attempt_record_id}")
+        self.assertEqual(result["local_publication"]["tree_sha"], tree)
+        stored = get_run(run_id)
+        self.assertEqual(stored["local_publication"]["attempt_id"], attempt_record_id)
+        self.assertEqual(stored["local_publication"]["commit_sha"], "a" * 40)
+
     def test_failed_runs_retry_and_succeed_after_correction(self):
         first_claim = self.claim()
         run_id, token = first_claim["run_id"], first_claim["attempt_id"]
@@ -413,11 +475,42 @@ class DeveloperServiceTests(unittest.TestCase):
     def test_complete_work_requires_the_current_owner(self):
         verified = self.verified_run()
         run_id, token = verified["run_id"], verified["attempt_id"]
-        tree = get_run(run_id)["attempts"][-1]["verified_tree"]
+        verified_record = get_run(run_id)
+        attempt_record_id = verified_record["attempts"][-1]["id"]
+        tree = verified_record["attempts"][-1]["verified_tree"]
+        base_commit = verified_record["base_commit"]
+        local_branch = f"mcp-lab/run-{run_id}-attempt-{attempt_record_id}"
+        local_commit = "a" * 40
+        local_receipt = {
+            "workspace_id": verified_record["workspace_id"],
+            "attempt_id": attempt_record_id,
+            "branch": local_branch,
+            "commit_sha": local_commit,
+            "base_commit": base_commit,
+            "tree_sha": tree,
+        }
         with _locked_run(run_id) as (directory, run):
             run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
+            run["local_publication"] = {
+                "status": "published",
+                "workspace_id": run["workspace_id"],
+                **local_receipt,
+                "worktree_modified": False,
+                "index_modified": False,
+                "conflicts_checked": True,
+            }
             from mcp_lab.orchestrator import _save
 
+            _save(directory, run)
+        # A receipt from another workspace must never close this workspace's task.
+        with _locked_run(run_id) as (directory, run):
+            run["local_publication"]["workspace_id"] = "other-workspace"
+            _save(directory, run)
+        with self.assertRaisesRegex(ValueError, "local publication receipt"):
+            developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
+        self.assertFalse(self.beads.closed_reason)
+        with _locked_run(run_id) as (directory, run):
+            run["local_publication"]["workspace_id"] = verified_record["workspace_id"]
             _save(directory, run)
         # A missing or superseded token is refused, never bypassed.
         with self.assertRaisesRegex(ValueError, "required"):
@@ -436,7 +529,10 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["beads_outcome"], {
             "task_id": self.TASK,
-            "reason": f"MCP Lab run {run_id} tree {tree}",
+            "reason": f"MCP Lab run {run_id} base {base_commit} tree {tree} local branch {local_branch} commit {local_commit}",
+            "base_commit": base_commit,
+            "verified_tree": tree,
+            "local_publication": local_receipt,
         })
         repeated = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])

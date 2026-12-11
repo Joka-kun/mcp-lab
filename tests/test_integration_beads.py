@@ -1,10 +1,11 @@
 """End-to-end integration through MCP + native Beads + SQLite.
 
 Unlike the FakeBeads unit tests, this drives the real pinned ``bd``
-binary, the real SQLite run store and the real MCP tool surface: a task
-is created in a native Beads store, claimed through ``dev_claim``, the
-result is verified through ``dev_submit_patch``, the lease is renewed through
-``dev_heartbeat`` and the task is CAS-closed through ``dev_complete``.
+binary, the real SQLite run store and the real MCP tool surface: native
+tasks are created, searched and linked; a task is claimed through
+``dev_claim``, a content patch is verified through ``dev_submit_patch``,
+the lease is renewed through ``dev_heartbeat``, the exact tree is reviewed
+and previewed, and the task is CAS-closed through ``dev_complete``.
 
 Skipped unless ``MCP_LAB_TEST_BEADS_BIN`` points to the pinned ``bd``
 executable (installed on the mini-PC verification host), so the default
@@ -40,8 +41,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_dev_tools_drive_a_native_beads_task_end_to_end(self):
         from mcp import Client
         from mcp_lab import beads
-        from mcp_lab.orchestrator import _locked_run, _save
-        from mcp_lab.state import register_workspace
+        from mcp_lab.projects import attach_project
 
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -49,11 +49,15 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(root / "state"),
             "MCP_LAB_ROOT": str(root),
-            "MCP_LAB_EXECUTION_MODE": "broker",
-            "MCP_LAB_BROKER_SOCKET": str(root / "broker.sock"),
-            "MCP_LAB_WORKER_IMAGE": "sha256:" + "a" * 64,
-            "MCP_LAB_WORKER_CHECK": '["/usr/local/bin/python", "-m", "unittest"]',
-            "MCP_LAB_WORKER_REVIEWER": "/opt/mcp-lab-review/review",
+            "MCP_LAB_REVIEWER": "/usr/local/bin/mcp-lab-reviewer",
+            "MCP_LAB_TEST_PROFILES_JSON": json.dumps({
+                "python-tests": {
+                    "worker_image": "fixture",
+                    "check": ["/usr/local/bin/python", "-m", "pytest"],
+                },
+            }),
+            "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
+
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -70,9 +74,14 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "PATH": os.defpath,
         }
 
+        beads_dir: Path | None = None
+
         def bd(*arguments: str, cwd: Path = repo) -> str:
+            environment = dict(git_env)
+            if beads_dir is not None:
+                environment["BEADS_DIR"] = str(beads_dir)
             return subprocess.run(
-                [BD, *arguments], cwd=str(cwd), env=git_env,
+                [BD, *arguments], cwd=str(cwd), env=environment,
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=120, check=True,
             ).stdout.strip()
@@ -93,11 +102,15 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ["git", "commit", "-qm", "base"], cwd=str(repo), check=True,
             env=git_env, timeout=30,
         )
-        bd("init", "--skip-agents", "--skip-hooks", "--non-interactive", "--prefix", "mcp")
-        task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
-        self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
-
-        workspace_id = register_workspace("local", repo).id
+        subprocess.run(
+            ["git", "remote", "add", "origin", "https://github.com/Joka-kun/mcp-lab.git"],
+            cwd=str(repo), check=True, env=git_env, timeout=30,
+        )
+        project = attach_project(
+            "local", repo, repository="Joka-kun/mcp-lab", remote="origin",
+        )
+        workspace_id = project.workspace_id
+        beads_dir = root / "state" / "beads" / workspace_id
 
         installer = patch(
             "mcp_lab.artifacts.component_install_status", return_value=Path(BD),
@@ -112,6 +125,66 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         from mcp_lab.server import create_server
 
         async with Client(create_server()) as client:
+            uninitialized = await client.call_tool("dev_tasks", {
+                "workspace_id": workspace_id,
+            })
+            self.assertTrue(uninitialized.isError)
+            self.assertFalse(beads_dir.exists())
+
+            agent_task = unwrap(await client.call_tool("dev_task_create", {
+                "workspace_id": workspace_id,
+                "title": "ChatGPT autonomous task creation fixture",
+                "description": "Exercise deterministic Beads task creation through MCP.",
+                "idempotency_key": "chatgpt-autonomy-001",
+                "priority": 2,
+                "issue_type": "task",
+            }))
+            self.assertFalse((repo / ".beads").exists())
+            self.assertTrue((beads_dir / "embeddeddolt").is_dir())
+            self.assertTrue((beads_dir / "config.yaml").is_file())
+            task_id = bd("create", "Integration fixture", "-p", "1", "--silent")
+            self.assertRegex(task_id, r"^[A-Za-z0-9-]+$")
+
+            retried_task = unwrap(await client.call_tool("dev_task_create", {
+                "workspace_id": workspace_id,
+                "title": "ChatGPT autonomous task creation fixture",
+                "description": "Exercise deterministic Beads task creation through MCP.",
+                "idempotency_key": "chatgpt-autonomy-001",
+                "priority": 2,
+                "issue_type": "task",
+            }))
+            self.assertTrue(agent_task["created"])
+            self.assertFalse(retried_task["created"])
+            agent_task_id = agent_task["task"]["id"]
+            self.assertEqual(agent_task_id, retried_task["task"]["id"])
+
+            matches = unwrap(await client.call_tool("dev_task_search", {
+                "workspace_id": workspace_id, "query": "autonomous task creation", "limit": 10,
+            }))
+            self.assertIn(agent_task_id, {item["id"] for item in matches})
+
+            updated_task = unwrap(await client.call_tool("dev_task_update", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "expected_status": "open", "expected_assignee": "", "priority": 3,
+            }))
+            self.assertEqual(updated_task["task"]["priority"], 3)
+
+            edge = unwrap(await client.call_tool("dev_task_dependency", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
+            }))
+            self.assertTrue(edge["changed"])
+            duplicate_edge = unwrap(await client.call_tool("dev_task_dependency", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
+            }))
+            self.assertFalse(duplicate_edge["changed"])
+            removed_edge = unwrap(await client.call_tool("dev_task_dependency", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "depends_on": task_id, "operation": "remove", "dependency_type": "blocks",
+            }))
+            self.assertTrue(removed_edge["changed"])
+
             listed = unwrap(await client.call_tool(
                 "dev_tasks", {"workspace_id": workspace_id},
             ))
@@ -119,6 +192,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             claimed = unwrap(await client.call_tool("dev_claim", {
                 "task_id": task_id, "workspace_id": workspace_id,
+                "profile_id": "python-tests", "project_id": project.id,
             }))
             self.assertEqual(claimed["status"], "claimed", claimed)
             run_id, token = claimed["run_id"], claimed["attempt_id"]
@@ -144,12 +218,51 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }))
             self.assertTrue(renewed["ownership_current"], renewed)
 
+            with patch("mcp_lab.orchestrator._launch", return_value=SimpleNamespace(
+                stdout=json.dumps({"decision": "approved", "summary": "independent fixture review"}),
+                stderr="", returncode=0,
+            )):
+                reviewed = unwrap(await client.call_tool("dev_review", {
+                    "run_id": run_id, "attempt_id": token,
+                }))
+            self.assertEqual(reviewed["decision"], "approved", reviewed)
             tree = get_run_tree(run_id)
-            with _locked_run(run_id) as (directory, run):
-                run["review"] = {
-                    "decision": "approved", "verified_tree": tree, "summary": "ok",
-                }
-                _save(directory, run)
+
+            preview = unwrap(await client.call_tool("dev_publish_preview", {
+                "run_id": run_id,
+            }))
+            self.assertEqual(preview["verified_tree"], tree)
+            self.assertIn("value.txt", {item["path"] for item in preview["files"]})
+            self.assertIn("+after", preview["diff_preview"])
+
+            denied_export = await client.call_tool("dev_publish_export", {
+                "run_id": run_id, "attempt_id": token,
+            })
+            self.assertTrue(denied_export.isError)
+            exported = unwrap(await client.call_tool("dev_publish_export", {
+                "run_id": run_id, "attempt_id": token, "confirmed": True,
+            }))
+            self.assertEqual(exported["verified_tree"], tree)
+            self.assertEqual(exported["repository"], "Joka-kun/mcp-lab")
+            self.assertEqual(
+                next(item["content"] for item in exported["files"] if item["path"] == "value.txt"),
+                "after\n",
+            )
+            publication = unwrap(await client.call_tool("dev_record_publication", {
+                "run_id": run_id,
+                "attempt_id": token,
+                "repository": exported["repository"],
+                "base": "main",
+                "base_commit": exported["base_commit"],
+                "branch": exported["branch_hint"],
+                "commit_sha": "a" * 64,
+                "tree_sha": exported["verified_tree"],
+                "pull_request_url": "https://github.com/Joka-kun/mcp-lab/pull/999",
+                "draft": True,
+                "confirmed": True,
+            }))
+            self.assertTrue(publication["changed"])
+            self.assertEqual(publication["delivery"]["tree"], tree)
 
             completed = unwrap(await client.call_tool("dev_complete", {
                 "run_id": run_id, "attempt_id": token,

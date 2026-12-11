@@ -636,6 +636,21 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertFalse(result["fresh"])
         self.assertIn("git_revision_mismatch", result["reasons"])
 
+    def test_index_workspace_rejects_stale_expected_head_before_native_index(self):
+        with (
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._installed_binary", side_effect=AssertionError("stale HEAD must fail before binary lookup")),
+            patch("mcp_lab.codebase._cbm", side_effect=AssertionError("stale HEAD must not index")),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "differs from expected_head_sha"):
+                index_workspace(
+                    self.product,
+                    self.workspace_id,
+                    coverage_paths=("src/mcp_lab/components.py",),
+                    expected_head_sha="b" * 40,
+                )
+        self.assertFalse(self.receipt_path().exists())
+
     def test_dirty_workspace_is_rejected_before_index(self):
         dirty = dict(self.snapshot, clean=False, status_preview=" M src/mcp_lab/components.py")
         with (

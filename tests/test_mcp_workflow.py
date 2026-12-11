@@ -49,10 +49,12 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
         configuration = patch.dict(os.environ, {
             "MCP_LAB_WORKER_IMAGE": _IMAGE,
             "MCP_LAB_WORKER_CHECK": json.dumps(check),
-            "MCP_LAB_WORKER_REVIEWER": _REVIEWER,
+            "MCP_LAB_REVIEWER": _REVIEWER,
             "MCP_LAB_BROKER_SOCKET": str(root / "broker.sock"),
             "MCP_LAB_EXECUTION_MODE": "broker",
             "MCP_LAB_DELIVERY_DESTINATIONS": json.dumps({self.workspace.id: ["example/project", "main"]}),
+            "MCP_LAB_TEST_PROFILES_JSON": json.dumps({"python-tests": {"worker_image": _IMAGE, "check": check}}),
+            "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
         })
         configuration.start()
         self.addCleanup(configuration.stop)
@@ -63,23 +65,22 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_source_scope_and_schema(self):
         (self.repo / "value.txt").write_text("dirty\n")
         (self.repo / "untracked.txt").write_text("untracked\n")
-        legacy = orchestrator.start_run(self.workspace.id, "Legacy run", ["/usr/bin/true"])
         async with Client(create_server()) as client:
             tools = {item.name: item for item in (await client.list_tools()).tools}
-            self.assertEqual(set(tools["dev_claim"].input_schema["properties"]), {"task_id", "workspace_id"})
+            self.assertEqual(set(tools["dev_claim"].input_schema["properties"]), {"task_id", "workspace_id", "profile_id", "agent_id", "spec_change", "project_id"})
             self.assertEqual(set(tools["dev_submit_patch"].input_schema["properties"]), {"run_id", "attempt_id", "patch"})
             self.assertTrue({"dev_submit", "workspace_register"}.isdisjoint(tools))
             for selector in (self.workspace.id, self.workspace.name, self.workspace.name.upper()):
                 source = await client.call_tool("dev_read_file", {"path": "value.txt", "workspace_id": selector})
-                self.assertEqual(source.structured_content["text"], "before\n")
-                self.assertEqual(source.structured_content["revision"], self.git("rev-parse", "HEAD"))
+                self.assertEqual(source.structured_content["content"], "before\n")
+                self.assertEqual(source.structured_content["head_sha"], self.git("rev-parse", "HEAD"))
                 self.assertEqual(source.structured_content["workspace_id"], self.workspace.id)
             for path in ("../value.txt", "/etc/passwd", "link.txt", "untracked.txt", "binary", "*"):
                 result = await client.call_tool("dev_read_file", {"path": path, "workspace_id": self.workspace.id})
                 self.assertTrue(result.is_error, path)
             for name, args in (
                 ("dev_read_file", {"path": "value.txt", "workspace_id": "unregistered"}),
-                ("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id, "run_id": legacy["id"]}),
+                ("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id, "revision": "bogus"}),
             ):
                 self.assertTrue((await client.call_tool(name, args)).is_error, name)
 
@@ -113,7 +114,7 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
                 preview = await client.call_tool("dev_publish_preview", {"run_id": keys["run_id"]})
                 self.assertFalse(preview.is_error, preview)
                 receipt = preview.structured_content
-                self.assertEqual(receipt["diff"], _PATCH)
+                self.assertIn("-before\n+after", receipt["diff_preview"])
                 self.assertEqual(receipt["verified_tree"], launch.call_args.kwargs["expected_tree"])
                 self.assertEqual(launch.call_args.args[0], [_REVIEWER])
                 self.assertEqual(launch.call_args_list[0].args[0], self.check)

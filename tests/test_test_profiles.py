@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from mcp_lab import developer
+
+
+class OperatorTestProfileTests(unittest.TestCase):
+    def profile_environment(self, profiles=None, default="python-tests"):
+        values = profiles or {
+            "python-tests": {
+                "worker_image": "mcp-lab:test-worker",
+                "check": ["/usr/local/bin/python", "-m", "pytest"],
+            },
+            "lint": {
+                "worker_image": "mcp-lab:lint-worker",
+                "check": ["/usr/local/bin/ruff", "check", "."],
+            },
+        }
+        return patch.dict(os.environ, {
+            "MCP_LAB_TEST_PROFILES_JSON": json.dumps(values),
+            "MCP_LAB_DEFAULT_TEST_PROFILE": default,
+        }, clear=False)
+
+    def test_list_and_resolve_only_operator_configured_profiles(self):
+        with self.profile_environment():
+            listed = developer.list_test_profiles()
+            self.assertEqual(listed["default_profile_id"], "python-tests")
+            self.assertEqual(
+                listed["profiles"],
+                [
+                    {"id": "lint", "default": False},
+                    {"id": "python-tests", "default": True},
+                ],
+            )
+            serialized = json.dumps(listed)
+            self.assertNotIn("worker_image", serialized)
+            self.assertNotIn('"check"', serialized)
+            self.assertNotIn("/usr/local/bin/python", serialized)
+            resolved = developer.resolve_test_profile()
+            self.assertEqual(resolved["id"], "python-tests")
+            self.assertEqual(resolved["worker_image"], "mcp-lab:test-worker")
+            self.assertEqual(resolved["check"], ["/usr/local/bin/python", "-m", "pytest"])
+            self.assertEqual(developer.resolve_test_profile("lint")["worker_image"], "mcp-lab:lint-worker")
+
+    def test_missing_or_malformed_profile_configuration_fails_closed(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "MCP_LAB_TEST_PROFILES_JSON"):
+                developer.list_test_profiles()
+        with patch.dict(os.environ, {
+            "MCP_LAB_TEST_PROFILES_JSON": "{",
+            "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
+        }, clear=True):
+            with self.assertRaisesRegex(ValueError, "valid JSON"):
+                developer.list_test_profiles()
+
+    def test_unknown_profile_fields_and_shell_commands_are_rejected(self):
+        with self.profile_environment({
+            "python-tests": {
+                "worker_image": "mcp-lab:test-worker",
+                "check": ["/usr/local/bin/python", "-m", "pytest"],
+                "executor": "/tmp/arbitrary",
+            },
+        }):
+            with self.assertRaisesRegex(ValueError, "only worker_image and check"):
+                developer.list_test_profiles()
+        with self.profile_environment({
+            "unsafe": {
+                "worker_image": "mcp-lab:test-worker",
+                "check": ["/bin/sh", "-c", "echo unsafe"],
+            },
+        }, default="unsafe"):
+            with self.assertRaisesRegex(ValueError, "trusted absolute executable"):
+                developer.list_test_profiles()
+
+    def test_empty_default_profile_is_treated_as_unset(self):
+        with self.profile_environment(default=""):
+            listed = developer.list_test_profiles()
+            self.assertIsNone(listed["default_profile_id"])
+            with self.assertRaisesRegex(ValueError, "select a configured test profile"):
+                developer.resolve_test_profile()
+
+    def test_invalid_default_and_unlisted_profile_are_rejected(self):
+        with self.profile_environment(default="not-configured"):
+            with self.assertRaisesRegex(ValueError, "DEFAULT_TEST_PROFILE"):
+                developer.list_test_profiles()
+        with self.profile_environment():
+            with self.assertRaisesRegex(ValueError, "not in the operator-approved allowlist"):
+                developer.resolve_test_profile("unlisted")
+
+    def test_profiles_reject_bad_argv_and_image_values(self):
+        invalid_profiles = [
+            {"python-tests": {"worker_image": " ", "check": ["/usr/bin/python"]}},
+            {"python-tests": {"worker_image": "mcp-lab:test", "check": []}},
+            {"python-tests": {"worker_image": "mcp-lab:test", "check": ["python"]}},
+            {"python-tests": {"worker_image": "mcp-lab:test", "check": ["/usr/bin/python\0bad"]}},
+        ]
+        for profiles in invalid_profiles:
+            with self.subTest(profiles=profiles), self.profile_environment(profiles):
+                with self.assertRaises(ValueError):
+                    developer.list_test_profiles()
+
+
+if __name__ == "__main__":
+    unittest.main()

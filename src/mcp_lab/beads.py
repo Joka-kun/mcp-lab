@@ -1,9 +1,12 @@
 """Read task details from the pinned Beads CLI in one registered workspace."""
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -11,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import run_bounded_process
-from mcp_lab.state import private_state_dir, resolve_workspace
+from mcp_lab.state import default_state_dir, guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
@@ -25,6 +28,248 @@ def _beads_environment(store: Path, temporary: str) -> dict[str, str]:
     }
 
 
+_WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
+    if path.is_symlink():
+        raise ValueError("MCP Lab Beads state must not contain symbolic links")
+    if create:
+        # Multiple workspaces may create the shared parent concurrently.
+        # Treat the winner's mkdir as success, then verify the resulting inode.
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    elif not path.exists():
+        return False
+    info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ValueError("MCP Lab Beads state directories must be owned, real and mode 0700")
+    return True
+
+
+def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]:
+    if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+        raise ValueError("a canonical registered workspace ID is required for Beads storage")
+    local = root / ".beads"
+    if local.is_symlink():
+        raise ValueError("the workspace .beads path must not be a symbolic link")
+    if local.exists():
+        if not local.is_dir():
+            raise ValueError("the workspace .beads path is not a directory")
+        return local, False
+
+    configured_state = default_state_dir().resolve(strict=False)
+    if configured_state.is_relative_to(root):
+        raise ValueError("MCP Lab state must be outside the selected workspace for external Beads storage")
+    state = private_state_dir()
+    store_root = state / "beads"
+    if store_root.exists() or store_root.is_symlink():
+        _assert_private_directory(store_root)
+    store = store_root / workspace_id
+    if store.exists() or store.is_symlink():
+        _assert_private_directory(store)
+    return store, True
+
+
+def _external_store_is_valid(store: Path) -> bool:
+    return (
+        not store.is_symlink()
+        and store.is_dir()
+        and not (store / "embeddeddolt").is_symlink()
+        and (store / "embeddeddolt").is_dir()
+        and not (store / "config.yaml").is_symlink()
+        and (store / "config.yaml").is_file()
+    )
+
+
+def _external_store_ready_marker(workspace_id: str) -> Path:
+    return private_state_dir() / f"beads-{workspace_id}.ready"
+
+
+def _external_store_is_initialized(store: Path, workspace_id: str) -> bool:
+    return _external_store_is_valid(store) and _external_store_is_ready_marker_valid(workspace_id)
+
+
+def _external_store_is_ready_marker_valid(workspace_id: str) -> bool:
+    marker = _external_store_ready_marker(workspace_id)
+    try:
+        info = marker.lstat()
+    except OSError:
+        return False
+    expected = b"mcp-lab-beads-store-v1"
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) != 0o600
+        or info.st_nlink != 1
+        or info.st_size != len(expected)
+    ):
+        return False
+    try:
+        return marker.read_bytes() == expected
+    except OSError:
+        return False
+
+
+def _write_external_store_ready_marker(workspace_id: str) -> None:
+    marker = _external_store_ready_marker(workspace_id)
+    flags = (
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        descriptor = os.open(marker, flags, 0o600)
+    except FileExistsError:
+        if _external_store_is_ready_marker_valid(workspace_id):
+            return
+        # Recover an interrupted marker write, but never replace a symlink,
+        # hardlink, foreign-owned file or a file with broader permissions.
+        try:
+            info = marker.lstat()
+        except OSError as exc:
+            raise ValueError("Beads workspace readiness marker is invalid") from exc
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise ValueError("Beads workspace readiness marker is invalid")
+        marker.unlink()
+        descriptor = os.open(marker, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(b"mcp-lab-beads-store-v1")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def _workspace_store_lock(
+    workspace_id: str, *, exclusive: bool = True, create: bool = True,
+) -> Iterator[bool]:
+    """Coordinate store initialization and use across threads and local processes."""
+    if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
+        raise ValueError("a canonical registered workspace ID is required for Beads storage")
+    lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    if create:
+        flags |= os.O_CREAT
+    try:
+        descriptor = os.open(lock_path, flags, 0o600)
+    except FileNotFoundError:
+        if create:
+            raise
+        # Read-only callers never create persistent lock state. Report a
+        # missing lock so a reader can re-check if provisioning races this open.
+        yield False
+        return
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise PermissionError("Beads workspace lock must be an owner-only regular file")
+        fcntl.flock(descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        try:
+            yield True
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
+def workspace_store_path(workspace_id: str, workspace_root: Path | None = None) -> Path:
+    """Resolve the existing project-local or external per-workspace Beads store."""
+    _, root = resolve_workspace(workspace_id)
+    if workspace_root is not None and Path(workspace_root) != root:
+        raise ValueError("workspace root changed while resolving its Beads store")
+    store, external = _workspace_store_details(workspace_id, root)
+    if external and store.exists() and not _external_store_is_valid(store):
+        raise ValueError("external Beads store is not initialized or initialization is still in progress")
+    return store
+
+
+def _workspace_prefix(name: str) -> str:
+    prefix = re.sub(r"[^a-z0-9]+", "", name.casefold())[:16]
+    return prefix if prefix and prefix[0].isalpha() else "workspace"
+
+
+def ensure_workspace_store(
+    project_root: Path, workspace_id: str, *, manifest_path: Path | None = None,
+) -> Path:
+    """Provision one external Beads store on first write without touching the source checkout."""
+    _, root = resolve_workspace(workspace_id)
+    store, external = _workspace_store_details(workspace_id, root)
+    if not external:
+        return store
+    # The common path skips the per-workspace provisioning flock. The caller's
+    # shared maintenance barrier still prevents backup/restore from racing writes.
+    if _external_store_is_initialized(store, workspace_id):
+        return store
+
+    # Lock order is always maintenance barrier -> workspace provisioning lock.
+    # Backup/restore takes the exclusive maintenance barrier first, so it cannot
+    # observe or snapshot a store while its first native initialization is active.
+    with maintenance_lock():
+        with _workspace_store_lock(workspace_id):
+            workspace, root = resolve_workspace(workspace_id)
+            store, external = _workspace_store_details(workspace_id, root)
+            if not external:
+                return store
+            if _external_store_is_initialized(store, workspace_id):
+                return store
+            # Upgrade a valid pre-marker store once under the same lock. The
+            # readiness receipt is written only after native initialization is complete.
+            if _external_store_is_valid(store):
+                _write_external_store_ready_marker(workspace_id)
+                return store
+            if store.exists() and any(store.iterdir()):
+                raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
+            from mcp_lab.artifacts import component_install_status
+
+            executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+            if executable is None:
+                raise ValueError("pinned Beads is not installed; run components install beads")
+            _assert_private_directory(store.parent, create=True)
+            _assert_private_directory(store, create=True)
+            with tempfile.TemporaryDirectory(prefix="beads-init-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
+                environment["BD_NON_INTERACTIVE"] = "1"
+                result = run_bounded_process(
+                    [
+                        str(executable), "init", "--sandbox", "--quiet", "--stealth",
+                        "--skip-agents", "--skip-hooks", "--non-interactive",
+                        "--init-if-missing", "--prefix", _workspace_prefix(workspace.name),
+                    ],
+                    cwd=Path(temporary),
+                    environment=environment,
+                    timeout_seconds=120,
+                    max_total_output_bytes=1024 * 1024,
+                )
+                if result.returncode:
+                    detail = (getattr(result, "stderr", "") or result.stdout)[-1000:]
+                    raise ValueError(
+                        f"Beads workspace initialization failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+                    )
+            if not _external_store_is_valid(store):
+                raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
+            _write_external_store_ready_marker(workspace_id)
+            return store
+
+
 @contextmanager
 def _reader(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
@@ -32,28 +277,40 @@ def _reader(
     from mcp_lab.artifacts import component_install_status
 
     _, root = resolve_workspace(workspace_id)
-    store = root / ".beads"
-    if store.is_symlink() or not store.is_dir():
-        raise ValueError("the workspace needs an existing local .beads directory")
-    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-    if executable is None:
-        raise ValueError("pinned Beads is not installed; run components install beads")
-    with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
-        environment = _beads_environment(store, temporary)
-        def read(*arguments: str) -> Any:
-            result = run_bounded_process(
-                [str(executable), "--readonly", "--sandbox", *arguments],
-                cwd=root, environment=environment, timeout_seconds=30,
-                max_total_output_bytes=1024 * 1024,
-            )
-            if result.returncode:
-                raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
-            return json.loads(result.stdout)
+    with maintenance_lock():
+        while True:
+            # A missing per-workspace lock is a no-op: read-only discovery
+            # never creates workspace lock state for an uninitialized store.
+            with _workspace_store_lock(workspace_id, exclusive=False, create=False) as locked:
+                store = workspace_store_path(workspace_id, root)
+                if store.is_symlink() or not store.is_dir():
+                    raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
+                lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
+                if not locked and (lock_path.exists() or lock_path.is_symlink()):
+                    # Provisioning may have created its lock just after our
+                    # first O_NOFOLLOW open returned ENOENT. Re-open and share it.
+                    continue
+                executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+                if executable is None:
+                    raise ValueError("pinned Beads is not installed; run components install beads")
+                with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
+                    environment = _beads_environment(store, temporary)
 
-        yield read
+                    def read(*arguments: str) -> Any:
+                        result = run_bounded_process(
+                            [str(executable), "--readonly", "--sandbox", *arguments],
+                            cwd=root, environment=environment, timeout_seconds=30,
+                            max_total_output_bytes=1024 * 1024,
+                        )
+                        if result.returncode:
+                            raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
+                        return json.loads(result.stdout)
+
+                    yield read
+                    return
 
 
-
+@guarded_operation
 def complete_run(
     run_id: str, *, require_beads_attempt: str | None = None,
 ) -> dict[str, Any]:
@@ -86,8 +343,50 @@ def complete_run(
         attempts = run.get("attempts") or []
         if not attempts or attempts[-1].get("verified_tree") != tree:
             raise ValueError("the review does not match the latest verified tree")
-        reason = f"MCP Lab run {run_id} tree {tree}"
-        receipt = {"task_id": task_id, "reason": reason}
+        base_commit = run.get("base_commit")
+        if not isinstance(base_commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_commit):
+            raise ValueError("the run does not contain a valid base commit")
+        workspace_id = run.get("workspace_id")
+        if not isinstance(workspace_id, str) or not workspace_id:
+            raise ValueError("the run does not identify a workspace")
+        reason = f"MCP Lab run {run_id} base {base_commit} tree {tree}"
+        local_publication = run.get("local_publication")
+        local_receipt = None
+        if local_publication is not None:
+            if (
+                not isinstance(local_publication, dict)
+                or local_publication.get("base_commit") != base_commit
+                or local_publication.get("tree_sha") != tree
+                or local_publication.get("attempt_id") != attempts[-1].get("id")
+                or local_publication.get("workspace_id") != workspace_id
+                or local_publication.get("status") != "published"
+                or local_publication.get("branch") != (
+                    f"mcp-lab/run-{run_id}-attempt-{attempts[-1].get('id')}"
+                )
+                or local_publication.get("worktree_modified") is not False
+                or local_publication.get("index_modified") is not False
+                or local_publication.get("conflicts_checked") is not True
+                or not isinstance(local_publication.get("commit_sha"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", local_publication["commit_sha"])
+            ):
+                raise ValueError("the local publication receipt does not match the current verified attempt")
+            local_receipt = {
+                "workspace_id": workspace_id,
+                "attempt_id": local_publication["attempt_id"],
+                "branch": local_publication["branch"],
+                "commit_sha": local_publication["commit_sha"],
+                "base_commit": base_commit,
+                "tree_sha": tree,
+            }
+            reason += f" local branch {local_receipt['branch']} commit {local_receipt['commit_sha']}"
+        receipt = {
+            "task_id": task_id,
+            "reason": reason,
+            "base_commit": base_commit,
+            "verified_tree": tree,
+        }
+        if local_receipt is not None:
+            receipt["local_publication"] = local_receipt
         previous = run.get("beads_outcome")
         if previous is not None and previous != receipt:
             raise ValueError("the run already has a different Beads outcome")
@@ -97,59 +396,60 @@ def complete_run(
         _, workspace = resolve_workspace(run["workspace_id"])
         if str(workspace) != run["workspace_path"]:
             raise ValueError("registered workspace path changed after the run started")
-        store = workspace / ".beads"
-        if store.is_symlink() or not store.is_dir():
-            raise ValueError("the workspace needs an existing local .beads directory")
-        executable = component_install_status(project_root, "beads", manifest_path=manifest)
-        if executable is None:
-            raise ValueError("pinned Beads is not installed; run components install beads")
-        principal = run.get("beads_principal")
-        guarded = isinstance(principal, str)
+        with maintenance_lock(), _workspace_store_lock(run["workspace_id"], exclusive=False):
+            store = workspace_store_path(run["workspace_id"], workspace)
+            if store.is_symlink() or not store.is_dir():
+                raise ValueError("the run's Beads store is missing or unavailable")
+            executable = component_install_status(project_root, "beads", manifest_path=manifest)
+            if executable is None:
+                raise ValueError("pinned Beads is not installed; run components install beads")
+            principal = run.get("beads_principal")
+            guarded = isinstance(principal, str)
 
-        with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
-            environment = _beads_environment(store, temporary)
+            with tempfile.TemporaryDirectory(prefix="beads-update-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
 
-            def command(*arguments: str) -> Any:
-                result = run_bounded_process(
-                    [str(executable), "--sandbox", *arguments],
-                    cwd=workspace, environment=environment, timeout_seconds=30,
-                    max_total_output_bytes=1024 * 1024,
-                )
-                if result.returncode:
-                    raise ValueError(f"Beads {arguments[0]} failed (exit {result.returncode})")
-                return json.loads(result.stdout) if "--json" in arguments else None
-
-            task = _exact_task(command, task_id)
-            if task.get("status") == "closed":
-                if task.get("close_reason") != reason and task.get("notes") != reason:
-                    raise ValueError("Beads task was closed with a different outcome")
-            else:
-                if previous is not None:
-                    raise ValueError("the Beads task was reopened after the recorded outcome")
-                if guarded:
+                def command(*arguments: str) -> Any:
                     result = run_bounded_process(
-                        [
-                            str(executable), "--sandbox", "--actor", principal,
-                            "update", task_id,
-                            "--if-assignee", principal, "--if-status", "in_progress",
-                            "--status", "closed", "--notes", reason, "--json",
-                        ],
+                        [str(executable), "--sandbox", *arguments],
                         cwd=workspace, environment=environment, timeout_seconds=30,
                         max_total_output_bytes=1024 * 1024,
                     )
-                    if result.returncode == 13:
-                        raise OwnershipError(
-                            "the task ownership was transferred before completion"
-                        )
                     if result.returncode:
-                        raise ValueError(f"Beads update failed (exit {result.returncode})")
-                else:
-                    command("close", task_id, "--reason", reason)
+                        raise ValueError(f"Beads {arguments[0]} failed (exit {result.returncode})")
+                    return json.loads(result.stdout) if "--json" in arguments else None
+
                 task = _exact_task(command, task_id)
-                if task.get("status") != "closed" or (
-                    task.get("close_reason") != reason and task.get("notes") != reason
-                ):
-                    raise RuntimeError("Beads did not confirm the requested outcome")
+                if task.get("status") == "closed":
+                    if task.get("close_reason") != reason and task.get("notes") != reason:
+                        raise ValueError("Beads task was closed with a different outcome")
+                else:
+                    if previous is not None:
+                        raise ValueError("the Beads task was reopened after the recorded outcome")
+                    if guarded:
+                        result = run_bounded_process(
+                            [
+                                str(executable), "--sandbox", "--actor", principal,
+                                "update", task_id,
+                                "--if-assignee", principal, "--if-status", "in_progress",
+                                "--status", "closed", "--notes", reason, "--json",
+                            ],
+                            cwd=workspace, environment=environment, timeout_seconds=30,
+                            max_total_output_bytes=1024 * 1024,
+                        )
+                        if result.returncode == 13:
+                            raise OwnershipError(
+                                "the task ownership was transferred before completion"
+                            )
+                        if result.returncode:
+                            raise ValueError(f"Beads update failed (exit {result.returncode})")
+                    else:
+                        command("close", task_id, "--reason", reason)
+                    task = _exact_task(command, task_id)
+                    if task.get("status") != "closed" or (
+                        task.get("close_reason") != reason and task.get("notes") != reason
+                    ):
+                        raise RuntimeError("Beads did not confirm the requested outcome")
         if previous is None:
             run["beads_outcome"] = receipt
             _save(directory, run)
@@ -255,6 +555,7 @@ def inspect_task(
             "id": record["id"], "status": record["status"], "attempts": len(record["attempts"]),
             "spec_change": record.get("spec_change"),
             "pull_request": (record.get("delivery") or {}).get("pull_request"),
+            "local_publication": record.get("local_publication"),
         }
         if record.get("dispatch_wait"):
             run["dispatch_wait"] = record["dispatch_wait"]
@@ -265,28 +566,29 @@ def inspect_task(
 def _writer(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
 ) -> Iterator[Callable[..., Any]]:
-    """A bounded sandboxed Beads command runner for native ownership writes."""
+    """Run a bounded Beads mutation under backup and per-workspace shared locks."""
     from mcp_lab.artifacts import component_install_status
 
-    _, root = resolve_workspace(workspace_id)
-    store = root / ".beads"
-    if store.is_symlink() or not store.is_dir():
-        raise ValueError("the workspace needs an existing local .beads directory")
-    executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
-    if executable is None:
-        raise ValueError("pinned Beads is not installed; run components install beads")
-    with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
-        environment = _beads_environment(store, temporary)
+    with maintenance_lock():
+        ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
+        _, root = resolve_workspace(workspace_id)
+        with _workspace_store_lock(workspace_id, exclusive=False):
+            store = workspace_store_path(workspace_id, root)
+            executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
+            if executable is None:
+                raise ValueError("pinned Beads is not installed; run components install beads")
+            with tempfile.TemporaryDirectory(prefix="beads-write-", dir=private_state_dir()) as temporary:
+                environment = _beads_environment(store, temporary)
 
-        def run(*arguments: str) -> tuple[int, str, str]:
-            result = run_bounded_process(
-                [str(executable), "--sandbox", *arguments],
-                cwd=root, environment=environment, timeout_seconds=30,
-                max_total_output_bytes=1024 * 1024,
-            )
-            return result.returncode, result.stdout, getattr(result, "stderr", "")
+                def run(*arguments: str) -> tuple[int, str, str]:
+                    result = run_bounded_process(
+                        [str(executable), "--sandbox", *arguments],
+                        cwd=root, environment=environment, timeout_seconds=30,
+                        max_total_output_bytes=1024 * 1024,
+                    )
+                    return result.returncode, result.stdout, getattr(result, "stderr", "")
 
-        yield run
+                yield run
 
 
 class OwnershipError(ValueError):
@@ -386,3 +688,328 @@ def owned_request(
         return previous["request"]
     with _reader(project_root, workspace_id, manifest_path) as read:
         return _request(_exact_task(read, task_id))
+
+
+# Agent-facing task authoring deliberately stays on the native Beads CLI.
+# These helpers do not mirror task state into MCP Lab's SQLite database.
+_TASK_STATUSES = {"open", "in_progress", "blocked", "deferred"}
+_TASK_TYPES = {"bug", "task", "feature", "chore", "epic", "decision", "spike", "story", "milestone"}
+_DEPENDENCY_TYPES = {"blocks", "parent-child", "conditional-blocks", "waits-for", "related", "discovered-from", "replies-to", "relates-to", "duplicates", "supersedes", "authored-by", "assigned-to", "approved-by", "attests", "tracks", "until", "caused-by", "validates", "delegated-from"}
+_MAX_TASK_TEXT = 20_000
+
+
+def _bounded_text(value: str, label: str, maximum: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(f"{label} must contain 1-{maximum} characters")
+    if "\x00" in value or any(ord(char) < 32 and char not in "\n\r\t" for char in value):
+        raise ValueError(f"{label} contains unsupported control characters")
+    return value.strip()
+
+
+def _issue_prefix(store: Path) -> str:
+    config = store / "config.yaml"
+    try:
+        info = config.lstat()
+    except OSError as exc:
+        raise ValueError("the Beads store needs a readable config.yaml with issue-prefix") from exc
+    if not os.path.isfile(config) or config.is_symlink() or info.st_nlink != 1 or info.st_size > 16_384:
+        raise ValueError("Beads config.yaml must be a private regular file")
+    try:
+        raw = config.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError("Beads config.yaml is not readable UTF-8") from exc
+    match = re.search(r"(?m)^\s*issue-prefix\s*:\s*['\"]?([a-z][a-z0-9-]{0,30})['\"]?\s*(?:#.*)?$", raw)
+    if match is None:
+        raise ValueError("Beads config.yaml must declare a valid issue-prefix")
+    return match.group(1)
+
+
+def _task_projection(task: dict[str, Any]) -> dict[str, Any]:
+    fields = ("id", "title", "description", "status", "priority", "issue_type",
+              "assignee", "dependency_count", "dependencies")
+    result = {field: task[field] for field in fields if field in task}
+    if isinstance(result.get("description"), str):
+        result["description"] = result["description"][:1000]
+    return result
+
+
+def search_tasks(
+    project_root: Path,
+    workspace_id: str,
+    query: str = "",
+    *,
+    limit: int = 20,
+    manifest_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Search native Beads title/ID and description indexes for task deduplication."""
+    if not isinstance(query, str) or len(query) > 256 or any(ord(c) < 32 for c in query):
+        raise ValueError("task search query must be at most 256 printable characters")
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("task search limit must be an integer from 1 to 50")
+    with _reader(project_root, workspace_id, manifest_path) as read:
+        if query.strip():
+            title_rows = read("search", query.strip(), "--status", "all", "--json", "--limit", str(limit))
+            description_rows = read(
+                "list", "--all", "--desc-contains", query.strip(),
+                "--json", "--flat", "--limit", str(limit),
+            )
+            if any(
+                not isinstance(result, list)
+                or any(not isinstance(row, dict) for row in result)
+                for result in (title_rows, description_rows)
+            ):
+                raise ValueError("Beads did not return valid task search results")
+            rows_by_id: dict[str, dict[str, Any]] = {}
+            for row in [*title_rows, *description_rows]:
+                task_id = row.get("id")
+                if isinstance(task_id, str):
+                    rows_by_id[task_id] = row
+            rows = list(rows_by_id.values())
+        else:
+            rows = read("list", "--all", "--json", "--flat", "--limit", str(limit))
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Beads did not return a valid task list")
+    needle = query.casefold().strip()
+    selected = []
+    for row in rows:
+        task_id = row.get("id")
+        title = row.get("title")
+        if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
+            raise ValueError("Beads returned an invalid task ID")
+        if not isinstance(title, str):
+            continue
+        selected.append(_task_projection(row))
+        if len(selected) >= limit:
+            break
+    return selected
+
+
+def create_task(
+    project_root: Path,
+    workspace_id: str,
+    principal: str,
+    title: str,
+    description: str,
+    *,
+    idempotency_key: str,
+    priority: int = 2,
+    issue_type: str = "task",
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """Create one native Beads issue with a deterministic ID and safe retry semantics."""
+    title = _bounded_text(title, "task title", 200)
+    description = _bounded_text(description, "task description", _MAX_TASK_TEXT)
+    if not isinstance(principal, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,95}", principal):
+        raise ValueError("a valid Beads actor principal is required")
+    if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{7,127}", idempotency_key):
+        raise ValueError("idempotency_key must contain 8-128 safe characters")
+    if type(priority) is not int or not 0 <= priority <= 4:
+        raise ValueError("task priority must be an integer from 0 to 4")
+    if issue_type not in _TASK_TYPES:
+        raise ValueError("unsupported Beads task type")
+    key_digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        # The prefix is read from the selected Beads store, not guessed from
+        # MCP Lab's own repository configuration.
+        _, workspace = resolve_workspace(workspace_id)
+        store = workspace_store_path(workspace_id, workspace)
+        task_id = f"{_issue_prefix(store)}-{key_digest[:16]}"
+        try:
+            existing = _owned_issue(run, task_id)
+        except OwnershipError:
+            existing = None
+        if existing is not None:
+            matches = (
+                existing.get("title") == title
+                and existing.get("description", "") == description
+                and existing.get("priority") == priority
+                and existing.get("issue_type") == issue_type
+            )
+            if not matches:
+                raise OwnershipError("idempotency key already belongs to a different Beads task")
+            return {"created": False, "task": _task_projection(existing)}
+        code, out, err = run(
+            "--actor", principal, "create", title,
+            "--id", task_id, "--type", issue_type, "--priority", str(priority),
+            "--description", description, "--json",
+        )
+        if code:
+            # A lost response after a successful native write is safe to retry:
+            # the deterministic ID is checked before surfacing the failure.
+            try:
+                existing = _owned_issue(run, task_id)
+            except OwnershipError:
+                existing = None
+            if existing is not None:
+                matches = (
+                    existing.get("title") == title
+                    and existing.get("description", "") == description
+                    and existing.get("priority") == priority
+                    and existing.get("issue_type") == issue_type
+                )
+                if matches:
+                    return {"created": False, "task": _task_projection(existing)}
+            detail = (err or out)[-1000:]
+            raise OwnershipError(f"Beads create failed (exit {code}): {detail}")
+        created = _owned_issue(run, task_id)
+        if (
+            created.get("title") != title
+            or created.get("description", "") != description
+            or created.get("priority") != priority
+            or created.get("issue_type") != issue_type
+        ):
+            raise RuntimeError("Beads did not confirm the requested task content")
+        return {"created": True, "task": _task_projection(created)}
+
+
+def update_task(
+    project_root: Path,
+    workspace_id: str,
+    task_id: str,
+    principal: str,
+    *,
+    expected_status: str,
+    expected_assignee: str,
+    status: str | None = None,
+    priority: int | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """CAS-update native Beads task fields; closure remains dev_complete-only."""
+    if not TASK_ID.fullmatch(task_id):
+        raise ValueError("use a valid Beads task ID")
+    if not isinstance(principal, str) or not principal:
+        raise ValueError("a Beads actor principal is required")
+    if expected_status not in _TASK_STATUSES | {"closed"}:
+        raise ValueError("expected_status is invalid")
+    if not isinstance(expected_assignee, str) or len(expected_assignee) > 96:
+        raise ValueError("expected_assignee must be a string (empty when unassigned)")
+    if status is not None and status not in _TASK_STATUSES:
+        raise ValueError("status must be open, in_progress, blocked or deferred; use dev_complete to close")
+    if priority is not None and (type(priority) is not int or not 0 <= priority <= 4):
+        raise ValueError("task priority must be an integer from 0 to 4")
+    if title is not None:
+        title = _bounded_text(title, "task title", 256)
+    if description is not None:
+        description = _bounded_text(description, "task description", 20_000)
+    if all(value is None for value in (status, priority, title, description)):
+        raise ValueError("at least one task field must be updated")
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        current = _owned_issue(run, task_id)
+        current_assignee = current.get("assignee") or ""
+        if current.get("status") != expected_status or current_assignee != expected_assignee:
+            raise OwnershipError("Beads task changed; refresh it and retry with the current status and assignee")
+        if (
+            (status is None or current.get("status") == status)
+            and (priority is None or current.get("priority") == priority)
+            and (title is None or current.get("title") == title)
+            and (description is None or current.get("description", "") == description)
+        ):
+            return {"changed": False, "task": _task_projection(current)}
+        arguments = [
+            "--actor", principal, "update", task_id,
+            "--if-status", expected_status, "--if-assignee", expected_assignee,
+        ]
+        if status is not None:
+            arguments.extend(["--status", status])
+        if priority is not None:
+            arguments.extend(["--priority", str(priority)])
+        if title is not None:
+            arguments.extend(["--title", title])
+        if description is not None:
+            arguments.extend(["--description", description])
+        arguments.append("--json")
+        code, out, err = run(*arguments)
+        if code == 13:
+            raise OwnershipError("Beads task ownership or status changed before the update")
+        if code:
+            raise OwnershipError(f"Beads update failed (exit {code}): {(err or out)[-1000:]}")
+        updated = _owned_issue(run, task_id)
+        if (
+            (status is not None and updated.get("status") != status)
+            or (priority is not None and updated.get("priority") != priority)
+            or (title is not None and updated.get("title") != title)
+            or (description is not None and updated.get("description", "") != description)
+        ):
+            raise RuntimeError("Beads did not confirm the requested task update")
+        return {"changed": True, "task": _task_projection(updated)}
+
+
+def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[dict[str, Any]]:
+    code, out, err = run("dep", "list", task_id, "--json")
+    if code:
+        raise OwnershipError(f"Beads dependency listing failed (exit {code}): {(err or out)[-1000:]}")
+    try:
+        rows = json.loads(out)
+    except ValueError as exc:
+        raise OwnershipError("Beads returned invalid dependency JSON") from exc
+    if isinstance(rows, dict):
+        rows = rows.get("dependencies", rows.get("items"))
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise OwnershipError("Beads returned an invalid dependency list")
+    return rows
+
+
+def set_dependency(
+    project_root: Path,
+    workspace_id: str,
+    task_id: str,
+    depends_on: str,
+    principal: str,
+    *,
+    operation: str = "add",
+    dependency_type: str = "blocks",
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """Add/remove one native Beads edge, preserving upstream cycle checks."""
+    if not TASK_ID.fullmatch(task_id) or not TASK_ID.fullmatch(depends_on):
+        raise ValueError("both task IDs must be valid Beads IDs")
+    if task_id == depends_on:
+        raise ValueError("a task cannot depend on itself")
+    if not isinstance(principal, str) or not principal:
+        raise ValueError("a Beads actor principal is required")
+    if operation not in {"add", "remove"}:
+        raise ValueError("dependency operation must be add or remove")
+    if dependency_type not in _DEPENDENCY_TYPES:
+        raise ValueError("unsupported Beads dependency type")
+    with _writer(project_root, workspace_id, manifest_path) as run:
+        _owned_issue(run, task_id)
+        _owned_issue(run, depends_on)
+        rows = _dependency_rows(run, task_id)
+        matching = [
+            row for row in rows
+            if row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
+        ]
+        if operation == "add" and matching:
+            return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
+        if operation == "remove" and not matching:
+            return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
+        if operation == "remove":
+            pair = [row for row in rows if row.get("depends_on_id") == depends_on]
+            if len(pair) != 1:
+                raise OwnershipError("dependency removal is ambiguous; inspect the native dependency graph first")
+            code, out, err = run("--actor", principal, "dep", "remove", task_id, depends_on)
+        else:
+            code, out, err = run(
+                "--actor", principal, "dep", "add", task_id, depends_on,
+                "--type", dependency_type, "--json",
+            )
+        if code:
+            # A lost response on add is safe when the exact edge now exists.
+            refreshed = _dependency_rows(run, task_id)
+            exists = any(
+                row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
+                for row in refreshed
+            )
+            if operation == "add" and exists:
+                return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
+            raise OwnershipError(f"Beads dependency {operation} failed (exit {code}): {(err or out)[-1000:]}")
+        refreshed = _dependency_rows(run, task_id)
+        exists = any(
+            row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
+            for row in refreshed
+        )
+        if exists != (operation == "add"):
+            raise RuntimeError("Beads did not confirm the requested dependency change")
+        return {"changed": True, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}

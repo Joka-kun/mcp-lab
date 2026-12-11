@@ -1,18 +1,23 @@
-"""Publish an approved workflow tree through an explicitly chosen GitHub repository."""
+"""Publish approved workflow trees to GitHub or a confirmed local Git branch."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import time
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any
 
 from mcp_lab.github import _github, _github_environment, repository_name
+from mcp_lab._process import git_environment, run_bounded_process
+from mcp_lab.workspace_files import _safe_relative_path
 from mcp_lab.git import run_git as _git
-from mcp_lab.orchestrator import _locked_run, _save, _snapshot, _workflow_scratch, _write
+from mcp_lab.orchestrator import _locked_run, _read_patch, _save, _snapshot, _workflow_scratch, _write
 
 def _remote_heads(checkout: Path, home: Path, environment: dict[str, str], url: str, base: str, branch: str) -> dict[str, str]:
     output = _git(
@@ -82,13 +87,486 @@ def reconcile_run(run_id: str) -> dict[str, Any]:
         return run
 
 
+def _parse_name_status_z(raw: str) -> list[dict[str, str]]:
+    """Parse Git's NUL-delimited --name-status output without path quoting ambiguity."""
+    fields = raw.split("\0")
+    result: list[dict[str, str]] = []
+    index = 0
+    while index < len(fields) and fields[index]:
+        status = fields[index]
+        index += 1
+        if not re.fullmatch(r"(?:[MADT]|R[0-9]{1,3}|C[0-9]{1,3})", status):
+            raise ValueError("candidate tree contains an unsupported Git change status")
+        if status[0] in {"R", "C"}:
+            if index + 1 >= len(fields) or not fields[index] or not fields[index + 1]:
+                raise ValueError("Git returned an incomplete rename/copy record")
+            old_path, path = fields[index], fields[index + 1]
+            index += 2
+            _safe_relative_path(old_path)
+            _safe_relative_path(path)
+            result.append({"status": status, "old_path": old_path, "path": path})
+        else:
+            if index >= len(fields) or not fields[index]:
+                raise ValueError("Git returned an incomplete file-change record")
+            path = fields[index]
+            index += 1
+            _safe_relative_path(path)
+            result.append({"status": status, "path": path})
+        if len(result) > 500:
+            raise ValueError("candidate file list exceeds the 500-file preview limit")
+    return result
+
+
+def _git_large(
+    checkout: Path, home: Path, *arguments: str, max_output_bytes: int,
+) -> str:
+    executable = shutil.which("git", path=os.defpath)
+    if executable is None:
+        raise ValueError("Git is required for candidate export")
+    result = run_bounded_process(
+        [
+            executable, "-c", "core.hooksPath=/dev/null",
+            "-c", "core.fsmonitor=false", *arguments,
+        ],
+        cwd=checkout,
+        environment=git_environment(home),
+        timeout_seconds=30,
+        max_total_output_bytes=max_output_bytes,
+    )
+    if result.returncode:
+        raise ValueError(f"Git {arguments[0]} failed during candidate export: {result.stderr.strip()[:1000]}")
+    return result.stdout
+
+
+def preview_run(run_id: str) -> dict[str, Any]:
+    """Return a read-only summary of the exact verified candidate tree."""
+    with _locked_run(run_id) as (directory, run):
+        if run.get("status") != "verified":
+            raise ValueError("the workflow must pass verification before preview")
+        with _workflow_scratch(directory) as stage:
+            checkout, home, patch, tree = _snapshot(directory, stage, run)
+            names = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--")
+            diff_stat = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--")
+            try:
+                raw_diff = _git(
+                    checkout, home, "diff", "--cached", "--no-color",
+                    "--no-ext-diff", "--no-textconv", "--unified=3", "--",
+                )
+                diff_preview = raw_diff[:32 * 1024]
+                diff_truncated = len(raw_diff) > 32 * 1024
+            except (ValueError, RuntimeError):
+                diff_preview = ""
+                diff_truncated = True
+            if len(names) > 60_000:
+                raise ValueError("candidate file list exceeds the preview limit")
+            files = _parse_name_status_z(names)
+            review = run.get("review") or {}
+            delivery = run.get("delivery") or {}
+            local_publication = run.get("local_publication")
+            project = None
+            if run.get("project_id"):
+                from mcp_lab.projects import get_project
+
+                bound = get_project(run["project_id"])
+                project = {
+                    "project_id": bound.id,
+                    "repository": bound.repository,
+                    "mode": bound.mode,
+                }
+            return {
+                "run_id": run_id,
+                "status": run["status"],
+                "workspace_id": run["workspace_id"],
+                "base_commit": run["base_commit"],
+                "verified_tree": tree,
+                "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),
+                "files": files,
+                "diff_stat": diff_stat,
+                "diff_preview": diff_preview,
+                "diff_truncated": diff_truncated,
+                "review": {
+                    "decision": review.get("decision"),
+                    "verified_tree": review.get("verified_tree"),
+                    "summary": review.get("summary"),
+                },
+                "project": project,
+                "pull_request": delivery.get("pull_request"),
+                "local_publication": local_publication,
+                "publication_started": bool(delivery or local_publication),
+            }
+
+
+def export_run(
+    run_id: str, *, require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
+    """Export bounded text-file operations for ChatGPT's connected GitHub API."""
+    with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
+        if run.get("local_publication"):
+            raise ValueError("this run already has a local Git publication receipt")
+        review = run.get("review") or {}
+        if run.get("status") != "verified" or review.get("decision") != "approved":
+            raise ValueError("publication export requires a verified run and approved review")
+        expected_tree = review.get("verified_tree")
+        if not isinstance(expected_tree, str) or expected_tree not in {
+            (run.get("attempts") or [{}])[-1].get("verified_tree"),
+        }:
+            raise ValueError("the review does not match the latest verified tree")
+        project_id = run.get("project_id")
+        if not isinstance(project_id, str):
+            raise ValueError("attach this workspace to a GitHub project before publication")
+        from mcp_lab.projects import get_project
+
+        project = get_project(project_id)
+        if (
+            not project.repository
+            or project.workspace_id != run.get("workspace_id")
+        ):
+            raise ValueError("the run needs a GitHub project binding to its registered workspace")
+        repository = repository_name(project.repository)
+        with _workflow_scratch(directory) as stage:
+            checkout, home, patch, tree = _snapshot(directory, stage, run)
+            if tree != expected_tree:
+                raise ValueError("the exported candidate does not match the approved tree")
+            names = _git(
+                checkout, home, "diff", "--cached", "--no-ext-diff",
+                "--no-textconv", "--name-status", "-z", "--",
+            )
+            if len(names) > 60_000:
+                raise ValueError("candidate file list exceeds the export limit")
+            changes = _parse_name_status_z(names)
+            if not changes:
+                raise ValueError("the verified candidate contains no changed files")
+            exported: list[dict[str, Any]] = []
+            total_bytes = 0
+            for change in changes:
+                status = change["status"]
+                if status[0] == "D":
+                    exported.append({"action": "delete", "path": change["path"]})
+                    continue
+                if status[0] == "R":
+                    exported.append({"action": "delete", "path": change["old_path"]})
+                path = change["path"]
+                listing = _git(
+                    checkout, home, "--literal-pathspecs", "ls-files",
+                    "--stage", "-z", "--", path,
+                )
+                record = listing.split("\0", 1)[0]
+                try:
+                    metadata, listed_path = record.split("\t", 1)
+                    mode, blob_sha, stage_index = metadata.split(" ")
+                except ValueError as exc:
+                    raise ValueError("Git returned an invalid staged file record") from exc
+                if (
+                    listed_path != path
+                    or stage_index != "0"
+                    or mode not in {"100644", "100755"}
+                    or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", blob_sha)
+                ):
+                    raise ValueError("only staged regular text files can be exported to GitHub")
+                content = _git_large(
+                    checkout, home, "cat-file", "blob", blob_sha,
+                    max_output_bytes=256 * 1024 + 1024,
+                )
+                if "\x00" in content or "\ufffd" in content:
+                    raise ValueError(f"candidate file is binary or not valid UTF-8: {path}")
+                payload = content.encode("utf-8")
+                payload_size = len(payload)
+                if payload_size > 256 * 1024:
+                    raise ValueError(f"candidate file exceeds the 256 KiB export limit: {path}")
+                digest = hashlib.sha1 if len(blob_sha) == 40 else hashlib.sha256
+                computed_blob_sha = digest(
+                    b"blob " + str(payload_size).encode("ascii") + b"\0" + payload
+                ).hexdigest()
+                if computed_blob_sha != blob_sha:
+                    raise ValueError(f"candidate file bytes do not match the Git index blob: {path}")
+                total_bytes += payload_size
+                if total_bytes > 2 * 1024 * 1024:
+                    raise ValueError("candidate export exceeds the 2 MiB aggregate limit")
+                exported.append({
+                    "action": "write",
+                    "path": path,
+                    "mode": mode,
+                    "content": content,
+                    "blob_sha": blob_sha,
+                    "size_bytes": payload_size,
+                })
+            return {
+                "run_id": run_id,
+                "workspace_id": run["workspace_id"],
+                "project_id": project.id,
+                "repository": repository,
+                "base_commit": run["base_commit"],
+                "verified_tree": tree,
+                "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),
+                "branch_hint": f"mcp-lab/run-{run_id[:12]}",
+                "files": exported,
+                "total_bytes": total_bytes,
+                "review": {
+                    "decision": review.get("decision"),
+                    "verified_tree": review.get("verified_tree"),
+                    "summary": review.get("summary"),
+                },
+            }
+
+
+def publish_local_run(
+    run_id: str,
+    *,
+    require_beads_attempt: str | None = None,
+    confirmed: bool = False,
+) -> dict[str, Any]:
+    """Publish an approved candidate as a local Git branch through the host broker."""
+    if confirmed is not True:
+        raise ValueError("local Git publication requires explicit confirmation")
+    from mcp_lab.broker import BrokerClient, broker_socket_from_environment
+
+    socket_path = broker_socket_from_environment()
+    if socket_path is None:
+        raise ValueError("local Git publication requires the configured Host Execution Broker")
+
+    with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("Beads attempt lease is stale or does not belong to this caller")
+        if run.get("status") != "verified":
+            raise ValueError("only a verified run can be published locally")
+        if run.get("delivery"):
+            raise ValueError("GitHub publication has already started for this run")
+        project_id = run.get("project_id")
+        if project_id:
+            from mcp_lab.projects import get_project
+
+            project = get_project(project_id)
+            if project.repository:
+                raise ValueError("local branch publication is only available when no GitHub repository is bound")
+        review = run.get("review") or {}
+        if review.get("decision") != "approved":
+            raise ValueError("independent review must approve the candidate before local publication")
+        attempts = run.get("attempts") or []
+        if not attempts:
+            raise ValueError("verified run has no recorded attempt")
+        attempt = attempts[-1]
+        attempt_id = attempt.get("id")
+        expected_tree = attempt.get("verified_tree")
+        if not isinstance(attempt_id, str) or not re.fullmatch(r"[0-9a-f]{32}", attempt_id):
+            raise ValueError("verified attempt ID is missing or invalid")
+        if not isinstance(expected_tree, str) or review.get("verified_tree") != expected_tree:
+            raise ValueError("review does not cover the current verified tree")
+        previous = run.get("local_publication")
+        if previous is not None and previous.get("attempt_id") != attempt_id:
+            raise ValueError("this run already has a local publication receipt for a different attempt")
+
+        with _workflow_scratch(directory) as stage:
+            _, _, patch_path, tree = _snapshot(directory, stage, run)
+            if tree != expected_tree:
+                raise ValueError("candidate tree changed after independent review")
+            patch = _read_patch(patch_path)
+            request = {
+                "operation": "workspace.git.publish",
+                "workspace_id": run["workspace_id"],
+                "run_id": run_id,
+                "attempt_id": attempt_id,
+                "base_commit": run["base_commit"],
+                "verified_tree": tree,
+                "patch_b64": base64.b64encode(patch).decode("ascii"),
+                "confirmed": True,
+            }
+            result = BrokerClient(socket_path, timeout=90.0).call(request)
+
+        branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
+        if (
+            not isinstance(result, dict)
+            or result.get("status") not in {"created", "existing"}
+            or result.get("workspace_id") != run["workspace_id"]
+            or result.get("attempt_id") != attempt_id
+            or result.get("branch") != branch
+            or result.get("base_commit") != run["base_commit"]
+            or result.get("tree_sha") != expected_tree
+            or result.get("worktree_modified") is not False
+            or result.get("index_modified") is not False
+            or result.get("conflicts_checked") is not True
+            or not isinstance(result.get("commit_sha"), str)
+            or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", result["commit_sha"])
+        ):
+            raise ValueError("host broker returned an invalid local publication receipt")
+
+        if previous is not None:
+            same_publication = (
+                previous.get("workspace_id") == run["workspace_id"]
+                and previous.get("attempt_id") == attempt_id
+                and previous.get("branch") == branch
+                and previous.get("commit_sha") == result["commit_sha"]
+                and previous.get("base_commit") == run["base_commit"]
+                and previous.get("tree_sha") == expected_tree
+                and previous.get("worktree_modified") is False
+                and previous.get("index_modified") is False
+                and previous.get("conflicts_checked") is True
+            )
+            if not same_publication:
+                raise ValueError("this run already has a different local publication receipt")
+            return {
+                "run_id": run_id,
+                "status": run["status"],
+                "changed": False,
+                "local_publication": previous,
+                "review": run.get("review"),
+            }
+        timestamp = time.time()
+        receipt = {
+            "status": "published",
+            "workspace_id": run["workspace_id"],
+            "attempt_id": attempt_id,
+            "branch": branch,
+            "commit_sha": result["commit_sha"],
+            "base_commit": run["base_commit"],
+            "tree_sha": expected_tree,
+            "published_at": timestamp,
+            "confirmed_at": timestamp,
+            "worktree_modified": False,
+            "index_modified": False,
+            "conflicts_checked": True,
+        }
+        run["local_publication"] = receipt
+        _save(directory, run)
+        return {
+            "run_id": run_id,
+            "status": run["status"],
+            "changed": True,
+            "local_publication": receipt,
+            "review": run.get("review"),
+        }
+
+
+def record_external_publication(
+    run_id: str,
+    *,
+    repository: str,
+    base: str,
+    base_commit: str,
+    branch: str,
+    commit_sha: str,
+    tree_sha: str,
+    pull_request_url: str,
+    draft: bool,
+    confirmed: bool,
+    require_beads_attempt: str | None = None,
+) -> dict[str, Any]:
+    """Record a Draft PR created by ChatGPT's connected GitHub integration."""
+    if not confirmed:
+        raise ValueError("recording publication requires explicit user confirmation")
+    repository = repository_name(repository)
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base_commit):
+        raise ValueError("publication base commit is invalid")
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_sha):
+        raise ValueError("publication commit SHA is invalid")
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree_sha):
+        raise ValueError("publication tree SHA is invalid")
+    expected_branch = f"mcp-lab/run-{run_id[:12]}"
+    if branch != expected_branch:
+        raise ValueError("publication branch does not match the run's deterministic branch hint")
+    if not isinstance(base, str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,255}", base):
+        raise ValueError("publication base branch is invalid")
+    branch_parts = base.split("/")
+    if (
+        base.startswith(("/", "-", "."))
+        or base.endswith(("/", "."))
+        or ".." in base
+        or "//" in base
+        or "@{" in base
+        or any(
+            not part
+            or part.startswith(".")
+            or part.endswith(".")
+            or part.endswith(".lock")
+            for part in branch_parts
+        )
+    ):
+        raise ValueError("publication base branch is invalid")
+    if draft is not True:
+        raise ValueError("the connected GitHub publication must be a Draft PR")
+    if not isinstance(pull_request_url, str) or len(pull_request_url) > 1024:
+        raise ValueError("publication pull request URL is invalid")
+    parsed = urlparse(pull_request_url)
+    expected_prefix = f"/{repository}/pull/"
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc.casefold() != "github.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith(expected_prefix)
+    ):
+        raise ValueError("publication URL must point to a pull request in the bound GitHub repository")
+    number_text = parsed.path[len(expected_prefix):]
+    if not re.fullmatch(r"[1-9][0-9]{0,11}", number_text):
+        raise ValueError("publication URL must contain a valid pull request number")
+    pull_request_number = int(number_text)
+    with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
+        if run.get("local_publication"):
+            raise ValueError("this run already has a local Git publication receipt")
+        review = run.get("review") or {}
+        latest_tree = (run.get("attempts") or [{}])[-1].get("verified_tree")
+        if (
+            run.get("status") != "verified"
+            or review.get("decision") != "approved"
+            or review.get("verified_tree") != latest_tree
+            or tree_sha != latest_tree
+            or base_commit != run.get("base_commit")
+        ):
+            raise ValueError("publication does not match the approved verified tree and source base")
+        project_id = run.get("project_id")
+        if not isinstance(project_id, str):
+            raise ValueError("the run has no registered GitHub project binding")
+        from mcp_lab.projects import get_project
+
+        project = get_project(project_id)
+        if (
+            project.repository is None
+            or repository_name(project.repository) != repository
+            or project.workspace_id != run.get("workspace_id")
+        ):
+            raise ValueError("publication repository does not match the registered project binding")
+        receipt = {
+            "provider": "github-connector",
+            "repository": repository,
+            "base": base,
+            "base_commit": base_commit,
+            "branch": branch,
+            "commit": commit_sha,
+            "tree": tree_sha,
+            "pull_request": {
+                "url": pull_request_url,
+                "number": pull_request_number,
+                "draft": True,
+            },
+        }
+        previous = run.get("delivery")
+        if previous is not None:
+            if previous != receipt:
+                raise ValueError("this run already has a different publication receipt")
+            return {"run_id": run_id, "changed": False, "delivery": previous}
+        run["delivery"] = receipt
+        _save(directory, run)
+        return {"run_id": run_id, "changed": True, "delivery": receipt}
+
+
 def publish_run(
-    run_id: str, repository: str, base: str, confirmed: bool, *, expected_tree: str | None = None,
+    run_id: str, repository: str, base: str, confirmed: bool, *,
+    require_beads_attempt: str | None = None,
+    expected_tree: str | None = None,
 ) -> dict[str, Any]:
     if not confirmed:
         raise ValueError("publishing pushes a branch and creates a draft PR; pass --confirm")
     repository = repository_name(repository)
     with _locked_run(run_id) as (directory, run):
+        if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
+            raise ValueError("the attempt is no longer current; re-claim the task")
+        if run.get("local_publication"):
+            raise ValueError("this run already has a local Git publication receipt")
         review = run.get("review", {})
         if run["status"] != "verified" or review.get("decision") != "approved":
             raise ValueError("delivery requires a verified run and an approved independent review")

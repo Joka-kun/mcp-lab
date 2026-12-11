@@ -48,6 +48,19 @@ class TestContinuousCoordinator(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        # Host-level acceptance tests require a prebuilt worker image.
+        # Keep them separate from the default unit suite when Docker is absent.
+        try:
+            image = subprocess.run(
+                ["docker", "image", "inspect", "mcp-lab:local"],
+                capture_output=True, text=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise unittest.SkipTest(
+                "requires a reachable Docker daemon and prebuilt mcp-lab:local image"
+            ) from exc
+        if image.returncode:
+            raise unittest.SkipTest("requires a prebuilt mcp-lab:local Docker worker image")
         """Set up isolated test environment with broker."""
         cls.tmpdir = tempfile.mkdtemp(prefix="mcp-lab-coord-qual-")
         cls.root = Path(cls.tmpdir)

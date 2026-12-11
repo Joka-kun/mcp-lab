@@ -1,7 +1,7 @@
 # MCP Lab — Target Architecture
 
 **Status:** Standalone greenfield product in active implementation.  
-**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0026 and ADR 0027.
+**Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0026, ADR 0027 and proposed ADR 0028.
 
 ## 1. Objective
 
@@ -28,16 +28,21 @@ Build the smallest self-hosted platform that provides one coherent MCP product s
 This diagram includes planned connectivity. The shipped Core runs as one stdio process, with a standalone Compose package. Tunnel and remote-client acceptance are tracked in the roadmap. Split a process or container only for a real dependency, state or privilege boundary.
 
 The hardened execution path is a privilege chain, not a convenience hop:
-MCP clients → Core (MCP tools, coordinator, queues, SQLite journal) → Host
-Execution Broker (separate deployment-host service, UDS 0600 + SO_PEERCRED,
-image allowlist, aggregate resource admission, checkout provenance binding,
-audit) → isolated Docker Workers. Broker execution is mandatory in the
-deployment template (`MCP_LAB_EXECUTION_MODE=broker`) and is the fail-closed
-default; direct Docker execution exists only in the explicitly selected
-local development mode. The broker runs on the host because worker bind
-mounts must resolve to paths identical on the host and inside the Core
-container. See [ADR 0027](adr/0027-hardened-execution-boundaries.md) and
-[docs/execution-broker.md](execution-broker.md).
+MCP clients → Core (MCP tools, coordinator, queues, SQLite journal; no Docker
+socket) → Broker sidecar (target: separate non-root Compose service, UDS 0600
++ SO_PEERCRED, rootless Docker socket, image allowlist, aggregate resource
+admission, checkout provenance binding, audit) → isolated Docker Workers.
+Core and Broker must use the same immutable image revision and identical
+absolute bind paths for project, state and execution roots. Only Broker may
+mount the rootless Docker socket; mapped host identity and metadata-only Git
+ACLs must be qualified across daemon restarts. The current branch still
+contains an unqualified host-side adapter, which is not an accepted
+production deployment and must not be installed. Broker execution remains
+mandatory and fail-closed; direct Docker execution exists only in explicit
+local development mode. See [ADR 0027](adr/0027-hardened-execution-boundaries.md),
+[proposed ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md),
+[OpenSpec design](../openspec/changes/harden-execution-boundaries/design.md)
+and [execution-broker.md](execution-broker.md).
 
 ## 3. Product ownership and independence
 
@@ -56,15 +61,16 @@ Do not call an installed Home Lab AI-dev service, project registry, API, connect
 
 The first-party server uses the official MCP Python SDK 2.3.0 and starts over stdio. Its actual implementation is the only source of truth for the public MCP tool surface. Do not create a parallel generic tool registry or duplicate JSON Schema implementation.
 
-The current MCP tools are:
-- lab_status — reports Core readiness, local-state readiness, registered workspace count and Developer profile qualification.
-- developer_components — reports the four upstream candidates and their qualification state.
-- host_diagnostics — reports bounded facts about the current runtime namespace, local interfaces and default IPv4 routes.
-- docker_inventory — lists limited container metadata only through an explicitly configured SSH Docker context.
-- workspace_list — lists only explicitly registered workspace metadata.
-- workspace_register — registers one operator-selected existing absolute directory.
-- codebase_search — invokes only the upstream Scout search operation, scoped to receipt-verified repository-relative files.
-- codebase_trace — invokes only the upstream Scout trace operation and labels its output navigation-only.
+The canonical catalog is registered once in `src/mcp_lab/server.py`. MCP Interface v9 exposes the same stable 53-tool schema to full, read-only and project-management connections; permission ceilings are enforced at invocation time rather than by maintaining divergent catalogs. `tests/test_server.py` pins the catalog and its authority boundaries. Do not copy a second tool inventory into this document.
+
+The tool surface is organized into a few domain families:
+- Core status, component inventory and bounded host diagnostics.
+- Explicit workspace/project discovery, attachment and metadata.
+- Native Developer Ecosystem operations: Beads tasks and ownership, workspace Git/files, OpenSpec lifecycle, Codebase Memory and Superpowers skills.
+- Isolated workflow execution: operator-approved profile discovery, claim, content patch submission, verification, independent review, preview, confirmed local Git branch publication, GitHub export and publication receipts.
+- Typed infrastructure target discovery, policy evaluation, plan/confirm/execute and interrupted-run reconciliation.
+
+The actual tool names, argument schemas and permission checks remain defined by the server implementation and its contract tests.
 
 The installed mcp-lab CLI provides status, component inventory/install, Developer bootstrap, explicit workspace add/list and canonical STDIO server startup. It is the local operator interface, not a second registry or execution engine.
 
@@ -74,7 +80,7 @@ Project connections are explicit records over the workspace registry. Local conn
 
 ## 5. Native Developer Ecosystem and artifact lifecycle
 
-- **Beads:** the native task and dependency authority for MCP Lab engineering and the local task provider for managed projects. Its embedded Dolt store remains project-local; disposable fixtures are reserved for artifact qualification.
+- **Beads:** the native task and dependency authority for MCP Lab engineering and the local task provider for managed projects. Keep one isolated Dolt store per registered workspace: reuse `<workspace>/.beads` when present; otherwise provision an external `BEADS_DIR` under MCP Lab's owner-only state directory. Initialize external stores with the pinned Beads `--stealth` mode so the source checkout remains read-only and no repository hooks, agent files or Git metadata are changed. External first initialization uses an owner-only per-workspace `flock`; after `bd init` returns and the embedded Dolt directory/config validate, Core writes a private readiness receipt. Later writes use that receipt as a lock-free provisioning fast path, while valid legacy stores are upgraded under the lock without reinitialization. Provisioning and native reads/writes hold the shared state maintenance barrier; backup/restore hold it exclusively. Native readers and writers hold a shared per-workspace lock for the full CLI operation, while first initialization holds it exclusively. Read-only lookup opens an existing lock with `create=False`, so it waits for an active initialization without creating lock state for an uninitialized workspace. Partial stores and unsafe receipts fail closed. Disposable fixtures are reserved for artifact qualification.
 - **OpenSpec:** use the standalone upstream Linux binary and native change lifecycle. MCP Lab exposes bounded list/show/strict-validate and explicitly confirmed archive operations for a registered workspace ID; the upstream binary remains authoritative for schemas, delta merging and archive semantics. The adapter rejects symlinked `changes/` and `specs/` roots for read operations, rejects symlinked/hard-linked archive and delta-spec targets, streams and caps archive delta-tree inspection at 4,096 entries and 32 directory levels, and compares deterministic filesystem-identity snapshots before and after binary lookup. Do not install Node solely for OpenSpec when using the official standalone binary.
 - **Codebase Memory:** use the upstream portable binary/CLI and native MCP server. The agent-facing MCP channel MUST use --tool-profile=scout; do not expose all or analysis profiles because they include maintenance/trace-ingestion tools. Keep index_repository and other maintenance operations in a separate, explicit one-shot lifecycle path with CBM_ALLOWED_ROOT restricted to the selected workspace. Keep cache/runtime state outside Git and disable watcher, auto_watch and auto_index by default. Managed indexing accepts only an ID from MCP Lab's workspace registry, re-resolves its canonical path on every operation, and rejects deleted or symlink-replaced roots. Codebase Memory 0.12.1 verbose index_status reports live Git context, not the persisted SHA that produced the graph. MCP Lab stores a small atomic receipt (canonical workspace root, indexed Git SHA, clean-tree state, installed CBM version and artifact identity, index mode/time and verified coverage paths) under its own ignored .state/. The CLI freshness check rejects graph evidence when the current checkout or installed binary no longer matches. Receipt and lock files are opened with no-follow descriptors and checked for current-user ownership, regular-file type, bounded size and exact 0600 mode. State directories are verified through O_DIRECTORY/O_NOFOLLOW descriptors and use exact owner-only mode 0700. The complete receipt schema, timestamps, digests and verified relative coverage paths are validated; unknown fields fail closed. Git snapshot commands disable repository-configured fsmonitor execution. Do not duplicate the graph database. The Core routes graph access through a read-only Scout adapter. Every request resolves a registered workspace and verifies the exact revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to exact verified paths; trace is navigation-only and cannot be used as source evidence without a follow-up search. Coverage requests are batched into one native `check_index_coverage` process for up to 128 paths during indexing and freshness validation, avoiding per-path subprocess overhead. Resolve each registered workspace once at the Core boundary and reuse its canonical identity for freshness checks; do not reopen the workspace registry in nested adapters. Import the adapter lazily for explicit indexing/graph calls so ordinary CLI status and MCP server initialization avoid loading it. Validate coverage paths once per graph request and reuse both the canonical path set and one prepared subprocess environment across freshness and graph operations.
 - **Superpowers:** install the upstream plugin/skills in supported agent harnesses. It is not a daemon or an MCP service.
@@ -83,7 +89,7 @@ The project-local artifact installer downloads only pinned GitHub release assets
 
 The checked-in manifest is the component trust root and now contains exact amd64/arm64 pins for the current release and one previous release of each native developer component. `mcp-lab components install --version` stages only a catalogued release; the SQLite active/previous record selects runtime identity only after an explicit activation and successful fixed health probe. SQLite is execution state, not authorization: callers match its version and digest against the manifest, and local receipts alone never authorize an older binary. The component lifecycle is implemented in the local API and CLI, with operator confirmation for activation and rollback; further native compatibility and upgrade recovery acceptance remains open.
 
-Routine status and component-inventory imports defer installer-only HTTP, archive, temporary-directory and cleanup modules until the corresponding install/download/extract operation executes. The shared CLI/MCP status snapshot and MCP developer-component list use explicit reduced-assurance inventory: receipt/layout/type/size/executable metadata remain checked, full binary hashing is skipped and the response reports `not_checked`/`integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 verification. The validated manifest cache is the sole schema-validation boundary; a typed `ComponentInstallEvidence` carries the verified executable and digests into Codebase Memory without a second receipt read. Existing component-state directory traversal uses one no-follow `lstat` per reached path segment, avoiding redundant filesystem metadata calls without weakening symlink checks. A component-inventory request resolves the common `.state/components/` prefix once, then checks each component/version suffix independently; no filesystem identity is cached across requests. New payloads are project-scoped at `<project>/.state/components/`, independently of the SQLite registry path; bundled and valid legacy registry-side payloads remain readable, with no automatic move or deletion.
+Routine status and component-inventory imports defer installer-only HTTP, archive, temporary-directory and cleanup modules until the corresponding install/download/extract operation executes. The shared CLI/MCP status snapshot and MCP developer-component list use explicit reduced-assurance inventory: receipt/layout/type/size/executable metadata remain checked, full binary hashing is skipped and the response reports `not_checked`/`integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 assurance; the artifact layer may reuse a digest within one process only for an identical file identity after `O_NOFOLLOW` descriptor/path checks, and every new process performs a full hash. This cache does not replace receipt/layout validation and does not apply to reduced-assurance summary inventory. The validated manifest cache is the sole schema-validation boundary; a typed `ComponentInstallEvidence` carries the verified executable and digests into Codebase Memory without a second receipt read. Existing component-state directory traversal uses one no-follow `lstat` per reached path segment, avoiding redundant filesystem metadata calls without weakening symlink checks. A component-inventory request resolves the common `.state/components/` prefix once, then checks each component/version suffix independently; directory identities are not cached across requests; binary digest reuse is governed only by the bounded process-local identity check described above. New payloads are project-scoped at `<project>/.state/components/`, independently of the SQLite registry path; bundled and valid legacy registry-side payloads remain readable, with no automatic move or deletion.
 
 ## 6. Bounded adapter contract
 
@@ -93,7 +99,7 @@ Every native CLI adapter must use a fixed executable and operation-to-argv mappi
 
 | State | Authority |
 |---|---|
-| Engineering tasks/dependencies in an attached project | Its explicitly configured task provider; Beads is the native local provider |
+| Engineering tasks/dependencies in an attached project | One native Beads store per registered workspace; project-local when present, otherwise private external `BEADS_DIR` under MCP Lab state |
 | Tasks for developing MCP Lab itself | Repository-managed Beads registry, seeded from `.beads/bootstrap.jsonl` |
 | Orchestrator runs, attempts, leases and approval evidence | MCP Lab local SQLite execution journal |
 | Specs/change artifacts | OpenSpec files + Git |
@@ -152,6 +158,7 @@ flowchart TD
     verify -->|"Rework within limits"| build
     verify -->|"Blocked or retry limit reached"| handoff["Pause for the operator"]
     verify -->|"Verified"| result["Local patch or commit + evidence"]
+    result -->|"Local-only + operator approval"| local["Create local Git branch"]
     result -->|"GitHub configured + operator approval"| publish["Push or draft PR"]
 ```
 
@@ -160,7 +167,7 @@ flowchart TD
 - **Work items:** each project uses one task authority. Beads is the native local task provider; an explicitly configured remote provider may be used where supported. MCP Lab's SQLite journal stores execution attempts and logs, not a second task backlog.
 - **Specifications and context:** OpenSpec stores change specifications in the workspace; Codebase Memory provides verified context for the current Git revision. Small changes can use a short plan and targeted checks.
 - **Execution:** local agent adapters and test commands run inside an isolated workspace. The Core owns workspace, tool and privilege boundaries. A local Git worktree is one isolation option. GitHub integration is independent from model choice; fully offline operation also requires local models and available dependencies.
-- **Delivery:** the verified local artifact is a complete outcome. GitHub push, PR and CI are available through a configured integration. Publishing and deployment each have an operator approval gate.
+- **Delivery:** the verified local artifact is a complete outcome. A local-only workspace can create a deterministic branch/commit through the fixed Host Execution Broker Git operation; it uses a temporary index and does not change the current worktree or real index. GitHub push, PR and CI are available through a configured integration. Publishing and deployment each have an operator approval gate.
 
 ### What to borrow from BMad
 
@@ -169,4 +176,4 @@ flowchart TD
 
 The implemented local path stores the request and its attempts in owner-only state. Each attempt fetches one recorded commit into a temporary detached checkout. Failed and interrupted attempts retain candidate patches and available logs. A new process can resume a saved candidate within three attempts. A successful check must leave the staged Git tree and its tracked files unchanged. An explicitly selected reviewer runs in a fresh checkout of the verified tree. Its approval is scoped to that tree. The checkouts are removed after the process finishes; the executor, checks and reviewer are trusted local programs.
 
-The optional GitHub adapter requires explicit confirmation, a verified and approved tree, and a destination whose base revision still matches. New deliveries use one stable branch and commit for the same repository, target branch, base revision and verified tree. A retry or a second matching run reuses the recorded PR. Separate changes can be reviewed and published independently. There is no background PR producer. Automatic route selection and built-in model adapters remain planned.
+The local broker publisher requires explicit confirmation, a current attempt lease, a verified and approved tree, a configured project-catalog root and narrowly scoped ACLs on Git metadata. It checks that HEAD still equals the recorded base, applies the patch to a temporary index, rejects candidate paths that overlap dirty, untracked or ignored user data, and creates a deterministic branch with a create-only ref update. It never checks out files or writes the source worktree or index. The optional GitHub adapter requires explicit confirmation, a verified and approved tree, and a destination whose base revision still matches. New GitHub deliveries use one stable branch and commit for the same repository, target branch, base revision and verified tree. A retry or a second matching run reuses the recorded PR. Separate changes can be reviewed and published independently. There is no background PR producer. Automatic route selection and built-in model adapters remain planned.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -38,11 +39,25 @@ _BASE_TOOLS = {
     "docker_inventory",
     "codebase_search",
     "codebase_trace",
+    "codebase_status",
+    "openspec_list",
+    "openspec_show",
+    "openspec_instructions",
+    "openspec_read_artifact",
+    "openspec_validate",
+    "developer_skills_list",
+    "developer_skill_read",
 }
-# The read/authority boundary: the state-changing developer tools are
-# behind the read-only flag, the pure reads stay available in both modes.
+# The canonical catalog stays visible in every profile. Read-only calls
+# are gated at invocation when they expose source files or publication handoff.
 _DEV_READ_TOOLS = {
+    "dev_git_status",
+    "dev_read_file",
+    "dev_test_profiles",
+    "dev_publish_preview",
+    "dev_publish_export",
     "dev_tasks",
+    "dev_task_search",
     "dev_context",
     "dev_results",
     "dev_queue",
@@ -50,9 +65,17 @@ _DEV_READ_TOOLS = {
 _DEV_WRITE_TOOLS = {
     "dev_claim",
     "dev_submit_patch",
-    "dev_read_file",
     "dev_review",
-    "dev_publish_preview",
+    "dev_record_publication",
+    "dev_publish_local",
+    "dev_task_create",
+    "dev_task_update",
+    "dev_task_dependency",
+    "openspec_create_change",
+    "openspec_write_artifact",
+    "openspec_archive",
+    "codebase_index",
+
     "dev_heartbeat",
     "dev_resume",
     "dev_complete",
@@ -61,6 +84,7 @@ FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
     | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
+READ_ONLY_TOOL_SET = FULL_TOOL_SET
 
 
 def unwrap_result(result):
@@ -98,6 +122,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     status_data = unwrap_result(status)
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
+                    self.assertEqual(status_data["mcp_interface_version"], 9)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Superpowers is the one manifest component verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 1)
@@ -111,7 +136,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(all(item["installed"] is False for item in component_data))
                     self.assertTrue(all(item["integrity_verified"] is False for item in component_data))
 
-                    register_workspace("example", Path(workspace))
+                    workspace_data = register_workspace("example", Path(workspace))
+                    self.assertEqual(workspace_data.name, "example")
+                    self.assertEqual(workspace_data.path, str(Path(workspace).resolve()))
 
                     workspaces = await client.call_tool("workspace_list", {})
                     self.assertEqual(len(unwrap_result(workspaces)), 1)
@@ -136,7 +163,10 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
             (repo / "data.txt").write_text("unchanged", encoding="utf-8")
             (repo / "nested").mkdir()
-            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": state_dir, "MCP_LAB_PROJECTS_ROOT": str(root)}, clear=False):
+            with patch.dict(os.environ, {
+                "MCP_LAB_STATE_DIR": state_dir,
+                "MCP_LAB_PROJECTS_ROOT": str(root),
+            }, clear=False):
                 async with Client(create_server()) as client:
                     self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [])
                     for invalid in (plain, repo / "nested", Path("relative"), root / "missing"):
@@ -163,6 +193,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 async with Client(create_server(read_only=True)) as client:
                     self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
                     self.assertEqual(FULL_TOOL_SET, {tool.name for tool in (await client.list_tools()).tools})
+                    self.assertIn("project_attach", FULL_TOOL_SET)
                     self.assertTrue((await client.call_tool("project_attach", args)).is_error)
 
             self.assertEqual((repo / "data.txt").read_text(encoding="utf-8"), "unchanged")
@@ -178,6 +209,11 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for repo in (checkout, hidden, outside):
                 repo.mkdir(parents=True)
                 subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (checkout / "README.md").write_text("workspace read allowed", encoding="utf-8")
+            subprocess.run(["git", "-C", str(checkout), "config", "user.name", "MCP Lab Test"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(checkout), "config", "user.email", "test@example.invalid"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(checkout), "add", "README.md"], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(checkout), "commit", "-qm", "base"], check=True, timeout=10)
             (catalog / "escape").symlink_to(outside, target_is_directory=True)
             broken = catalog / "broken"
             broken.mkdir()
@@ -204,6 +240,22 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     found = unwrap_result(await client.call_tool("project_discover", {"query": "my project"}))
                     self.assertEqual(found[0]["project_id"], attached["id"])
                     self.assertEqual(found[0]["workspace_id"], attached["workspace_id"])
+                    status = unwrap_result(await client.call_tool(
+                        "dev_git_status", {"workspace_id": attached["workspace_id"]},
+                    ))
+                    self.assertTrue(status["clean"])
+                    denied_source = await client.call_tool(
+                        "dev_read_file", {
+                            "workspace_id": attached["workspace_id"], "path": "README.md",
+                        },
+                    )
+                    self.assertTrue(denied_source.is_error)
+                    denied = await client.call_tool("dev_task_create", {
+                        "workspace_id": attached["workspace_id"],
+                        "title": "not allowed", "description": "project-management profile",
+                        "idempotency_key": "project-management-denied",
+                    })
+                    self.assertTrue(denied.is_error)
 
     async def test_workspace_rename_preserves_project_and_workspace_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -213,7 +265,10 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             subprocess.run(["git", "init", "-q", str(checkout)], check=True, timeout=10)
             other = root / "other"
             other.mkdir()
-            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(root / "state"), "MCP_LAB_PROJECTS_ROOT": str(root)}):
+            with patch.dict(os.environ, {
+                "MCP_LAB_STATE_DIR": str(root / "state"),
+                "MCP_LAB_PROJECTS_ROOT": str(root),
+            }):
                 async with Client(create_server()) as client:
                     project = unwrap_result(await client.call_tool(
                         "project_attach", {"name": "VPN/Tachyon", "path": str(checkout)},
@@ -270,7 +325,15 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                 async with Client(create_server()) as client:
                     with (
                         patch("mcp_lab.developer.list_ready_tasks", return_value=[{"id": "t"}]) as tasks,
+                        patch("mcp_lab.developer.resolve_test_profile", return_value={
+                            "id": "python-tests", "worker_image": "img", "check": ["pytest"],
+                        }) as resolved_profile,
+                        patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
                         patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
+                        patch("mcp_lab.developer.submit_patch", return_value={"status": "verified"}) as submit,
+                        patch("mcp_lab.developer.publish_local", return_value={"status": "created"}) as local_publish,
+                        patch("mcp_lab.developer.heartbeat_work", return_value={"ownership_current": True}) as heartbeat,
+
                         patch("mcp_lab.developer.run_results", return_value={"status": "verified"}) as results,
                         patch("mcp_lab.developer.queue_view", return_value={"queued": 0}) as queue,
                     ):
@@ -281,6 +344,18 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         from mcp_lab import developer
 
                         principal = developer.server_principal()
+                        claimed = await client.call_tool("dev_claim", {
+                            "task_id": "t1", "workspace_id": "w1", "profile_id": "python-tests",
+                            "agent_id": "agent-a", "spec_change": "my-change", "project_id": "proj",
+                        })
+                        self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
+                        resolved_profile.assert_called_once_with("python-tests")
+                        claim.assert_called_once_with(
+                            "t1", "w1", principal, "img", ["pytest"],
+                            agent_id="agent-a", spec_change="my-change", project_id="proj",
+                        )
+
+
                         # Pure reads: no agent_id, no attempt token.
                         viewed = await client.call_tool(
                             "dev_context", {"target": "t1", "workspace_id": "w1"},
@@ -289,6 +364,30 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                         context.assert_called_once_with(
                             "t1", principal=principal, workspace_id="w1",
                         )
+
+                        patch_text = "diff --git a/example.py b/example.py\n"
+                        submitted = await client.call_tool(
+                            "dev_submit_patch",
+                            {"run_id": "r1", "attempt_id": "tok", "patch": patch_text},
+                        )
+                        self.assertEqual(unwrap_result(submitted), {"status": "verified"})
+                        submit.assert_called_once_with("r1", "tok", patch_text)
+
+                        published = await client.call_tool(
+                            "dev_publish_local",
+                            {"run_id": "r1", "attempt_id": "tok", "confirmed": True},
+                        )
+                        self.assertEqual(unwrap_result(published), {"status": "created"})
+                        local_publish.assert_called_once_with("r1", "tok", confirmed=True)
+
+                        renewed = await client.call_tool(
+                            "dev_heartbeat", {"run_id": "r1", "attempt_id": "tok"},
+                        )
+                        self.assertEqual(unwrap_result(renewed), {"ownership_current": True})
+                        heartbeat.assert_called_once_with(
+                            "r1", principal=principal, attempt_id="tok",
+                        )
+
 
                         outcome = await client.call_tool(
                             "dev_results", {"run_id": "r1"},
@@ -420,6 +519,108 @@ if eager:
             )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    async def test_claim_tool_uses_only_operator_owned_test_profiles(self):
+        profiles = {
+            "python-tests": {
+                "worker_image": "mcp-lab:test-worker",
+                "check": ["/usr/local/bin/python", "-m", "pytest"],
+            },
+        }
+        with patch.dict(os.environ, {
+            "MCP_LAB_TEST_PROFILES_JSON": json.dumps(profiles),
+            "MCP_LAB_DEFAULT_TEST_PROFILE": "python-tests",
+        }, clear=False):
+            # The same read-only discovery surface is advertised to every
+            # connection profile, but only safe identifiers leave the Core.
+            for connection_profile in ({}, {"read_only": True}, {"project_management": True}):
+                async with Client(create_server(**connection_profile)) as client:
+                    listed = unwrap_result(await client.call_tool("dev_test_profiles", {}))
+                    self.assertEqual(listed["default_profile_id"], "python-tests")
+                    self.assertEqual(
+                        listed["profiles"],
+                        [{"id": "python-tests", "default": True}],
+                    )
+                    serialized = json.dumps(listed)
+                    self.assertNotIn("worker_image", serialized)
+                    self.assertNotIn('"check"', serialized)
+                    self.assertNotIn("mcp-lab:test-worker", serialized)
+                    self.assertNotIn("/usr/local/bin/python", serialized)
+
+            async with Client(create_server()) as client:
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertNotIn("dev_submit", tools)
+                self.assertNotIn("dev_publish", tools)
+                self.assertIn("dev_publish_export", tools)
+                self.assertIn("dev_publish_local", tools)
+                local_properties = tools["dev_publish_local"].input_schema["properties"]
+                self.assertIn("run_id", local_properties)
+                self.assertIn("attempt_id", local_properties)
+                self.assertIn("confirmed", local_properties)
+                self.assertIn("dev_record_publication", tools)
+                publication_properties = tools["dev_record_publication"].input_schema["properties"]
+                self.assertIn("confirmed", publication_properties)
+                properties = tools["dev_claim"].input_schema["properties"]
+                self.assertIn("profile_id", properties)
+                self.assertNotIn("worker_image", properties)
+                self.assertNotIn("check", properties)
+                self.assertNotIn("patch_path", properties)
+                self.assertNotIn("executor", properties)
+
+    async def test_workspace_git_status_is_available_but_source_reads_require_full_profile(self):
+        from mcp_lab.state import register_workspace
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / "state"
+            repo = root / "repo"
+            repo.mkdir()
+            environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}, clear=False)
+            environment.start()
+            try:
+                subprocess.run(["git", "init", "-q"], cwd=repo, check=True, timeout=30)
+                subprocess.run(["git", "config", "user.name", "MCP Lab Test"], cwd=repo, check=True, timeout=30)
+                subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo, check=True, timeout=30)
+                source = repo / "source.py"
+                source.write_text("value = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", "source.py"], cwd=repo, check=True, timeout=30)
+                subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True, timeout=30)
+                workspace_id = register_workspace("workspace read fixture", repo).id
+                async with Client(create_server()) as client:
+                    head = unwrap_result(await client.call_tool(
+                        "dev_read_file", {"workspace_id": workspace_id, "path": "source.py"},
+                    ))
+                    self.assertEqual(head["content"], "value = 1\n")
+                    source.write_text("value = 2\n", encoding="utf-8")
+                    worktree = unwrap_result(await client.call_tool(
+                        "dev_read_file", {
+                            "workspace_id": workspace_id, "path": "source.py", "revision": "worktree",
+                        },
+                    ))
+                    self.assertEqual(worktree["content"], "value = 2\n")
+                async with Client(create_server(read_only=True)) as client:
+                    status = unwrap_result(await client.call_tool(
+                        "dev_git_status", {"workspace_id": workspace_id},
+                    ))
+                    self.assertFalse(status["clean"])
+                    denied_read = await client.call_tool(
+                        "dev_read_file", {"workspace_id": workspace_id, "path": "source.py"},
+                    )
+                    self.assertTrue(denied_read.is_error)
+            finally:
+                environment.stop()
+
+    async def test_pinned_superpowers_skills_are_available_in_read_only_profile(self):
+        async with Client(create_server(read_only=True)) as client:
+            listed = unwrap_result(await client.call_tool("developer_skills_list", {}))
+            self.assertEqual(listed["version"], "7.0.2")
+            self.assertEqual(len(listed["skills"]), 15)
+            skill = unwrap_result(await client.call_tool(
+                "developer_skill_read", {"skill_id": "test-driven-development"},
+            ))
+            self.assertEqual(skill["commit"], "22f0b463e7a5e579904dd6211a520321035526f7")
+            self.assertFalse(skill["executable"])
+            self.assertIn("RED", skill["content"])
+
     async def test_real_stdio_initialize_list_and_call(self):
         with tempfile.TemporaryDirectory() as state_dir, _clean_root_with_manifest() as root:
             env = dict(os.environ)
@@ -482,7 +683,7 @@ if eager:
             self.assertEqual(status["workflow_queued_runs"], 0, index)
             self.assertEqual(status["workflow_running_runs"], 0, index)
 
-    async def test_legacy_read_only_stdio_keeps_catalog_but_denies_mutation(self):
+    async def test_read_only_stdio_keeps_catalog_but_denies_mutations(self):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "mcp_lab.cli", "server", "run", "--read-only"],
@@ -500,11 +701,35 @@ if eager:
                     "workspace_unregister_preview", {"workspace_id": "missing"},
                 )
                 self.assertFalse(unwrap_result(preview)["found"])
+                denied_unregister = await session.call_tool(
+                    "workspace_unregister", {"workspace_id": "missing", "confirm_name": "missing"},
+                )
+                denied_create = await session.call_tool("dev_task_create", {
+                    "workspace_id": "missing", "title": "blocked", "description": "blocked",
+                    "idempotency_key": "read-only-denied",
+                })
+                denied_local = await session.call_tool("dev_publish_local", {
+                    "run_id": "0" * 32, "attempt_id": "0" * 32, "confirmed": True,
+                })
+                denied_source_read = await session.call_tool("dev_read_file", {
+                    "workspace_id": "missing", "path": "README.md",
+                })
+                denied_preview = await session.call_tool("dev_publish_preview", {
+                    "run_id": "0" * 32,
+                })
+                denied_export = await session.call_tool("dev_publish_export", {
+                    "run_id": "0" * 32, "attempt_id": "0" * 32, "confirmed": True,
+                })
+                self.assertTrue(denied_unregister.is_error)
+                self.assertTrue(denied_create.is_error)
+                self.assertTrue(denied_local.is_error)
+                self.assertTrue(denied_source_read.is_error)
+                self.assertTrue(denied_preview.is_error)
+                self.assertTrue(denied_export.is_error)
                 claimed = await session.call_tool(
                     "dev_claim", {"workspace_id": "missing", "task_id": "missing"},
                 )
                 self.assertTrue(claimed.is_error)
-
 
     async def test_infrastructure_tools_expose_only_read_only_snapshots(self):
         host = {"execution_scope": "container", "network": {"interfaces": [], "default_ipv4_routes": []}}
@@ -515,11 +740,15 @@ if eager:
         ):
             async with Client(create_server(read_only=True)) as client:
                 names = {tool.name for tool in (await client.list_tools()).tools}
-                self.assertIn("host_diagnostics", names)
-                self.assertIn("docker_inventory", names)
-                self.assertFalse(any("restart" in name or "stop" in name for name in names))
+                self.assertEqual(names, FULL_TOOL_SET)
+                self.assertIn("infrastructure_plan", names)
                 host_result = await client.call_tool("host_diagnostics", {})
                 docker_result = await client.call_tool("docker_inventory", {})
+                denied_plan = await client.call_tool("infrastructure_plan", {
+                    "target_id": "missing", "operation_id": "docker.container.stop",
+                    "idempotency_key": "read-only-infra-denied", "arguments": {},
+                })
+                self.assertTrue(denied_plan.is_error)
         self.assertEqual(unwrap_result(host_result), host)
         self.assertEqual(unwrap_result(docker_result), docker)
 

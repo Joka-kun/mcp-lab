@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import threading
@@ -78,6 +81,7 @@ class _BrokerTestCase(unittest.TestCase):
             socket_path=self.root / "broker.sock",
             execution_root=self.execution_root,
             data_dir=self.root / "broker-data",
+            workspace_root=self.execution_root,
             image_allowlist=("fixture:latest",),
         )
         self.launches: list[dict] = []
@@ -97,7 +101,7 @@ class _BrokerTestCase(unittest.TestCase):
         real_runner = broker_module.run_bounded_process
 
         def bounded(argv, **kwargs):
-            if argv and argv[0] == "git":
+            if argv and Path(argv[0]).name == "git":
                 return real_runner(argv, **kwargs)
             return ProcessResult(0, "", "")
 
@@ -118,6 +122,33 @@ class _BrokerTestCase(unittest.TestCase):
         }
         request.update(overrides)
         return request
+
+
+class BrokerServiceHomeTests(_BrokerTestCase):
+    def test_default_private_home_is_host_visible_and_owner_only(self):
+        service = BrokerService(self.config)
+        home = service._home
+        self.assertEqual(home, self.execution_root / "broker-home")
+        self.assertTrue(home.is_relative_to(self.execution_root))
+        info = home.lstat()
+        self.assertTrue(stat.S_ISDIR(info.st_mode))
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o700)
+        self.assertEqual(info.st_uid, os.getuid())
+        service.close()
+        self.assertFalse(home.exists())
+
+    def test_default_private_home_rejects_a_symlink(self):
+        home = self.execution_root / "broker-home"
+        home.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must be a real directory"):
+            BrokerService(self.config)
+
+    def test_default_private_home_rejects_overly_permissive_directory(self):
+        home = self.execution_root / "broker-home"
+        home.mkdir(mode=0o755)
+        home.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "owner-only directory"):
+            BrokerService(self.config)
 
 
 class BrokerServiceTests(_BrokerTestCase):
@@ -242,6 +273,45 @@ class BrokerServiceTests(_BrokerTestCase):
         self.assertTrue(service._rootless)  # noqa: SLF001
         service.handle(self.start_request(idempotency_key="run-2:attempt-1"), peer_uid=None, peer_pid=1)
         self.assertTrue(self.launches[-1]["rootless"])
+
+    def test_rootless_broker_sidecar_passes_its_mapped_identity_to_workers(self):
+        config = BrokerConfig(
+            socket_path=self.root / "broker-sidecar.sock",
+            execution_root=self.execution_root,
+            data_dir=self.root / "broker-sidecar-data",
+            workspace_root=self.execution_root,
+            image_allowlist=("fixture:latest",),
+            rootless_worker_user="65532:65532",
+            rootless_worker_groups=(os.getgid(),),
+            staging_gid=os.getgid(),
+        )
+        with patch.object(BrokerService, "_detect_rootless", return_value=True):
+            service = BrokerService(config, home=self.root / "home-sidecar")
+        self.addCleanup(service.close)
+
+        result = service.handle(
+            self.start_request(idempotency_key="run-sidecar:attempt-1"),
+            peer_uid=65532,
+            peer_pid=2,
+        )
+
+        self.assertEqual(result["state"], "done")
+        self.assertTrue(self.launches[-1]["rootless"])
+        self.assertEqual(self.launches[-1]["rootless_user"], "65532:65532")
+        self.assertEqual(self.launches[-1]["rootless_groups"], (os.getgid(),))
+
+    def test_broker_config_rejects_invalid_rootless_worker_identity_at_startup(self):
+        for value in ("65532", "65536:65532", "-1:0", "root:root", "1:2:3"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "rootless_worker_user"):
+                    BrokerConfig(
+                        socket_path=self.root / "invalid-broker.sock",
+                        execution_root=self.execution_root,
+                        data_dir=self.root / "invalid-broker-data",
+                        workspace_root=self.execution_root,
+                        image_allowlist=("fixture:latest",),
+                        rootless_worker_user=value,
+                    )
 
     def test_an_undetectable_daemon_degrades_to_the_rootful_default(self):
         # The shared fixture answers every probe with empty stdout.
@@ -455,22 +525,47 @@ class OrchestratorBrokerIntegrationTests(_BrokerTestCase):
 
 
 class CoreHasNoDockerSocketTests(unittest.TestCase):
-    def test_the_production_compose_topology_mounts_no_docker_socket_into_core(self):
+    def test_rootless_compose_mounts_docker_socket_only_into_broker(self):
         import re
 
         root = Path(__file__).resolve().parents[1]
-        compose = (root / "compose.yaml").read_text()
-        override_path = root / "compose.override.yaml"
-        override = override_path.read_text() if override_path.exists() else ""
-        # The hardened Core never reaches the Docker daemon: the Compose
-        # templates must not mount the socket anywhere. The Host Execution
-        # Broker is a separate deployment-host service (deploy/) and owns
-        # the only Docker access in the topology.
-        for name, text in (("compose.yaml", compose), ("compose.override.yaml", override)):
-            self.assertNotIn("docker.sock", text, f"{name} must not mount the Docker socket into Core")
-            self.assertNotRegex(text, re.compile(r"/var/run/docker"))
-        self.assertIn("MCP_LAB_EXECUTION_MODE: broker", compose,
-                      "the deployment template must select hardened broker execution")
+        base = (root / "compose.yaml").read_text()
+        override = (root / "deploy" / "compose.minipc.yaml").read_text()
+
+        def service_block(document: str, name: str) -> str:
+            match = re.search(rf"(?m)^  {re.escape(name)}:\s*$", document)
+            self.assertIsNotNone(match, f"Compose service {name!r} is missing")
+            start = match.end()
+            following = re.search(r"(?m)^  [A-Za-z0-9_-]+:\s*$", document[start:])
+            end = start + following.start() if following else len(document)
+            return document[start:end]
+
+        base_core = service_block(base, "mcp")
+        core = service_block(override, "mcp")
+        broker = service_block(override, "broker")
+
+        self.assertIn("MCP_LAB_EXECUTION_MODE: broker", base_core)
+        self.assertNotIn("docker.sock", base_core + core)
+        self.assertNotIn("/var/run/docker", base_core + core)
+        self.assertNotIn("MCP_LAB_DOCKER_SOCKET_DIR", core)
+        self.assertIn("MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock", core)
+        self.assertNotIn("MCP_LAB_BROKER_DOCKER_GID", core)
+
+        self.assertIn("MCP_LAB_DOCKER_SOCKET_DIR", broker)
+        self.assertIn("target: /run/docker-host", broker)
+        self.assertIn("read_only: true", broker)
+        self.assertIn("unix:///run/docker-host/docker.sock", broker)
+        self.assertIn("network_mode: none", broker)
+        self.assertIn("cap_drop: [ALL]", broker)
+        self.assertIn("no-new-privileges:true", broker)
+        self.assertIn('user: "65532:65532"', broker)
+        self.assertIn("group_add:", broker)
+        self.assertIn("MCP_LAB_BROKER_DOCKER_GID", broker)
+        self.assertIn("--rootless-worker-user", broker)
+        self.assertIn('65532:65532', broker)
+        self.assertIn("--rootless-worker-group-add", broker)
+        self.assertIn("--staging-gid", broker)
+        self.assertNotIn("docker.sock", core, "Core must never receive the Docker socket")
 
 
 class BrokerAdmissionTests(_BrokerTestCase):
@@ -736,10 +831,40 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
             result = _handle(self.service, self.start_request(expected_tree=staged_tree))
         self.assertEqual(result["state"], "done")
         self.assertNotEqual(captured["workspace"], self.checkout)
-        self.assertIn("staged", str(captured["workspace"]))
+        self.assertIn("broker-staging", str(captured["workspace"]))
         self.assertEqual(captured["value"], "modified\n")
         self.assertEqual(captured["extra"], "added\n")
         # The broker-private staging copy is removed after the worker ends.
+        self.assertFalse(captured["workspace"].exists())
+
+    def test_staged_checkout_is_readable_by_daemon_group_but_not_group_writable(self):
+        captured: dict = {}
+
+        def inspect(image, argv, workspace, home, variables, **kwargs):
+            staged = Path(workspace)
+            staged_info = staged.stat()
+            sample_info = (staged / "value.txt").stat()
+            captured.update(
+                workspace=staged,
+                staged_gid=staged_info.st_gid,
+                staged_mode=stat.S_IMODE(staged_info.st_mode),
+                sample_gid=sample_info.st_gid,
+                sample_mode=stat.S_IMODE(sample_info.st_mode),
+            )
+            return ProcessResult(0, "checked\\n", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=inspect):
+            result = _handle(self.service, self.start_request())
+
+        self.assertEqual(result["state"], "done")
+        self.assertEqual(captured["workspace"].parent, self.service._staging_root)
+        self.assertEqual(captured["staged_gid"], os.getgid())
+        self.assertEqual(captured["sample_gid"], os.getgid())
+        self.assertTrue(captured["staged_mode"] & stat.S_IRGRP)
+        self.assertTrue(captured["staged_mode"] & stat.S_IXGRP)
+        self.assertFalse(captured["staged_mode"] & stat.S_IWGRP)
+        self.assertTrue(captured["sample_mode"] & stat.S_IRGRP)
+        self.assertFalse(captured["sample_mode"] & stat.S_IWGRP)
         self.assertFalse(captured["workspace"].exists())
 
     def test_content_substituted_during_staging_is_refused(self):
@@ -1308,3 +1433,333 @@ class BrokerImpossibleResourceTests(_BrokerTestCase):
         self.assertEqual(self._reservation_count(service), 0)
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class BrokerLocalGitPublishTests(_BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.service = BrokerService(self.config, home=self.home)
+        self.addCleanup(self.service.close)
+        self.publish_repo = self.execution_root / "publish-repo"
+        _git(self.publish_repo)
+        (self.publish_repo / "deleted.txt").write_text("remove me\n")
+        subprocess.run(["git", "add", "deleted.txt"], cwd=self.publish_repo, check=True, timeout=30)
+        subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "add deletable file"],
+            cwd=self.publish_repo, check=True, timeout=30,
+        )
+        self.publish_workspace_id = register_workspace("publish", self.publish_repo).id
+        self.base_commit = subprocess.check_output(
+            ["git", "-C", str(self.publish_repo), "rev-parse", "HEAD"],
+            text=True, timeout=30,
+        ).strip()
+
+    def _candidate(self, *, changed="value.txt", add="new.txt", delete="deleted.txt"):
+        with tempfile.TemporaryDirectory(prefix="candidate-", dir=self.root) as temporary:
+            checkout = Path(temporary) / "checkout"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", str(self.publish_repo), str(checkout)],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", self.base_commit],
+                cwd=checkout, check=True, timeout=30,
+            )
+            if changed:
+                (checkout / changed).write_text("candidate update\n")
+            if add:
+                added_path = checkout / add
+                added_path.parent.mkdir(parents=True, exist_ok=True)
+                added_path.write_text("candidate new file\n")
+            if delete:
+                (checkout / delete).unlink()
+            subprocess.run(["git", "add", "-A"], cwd=checkout, check=True, timeout=30)
+            patch = subprocess.check_output(
+                ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+                cwd=checkout, timeout=30,
+            )
+            tree = subprocess.check_output(
+                ["git", "write-tree"], cwd=checkout, text=True, timeout=30,
+            ).strip()
+            return patch, tree
+
+    def _request(self, patch, tree, *, run_id="f3c077fce7e644dab214cbbed08208d6", attempt_id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", confirmed=True):
+        return {
+            "operation": "workspace.git.publish",
+            "workspace_id": self.publish_workspace_id,
+            "run_id": run_id,
+            "attempt_id": attempt_id,
+            "base_commit": self.base_commit,
+            "verified_tree": tree,
+            "patch_b64": base64.b64encode(patch).decode("ascii"),
+            "confirmed": confirmed,
+        }
+
+    def test_local_publication_creates_verified_branch_without_touching_worktree_or_index(self):
+        patch, tree = self._candidate()
+        (self.publish_repo / "unrelated-user-file.txt").write_text("keep this\n")
+        index_path = self.publish_repo / ".git" / "index"
+        index_before = hashlib.sha256(index_path.read_bytes()).hexdigest()
+        source_head = subprocess.check_output(
+            ["git", "-C", str(self.publish_repo), "rev-parse", "HEAD"], text=True, timeout=30,
+        ).strip()
+
+        result = _handle(self.service, self._request(patch, tree))
+
+        branch_ref = f"refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(result["workspace_id"], self.publish_workspace_id)
+        self.assertEqual(result["tree_sha"], tree)
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", f"{branch_ref}^{{tree}}"],
+                text=True, timeout=30,
+            ).strip(),
+            tree,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", f"{branch_ref}^"],
+                text=True, timeout=30,
+            ).strip(),
+            self.base_commit,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", "HEAD"],
+                text=True, timeout=30,
+            ).strip(),
+            source_head,
+        )
+        self.assertEqual((self.publish_repo / "value.txt").read_text(), "before\n")
+        self.assertTrue((self.publish_repo / "deleted.txt").is_file())
+        self.assertTrue((self.publish_repo / "unrelated-user-file.txt").is_file())
+        self.assertEqual(
+            hashlib.sha256(index_path.read_bytes()).hexdigest(),
+            index_before,
+        )
+        with self.service._store._connect() as connection:  # noqa: SLF001
+            audit = connection.execute(
+                "SELECT workspace_id, outcome FROM broker_audit WHERE operation = 'workspace.git.publish'"
+            ).fetchone()
+        self.assertEqual(audit["workspace_id"], self.publish_workspace_id)
+        self.assertEqual(audit["outcome"], "ok")
+
+    def test_local_publication_is_idempotent_for_the_same_run_and_tree(self):
+        patch, tree = self._candidate()
+        first = _handle(self.service, self._request(patch, tree))
+        second = _handle(self.service, self._request(patch, tree))
+        self.assertEqual(first["commit_sha"], second["commit_sha"])
+        self.assertEqual(second["status"], "existing")
+
+    def test_local_publication_refuses_an_untracked_parent_file_for_nested_candidate(self):
+        patch, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
+        (self.publish_repo / "parent").write_text("user data\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(patch, tree))
+        self.assertEqual((self.publish_repo / "parent").read_text(), "user data\n")
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+
+    def test_local_publication_atomically_rejects_head_advance_during_ref_creation(self):
+        candidate_patch, tree = self._candidate()
+        from mcp_lab._process import run_bounded_process as real_runner
+
+        advanced = False
+
+        def advance_head_before_ref_transaction(argv, **kwargs):
+            nonlocal advanced
+            if (
+                not advanced
+                and Path(argv[0]).name == "git"
+                and "update-ref" in argv
+                and "--stdin" in argv
+            ):
+                subprocess.run(
+                    [
+                        "git", "-C", str(self.publish_repo),
+                        "-c", "user.name=T", "-c", "user.email=t@example.test",
+                        "commit", "--allow-empty", "-qm", "concurrent HEAD advance",
+                    ],
+                    check=True, timeout=30,
+                )
+                advanced = True
+            return real_runner(argv, **kwargs)
+
+        with patch(
+            "mcp_lab.broker.run_bounded_process",
+            side_effect=advance_head_before_ref_transaction,
+        ):
+            with self.assertRaisesRegex(BrokerError, "HEAD changed during publication"):
+                _handle(self.service, self._request(candidate_patch, tree))
+        self.assertTrue(advanced)
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+
+    def test_local_publication_refuses_a_candidate_path_that_is_untracked(self):
+        patch, tree = self._candidate(changed=None, add="collision.txt", delete=None)
+        (self.publish_repo / "collision.txt").write_text("user data\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(patch, tree))
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+        self.assertEqual((self.publish_repo / "collision.txt").read_text(), "user data\n")
+
+    def test_local_publication_refuses_a_candidate_path_with_dirty_tracked_data(self):
+        patch, tree = self._candidate(changed="value.txt", add=None, delete=None)
+        (self.publish_repo / "value.txt").write_text("user edits\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(patch, tree))
+        self.assertEqual((self.publish_repo / "value.txt").read_text(), "user edits\n")
+
+    def test_local_publication_refuses_when_head_moved_after_verification(self):
+        patch, tree = self._candidate()
+        (self.publish_repo / "new-head.txt").write_text("new base\n")
+        subprocess.run(["git", "add", "new-head.txt"], cwd=self.publish_repo, check=True, timeout=30)
+        subprocess.run(
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.test", "commit", "-qm", "advance head"],
+            cwd=self.publish_repo, check=True, timeout=30,
+        )
+        with self.assertRaisesRegex(BrokerError, "HEAD changed since verification"):
+            _handle(self.service, self._request(patch, tree))
+
+    def test_local_publication_requires_confirmation_and_catalog_scoped_workspace(self):
+        patch, tree = self._candidate()
+        with self.assertRaisesRegex(BrokerError, "explicit confirmation"):
+            _handle(self.service, self._request(patch, tree, confirmed=False))
+        outside = self._request(patch, tree)
+        outside["workspace_id"] = self.workspace_id
+        with self.assertRaisesRegex(BrokerError, "under the configured workspace root"):
+            _handle(self.service, outside)
+
+    def test_local_publication_refuses_git_common_dir_outside_workspace_catalog(self):
+        external_repo = self.root / "external-repo"
+        _git(external_repo)
+        external_worktree = self.execution_root / "external-worktree"
+        subprocess.run(
+            ["git", "-C", str(external_repo), "worktree", "add", "--detach", str(external_worktree), "HEAD"],
+            check=True, timeout=30,
+        )
+        workspace_id = register_workspace("external-gitdir", external_worktree).id
+        base_commit = subprocess.check_output(
+            ["git", "-C", str(external_repo), "rev-parse", "HEAD"],
+            text=True, timeout=30,
+        ).strip()
+
+        with tempfile.TemporaryDirectory(prefix="external-candidate-", dir=self.root) as temporary:
+            checkout = Path(temporary) / "checkout"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", str(external_repo), str(checkout)],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", base_commit],
+                cwd=checkout, check=True, timeout=30,
+            )
+            (checkout / "value.txt").write_text("candidate update\\n")
+            subprocess.run(["git", "add", "value.txt"], cwd=checkout, check=True, timeout=30)
+            patch = subprocess.check_output(
+                ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+                cwd=checkout, timeout=30,
+            )
+            tree = subprocess.check_output(
+                ["git", "write-tree"], cwd=checkout, text=True, timeout=30,
+            ).strip()
+
+        request = self._request(patch, tree)
+        request.update(workspace_id=workspace_id, base_commit=base_commit)
+        with self.assertRaisesRegex(BrokerError, "Git metadata directory escapes the configured workspace root"):
+            _handle(self.service, request)
+
+        branch_ref = (
+            "refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6-"
+            "attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        )
+        result = subprocess.run(
+            ["git", "-C", str(external_repo), "show-ref", "--verify", "--quiet", branch_ref],
+            check=False, timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+
+
+    def test_local_publication_accepts_linked_worktree_inside_workspace_catalog(self):
+        linked_worktree = self.execution_root / "linked-worktree"
+        subprocess.run(
+            ["git", "-C", str(self.publish_repo), "worktree", "add", "--detach", str(linked_worktree), self.base_commit],
+            check=True, timeout=30,
+        )
+        workspace_id = register_workspace("linked-worktree", linked_worktree).id
+        patch, tree = self._candidate()
+        request = self._request(patch, tree)
+        request["workspace_id"] = workspace_id
+
+        result = _handle(self.service, request)
+
+        branch_ref = (
+            "refs/heads/mcp-lab/run-f3c077fce7e644dab214cbbed08208d6-"
+            "attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        )
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(self.publish_repo), "rev-parse", f"{branch_ref}^{{tree}}"],
+                text=True, timeout=30,
+            ).strip(),
+            tree,
+        )
+        self.assertEqual(
+            subprocess.check_output(
+                ["git", "-C", str(linked_worktree), "rev-parse", "HEAD"],
+                text=True, timeout=30,
+            ).strip(),
+            self.base_commit,
+        )
+
+    def _candidate_special_entry(self, name: str, *, symlink: bool) -> tuple[bytes, str]:
+        with tempfile.TemporaryDirectory(prefix="candidate-special-", dir=self.root) as temporary:
+            checkout = Path(temporary) / "checkout"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", str(self.publish_repo), str(checkout)],
+                check=True, timeout=30,
+            )
+            subprocess.run(
+                ["git", "checkout", "-q", "--detach", self.base_commit],
+                cwd=checkout, check=True, timeout=30,
+            )
+            path = checkout / name
+            if symlink:
+                path.symlink_to("/etc/passwd")
+            else:
+                path.write_text("private fixture secret\n")
+            subprocess.run(["git", "add", "-A"], cwd=checkout, check=True, timeout=30)
+            patch = subprocess.check_output(
+                ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+                cwd=checkout, timeout=30,
+            )
+            tree = subprocess.check_output(
+                ["git", "write-tree"], cwd=checkout, text=True, timeout=30,
+            ).strip()
+            return patch, tree
+
+    def test_local_publication_refuses_credential_paths(self):
+        patch, tree = self._candidate_special_entry(".env", symlink=False)
+        with self.assertRaisesRegex(BrokerError, "unsafe repository path"):
+            _handle(self.service, self._request(patch, tree))
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+
+    def test_local_publication_refuses_symlink_and_gitlink_entries(self):
+        patch, tree = self._candidate_special_entry("outside-link", symlink=True)
+        with self.assertRaisesRegex(BrokerError, "symlink, submodule or non-regular"):
+            _handle(self.service, self._request(patch, tree))
+        branch_ref = self.publish_repo / ".git" / "refs" / "heads" / "mcp-lab" / "run-f3c077fce7e644dab214cbbed08208d6-attempt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.assertFalse(branch_ref.exists())
+
+    def test_broker_workspace_resolution_returns_the_registered_id(self):
+        resolved_id, root = self.service._require_workspace(self.publish_workspace_id)
+        self.assertEqual(resolved_id, self.publish_workspace_id)
+        self.assertEqual(root, self.publish_repo)
+

@@ -11,7 +11,10 @@ the token is verified under the same lock as the mutation it authorises.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -28,9 +31,10 @@ from mcp_lab.orchestrator import (
     retry_run,
     resume_run,
     start_run,
+    _workflow_executable,
 )
 from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
-from mcp_lab.state import default_state_dir
+from mcp_lab.state import default_state_dir, private_state_dir
 
 AGENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -105,6 +109,69 @@ def list_ready_tasks(workspace_id: str) -> list[dict[str, Any]]:
     )
 
 
+def search_tasks(
+    workspace_id: str, query: str = "", *, limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Search native Beads tasks for autonomous task deduplication."""
+    return beads_service.search_tasks(
+        _project_root(), workspace_id, query, limit=limit,
+        manifest_path=_manifest_path(),
+    )
+
+
+def create_task(
+    workspace_id: str,
+    title: str,
+    description: str,
+    *,
+    idempotency_key: str,
+    priority: int = 2,
+    issue_type: str = "task",
+) -> dict[str, Any]:
+    """Create an idempotent native Beads task as the current server principal."""
+    return beads_service.create_task(
+        _project_root(), workspace_id, server_principal(), title, description,
+        idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
+        manifest_path=_manifest_path(),
+    )
+
+
+def update_task(
+    workspace_id: str,
+    task_id: str,
+    *,
+    expected_status: str,
+    expected_assignee: str,
+    status: str | None = None,
+    priority: int | None = None,
+    title: str | None = None,
+    description: str | None = None,
+) -> dict[str, Any]:
+    """CAS-update native Beads task fields without bypassing verified completion."""
+    return beads_service.update_task(
+        _project_root(), workspace_id, task_id, server_principal(),
+        expected_status=expected_status, expected_assignee=expected_assignee,
+        status=status, priority=priority, title=title, description=description,
+        manifest_path=_manifest_path(),
+    )
+
+
+def set_task_dependency(
+    workspace_id: str,
+    task_id: str,
+    depends_on: str,
+    *,
+    operation: str = "add",
+    dependency_type: str = "blocks",
+) -> dict[str, Any]:
+    """Create/remove a native Beads dependency with upstream cycle checking."""
+    return beads_service.set_dependency(
+        _project_root(), workspace_id, task_id, depends_on, server_principal(),
+        operation=operation, dependency_type=dependency_type,
+        manifest_path=_manifest_path(),
+    )
+
+
 def _ownership_view(run: dict[str, Any], principal: str | None) -> dict[str, Any] | None:
     """Bounded ownership view; the attempt token is never disclosed here."""
     owner = run.get("beads_principal")
@@ -134,6 +201,83 @@ def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str
     if principal is not None and isinstance(owner, str) and principal != owner:
         raise ValueError("the task ownership belongs to another session")
     return current
+
+
+_TEST_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
+_TEST_PROFILE_KEYS = {"worker_image", "check"}
+
+
+def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
+    """Load operator-owned worker/test profiles; model input never defines argv or image."""
+    raw = os.environ.get("MCP_LAB_TEST_PROFILES_JSON", "")
+    if not raw or len(raw) > 32_768:
+        raise ValueError("MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles")
+    try:
+        values = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError("MCP_LAB_TEST_PROFILES_JSON is not valid JSON") from exc
+    if not isinstance(values, dict) or not values:
+        raise ValueError("MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object")
+    profiles: dict[str, dict[str, Any]] = {}
+    for profile_id, item in values.items():
+        if not isinstance(profile_id, str) or not _TEST_PROFILE_ID.fullmatch(profile_id):
+            raise ValueError("test profile IDs must be lowercase kebab-case")
+        if not isinstance(item, dict) or set(item) != _TEST_PROFILE_KEYS:
+            raise ValueError(f"test profile {profile_id} must contain only worker_image and check")
+        worker_image = item.get("worker_image")
+        check = item.get("check")
+        if (
+            not isinstance(worker_image, str)
+            or not worker_image
+            or len(worker_image) > 255
+            or worker_image != worker_image.strip()
+            or any(ord(char) < 32 for char in worker_image)
+        ):
+            raise ValueError(f"test profile {profile_id} has an invalid worker image")
+        if (
+            not isinstance(check, list)
+            or not 1 <= len(check) <= 32
+            or any(
+                not isinstance(argument, str)
+                or not argument
+                or len(argument) > 4096
+                or any(ord(char) < 32 for char in argument)
+                for argument in check
+            )
+        ):
+            raise ValueError(f"test profile {profile_id} has an invalid check argv")
+        _workflow_executable(check[0], worker_image)
+        profiles[profile_id] = {"worker_image": worker_image, "check": list(check)}
+    default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE") or None
+    if default_id is not None and (
+        not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
+    ):
+        raise ValueError("MCP_LAB_DEFAULT_TEST_PROFILE must name a configured profile")
+    return default_id, profiles
+
+
+def list_test_profiles() -> dict[str, Any]:
+    """List safe profile identifiers without disclosing operator execution configuration."""
+    default_id, profiles = _load_test_profiles()
+    return {
+        "default_profile_id": default_id,
+        "profiles": [
+            {"id": profile_id, "default": profile_id == default_id}
+            for profile_id in sorted(profiles)
+        ],
+    }
+
+
+def resolve_test_profile(profile_id: str | None = None) -> dict[str, Any]:
+    """Resolve one named operator profile; no worker image or command comes from model input."""
+    default_id, profiles = _load_test_profiles()
+    selected = profile_id if profile_id is not None else default_id
+    if not isinstance(selected, str) or not _TEST_PROFILE_ID.fullmatch(selected):
+        raise ValueError("select a configured test profile or set MCP_LAB_DEFAULT_TEST_PROFILE")
+    profile = profiles.get(selected)
+    if profile is None:
+        raise ValueError("test profile is not in the operator-approved allowlist")
+    return {"id": selected, **profile}
 
 
 def claim_task(
@@ -290,6 +434,7 @@ def run_context(
             "attempts": [_bounded_attempt(item) for item in (run.get("attempts") or [])[-5:]],
             "review": run.get("review"),
             "pull_request": (run.get("delivery") or {}).get("pull_request"),
+            "local_publication": run.get("local_publication"),
             "beads_outcome": run.get("beads_outcome"),
             "ownership": _ownership_view(run, principal),
             "check_excerpt": _check_excerpt(run_id, run),
@@ -336,6 +481,161 @@ def submit_result(
     }
 
 
+def read_workspace_file(
+    workspace_id: str, path: str, revision: str = "head",
+) -> dict[str, Any]:
+    """Read one bounded registered-workspace text file."""
+    from mcp_lab.workspace_files import read_file
+
+    return read_file(workspace_id, path, revision)
+
+
+def workspace_git_status(workspace_id: str) -> dict[str, Any]:
+    """Return bounded tracked/staged/unstaged/untracked Git state."""
+    from mcp_lab.workspace_files import git_status
+
+    return git_status(workspace_id)
+
+
+def submit_patch(
+    run_id: str, attempt_id: str, patch_content: str,
+) -> dict[str, Any]:
+    """Submit UTF-8 unified diff content without requiring a Core-local path."""
+    _validate_run(run_id)
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    if not isinstance(patch_content, str):
+        raise ValueError("patch must be UTF-8 unified diff text")
+    try:
+        payload = patch_content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("patch must be valid UTF-8") from exc
+    if not payload or len(payload) > 2 * 1024 * 1024 or b"\0" in payload:
+        raise ValueError("patch must contain 1 byte to 2 MiB of UTF-8 text without NUL")
+    if not (payload.startswith(b"diff --git ") or payload.startswith(b"--- ")):
+        raise ValueError("patch must use unified diff format")
+    descriptor, name = tempfile.mkstemp(
+        prefix="mcp-agent-patch-", suffix=".diff", dir=private_state_dir(),
+    )
+    path = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as target:
+            os.fchmod(target.fileno(), 0o600)
+            target.write(payload)
+            target.flush()
+            os.fsync(target.fileno())
+        return submit_result(
+            run_id, patch_path=str(path), principal=server_principal(),
+            attempt_id=token,
+        )
+    finally:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
+    """Run the operator-configured independent reviewer for the current attempt."""
+    _validate_run(run_id)
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    reviewer = os.environ.get("MCP_LAB_REVIEWER")
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        raise ValueError("MCP_LAB_REVIEWER must name the operator-approved reviewer executable")
+    from mcp_lab.orchestrator import review_run
+
+    reviewed = review_run(run_id, reviewer, require_beads_attempt=token)
+    review = reviewed.get("review") or {}
+    return {
+        "run_id": run_id,
+        "status": reviewed.get("status"),
+        "decision": review.get("decision"),
+        "verified_tree": review.get("verified_tree"),
+        "summary": _excerpt(review.get("summary"), 2000),
+        "error": _excerpt(review.get("error"), 1000),
+    }
+
+
+def publish_preview(run_id: str) -> dict[str, Any]:
+    """Preview the exact verified candidate and bound GitHub destination."""
+    from mcp_lab.delivery import preview_run
+
+    return preview_run(run_id)
+
+
+def publish_export(
+    run_id: str, attempt_id: str, *, confirmed: bool,
+) -> dict[str, Any]:
+    """Export a reviewed candidate for ChatGPT's connected GitHub integration after confirmation."""
+    _validate_run(run_id)
+    if not confirmed:
+        raise ValueError("publication export requires explicit user confirmation")
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    from mcp_lab import delivery
+
+    return delivery.export_run(run_id, require_beads_attempt=token)
+
+
+def publish_local(
+    run_id: str,
+    attempt_id: str,
+    *,
+    confirmed: bool,
+) -> dict[str, Any]:
+    """Create the reviewed local Git branch after explicit user confirmation."""
+    _validate_run(run_id)
+    if confirmed is not True:
+        raise ValueError("local Git publication requires explicit user confirmation")
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    from mcp_lab import delivery
+
+    return delivery.publish_local_run(
+        run_id,
+        require_beads_attempt=token,
+        confirmed=confirmed,
+    )
+
+
+def record_publication(
+    run_id: str,
+    attempt_id: str,
+    *,
+    repository: str,
+    base: str,
+    base_commit: str,
+    branch: str,
+    commit_sha: str,
+    tree_sha: str,
+    pull_request_url: str,
+    draft: bool,
+    confirmed: bool,
+) -> dict[str, Any]:
+    """Record a Draft PR created by ChatGPT's connected GitHub integration."""
+    _validate_run(run_id)
+    if not confirmed:
+        raise ValueError("publication receipt requires explicit user confirmation")
+    run = get_run(run_id)
+    token = _require_attempt(run, attempt_id, server_principal())
+    from mcp_lab import delivery
+
+    return delivery.record_external_publication(
+        run_id,
+        repository=repository,
+        base=base,
+        base_commit=base_commit,
+        branch=branch,
+        commit_sha=commit_sha,
+        tree_sha=tree_sha,
+        pull_request_url=pull_request_url,
+        draft=draft,
+        confirmed=confirmed,
+        require_beads_attempt=token,
+    )
+
+
 def run_results(
     run_id: str, *, principal: str | None = None,
 ) -> dict[str, Any]:
@@ -358,6 +658,7 @@ def run_results(
         "review_decision": review.get("decision"),
         "review_verified_tree": review.get("verified_tree"),
         "pull_request": delivery.get("pull_request"),
+        "local_publication": run.get("local_publication"),
         "beads_outcome": run.get("beads_outcome"),
         "ownership": _ownership_view(run, principal),
         "check_excerpt": _check_excerpt(run_id, run),

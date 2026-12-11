@@ -125,7 +125,7 @@ jobs:
             echo "BEADS_BIN=$BEADS_BIN"
             echo "CBM_BIN=$CBM_BIN"
           } >> "$GITHUB_ENV"
-      - name: Smoke-test canonical six-tool MCP STDIO and workspace gates
+      - name: Smoke-test canonical 53-tool MCP STDIO catalog and workspace gates
         env:
           MCP_LAB_ROOT: ${{ github.workspace }}
         run: python scripts/ci/smoke_mcp_inventory.py

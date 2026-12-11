@@ -311,15 +311,20 @@ def _parser() -> argparse.ArgumentParser:
     server_commands = server.add_subparsers(dest="server_action", required=True)
     server_run = server_commands.add_parser("run", help="run the canonical MCP server over stdio")
     server_profile = server_run.add_mutually_exclusive_group()
-    server_profile.add_argument("--read-only", action="store_true", help="retain the read-only permission ceiling for an existing connection")
+    server_profile.add_argument("--read-only", action="store_true", help="keep state-changing tools denied while preserving the shared catalog")
     server_profile.add_argument("--project-management", action="store_true",
-                                help="retain the attachment-only permission ceiling for an existing connection")
+                                help="allow catalog-scoped project attachment while keeping other writes denied")
     server_run.set_defaults(handler="server_run")
     broker = commands.add_parser("broker", help="run the Host Execution Broker service")
     broker_commands = broker.add_subparsers(dest="broker_action", required=True)
     broker_run = broker_commands.add_parser("run", help="run the broker on a Unix Domain Socket")
     broker_run.add_argument("--socket", required=True, help="Unix Domain Socket path to listen on")
     broker_run.add_argument("--execution-root", required=True, help="directory that worker paths are confined to")
+    broker_run.add_argument(
+        "--workspace-root", type=Path,
+        default=Path(os.environ["MCP_LAB_PROJECTS_ROOT"]) if os.environ.get("MCP_LAB_PROJECTS_ROOT") else None,
+        help="registered project catalog root for the explicit local Git publication operation",
+    )
     broker_run.add_argument("--data-dir", required=True, help="directory for the broker's SQLite intents and audit trail")
     broker_run.add_argument("--docker-endpoint", default="unix:///var/run/docker.sock", help="Docker endpoint the broker drives")
     broker_run.add_argument("--image", action="append", default=[], help="allowlisted worker image (repeatable)")
@@ -328,6 +333,18 @@ def _parser() -> argparse.ArgumentParser:
     broker_run.add_argument("--max-total-cpus", default=8.0, type=float, help="aggregate CPU budget shared by all running workers")
     broker_run.add_argument("--max-total-memory-mib", default=8192, type=int, help="aggregate memory budget shared by all running workers")
     broker_run.add_argument("--max-total-pids", default=256, type=int, help="aggregate PIDs budget shared by all running workers")
+    broker_run.add_argument(
+        "--rootless-worker-user", default="0:0",
+        help="UID:GID for workers under a rootless daemon (default 0:0 for the host Broker adapter)",
+    )
+    broker_run.add_argument(
+        "--rootless-worker-group-add", action="append", type=int, default=[],
+        help="supplementary GID added to rootless Workers (repeatable)",
+    )
+    broker_run.add_argument(
+        "--staging-gid", type=int, default=None,
+        help="GID shared with the rootless Docker daemon for read-only bind-source traversal",
+    )
     broker_run.set_defaults(handler="broker_run")
     return parser
 
@@ -766,6 +783,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 socket_path=Path(args.socket),
                 execution_root=Path(args.execution_root),
                 data_dir=Path(args.data_dir),
+                workspace_root=args.workspace_root,
                 docker_endpoint=args.docker_endpoint,
                 image_allowlist=tuple(args.image),
                 allowed_peer_uids=tuple(args.allow_peer_uid),
@@ -773,6 +791,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_total_cpus=budgets["max_total_cpus"],
                 max_total_memory_bytes=budgets["max_total_memory_mib"] * 1024 * 1024,
                 max_total_pids=budgets["max_total_pids"],
+                rootless_worker_user=args.rootless_worker_user,
+                rootless_worker_groups=tuple(args.rootless_worker_group_add),
+                staging_gid=args.staging_gid,
             )
             service = BrokerService(config)
             server = BrokerServer(service, config)

@@ -778,7 +778,7 @@ def _checkout(root: Path, directory: Path, base: str) -> tuple[Path, Path]:
 def _require_checkout(checkout: Path, home: Path, tree: str, base: str) -> None:
     if (
         _git(checkout, home, "write-tree") != tree
-        or _git(checkout, home, "diff", "--name-only", "--")
+        or _git(checkout, home, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--")
         or _git(checkout, home, "rev-parse", "HEAD") != base
     ):
         raise ValueError("the candidate checkout changed")
@@ -820,7 +820,7 @@ def review_run(
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
         reviewer = _workflow_executable(reviewer, run.get("worker_image"))
-        if run.get("delivery"):
+        if run.get("delivery") or run.get("local_publication"):
             raise ValueError("review is locked after publication starts")
         if run["status"] != "verified":
             raise ValueError("the workflow must pass verification first")

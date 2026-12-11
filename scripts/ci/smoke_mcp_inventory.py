@@ -18,7 +18,6 @@ def unwrap(result: Any) -> Any:
 
 async def main() -> None:
     container_mode = os.environ.get("MCP_LAB_CONTAINER_MODE") == "1"
-    read_only = os.environ.get("MCP_LAB_READ_ONLY") == "1"
     root = Path(os.environ.get("MCP_LAB_ROOT", ".")).expanduser().resolve()
     env = os.environ.copy()
     command = os.environ.get("MCP_LAB_STDIO_COMMAND", "mcp-lab")
@@ -40,20 +39,27 @@ async def main() -> None:
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
-                "lab_status", "developer_components", "workspace_list", "project_list", "project_discover",
-                "workspace_unregister_preview",
-                "host_diagnostics", "docker_inventory",
-                "codebase_search", "codebase_trace",
+                "lab_status", "developer_components", "workspace_list", "project_list",
+                "project_discover", "workspace_unregister_preview", "host_diagnostics",
+                "docker_inventory", "codebase_search", "codebase_trace", "codebase_status",
+                "openspec_list", "openspec_show", "openspec_instructions",
+                "openspec_read_artifact", "openspec_validate",
+                "developer_skills_list", "developer_skill_read",
+                "dev_git_status", "dev_read_file", "dev_test_profiles",
+                "dev_publish_preview", "dev_publish_export", "dev_tasks", "dev_task_search",
+                "dev_context", "dev_results", "dev_queue",
                 "infrastructure_targets", "infrastructure_policy",
-                "dev_tasks", "dev_context", "dev_results", "dev_queue",
             }
             expected_tools.update({
                 "workspace_unregister", "workspace_rename", "project_attach",
                 "infrastructure_plan", "infrastructure_confirm",
                 "infrastructure_recovery", "infrastructure_execute",
                 "infrastructure_reconcile",
-                "dev_claim", "dev_submit_patch", "dev_heartbeat",
-                "dev_resume", "dev_complete", "dev_read_file", "dev_review", "dev_publish_preview",
+                "dev_claim", "dev_submit_patch", "dev_review",
+                "dev_record_publication", "dev_publish_local", "dev_task_create", "dev_task_update",
+                "dev_task_dependency", "openspec_create_change",
+                "openspec_write_artifact", "openspec_archive", "codebase_index",
+                "dev_heartbeat", "dev_resume", "dev_complete", "dev_read_file", "dev_publish_preview",
             })
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")
@@ -143,7 +149,7 @@ async def main() -> None:
 
     print(
         "MCP Lab canonical STDIO: "
-        f"{len(names)} tools, three installed candidates, "
+        f"{len(expected_tools)} tools, three installed candidates, "
         "one agent-side integration: PASS"
     )
 

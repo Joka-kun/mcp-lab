@@ -12,6 +12,8 @@ import os
 import platform
 import re
 import stat
+import threading
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -335,6 +337,93 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+# Installed binaries are immutable between component updates in the normal
+# deployment model. Keep a small process-local digest cache so repeated Beads
+# operations do not reread a 50 MiB executable. The key includes inode, size,
+# mode, owner, mtime and ctime; replacing or modifying a binary invalidates it.
+# The first verification in every process still hashes the complete file.
+_BINARY_DIGEST_CACHE_MAX = 128
+_BINARY_DIGEST_CACHE: OrderedDict[tuple[object, ...], str] = OrderedDict()
+_BINARY_DIGEST_CACHE_LOCK = threading.Lock()
+
+
+def _binary_stat_identity(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+    )
+
+
+def _sha256_fd(descriptor: int) -> str:
+    digest = hashlib.sha256()
+    while chunk := os.read(descriptor, _IO_CHUNK_BYTES):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _clear_binary_digest_cache() -> None:
+    """Clear the process-local installed-binary digest cache (tests only)."""
+    with _BINARY_DIGEST_CACHE_LOCK:
+        _BINARY_DIGEST_CACHE.clear()
+
+
+def _verified_binary_sha256(path: Path) -> str:
+    """Verify a regular executable, reusing a digest only for the same file identity."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise ArtifactError(f"cannot safely open installed binary: {path}") from exc
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise ArtifactError(f"installed binary is not a regular file: {path}")
+        identity = _binary_stat_identity(before)
+        try:
+            path_identity = _binary_stat_identity(os.stat(path, follow_symlinks=False))
+        except OSError as exc:
+            raise ArtifactError(f"installed binary changed during integrity verification: {path}") from exc
+        if path_identity != identity:
+            raise ArtifactError(f"installed binary changed during integrity verification: {path}")
+
+        key = (str(path), *identity)
+        with _BINARY_DIGEST_CACHE_LOCK:
+            cached = _BINARY_DIGEST_CACHE.get(key)
+            if cached is not None:
+                after = os.fstat(descriptor)
+                try:
+                    current_identity = _binary_stat_identity(os.stat(path, follow_symlinks=False))
+                except OSError as exc:
+                    raise ArtifactError(
+                        f"installed binary changed during integrity verification: {path}"
+                    ) from exc
+                if _binary_stat_identity(after) != identity or current_identity != identity:
+                    raise ArtifactError(f"installed binary changed during integrity verification: {path}")
+                _BINARY_DIGEST_CACHE.move_to_end(key)
+                return cached
+
+            digest = _sha256_fd(descriptor)
+            after = os.fstat(descriptor)
+            try:
+                current_identity = _binary_stat_identity(os.stat(path, follow_symlinks=False))
+            except OSError as exc:
+                raise ArtifactError(f"installed binary changed during integrity verification: {path}") from exc
+            if _binary_stat_identity(after) != identity or current_identity != identity:
+                raise ArtifactError(f"installed binary changed during integrity verification: {path}")
+            _BINARY_DIGEST_CACHE[key] = digest
+            if len(_BINARY_DIGEST_CACHE) > _BINARY_DIGEST_CACHE_MAX:
+                _BINARY_DIGEST_CACHE.popitem(last=False)
+            return digest
+    finally:
+        os.close(descriptor)
+
+
 def _installed_binary(
     target: Path,
     component_id: str,
@@ -384,7 +473,7 @@ def _installed_binary(
     expected_binary_sha = data.get("binary_sha256")
     if not isinstance(expected_binary_sha, str) or not _SHA256.fullmatch(expected_binary_sha):
         return None
-    if verify_integrity and _sha256_file(binary) != expected_binary_sha:
+    if verify_integrity and _verified_binary_sha256(binary) != expected_binary_sha:
         raise ArtifactError(f"installed binary SHA-256 mismatch: {binary}")
     return binary, data
 

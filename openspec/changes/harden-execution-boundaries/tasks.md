@@ -26,7 +26,7 @@
 ## 4. Production topology templates
 
 - [x] 4.1 Select broker execution in the Compose template and bind the broker socket directory.
-- [x] 4.2 Document and template the identical-path host layout requirement and the host broker service unit.
+- [x] 4.2 Record the temporary host Broker adapter and identical-path contract; do not treat the systemd template as production Docker-only completion.
 - [x] 4.3 Keep the Core container free of any Docker socket mount (asserted by tests).
 
 ## 5. Binding strengthening (final security closure)
@@ -36,7 +36,7 @@
 - [x] 5.3 Refuse substitution detected during staging; the worker never mounts the coordinator-owned directory.
 - [x] 5.4 Clean orphaned staging copies during broker reconciliation.
 - [x] 5.5 Add parallel-request budget race and TOCTOU regression tests.
-- [x] 5.6 Qualify the hardened topology end to end without root (host broker + Core container, identical-path binds).
+- [x] 5.6 Qualify the current hardened execution boundary end to end without root (host adapter + Core container, identical-path binds); this does not qualify Docker-only deployment.
 
 ## 6. Provenance-forgery resistance (pre-closure verification)
 
@@ -51,3 +51,17 @@
 - [x] 7.2 Mandatory `expected_tree` declaration per attempt; the broker verifies the checkout tree against it and re-verifies the staging copy.
 - [x] 7.3 Re-check the staged-only invariant on the broker-owned copy so probe-to-copy mutations fail closed.
 - [x] 7.4 Negative/positive tests for the brief's ten scenarios plus regression updates; re-run the real-runtime qualifications.
+
+## 8. Docker-only rootless Broker sidecar (open acceptance gate)
+
+- [ ] 8.1 Inspect the target rootless Docker daemon's live `uid_map` and `gid_map`; derive and test the exact host identity for the configured Broker UID/GID without hardcoded subordinate ranges.
+- [ ] 8.2 Qualify persistent, least-privilege access to the rootless Docker socket for the mapped Broker identity; verify permissions after daemon socket recreation. Reject world-writable sockets, rootful Docker-group access and privileged host helpers.
+- [ ] 8.3 Grant the mapped Broker identity read/traverse access to registered workspaces and write access only to `.git/objects`, `.git/refs` and `.git/logs`; add negative probes for worktree files, `.git/index`, config, hooks and out-of-catalog paths.
+- [ ] 8.4 Add a Broker Compose service using the same image digest/revision as Core, a fixed `mcp-lab broker run` argv, rootless socket mount, unprivileged mapped identity, read-only root and no host network/capabilities.
+- [ ] 8.5 Bind project catalog, execution/state root and Broker UDS directory at identical absolute paths in Core, Broker and the Docker host; keep the project catalog read-only in Core.
+- [ ] 8.6 Update Compose contract tests: only Broker may mount the rootless Docker socket; Core must remain socket-free; both services must share one immutable image revision and the same-path bind contract.
+- [ ] 8.7 Requalify worker start/status/result/cancel through the Compose Broker; prove Broker and Worker share the same mapped host UID/GID for staged checkout access, the Docker daemon can resolve the bind source, and network isolation, resource limits, audit, cleanup and crash recovery remain intact.
+- [ ] 8.8 Requalify confirmed local Git publication with metadata-only ACLs; verify exact parent/tree/ref and byte-for-byte unchanged worktree and real index.
+- [ ] 8.9 Requalify rootless daemon restart, Broker restart, UDS recreation, orphan reconciliation, reservation release, image upgrade and rollback.
+- [ ] 8.10 Remove the temporary systemd Broker template and host ACL helper only after all Docker-only acceptance checks pass; do not install them as production services.
+

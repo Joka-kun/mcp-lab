@@ -1,0 +1,124 @@
+name: mcp-lab-live
+services:
+  mcp:
+    restart: unless-stopped
+    # Core and Broker share the same mapped UID for the UDS and state.
+    # Core never receives the Docker socket mount or its supplementary group.
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      MCP_LAB_PROJECTS_ROOT: /olympus/hermes-data/projects
+      MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock
+      # Worker images are independently constrained by the Broker's --image allowlist.
+      # These fixed argv profiles are operator-owned; ChatGPT selects only a profile ID.
+      MCP_LAB_TEST_PROFILES_JSON: >-
+        {"python-unit":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","-c","import sys,unittest; sys.path.insert(0,'src'); suite=unittest.defaultTestLoader.discover('tests'); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"]},"selfhost-proof":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","/source/scripts/selfhost/check.py"]}}
+      MCP_LAB_DEFAULT_TEST_PROFILE: python-unit
+      # The project repo is owned by core (1000); the Core runs as 65532.
+      # Scoped safe.directory lets the Core fetch from the repo without
+      # git refusing dubious ownership. Targeted to the single repo path.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /olympus/hermes-data/projects/MCP_Lab
+      GIT_CONFIG_GLOBAL: /var/lib/mcp-lab/.state/git-safe-directory.conf
+    volumes:
+      # Core sees the registered project catalog at its host-absolute path,
+      # read-only. Worker checkouts are staged under the shared execution root.
+      - type: bind
+        source: /var/lib/mcp-lab/.state
+        target: /var/lib/mcp-lab/.state
+      - type: bind
+        source: /olympus/hermes-data/projects
+        target: /olympus/hermes-data/projects
+        read_only: true
+      # Embedded Dolt opens its data and both Beads gates even for ready-list reads.
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/embeddeddolt
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/embeddeddolt.gate.lock
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads/embeddeddolt.gate.lock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/gate
+        target: /olympus/hermes-data/projects/MCP_Lab/.beads.gate.lock
+        bind:
+          create_host_path: false
+
+  broker:
+    # Same immutable image tag as Core. Compose builds mcp once and both
+    # services run that exact image revision.
+    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
+    command:
+      - broker
+      - run
+      - --socket
+      - /var/lib/mcp-lab/.state/run/broker.sock
+      - --execution-root
+      - /var/lib/mcp-lab/.state
+      - --workspace-root
+      - /olympus/hermes-data/projects
+      - --data-dir
+      - /var/lib/mcp-lab/.state/broker
+      - --docker-endpoint
+      - unix:///run/docker-host/docker.sock
+      - --image
+      - ${MCP_LAB_IMAGE:-mcp-lab:local}
+      - --max-total-pids
+      - "512"
+      - --rootless-worker-user
+      - "65532:65532"
+      - --rootless-worker-group-add
+      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
+      - --staging-gid
+      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
+    restart: unless-stopped
+    # Broker remains non-root; the socket group is supplementary and is
+    # shared only with isolated Workers for read-only bind-source traversal.
+    user: "65532:65532"
+    group_add:
+      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    environment:
+      MCP_LAB_PROJECTS_ROOT: /olympus/hermes-data/projects
+    volumes:
+      # Every Docker bind source is visible at the same absolute path in
+      # Broker and on the host. ACLs limit Broker writes to Git metadata.
+      - type: bind
+        source: /var/lib/mcp-lab/.state
+        target: /var/lib/mcp-lab/.state
+      - type: bind
+        source: /olympus/hermes-data/projects
+        target: /olympus/hermes-data/projects
+      # Mount a dedicated directory, not the socket inode: the Broker must
+      # see a newly-created socket after a rootless daemon restart.
+      - type: bind
+        source: ${MCP_LAB_DOCKER_SOCKET_DIR:?run python3 scripts/prepare-rootless-broker.py --apply}
+        target: /run/docker-host
+        read_only: true
+    healthcheck:
+      test:
+        - CMD
+        - /opt/mcp-lab/.venv/bin/python
+        - -c
+        - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/lib/mcp-lab/.state/run/broker.sock'); s.close()"
+      interval: 2s
+      timeout: 1s
+      retries: 30
+      start_period: 3s
+    stop_grace_period: 30s

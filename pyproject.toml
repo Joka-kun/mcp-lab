@@ -20,3 +20,6 @@ where = ["src"]
 
 [tool.setuptools.data-files]
 "share/mcp-lab/versions" = ["versions/components.lock.json"]
+
+[tool.setuptools.package-data]
+mcp_lab = ["_vendor/superpowers/LICENSE", "_vendor/superpowers/README.md", "_vendor/superpowers/skills/*/SKILL.md"]

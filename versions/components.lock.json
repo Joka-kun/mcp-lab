@@ -267,7 +267,84 @@
           "Pinned brainstorming, TDD, systematic-debugging and verification skills were applied to the Beads dirty-checkout bootstrap change in an offline four-tool Beads/OpenSpec/Codebase Memory acceptance fixture on the mini-PC."
         ],
         "required": []
-      }
+      },
+      "skills": [
+        {
+          "id": "brainstorming",
+          "path": "_vendor/superpowers/skills/brainstorming/SKILL.md",
+          "blob_sha": "9eb0edc7fedf26e1d3e2f3f223e5bcc5058aed6a"
+        },
+        {
+          "id": "diagnosing-superpowers",
+          "path": "_vendor/superpowers/skills/diagnosing-superpowers/SKILL.md",
+          "blob_sha": "dda2692d528574c410b118a6de545d6afc7eb047"
+        },
+        {
+          "id": "dispatching-parallel-agents",
+          "path": "_vendor/superpowers/skills/dispatching-parallel-agents/SKILL.md",
+          "blob_sha": "3fa091b348bbe0a18eaa0e17e9092c97f7005cbe"
+        },
+        {
+          "id": "executing-plans",
+          "path": "_vendor/superpowers/skills/executing-plans/SKILL.md",
+          "blob_sha": "ea23196d745043eefb0287387112825d2ca99f05"
+        },
+        {
+          "id": "finishing-a-development-branch",
+          "path": "_vendor/superpowers/skills/finishing-a-development-branch/SKILL.md",
+          "blob_sha": "fa8aecaf8813f1b19d19996f7957d1b0121f2d9c"
+        },
+        {
+          "id": "receiving-code-review",
+          "path": "_vendor/superpowers/skills/receiving-code-review/SKILL.md",
+          "blob_sha": "950da7b74bf6dbed6b8726d12ddadd65a9f5fda7"
+        },
+        {
+          "id": "requesting-code-review",
+          "path": "_vendor/superpowers/skills/requesting-code-review/SKILL.md",
+          "blob_sha": "68d338a58ecdd8b77bfbb519b781ef223dbbb842"
+        },
+        {
+          "id": "subagent-driven-development",
+          "path": "_vendor/superpowers/skills/subagent-driven-development/SKILL.md",
+          "blob_sha": "45195787cb3f5d141af203e2fdc12f158be14522"
+        },
+        {
+          "id": "systematic-debugging",
+          "path": "_vendor/superpowers/skills/systematic-debugging/SKILL.md",
+          "blob_sha": "62fc752aaef59a8bbed5d305f4cadc60f8ae07ed"
+        },
+        {
+          "id": "test-driven-development",
+          "path": "_vendor/superpowers/skills/test-driven-development/SKILL.md",
+          "blob_sha": "46838cc9e893c06259e3bdad0fc2425b36242f15"
+        },
+        {
+          "id": "using-git-worktrees",
+          "path": "_vendor/superpowers/skills/using-git-worktrees/SKILL.md",
+          "blob_sha": "1381dacb3516b94382dd6ec736ede21ee8ede2b3"
+        },
+        {
+          "id": "using-superpowers",
+          "path": "_vendor/superpowers/skills/using-superpowers/SKILL.md",
+          "blob_sha": "069d578445805a28b8dacbf70cdf045e1673def0"
+        },
+        {
+          "id": "verification-before-completion",
+          "path": "_vendor/superpowers/skills/verification-before-completion/SKILL.md",
+          "blob_sha": "7d45333cc4a49c57a80df6c1fe2fa777a207afbc"
+        },
+        {
+          "id": "writing-plans",
+          "path": "_vendor/superpowers/skills/writing-plans/SKILL.md",
+          "blob_sha": "4cf0275d88d67aa4ef09f4bbca9970ed6ff74a00"
+        },
+        {
+          "id": "writing-skills",
+          "path": "_vendor/superpowers/skills/writing-skills/SKILL.md",
+          "blob_sha": "09d76b79dd4080fe4dcc9bfb3c54d05dbff8a563"
+        }
+      ]
     }
   ],
   "platform_components": [

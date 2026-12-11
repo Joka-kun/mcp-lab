@@ -1,7 +1,7 @@
-# Host Execution Broker — security and performance
+# Execution Broker — security and performance
 
 This document records the secure execution loop merged with PR #177 and
-hardened further on 2026-12-07: a separate **Host Execution Broker** between
+hardened further on 2026-12-07: a separate **Execution Broker** between
 the hardened MCP Lab Core and isolated **Docker Workers**, reached over a
 local Unix Domain Socket. It is the security and performance report for that
 change; work status stays in `ROADMAP.md` and requirements in the OpenSpec
@@ -16,7 +16,7 @@ Three levels, one responsibility each:
   holds the Docker socket, never gets arbitrary host filesystem access, and
   never runs an arbitrary shell command. For a Docker-backed worker it stages
   the run's work area under the shared execution root and asks the broker.
-- **Host Execution Broker** (separate non-root service, `mcp_lab.broker`): a
+- **Execution Broker** (target: separate non-root Compose sidecar; current systemd template is only a temporary adapter, `mcp_lab.broker`): a
   Unix Domain Socket server with a minimal typed API (`worker.start`,
   `worker.status`, `worker.cancel`, `worker.result`, `health`). It authorizes
   every request, launches and supervises one container per task through a
@@ -35,6 +35,19 @@ explicitly selected local development mode
 (`MCP_LAB_EXECUTION_MODE=direct`). `docker_worker` is the broker's execution
 backend, not a parallel launcher; the bounded local (non-Docker) check path
 is a separate, already-bounded mechanism inside the Core and is unchanged.
+
+## Host-visible staging
+
+The default private Broker home is `<execution_root>/broker-home`, created as
+an owner-only directory (0700). It is deliberately not placed under a
+container-private `/tmp`: Docker resolves bind-mount source paths on the host,
+so a future Compose sidecar must mount the execution root at the same absolute
+path inside the Broker container. Startup reconciliation removes stale
+`staged/` content after a crash; graceful shutdown removes the private home.
+
+This establishes path identity only. It does **not** qualify a Compose Broker:
+rootless UID/GID mapping, access to the rootless Docker socket and the
+metadata-only Git ACL boundary still require disposable host E2E coverage.
 
 ## Security model
 
@@ -186,12 +199,49 @@ execution path (broker qualification passed on rootful: bounded result,
 no-network isolation, audit trail, cancellation of a live worker). Rootless is
 fully qualified at the infrastructure level; its worker uid integration is
 implemented, unit-tested and qualified against a real rootless daemon
-(2026-12-07). Production is not switched to rootless until an operator makes
-the deployment decision. The residual risk of the rootful path
+(2026-12-07). That historical probe used the host-adapter default `--user 0:0`.
+The Broker now exposes `--rootless-worker-user` so a Compose sidecar can run
+Workers as its own mapped non-root UID/GID (for example `65532:65532`). The
+sidecar must use the same mapped identity for Broker-owned staging and Worker
+access; a regression test covers this handoff, but it is not yet qualified on
+the target mini-PC. Production is not switched to rootless until an operator
+makes the deployment decision. The residual risk of the rootful path
 (Docker-group access is host-root-equivalent) is mitigated by the broker's
 narrow fixed-argv surface, per-request authorization, path confinement, audit,
 and the absence of privileged containers; rootless (or daemon `userns-remap`)
 is the documented path to remove that equivalence.
+
+## Docker-only sidecar: rootless identity and ACL requirements
+
+A Compose sidecar can preserve worker bind paths when the project catalog,
+execution root, state and Broker socket directories are explicitly mounted
+at identical absolute paths in Core and Broker. Path identity is not a reason
+to require a host process.
+
+The real constraints are rootless UID/GID mapping and two independent access
+boundaries. Container UID 65532 does not equal host UID 65532 under rootless
+Docker: the active daemon's `uid_map` and `gid_map` must be read and used to
+derive the mapped host identity. The Broker must run as an unprivileged
+mapped UID, not namespace root. That identity needs read/traverse access to
+registered workspaces and write access only to `.git/objects`, `.git/refs`
+and `.git/logs`; worktree files, the real Git index, repository config,
+hooks and credentials remain non-writable.
+
+Only the Broker sidecar may mount the rootless Docker socket. Its access must
+be restricted to the mapped Broker identity and survive socket inode
+recreation after a daemon restart. A restrictive rootless-daemon socket
+group/umask is the first mechanism to qualify; a per-UID ACL is an alternative
+only if it can be maintained without a privileged persistent MCP Lab host
+helper. World-writable sockets, rootful Docker-group access, privileged
+containers, host networking and a Docker socket in Core are not acceptable.
+
+The existing `deploy/mcp-lab-broker.service` and host ACL script are
+temporary development adapters, not production deployment. The Compose
+sidecar design and its required identity/socket/ACL probes are specified in
+[OpenSpec](../openspec/changes/harden-execution-boundaries/design.md) and
+[ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md). No Docker-only
+rollout is qualified until the full set of checks passes on the target
+rootless mini-PC.
 
 ## Performance
 
@@ -239,17 +289,14 @@ authorization, audit and IPC layer costs roughly 10 ms per worker.
 
 ## Remaining work
 
-- Production topology migration: the repository templates now define the
-  hardened topology — Core container in `MCP_LAB_EXECUTION_MODE=broker`
-  (`compose.yaml`), identical-path state and socket-directory binds
-  (`compose.override.yaml`), and the broker as a deployment-host service
-  (`deploy/mcp-lab-broker.service`). The identical-path convention is a
-  requirement: worker bind mounts must resolve to the same paths on the host
-  and inside the Core container, which a containerized broker cannot
-  guarantee. The live production deployment still runs the previous layout;
-  switching it is an operator deployment decision (a future
-  `scripts/compose-update.sh --confirm` cycle plus host preparation of
-  `/var/lib/mcp-lab/.state`, `/run/mcp-lab` and the broker service user).
+- Production topology migration remains open. `compose.yaml` defines the
+  fail-closed Core service; `deploy/compose.minipc.yaml` currently contains
+  only the host-specific Core binds. The Broker systemd unit is an unqualified
+  temporary adapter, not a Docker-only production topology. Implement the
+  Compose sidecar from the same image/revision as Core, with rootless socket
+  access, mapped non-root identity, metadata-only Git ACLs and identical-path
+  binds. Do not install the host unit or switch the live deployment before
+  the rootless socket-restart, worker, publication and rollback checks pass.
 - Rootless worker integration is implemented, unit-tested and qualified
   against a real rootless daemon (2026-12-07). Switching production to
   rootless — which removes the Docker-group equivalence — remains an
@@ -302,3 +349,26 @@ outstanding items are deployment-host prerequisites (service user, CLI
 installation, host paths). Residual risk, documented: a coordinator
 compromised at the broker's own uid is a host-level compromise outside this
 boundary, and production topology migration remains an operator decision.
+
+
+## Local Git publication
+
+The broker exposes one additional named operation, `workspace.git.publish`. It is not a shell or a general Git proxy. The Core sends a bounded base64 candidate patch, the registered `workspace_id`, the verified base/tree hashes, the run and attempt IDs, and `confirmed=true`. The broker accepts only a registered workspace below its configured `workspace_root` (the same catalog as `MCP_LAB_PROJECTS_ROOT`) and requires the resolved Git common directory to remain inside that catalog as well. This permits linked worktrees whose shared repository metadata is also inside the catalog, but rejects a `.git` file that redirects writes to an external repository.
+
+The operation uses a temporary `GIT_INDEX_FILE` under the broker's private data directory. It applies the patch with `git apply --cached`, enumerates candidate paths, validates repository-relative paths and regular-file modes, checks the candidate paths against dirty, untracked and ignored user files, and requires `git write-tree` to equal the independently verified tree hash. It also requires the current `HEAD` to equal the recorded base commit.
+
+On success it creates a commit with the verified tree and the recorded base as its sole parent, then creates the deterministic branch:
+
+```text
+mcp-lab/run-<run-id>-attempt-<attempt-id>
+```
+
+Ref creation is create-only (compare-and-swap against an all-zero object ID). A retry returns the existing commit only when its parent and tree match exactly; a conflicting ref is never moved. The operation never checks out files, changes `HEAD`, writes the source worktree, or uses the user's real index. It writes Git objects plus the new branch ref/reflog and records a broker audit receipt. Candidate paths that intersect dirty, untracked or ignored local data cause a fail-closed refusal.
+
+The broker service needs a separate `workspace_root`; `execution_root` remains the private staging area for workers and is not the project catalog. Configure `MCP_LAB_PROJECTS_ROOT` in the broker service to match Core. The broker runs as UID 65532 by default and needs write access only to each repository's `.git/objects`, `.git/refs` and `.git/logs`. Prepare those ACLs once from the MCP Lab checkout:
+
+```sh
+sudo bash scripts/grant-git-publish-acl.sh /path/to/project-catalog
+```
+
+The script does not grant write access to project files or the user's index. If the broker lacks the required metadata ACLs, `workspace.git.publish` fails with a remediation message. The Core MCP tool additionally requires the current attempt lease and explicit user confirmation before calling the broker.

@@ -18,6 +18,7 @@ from mcp_lab.resources import (
 )
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
+_ROOTLESS_USER = re.compile(r"[0-9]{1,5}:[0-9]{1,5}")
 _BOOT = """
 import os
 import shutil
@@ -32,6 +33,12 @@ def skip_source_objects(directory, names):
 
 shutil.copytree('/source', '/tmp/work', symlinks=True, ignore=skip_source_objects)
 os.chdir('/tmp/work')
+# Tests and tools must resolve the staged candidate, never the worker image's
+# baked-in /var/lib/mcp-lab checkout or state directory. Keep all test state
+# ephemeral and writable on the worker's bounded /tmp tmpfs.
+os.environ["MCP_LAB_ROOT"] = "/tmp/work"
+os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"
+Path(os.environ["MCP_LAB_STATE_DIR"]).mkdir(mode=0o700, parents=True, exist_ok=True)
 # The source is mounted read-only. Git reads existing objects through the
 # alternate and writes new objects only to the disposable local directory.
 object_info = Path('.git/objects/info')
@@ -67,9 +74,24 @@ def launch(
     docker_host: str = "unix:///var/run/docker.sock",
     container: str | None = None,
     rootless: bool = False,
+    rootless_user: str = "0:0",
+    rootless_groups: tuple[int, ...] = (),
 ) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
+    if (
+        not isinstance(rootless_user, str)
+        or not _ROOTLESS_USER.fullmatch(rootless_user)
+        or any(int(part) > 65535 for part in rootless_user.split(":"))
+    ):
+        raise ValueError("rootless worker user must be a numeric UID:GID pair in the range 0..65535")
+    if any(
+        not isinstance(group, int) or isinstance(group, bool) or group < 0 or group > 65535
+        for group in rootless_groups
+    ):
+        raise ValueError("rootless worker supplementary groups must be numeric GIDs in the range 0..65535")
+    if rootless_groups and not rootless:
+        raise ValueError("supplementary rootless worker groups require a rootless Docker daemon")
     memory = RUN_MEMORY_BYTES if memory_bytes is None else memory_bytes
     if not isinstance(memory, int) or isinstance(memory, bool) or memory < 1024 * 1024:
         raise ValueError("the worker memory limit must be an integer of at least 1 MiB")
@@ -96,18 +118,17 @@ def launch(
             shutil.copyfile(path, inputs / key)
         if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
             raise ValueError("Docker worker bind source contains unsupported characters")
-        # The worker image pins a non-root default USER (65532), which under a
-        # rootless daemon maps to a subuid that cannot read the host user's
-        # execution areas. Rootless workers therefore run as namespace root
-        # (--user 0:0): uid 0 maps to the host user and stays non-root on the
-        # host. Rootful workers keep the explicit non-root host user.
-        user_flag = ["--user", "0:0"] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        # Rootless Broker and Worker use the same non-root mapped UID/GID.
+        # The supplementary daemon group is read-only on the staged bind source
+        # and grants the rootless daemon path traversal, never source-tree writes.
+        user_flag = ["--user", rootless_user] if rootless else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        group_flags = [flag for group in rootless_groups for flag in ("--group-add", str(group))]
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
             f"--memory={memory // (1024 * 1024)}m", f"--cpus={cpu_budget:g}",
             f"--pids-limit={pids}",
-            *user_flag,
+            *user_flag, *group_flags,
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",
             "--mount", f"type=bind,source={inputs},target=/inputs,readonly",

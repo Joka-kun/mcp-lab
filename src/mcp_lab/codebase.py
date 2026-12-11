@@ -639,10 +639,21 @@ def index_workspace(
     *,
     mode: str = "fast",
     coverage_paths: tuple[str, ...],
+    expected_head_sha: str | None = None,
 ) -> dict[str, Any]:
-    """Index one explicitly selected clean Git workspace and publish its receipt."""
+    """Index one explicitly selected clean Git workspace and publish its receipt.
+
+    When expected_head_sha is supplied, the caller's source revision is an
+    optimistic concurrency precondition. A stale agent context never indexes
+    a newer checkout silently.
+    """
     if not isinstance(mode, str) or mode not in _MODES:
         raise CodebaseMemoryError(f"unsupported index mode: {mode}")
+    if expected_head_sha is not None and (
+        not isinstance(expected_head_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", expected_head_sha)
+    ):
+        raise CodebaseMemoryError("expected_head_sha must be a full Git object ID")
     product = _root(product_root)
     _, workspace = _registered_workspace(workspace_id)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, p) for p in coverage_paths))
@@ -657,6 +668,8 @@ def index_workspace(
         before = _git_snapshot(workspace)
         if not before["clean"]:
             raise CodebaseMemoryError("refusing to index a dirty Git working tree: " + before["status_preview"])
+        if expected_head_sha is not None and before["head_sha"] != expected_head_sha:
+            raise CodebaseMemoryError("Git HEAD differs from expected_head_sha; refresh the workspace context before indexing")
         binary, version, artifact_sha, binary_sha = _installed_binary(product)
         env = _env(product, workspace)
         for setting in ("watcher_enabled", "auto_watch", "auto_index"):

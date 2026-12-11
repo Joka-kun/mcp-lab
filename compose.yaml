@@ -18,12 +18,16 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      # Hardened execution: every container worker goes through the Host
-      # Execution Broker running on the deployment host. There is no
-      # fallback to direct Docker execution; a missing or unavailable
-      # broker is an explicit failure.
+      # Hardened execution: every container worker goes through the
+      # Broker sidecar in the deployment Compose project. There is no
+      # fallback to direct Docker execution; an unavailable Broker fails closed.
       MCP_LAB_EXECUTION_MODE: broker
-      MCP_LAB_BROKER_SOCKET: /run/mcp-lab/broker.sock
+      MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock
+      # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
+      MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
+      MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
+      # Optional absolute executable path inside the selected worker image; no default is supplied.
+      MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:

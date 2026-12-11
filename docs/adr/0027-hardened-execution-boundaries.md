@@ -1,6 +1,6 @@
 # ADR 0027 — Hardened execution boundaries: mandatory broker, independent admission, checkout provenance
 
-- **Status:** Accepted
+- **Status:** Accepted for execution security; deployment placement is under proposed ADR 0028
 - **Date:** 2026-12-07
 
 ## Context
@@ -57,11 +57,15 @@ deployment must not depend on the coordinator behaving correctly.
   the Core; the declaration is audited per attempt, and containment is the
   isolated worker plus the frozen verified copy. No snapshot or versioning
   system is added; Git remains the foundation.
-- **Host broker service, identical-path convention.** Worker bind mounts must
-  resolve to the same paths on the host and inside the Core container, which
-  a containerized broker cannot guarantee. The broker therefore runs as a
-  deployment-host service (`deploy/mcp-lab-broker.service`) and the Compose
-  templates use identical-path state and socket-directory binds.
+- **Temporary host adapter, not the production placement decision.** The
+  worker bind-mount paths must be identical on the Docker host and inside
+  Core/Broker; a Compose sidecar can satisfy this with explicit same-path
+  binds. The systemd unit in `deploy/mcp-lab-broker.service` preserves the
+  existing non-root UID 65532 and metadata-only Git ACL for development
+  qualification, but it does not satisfy the strict Docker-only requirement
+  and must not be installed as a production MCP Lab dependency. Rootless
+  socket access, mapped UID/GID and Git metadata ACLs for a Compose Broker
+  are proposed separately in [ADR 0028](0028-docker-only-rootless-broker-sidecar.md).
 
 ## Consequences
 
@@ -70,9 +74,10 @@ deployment must not depend on the coordinator behaving correctly.
 - The broker protects the host aggregate budget by itself; the coordinator
   ledger remains an optimization, not a security control.
 - Cross-project checkout substitution is refused at the broker boundary.
-- The production deployment migration (host layout preparation + service
-  installation) is an operator decision; the live deployment is untouched by
-  this record.
+- The current host service template is an unqualified adapter only. A
+  Docker-only Compose Broker is not accepted until the rootless identity,
+  socket-restart, metadata-only ACL, worker, publication and rollback checks
+  in ADR 0028 pass on the target mini-PC. The live deployment remains untouched.
 - Measured overhead per worker start: binding probe ~1.3 ms median,
   reservation round-trip ~0.1 ms median — negligible against container
   startup (seconds).

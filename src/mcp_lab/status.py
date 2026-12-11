@@ -12,8 +12,9 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version of the MCP tool contract. Version 6 adds full-mode workspace_rename.
-MCP_INTERFACE_VERSION = 7
+# Version of the MCP tool contract. Version 9 adds confirmed local Git branch publication to the
+# autonomous Beads/OpenSpec/Superpowers, workspace, profile-bound execution and review workflow.
+MCP_INTERFACE_VERSION = 9
 
 
 def current_project_root() -> Path:
