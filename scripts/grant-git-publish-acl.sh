@@ -66,9 +66,9 @@ while IFS= read -r -d '' marker; do
   [[ -n "${seen[$common]:-}" ]] && continue
   seen["$common"]=1
 
-  # Read/traverse the common Git directory, but grant writes only to the
-  # object database, refs and reflogs used by the fixed broker operation.
-  setfacl -m "u:${broker_uid}:rx" "$common"
+  # Read/traverse the common Git directory and allow creating Git lock files
+  # (HEAD.lock) there; content writes stay on objects/refs/reflogs below.
+  setfacl -m "u:${broker_uid}:rwX" "$common"
   for component in objects refs; do
     path="$common/$component"
     [[ -d "$path" ]] || {
