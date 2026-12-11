@@ -1216,6 +1216,11 @@ class BrokerAdmissionRaceTests(_BrokerTestCase):
             deadline = time.monotonic() + 5
             while len(self.launches) < 1 and time.monotonic() < deadline:
                 time.sleep(0.01)
+            # Hold the gate until the other three requests have been refused,
+            # so the admitted worker cannot release its reservation and admit
+            # a second request before the rest have attempted admission.
+            while len(refused) < 3 and time.monotonic() < deadline:
+                time.sleep(0.01)
             self.gate.set()
             for thread in threads:
                 thread.join(timeout=15)

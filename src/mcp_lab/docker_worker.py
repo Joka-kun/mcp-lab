@@ -21,10 +21,11 @@ _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
 _ROOTLESS_USER = re.compile(r"[0-9]{1,5}:[0-9]{1,5}")
 
 # A worker that runs the verification suite also hosts an in-process queue
-# coordinator whose capacity probe reads this container's cgroup. The
-# container must carry more memory than a single run budget, otherwise the
-# coordinator sees zero free slots and never dispatches a queued run.
-_WORKER_COORDINATOR_OVERHEAD_BYTES = 512 * 1024 * 1024
+# coordinator whose capacity probe reads this container's cgroup. The suite
+# peaks near 0.9 GiB, so the container must carry the run budget plus the
+# reserve and that peak, otherwise the coordinator sees zero free slots and
+# never dispatches a queued run.
+_WORKER_COORDINATOR_OVERHEAD_BYTES = 1536 * 1024 * 1024
 _BOOT = """
 import os
 import shutil
