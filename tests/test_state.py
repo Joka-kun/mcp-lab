@@ -232,11 +232,17 @@ class WorkspaceRegistryTests(unittest.TestCase):
         runtime = cbm / "runtime"
         runtime.mkdir(mode=0o700)
         (runtime / "stale.lock").touch(mode=0o600)
+        cache = cbm / "cache"
+        cache.mkdir(mode=0o700)
+        loose = cache / "_config.db"
+        loose.touch(mode=0o644)
+        loose.write_text("db")
 
         bundle = create_backup(self.root / "cbm-backup")
         manifest = verify_backup(bundle)
         self.assertIn("codebase_memory_files", manifest)
         self.assertIn("receipts/mcp-lab-x.json", manifest["codebase_memory_files"])
+        self.assertIn("cache/_config.db", manifest["codebase_memory_files"])
         # The transient runtime locks are not part of the durable backup.
         self.assertNotIn("runtime/stale.lock", manifest["codebase_memory_files"])
 
