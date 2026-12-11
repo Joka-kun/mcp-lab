@@ -76,6 +76,7 @@ def launch(
     rootless: bool = False,
     rootless_user: str = "0:0",
     rootless_groups: tuple[int, ...] = (),
+    inputs_dir: Path | None = None,
 ) -> ProcessResult:
     if not _IMAGE.fullmatch(image):
         raise ValueError("invalid Docker worker image reference")
@@ -112,8 +113,18 @@ def launch(
     container = container or f"mcp-lab-worker-{uuid.uuid4().hex}"
     command = [docker, "--host", docker_host]
     environment = {"PATH": os.defpath, "HOME": str(home), "DOCKER_CONFIG": str(home)}
-    with tempfile.TemporaryDirectory(prefix="worker-inputs-", dir=home) as temporary:
-        inputs = Path(temporary)
+    # The inputs bind source must be resolvable by the Docker daemon. The
+    # Broker passes a daemon-readable directory under its staging root; the
+    # fallback keeps a private temporary directory for direct local runs.
+    if inputs_dir is None:
+        temporary: tempfile.TemporaryDirectory | None = tempfile.TemporaryDirectory(
+            prefix="worker-inputs-", dir=home)
+        inputs = Path(temporary.name)
+    else:
+        temporary = None
+        inputs = Path(inputs_dir)
+        inputs.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
         for key, path in variables.items():
             shutil.copyfile(path, inputs / key)
         if any(character in str(workspace) + str(inputs) for character in ',\n\r"'):
@@ -153,3 +164,6 @@ def launch(
                         [*command, "rm", "-f", container],
                         cwd=home, environment=environment, timeout_seconds=10, max_total_output_bytes=4096,
                     )
+    finally:
+        if temporary is not None:
+            temporary.cleanup()

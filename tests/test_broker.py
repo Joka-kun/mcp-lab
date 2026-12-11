@@ -380,6 +380,14 @@ class BrokerServiceTests(_BrokerTestCase):
         self.handle(self.start_request())
         self.assertEqual(self.launches[0]["pids_limit"], 64)
 
+    def test_worker_inputs_live_under_the_daemon_readable_staging_root(self):
+        # The inputs bind source must be resolvable by the rootless daemon,
+        # so the Broker places it under the staging root, not the private home.
+        self.handle(self.start_request())
+        inputs_dir = Path(self.launches[0]["inputs_dir"])
+        self.assertTrue(inputs_dir.is_relative_to(self.service._staging_root))
+        self.assertTrue(inputs_dir.name.startswith("inputs-"))
+
 
 class BrokerSocketTests(_BrokerTestCase):
     def setUp(self):

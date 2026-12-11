@@ -16,7 +16,7 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name)
 
-    def _launch(self, **kwargs):
+    def _launch(self, variables=None, **kwargs):
         captured = {}
 
         def fake_run(argv, **run_kwargs):
@@ -29,7 +29,7 @@ class DockerWorkerLaunchTests(unittest.TestCase):
             patch("mcp_lab.docker_worker.shutil.which", return_value="/usr/bin/docker"),
         ):
             result = docker_worker.launch(
-                "fixture:latest", ["/usr/bin/true"], self.home, self.home, {}, **kwargs
+                "fixture:latest", ["/usr/bin/true"], self.home, self.home, variables or {}, **kwargs
             )
         self.assertEqual(result.returncode, 0)
         return captured
@@ -109,6 +109,29 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         self.assertIn('os.environ["MCP_LAB_ROOT"] = "/tmp/work"', docker_worker._BOOT)
         self.assertIn('os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"', docker_worker._BOOT)
         self.assertIn('Path(os.environ["MCP_LAB_STATE_DIR"]).mkdir', docker_worker._BOOT)
+
+    def test_provided_inputs_dir_is_mounted_and_owned_by_the_caller(self):
+        request = self.home / "request.txt"
+        request.write_text("req", encoding="utf-8")
+        inputs = self.home / "staging-inputs"
+        argv = self._launch(
+            variables={"MCP_LAB_REQUEST_FILE": str(request)}, inputs_dir=inputs
+        )["argv"]
+        self.assertIn(f"type=bind,source={inputs},target=/inputs,readonly", argv)
+        self.assertTrue((inputs / "MCP_LAB_REQUEST_FILE").is_file())
+        # The caller owns the lifecycle of a provided inputs directory.
+        self.assertTrue(inputs.is_dir())
+
+    def test_inputs_fallback_lives_under_home_and_is_cleaned_up(self):
+        argv = self._launch()["argv"]
+        mount = next(
+            argument for argument in argv
+            if argument.startswith("type=bind,source=")
+            and argument.endswith(",target=/inputs,readonly")
+        )
+        source = Path(mount[len("type=bind,source="):-len(",target=/inputs,readonly")])
+        self.assertTrue(source.is_relative_to(self.home))
+        self.assertFalse(source.exists())
 
 
 if __name__ == "__main__":

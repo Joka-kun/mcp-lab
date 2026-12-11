@@ -1372,6 +1372,12 @@ class BrokerService:
 
         variables = {name: str(path) for name, path in inputs.items()}
         staged: Path | None = None
+        # The worker inputs bind source must be resolvable by the rootless
+        # daemon, so it lives under the daemon-readable staging root rather
+        # than the owner-only private Broker home.
+        inputs_dir = self._staging_root / f"inputs-{worker.worker_id}"
+        inputs_dir.mkdir(mode=0o700, exist_ok=True)
+        self._make_stage_tree_daemon_readable(inputs_dir)
         try:
             # TOCTOU closure: the worker bind mount never observes the
             # coordinator-owned staging directory again. The checkout is
@@ -1387,6 +1393,7 @@ class BrokerService:
                 docker_host=self.config.docker_endpoint, container=worker.container,
                 rootless=self._rootless, rootless_user=self.config.rootless_worker_user,
                 rootless_groups=self.config.rootless_worker_groups,
+                inputs_dir=inputs_dir,
             )
         except Exception as exc:  # noqa: BLE001 - launch failure is a failed worker
             with worker.lock:
@@ -1396,10 +1403,11 @@ class BrokerService:
             self._store.finish_intent(worker)
             raise BrokerError(f"worker launch failed: {exc}", code="launch") from exc
         finally:
-            if staged is not None:
-                import shutil
+            import shutil
 
+            if staged is not None:
                 shutil.rmtree(staged, ignore_errors=True)
+            shutil.rmtree(inputs_dir, ignore_errors=True)
             # The budget is held only while the worker runs; completion,
             # launch failure, cancellation and timeout all release it exactly
             # once (a repeated release is a safe no-op).
