@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab import delivery
+from mcp_lab import delivery, run_store
 
 
 class DeliveryPreviewTests(unittest.TestCase):
@@ -251,6 +252,73 @@ class DeliveryLocalPublishTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicit confirmation"):
             delivery.publish_local_run("a" * 32, confirmed=False)
 
+
+
+class DeliveryReceiptStatusTests(unittest.TestCase):
+    """`recent_runs` must recognise both the legacy string and the unified object PR receipt."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(Path(temporary.name) / "state")})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _status(self, run_id, delivery):
+        run_store.save({"id": run_id, "status": "verified", "attempts": [], "delivery": delivery})
+        row = next(item for item in run_store.recent_runs(50) if item["id"] == run_id)
+        return row.get("delivery_status")
+
+    def test_unified_object_receipt_is_published(self):
+        status = self._status("a" * 32, {"pull_request": {
+            "url": "https://github.com/Owner/Project/pull/42", "number": 42, "draft": True,
+        }})
+        self.assertEqual(status, "published")
+
+    def test_legacy_string_receipt_is_published(self):
+        status = self._status("b" * 32, {"pull_request": "https://github.com/Owner/Project/pull/7"})
+        self.assertEqual(status, "published")
+
+    def test_missing_pull_request_is_not_published(self):
+        self.assertNotEqual(self._status("c" * 32, {}), "published")
+
+    def test_invalid_object_receipt_is_not_published(self):
+        self.assertNotEqual(self._status("d" * 32, {"pull_request": {"number": 3}}), "published")
+
+    def test_object_receipt_without_url_is_not_published(self):
+        self.assertNotEqual(self._status("e" * 32, {"pull_request": {"url": None, "number": 3}}), "published")
+
+
+class RecordPrFormatTests(unittest.TestCase):
+    def test_record_pr_persists_the_unified_object_receipt(self):
+        run = {"delivery": {"repository": "Owner/Project", "pull_request": None}}
+        pr = {"html_url": "https://github.com/Owner/Project/pull/42", "number": 42, "draft": True}
+        with patch("mcp_lab.delivery._save") as save:
+            delivery._record_pr(Path("/tmp/mcp-lab-record-pr"), run, pr)
+        self.assertEqual(run["delivery"]["pull_request"], {
+            "url": "https://github.com/Owner/Project/pull/42", "number": 42, "draft": True,
+        })
+        save.assert_called_once()
+
+    def test_reconcile_is_idempotent_once_the_receipt_is_recorded(self):
+        recorded = {"url": "https://github.com/Owner/Project/pull/42", "number": 42, "draft": True}
+        run = {"delivery": {"repository": "Owner/Project", "pull_request": recorded}}
+
+        @contextmanager
+        def locked(_run_id):
+            yield Path("/tmp/mcp-lab-reconcile"), run
+
+        with (
+            patch("mcp_lab.delivery._locked_run", locked),
+            patch("mcp_lab.delivery._github_cli") as cli,
+            patch("mcp_lab.delivery._find_pr") as find,
+            patch("mcp_lab.delivery._record_pr") as record,
+        ):
+            result = delivery.reconcile_run("f" * 32)
+        self.assertIs(result, run)
+        cli.assert_not_called()
+        find.assert_not_called()
+        record.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

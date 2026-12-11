@@ -1288,7 +1288,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
             branch = requests[-1]["head"]
             head = subprocess.check_output(["git", "-C", str(remote), "rev-parse", branch], text=True).strip()
             created.append({
-                "draft": True, "html_url": "https://github.com/Owner/Project/pull/42",
+                "draft": True, "number": 42, "html_url": "https://github.com/Owner/Project/pull/42",
                 "head": {"ref": branch, "sha": head, "repo": {"full_name": "Owner/Project"}},
                 "base": {"ref": "main", "repo": {"full_name": "Owner/Project"}},
             })
@@ -1324,7 +1324,9 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
             next(row for row in run_store.recent_runs(20) if row["id"] == run_id)["delivery_status"],
             "published",
         )
-        self.assertEqual(published["delivery"]["pull_request"], "https://github.com/Owner/Project/pull/42")
+        self.assertEqual(published["delivery"]["pull_request"], {
+            "url": "https://github.com/Owner/Project/pull/42", "number": 42, "draft": True,
+        })
         self.assertEqual(duplicate_code, 0)
         self.assertEqual(duplicate_result["delivery"]["commit"], published["delivery"]["commit"])
         self.assertEqual(duplicate_result["delivery"]["pull_request"], published["delivery"]["pull_request"])

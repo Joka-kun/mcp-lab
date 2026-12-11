@@ -67,8 +67,19 @@ def _record_pr(directory: Path, run: dict[str, Any], pr: dict[str, Any]) -> None
         rf"https://github\.com/{repository}/pull/[1-9][0-9]*", url, re.IGNORECASE,
     ):
         raise ValueError("unexpected GitHub pull request URL")
-    delivery["pull_request"] = url
+    delivery["pull_request"] = {"url": url, "number": pr.get("number"), "draft": pr.get("draft")}
     _save(directory, run)
+
+
+def pull_request_url(delivery: dict[str, Any]) -> str | None:
+    """Return the recorded pull request URL from either receipt format."""
+    pull_request = delivery.get("pull_request")
+    if isinstance(pull_request, str):
+        return pull_request
+    if isinstance(pull_request, dict):
+        url = pull_request.get("url")
+        return url if isinstance(url, str) else None
+    return None
 
 
 def reconcile_run(run_id: str) -> dict[str, Any]:

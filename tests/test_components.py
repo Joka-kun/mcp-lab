@@ -54,6 +54,7 @@ class ComponentManifestTests(unittest.TestCase):
         data = load_manifest(ROOT / "versions/components.lock.json")
         component = data["components"][2]
         component["verification"]["status"] = "qualified"
+        component["verification"]["required"] = ["native check on the supported target"]
         with self.assertRaisesRegex(ValueError, "no remaining native checks"):
             validate_manifest(data)
 

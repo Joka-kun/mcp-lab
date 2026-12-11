@@ -10,16 +10,18 @@ from typing import Any
 from mcp_lab.github import _github, _github_environment, repository_name
 from mcp_lab.orchestrator import get_run
 from mcp_lab.state import private_state_dir
+from mcp_lab.delivery import pull_request_url
 
 
 def inspect_run_ci(run_id: str, required_checks: list[str]) -> dict[str, Any]:
     delivery = get_run(run_id).get("delivery") or {}
-    if not delivery.get("pull_request"):
+    url = pull_request_url(delivery)
+    if not url:
         raise ValueError("CI inspection requires a published workflow pull request")
     repository = repository_name(delivery["repository"])
     pr = re.fullmatch(
         rf"https://github\.com/{re.escape(repository)}/pull/([1-9][0-9]*)",
-        delivery["pull_request"], re.IGNORECASE,
+        url, re.IGNORECASE,
     )
     commit = delivery["commit"]
     if pr is None or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit):
@@ -32,7 +34,7 @@ def inspect_run_ci(run_id: str, required_checks: list[str]) -> dict[str, Any]:
     environment = _github_environment(gh)
     endpoint = f"repos/{repository}/pulls/{pr[1]}"
     result = {
-        "commit": commit, "pull_request": delivery["pull_request"],
+        "commit": commit, "pull_request": url,
         "required_checks": list(dict.fromkeys(required_checks)), "checks": [],
     }
     with tempfile.TemporaryDirectory(prefix="ci-", dir=private_state_dir()) as temporary:
