@@ -43,11 +43,17 @@ while IFS= read -r -d '' marker; do
     common="$(realpath -e "$marker")"
   else
     repo="${marker%/.git}"
-    common="$(git -c "safe.directory=$repo" -C "$repo" rev-parse --git-common-dir)"
+    if ! common="$(git -c "safe.directory=$repo" -C "$repo" rev-parse --git-common-dir 2>/dev/null)"; then
+      echo "WARNING: skipping unreadable Git worktree pointer: $marker" >&2
+      continue
+    fi
     if [[ "$common" != /* ]]; then
       common="$repo/$common"
     fi
-    common="$(realpath -e "$common")"
+    common="$(realpath -e "$common")" || {
+      echo "WARNING: skipping unresolvable Git common dir: $marker" >&2
+      continue
+    }
   fi
 
   case "$common/" in
