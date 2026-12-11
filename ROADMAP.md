@@ -1,5 +1,12 @@
 # MCP Lab roadmap
 
+## Draft PR #179 acceptance (MCP v9)
+
+- Local integration candidate `codex/pr179-integration` builds on PR head `81e63294` (main base `9ba815b9`). It fixes Broker startup and strict OpenSpec validation (18/18). Wheel and sdist build and compileall passed. Full suite and live host acceptance remain release gates. The PR base Compose disables Core networking. Verify the effective configuration and the route from the running Core to the registered host.
+- PR #178 is merged. Integration of draft [PR #179](https://github.com/Joka-kun/mcp-lab/pull/179) must retain typed host/system access within the infrastructure-control scope: registered named targets, fixed typed operations (never caller shell), scoped authorization, bounded audited execution and recovery. Keep existing Linux service/process/log observations and bounded network tools discoverable; do not replace them with a generic command interface.
+- Acceptance remains open: require unit tests, build and native checks, an operator reviewer, a rootless broker, and mini-PC MCP v9 end-to-end verification. These are required gates, not claimed as passed here.
+- Driver and OS update operations remain gaps. Any proposed driver/package operation needs a named target grant, typed preview, explicit confirmation for mutation, durable audit and a recovery/rollback path. Core must remain unprivileged and have no host root access or unrestricted host socket.
+
 ## Unified MCP catalog (2026-12-10)
 
 - Interface v7 advertises one catalog for all registered projects. The work preserves invocation checks for older launch commands and replaces client-supplied test executables and host patch paths with inline diffs and an operator-pinned worker. Typed infrastructure operations retain named target grants.
