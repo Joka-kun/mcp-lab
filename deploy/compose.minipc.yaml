@@ -96,6 +96,11 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     environment:
       MCP_LAB_PROJECTS_ROOT: /olympus/hermes-data/projects
+      # The Broker runs as 65532 while the project repo is owned by core (1000);
+      # scoped safe.directory lets Git fetch/publish without a dubious-ownership refusal.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /olympus/hermes-data/projects/MCP_Lab
     volumes:
       # Every Docker bind source is visible at the same absolute path in
       # Broker and on the host. ACLs limit Broker writes to Git metadata.
