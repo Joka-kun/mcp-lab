@@ -19,6 +19,12 @@ from mcp_lab.resources import (
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
 _ROOTLESS_USER = re.compile(r"[0-9]{1,5}:[0-9]{1,5}")
+
+# A worker that runs the verification suite also hosts an in-process queue
+# coordinator whose capacity probe reads this container's cgroup. The
+# container must carry more memory than a single run budget, otherwise the
+# coordinator sees zero free slots and never dispatches a queued run.
+_WORKER_COORDINATOR_OVERHEAD_BYTES = 512 * 1024 * 1024
 _BOOT = """
 import os
 import shutil
@@ -39,6 +45,12 @@ os.chdir('/tmp/work')
 os.environ["MCP_LAB_ROOT"] = "/tmp/work"
 os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"
 Path(os.environ["MCP_LAB_STATE_DIR"]).mkdir(mode=0o700, parents=True, exist_ok=True)
+# The worker image bundles components and stamps a build identity; the test
+# suite must observe a clean development environment, not the image's. Mask
+# both so component inventory reports nothing installed and the build SHA is
+# unknown, matching a checkout run outside the image.
+os.environ["MCP_LAB_BUILD_STAMP"] = "/nonexistent/mcp-lab-build-stamp.json"
+os.environ.pop("MCP_LAB_BUNDLED_COMPONENTS_DIR", None)
 # The source is mounted read-only. Git reads existing objects through the
 # alternate and writes new objects only to the disposable local directory.
 object_info = Path('.git/objects/info')
@@ -137,7 +149,8 @@ def launch(
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
-            f"--memory={memory // (1024 * 1024)}m", f"--cpus={cpu_budget:g}",
+            f"--memory={(memory + _WORKER_COORDINATOR_OVERHEAD_BYTES) // (1024 * 1024)}m",
+            f"--cpus={cpu_budget:g}",
             f"--pids-limit={pids}",
             *user_flag, *group_flags,
             "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",

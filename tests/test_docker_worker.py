@@ -36,13 +36,19 @@ class DockerWorkerLaunchTests(unittest.TestCase):
 
     def test_default_memory_flag_comes_from_the_shared_budget(self):
         argv = self._launch()["argv"]
-        self.assertIn("--memory=512m", argv)
+        self.assertIn(
+            f"--memory={(docker_worker.RUN_MEMORY_BYTES + docker_worker._WORKER_COORDINATOR_OVERHEAD_BYTES) // (1024 * 1024)}m",
+            argv,
+        )
         self.assertIn("--cpus=1", argv)
         self.assertIn("--pids-limit=64", argv)
 
     def test_individual_memory_budget_reaches_the_container_flags(self):
         argv = self._launch(memory_bytes=1024 * 1024 * 1024)["argv"]
-        self.assertIn("--memory=1024m", argv)
+        self.assertIn(
+            f"--memory={(1024 * 1024 * 1024 + docker_worker._WORKER_COORDINATOR_OVERHEAD_BYTES) // (1024 * 1024)}m",
+            argv,
+        )
 
     def test_memory_below_one_mebibyte_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "at least 1 MiB"):
