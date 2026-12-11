@@ -137,6 +137,15 @@ class BrokerServiceHomeTests(_BrokerTestCase):
         service.close()
         self.assertFalse(home.exists())
 
+    def test_default_private_home_forces_owner_only_under_setgid_parent(self):
+        # A setgid execution_root leaks the setgid bit into new children; the
+        # private home must still end up owner-only (0o700), not 0o2700.
+        os.chmod(self.execution_root, 0o2770)
+        self.addCleanup(os.chmod, self.execution_root, 0o755)
+        service = BrokerService(self.config)
+        info = service._home.lstat()
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o700)
+        service.close()
     def test_default_private_home_rejects_a_symlink(self):
         home = self.execution_root / "broker-home"
         home.symlink_to(self.root, target_is_directory=True)

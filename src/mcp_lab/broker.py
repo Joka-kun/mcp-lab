@@ -709,7 +709,13 @@ class BrokerService:
             self._home = self._execution_root / "broker-home"
             if self._home.is_symlink() or (self._home.exists() and not self._home.is_dir()):
                 raise ValueError("broker private home must be a real directory, not a symlink or file")
+            created = not self._home.exists()
             self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if created:
+                # A setgid parent (execution_root 2770) leaks the setgid bit
+                # into new children; force the owner-only mode the check below
+                # requires. Pre-existing directories are validated, not repaired.
+                os.chmod(self._home, 0o700)
             info = self._home.lstat()
             if (
                 not stat.S_ISDIR(info.st_mode)
