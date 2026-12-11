@@ -171,6 +171,19 @@ that would point the tunnel's `docker compose exec` at the rootless daemon
 and is reached only through an explicit endpoint. Rootless was staged
 additively and the existing rootful infrastructure was left untouched.
 
+Dedicated Broker socket directory (2026-12-11). The Broker mounts the rootless
+daemon's socket directory at /run/docker-host, so the daemon must create the
+socket inside that directory persistently. A one-off bind of the default
+/run/user/1000/docker.sock does not survive a daemon restart: the new socket is
+a new inode, while the bind keeps referencing the old (deleted) one, and the
+Broker then fails with "Cannot connect to the Docker daemon". Install
+deploy/docker-rootless-socket.conf as a systemd user drop-in for the rootless
+docker.service: it makes the daemon listen on
+/run/user/1000/mcp-lab-docker/docker.sock and recreates the setgid directory
+before the daemon starts, so the socket inherits the Broker group. The prepare
+script's validate_socket_directory then sees a live socket on every run, and
+the Broker regains Docker access after any daemon restart.
+
 Rootless worker execution — a real integration gap was found (not a fundamental
 blocker): a broker-launched worker container run with
 `--user <host_uid>:<host_gid>` cannot read the host-user-owned (0700/0600)

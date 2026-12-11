@@ -6,7 +6,8 @@ Run as the rootless Docker user (not under sudo):
 
 The script requires a dedicated runtime directory containing only docker.sock.
 It does not change the rootless daemon configuration or install a host Broker
-service. Configure the daemon to create that directory/socket persistently first.
+service. Configure the daemon to create that directory/socket persistently
+first — see deploy/docker-rootless-socket.conf.
 """
 from __future__ import annotations
 
