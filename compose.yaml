@@ -1,5 +1,10 @@
 services:
   mcp:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     image: ${MCP_LAB_IMAGE:-mcp-lab:local}
     build:
       context: .
