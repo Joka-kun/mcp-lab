@@ -40,7 +40,7 @@ def lab_status_snapshot() -> dict[str, Any]:
     """Build a lightweight status summary without claiming binary digest verification."""
     import sqlite3
 
-    from mcp_lab.artifacts import component_inventory
+    from mcp_lab.artifacts import component_inventory, developer_components_integrity
     from mcp_lab.build import stamp
     from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
     from mcp_lab.state import _SCHEMA_VERSION, default_state_dir, registry_status_counts
@@ -72,6 +72,12 @@ def lab_status_snapshot() -> dict[str, Any]:
         broker_capacity, worker_capacity = advisory_capacity(host_capacity)
     except (OSError, ValueError, ImportError):
         pass
+    # Aggregate the real component integrity states; fail closed to not_checked
+    # only when the check itself cannot run. The digest caches keep this cheap.
+    try:
+        component_integrity_status = developer_components_integrity(current_project_root())["status"]
+    except Exception:
+        component_integrity_status = "not_checked"
 
     return {
         "product": "MCP Lab",
@@ -82,7 +88,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "developer_profile_status": _developer_profile_status(components),
         "developer_component_count": len(components),
         "installed_developer_component_count": installed,
-        "component_integrity_status": "not_checked",
+        "component_integrity_status": component_integrity_status,
         "agent_side_developer_component_count": agent_side,
         "qualified_developer_component_count": qualified,
         "registered_workspace_count": workspace_count,

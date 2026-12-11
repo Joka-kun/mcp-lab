@@ -857,6 +857,179 @@ def install_component(
         return installed[0]
 
 
+
+_INTEGRITY_VERIFIED = "verified"
+_INTEGRITY_MISMATCH = "mismatch"
+_INTEGRITY_UNAVAILABLE = "unavailable"
+_INTEGRITY_NOT_APPLICABLE = "not_applicable"
+
+# Process-local digest cache for vendored skill files, keyed by the same file
+# identity used for binaries; replacing or modifying a skill invalidates it.
+_SKILL_BLOB_CACHE_MAX = 256
+_SKILL_BLOB_CACHE: OrderedDict[tuple[object, ...], str] = OrderedDict()
+_SKILL_BLOB_CACHE_LOCK = threading.Lock()
+
+
+def _clear_skill_blob_cache() -> None:
+    """Clear the process-local vendored-skill blob cache (tests only)."""
+    with _SKILL_BLOB_CACHE_LOCK:
+        _SKILL_BLOB_CACHE.clear()
+
+
+def _git_blob_sha(data: bytes) -> str:
+    """Git blob object identifier: SHA-1 over the blob header and content."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _read_fd_all(descriptor: int) -> bytes:
+    chunks = []
+    while chunk := os.read(descriptor, _IO_CHUNK_BYTES):
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _verified_skill_blob_sha(path: Path) -> str:
+    """Hash one vendored skill file, reusing a digest only for the same identity."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise ArtifactError(f"cannot safely open vendored skill: {path}") from exc
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise ArtifactError(f"vendored skill is not a regular file: {path}")
+        identity = _binary_stat_identity(before)
+        key = (str(path), *identity)
+        with _SKILL_BLOB_CACHE_LOCK:
+            cached = _SKILL_BLOB_CACHE.get(key)
+            if cached is not None:
+                _SKILL_BLOB_CACHE.move_to_end(key)
+                return cached
+            digest = _git_blob_sha(_read_fd_all(descriptor))
+            _SKILL_BLOB_CACHE[key] = digest
+            if len(_SKILL_BLOB_CACHE) > _SKILL_BLOB_CACHE_MAX:
+                _SKILL_BLOB_CACHE.popitem(last=False)
+            return digest
+    finally:
+        os.close(descriptor)
+
+
+def _superpowers_integrity(component: dict[str, Any]) -> dict[str, Any]:
+    """Verify the agent-side Superpowers bundle by its pinned Git blob SHAs."""
+    package_dir = Path(__file__).resolve().parent
+    skills = component.get("skills") or []
+    if not skills:
+        return {"state": _INTEGRITY_UNAVAILABLE, "component": "superpowers",
+                "reason": "no pinned skills in the manifest"}
+    for skill in skills:
+        path = package_dir / skill["path"]
+        if not path.is_file():
+            return {"state": _INTEGRITY_UNAVAILABLE, "component": "superpowers",
+                    "reason": f"missing vendored skill: {skill['id']}"}
+        if _verified_skill_blob_sha(path) != skill["blob_sha"]:
+            return {"state": _INTEGRITY_MISMATCH, "component": "superpowers",
+                    "reason": f"vendored skill blob SHA mismatch: {skill['id']}"}
+    return {"state": _INTEGRITY_VERIFIED, "component": "superpowers",
+            "version": component.get("version"), "commit": component.get("commit"),
+            "skills": len(skills)}
+
+
+def component_integrity(
+    project_root: Path,
+    component_id: str,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> dict[str, Any]:
+    """Return the real integrity state of one Developer component.
+
+    Binary components are verified by the SHA-256 of the installed executable
+    against its pinned receipt; Superpowers is verified by the Git blob SHA of
+    every pinned vendored skill. The result never depends on qualification or
+    runtime health, and fails closed on any access or digest error.
+    """
+    manifest = load_manifest(manifest_path)
+    _safe_segment(component_id)
+    if component_id == "superpowers":
+        component = next(
+            (item for item in manifest["components"] if item["id"] == "superpowers"), None,
+        )
+        if component is None:
+            raise ArtifactError("unsupported Developer Ecosystem component: superpowers")
+        return _superpowers_integrity(component)
+    component = _component(manifest, component_id)
+    root = _project_root(project_root)
+    architecture = linux_architecture(system, machine)
+    version = _active_version(root, component, architecture)
+    _safe_segment(version)
+    artifact = _artifact_for(component, architecture, version)
+    for location in (_bundled_components(), _project_components_root(root), _legacy_components_root()):
+        if location is None:
+            continue
+        version_dir = location / component_id / version
+        if not version_dir.is_dir() or version_dir.is_symlink():
+            continue
+        binary_path = (
+            version_dir / architecture.replace("/", "_") / "bin" / _CANONICAL_EXECUTABLE[component_id]
+        )
+        if not binary_path.is_file():
+            return {"state": _INTEGRITY_UNAVAILABLE, "component": component_id,
+                    "reason": "installed binary file is missing"}
+        try:
+            installed = _find_installed(
+                location, component_id, version, architecture, artifact, verify_integrity=False,
+            )
+        except ArtifactError:
+            return {"state": _INTEGRITY_MISMATCH, "component": component_id,
+                    "reason": "installation receipt or binary size is invalid"}
+        if installed is None:
+            return {"state": _INTEGRITY_MISMATCH, "component": component_id,
+                    "reason": "installation does not match the pinned receipt"}
+        binary, receipt = installed
+        actual = _verified_binary_sha256(binary)
+        if actual != receipt.get("binary_sha256"):
+            return {"state": _INTEGRITY_MISMATCH, "component": component_id,
+                    "reason": "installed binary SHA-256 mismatch"}
+        return {"state": _INTEGRITY_VERIFIED, "component": component_id,
+                "version": version, "binary_sha256": actual}
+    return {"state": _INTEGRITY_UNAVAILABLE, "component": component_id,
+            "reason": "no installed binary for the pinned version and architecture"}
+
+
+def developer_components_integrity(
+    project_root: Path,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> dict[str, Any]:
+    """Aggregate the real integrity state of every Developer component."""
+    manifest = load_manifest(manifest_path)
+    states: dict[str, dict[str, Any]] = {}
+    for component in manifest["components"]:
+        component_id = component["id"]
+        try:
+            states[component_id] = component_integrity(
+                project_root, component_id,
+                manifest_path=manifest_path, system=system, machine=machine,
+            )
+        except (ArtifactError, OSError, ValueError) as exc:
+            states[component_id] = {
+                "state": _INTEGRITY_UNAVAILABLE, "component": component_id,
+                "reason": f"integrity check failed: {exc}",
+            }
+    values = [item["state"] for item in states.values()]
+    if _INTEGRITY_MISMATCH in values:
+        status = "failed"
+    elif values and all(value == _INTEGRITY_VERIFIED for value in values):
+        status = "verified"
+    else:
+        status = "partial"
+    return {"components": states, "status": status}
+
+
 def component_inventory(
     project_root: Path,
     *,

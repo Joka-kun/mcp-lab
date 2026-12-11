@@ -49,6 +49,7 @@ class DeveloperComponent(BaseModel):
     qualification: str
     installed: bool
     integrity_verified: bool
+    integrity: str
     binary: str | None
     installation_model: str
 
@@ -267,13 +268,21 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     @server.tool()
     def developer_components() -> list[DeveloperComponent]:
-        """List upstream Developer components, installation state and qualification evidence."""
-        from mcp_lab.artifacts import component_inventory
+        """List upstream Developer components, installation state, qualification and real integrity."""
+        from mcp_lab.artifacts import component_inventory, developer_components_integrity
 
-        return [
-            DeveloperComponent(**item)
-            for item in component_inventory(current_project_root(), verify_integrity=False)
-        ]
+        root = current_project_root()
+        integrity = developer_components_integrity(root)
+        result = []
+        for item in component_inventory(root, verify_integrity=False):
+            state = integrity["components"][item["id"]]["state"]
+            # The inventory row carries a placeholder integrity_verified; replace
+            # it with the real per-component integrity state.
+            item.pop("integrity_verified", None)
+            result.append(DeveloperComponent(
+                **item, integrity=state, integrity_verified=(state == "verified"),
+            ))
+        return result
 
     @server.tool()
     def host_diagnostics() -> dict[str, Any]:
