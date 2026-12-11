@@ -266,6 +266,7 @@ def ensure_workspace_store(
                     )
             if not _external_store_is_valid(store):
                 raise RuntimeError("Beads initialization completed without a valid embedded Dolt store and config")
+            _persist_issue_prefix(store, _workspace_prefix(workspace.name))
             _write_external_store_ready_marker(workspace_id)
             return store
 
@@ -303,7 +304,11 @@ def _reader(
                             max_total_output_bytes=1024 * 1024,
                         )
                         if result.returncode:
-                            raise ValueError(f"Beads {arguments[0]} could not read tasks (exit {result.returncode})")
+                            detail = (getattr(result, "stderr", "") or result.stdout)[-500:]
+                            raise ValueError(
+                                f"Beads {arguments[0]} could not read tasks "
+                                f"(exit {result.returncode}): {detail or 'no diagnostic output'}"
+                            )
                         return json.loads(result.stdout)
 
                     yield read
@@ -416,7 +421,11 @@ def complete_run(
                         max_total_output_bytes=1024 * 1024,
                     )
                     if result.returncode:
-                        raise ValueError(f"Beads {arguments[0]} failed (exit {result.returncode})")
+                        detail = (getattr(result, "stderr", "") or result.stdout)[-500:]
+                        raise ValueError(
+                            f"Beads {arguments[0]} failed "
+                            f"(exit {result.returncode}): {detail or 'no diagnostic output'}"
+                        )
                     return json.loads(result.stdout) if "--json" in arguments else None
 
                 task = _exact_task(command, task_id)
@@ -442,7 +451,11 @@ def complete_run(
                                 "the task ownership was transferred before completion"
                             )
                         if result.returncode:
-                            raise ValueError(f"Beads update failed (exit {result.returncode})")
+                            detail = (getattr(result, "stderr", "") or result.stdout)[-500:]
+                            raise ValueError(
+                                f"Beads update failed (exit {result.returncode}): "
+                                f"{detail or 'no diagnostic output'}"
+                            )
                     else:
                         command("close", task_id, "--reason", reason)
                     task = _exact_task(command, task_id)
@@ -597,8 +610,12 @@ class OwnershipError(ValueError):
 
 def _owned_issue(run: Callable[..., Any], task_id: str) -> dict[str, Any]:
     code, out, _ = run("show", task_id, "--json", "--brief-deps")
+    code, out, err = run("show", task_id, "--json", "--brief-deps")
     if code:
-        raise OwnershipError(f"Beads task {task_id} could not be read (exit {code})")
+        raise OwnershipError(
+            f"Beads task {task_id} could not be read (exit {code}): "
+            f"{(err or out)[-500:] or 'no diagnostic output'}"
+        )
     try:
         records = json.loads(out)
     except ValueError as exc:
@@ -722,6 +739,30 @@ def _issue_prefix(store: Path) -> str:
     if match is None:
         raise ValueError("Beads config.yaml must declare a valid issue-prefix")
     return match.group(1)
+
+
+def _persist_issue_prefix(store: Path, prefix: str) -> None:
+    """bd 1.3.4 --prefix leaves config.yaml untouched; persist the prefix once."""
+    config = store / "config.yaml"
+    raw = ""
+    if config.exists() or config.is_symlink():
+        info = config.lstat()
+        if config.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Beads config.yaml must be a private regular file")
+        try:
+            raw = config.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise ValueError("Beads config.yaml is not readable UTF-8") from exc
+    if re.search(r"(?m)^\s*issue-prefix\s*:", raw):
+        return
+    prefix_line = f'issue-prefix: "{prefix}"\n'
+    if raw and not raw.endswith("\n"):
+        prefix_line = "\n" + prefix_line
+    descriptor = os.open(config, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+    try:
+        os.write(descriptor, prefix_line.encode("utf-8"))
+    finally:
+        os.close(descriptor)
 
 
 def _task_projection(task: dict[str, Any]) -> dict[str, Any]:

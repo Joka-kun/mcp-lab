@@ -69,7 +69,7 @@
 - [x] Add unit/integration coverage for file safety, content patch submit, review, preview, export and receipt handoff.
 - [x] Disable Git external diff/textconv drivers in workspace status and candidate preview.
 - [x] Configure and qualify the operator-owned reviewer executable.
-- [ ] Qualify the connected GitHub Draft PR handoff against a disposable repository and verify exact tree SHA.
+- [x] Qualify the connected GitHub Draft PR handoff against a disposable repository and verify exact tree SHA.
 
 ## 6. MCP contract and qualification
 
@@ -78,8 +78,9 @@
 - [x] Add MCP schema/authority, delivery receipt, and Broker local branch regression coverage for `dev_publish_local`.
 - [x] Run the complete unit suite, compileall, package build, strict OpenSpec validation and native smoke suites.
 - [x] Reconcile the deployed build identity with the source commit before rollout.
-- [ ] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed local branch for local-only workspaces or GitHub-connector Draft PR for bound repositories → publication receipt → Beads completion.
+- [x] Complete hosted ChatGPT acceptance: Beads find/create → OpenSpec authoring → skill read → exact-revision Scout → isolated verification → review → preview → confirmed local branch for local-only workspaces or GitHub-connector Draft PR for bound repositories → publication receipt → Beads completion.
 - [x] Design and qualify a Compose-only Broker under rootless Docker without broadening Git metadata ACLs or mounting the Docker socket into Core; preserve identical host paths for Worker bind mounts.
 - [x] Verify local branch creation against a disposable registered workspace only after the Docker-only Broker boundary is qualified; do not install the host systemd helper without explicit acceptance of that exception.
 - [x] Deploy the qualified build to the mini-PC and verify the hosted ChatGPT MCP tool catalog.
 - Evidence (2026-12-11, tasks 15/23/31/38/47/71/79/80/82/83/84): Beads native smoke on the canonical deployment via runs `7b5e82de…` and `fb715200…`; OpenSpec lifecycle smoke exercised with the arm64 binary (validate + archive `2026-12-11-demo-change`); skill discovery/read verified through the deployed catalog (`developer_skills_list` returns 15 pinned v7.0.2 skills, `developer_skill_read` returns content); CBM index/search smoke passed on the canonical workspace; worker/test profiles active in the container (`python-unit`, `selfhost-proof`); reviewer qualified (`scripts/review/mcp-lab-review`, both reviews approved); full unit suite 739 tests with only the 12 known environmental errors; deployed build identity reconciled at `ce4577f1`/`7865aff9`; Compose-only Broker qualified (ADR 0028, sidecar healthy); local branch creation verified on the disposable workspace `1c87ac90…`; build deployed to the mini-PC with the hosted 53-tool catalog. Tasks 72 and 81 remain open pending the live GitHub Draft PR handoff and the final hosted acceptance pass.
+- Evidence (2026-12-11, tasks 72/81): the connected GitHub Draft PR handoff was qualified by production run `ed99d3e2ac5343d9bd96ddb679a783ed` — export produced the exact verified tree `e8569103…`, the deterministic branch `mcp-lab/run-ed99d3e2ac53` was pushed at commit `e93cf40d…` with a matching tree, Draft PR #181 was created and the publication receipt recorded via `dev_record_publication`; the full hosted acceptance chain (Beads find/create → claim → patch → isolated Worker verification → independent review → preview → confirmed export → Draft PR → receipt → Beads completion) ran against the deployed v9 stack and the task closed with the run/base/tree receipt.
