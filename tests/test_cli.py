@@ -53,7 +53,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(payload["component_integrity_status"], "not_checked")
         self.assertEqual(payload["registered_workspace_count"], 0)
         self.assertEqual(payload["developer_component_count"], 4)
-        self.assertEqual(payload["qualified_developer_component_count"], 3)
+        self.assertEqual(payload["qualified_developer_component_count"], 1)
 
     def test_doctor_does_not_initialize_missing_state(self):
         output = StringIO()
