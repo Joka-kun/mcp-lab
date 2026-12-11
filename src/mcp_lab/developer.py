@@ -680,19 +680,13 @@ def queue_view() -> dict[str, Any]:
     # Broker capacity is advisory: query it lazily so this read-only view does
     # not pay the cost when the broker is not configured or unreachable.
     broker_capacity: dict[str, Any] | None = None
-    broker_effective: int | None = None
+    capacity = host_capacity
     try:
-        from mcp_lab.broker import query_broker_capacity
+        from mcp_lab.broker import advisory_capacity
 
-        broker_capacity = query_broker_capacity(timeout=3.0)
-        if broker_capacity is not None:
-            broker_effective = broker_capacity.get("effective_worker_slots")
+        broker_capacity, capacity = advisory_capacity(host_capacity)
     except (OSError, ValueError, ImportError):
         pass
-    if broker_effective is not None:
-        capacity = min(host_capacity, broker_effective)
-    else:
-        capacity = host_capacity
     return {
         "counts": counts,
         "queued": counts.get("queued", 0),

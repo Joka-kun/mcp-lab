@@ -65,22 +65,13 @@ def lab_status_snapshot() -> dict[str, Any]:
     # Broker capacity is advisory: query it lazily so CLI startup does not pay
     # the cost when the broker is not configured or unreachable.
     broker_capacity: dict[str, Any] | None = None
-    broker_effective: int | None = None
+    worker_capacity = host_capacity
     try:
-        from mcp_lab.broker import query_broker_capacity
+        from mcp_lab.broker import advisory_capacity
 
-        broker_capacity = query_broker_capacity(timeout=3.0)
-        if broker_capacity is not None:
-            broker_effective = broker_capacity.get("effective_worker_slots")
+        broker_capacity, worker_capacity = advisory_capacity(host_capacity)
     except (OSError, ValueError, ImportError):
         pass
-    # Effective capacity is the minimum of host and broker constraints. When
-    # the broker is unavailable, fall back to host capacity alone (the broker
-    # remains the final admission authority at dispatch time).
-    if broker_effective is not None:
-        worker_capacity = min(host_capacity, broker_effective)
-    else:
-        worker_capacity = host_capacity
 
     return {
         "product": "MCP Lab",

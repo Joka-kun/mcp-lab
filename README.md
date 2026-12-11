@@ -201,7 +201,7 @@ The deployment binds the configured project catalog at its identical host path w
 - No external Home Lab registry, API or project-management dependency.
 - Read-only infrastructure operations first; privileged changes require a separate named-operation boundary and explicit confirmation.
 
-See the [architecture](docs/architecture.md), [OpenSpec CLI guide](docs/openspec.md), [product vision](docs/product-vision.md) and [performance notes](docs/performance.md).
+See the [architecture](docs/architecture.md), [OpenSpec CLI guide](docs/openspec.md), [product vision](docs/product-vision.md), [performance notes](docs/performance.md) and [infrastructure targets](docs/infrastructure.md).
 
 ### Recoverable offline Docker runs
 

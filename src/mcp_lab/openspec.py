@@ -342,7 +342,6 @@ def archive_change(
 
 
 _MAX_ARTIFACT_BYTES = 256 * 1024
-_ARTIFACTS = {"proposal", "design", "tasks", "spec_delta"}
 _INSTRUCTIONS = {"create", "proposal", "specs", "design", "tasks", "apply", "archive"}
 
 

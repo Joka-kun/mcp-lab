@@ -1639,6 +1639,27 @@ def broker_socket_from_environment() -> Path | None:
     return Path(value) if value else None
 
 
+def advisory_capacity(host_capacity: int, *, timeout: float = 1.0) -> tuple[dict[str, Any] | None, int]:
+    """Lazily query broker capacity and combine it with the host budget.
+
+    Returns ``(broker_capacity, effective_worker_capacity)``. The effective
+    capacity is the minimum of the host and broker constraints; when the broker
+    is unconfigured or unreachable, fall back to host capacity alone. The broker
+    remains the final admission authority at dispatch time.
+    """
+    broker_capacity: dict[str, Any] | None = None
+    broker_effective: int | None = None
+    try:
+        broker_capacity = query_broker_capacity(timeout=timeout)
+        if broker_capacity is not None:
+            broker_effective = broker_capacity.get("effective_worker_slots")
+    except (OSError, ValueError):
+        pass
+    if broker_effective is not None:
+        return broker_capacity, min(host_capacity, broker_effective)
+    return broker_capacity, host_capacity
+
+
 def query_broker_capacity(*, timeout: float = 5.0) -> dict[str, Any] | None:
     """Query the broker for its current capacity snapshot over the Unix socket.
 
