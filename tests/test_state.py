@@ -216,6 +216,38 @@ class WorkspaceRegistryTests(unittest.TestCase):
         self.assertEqual(list_workspaces(), [workspace])
         self.assertEqual(artifact.read_text(), "verified patch")
 
+    def test_backup_captures_codebase_memory_state_and_restores_it(self):
+        from mcp_lab.backup import create_backup, restore_backup, verify_backup
+        from mcp_lab.state import private_state_dir
+
+        register_workspace("cbm backup", self.root)
+        state = private_state_dir()
+        cbm = state.parent / "codebase-memory"
+        cbm.mkdir(mode=0o700)
+        receipts = cbm / "receipts"
+        receipts.mkdir(mode=0o700)
+        receipt = receipts / "mcp-lab-x.json"
+        receipt.touch(mode=0o600)
+        receipt.write_text('{"git_head_sha": "abc"}')
+        runtime = cbm / "runtime"
+        runtime.mkdir(mode=0o700)
+        (runtime / "stale.lock").touch(mode=0o600)
+
+        bundle = create_backup(self.root / "cbm-backup")
+        manifest = verify_backup(bundle)
+        self.assertIn("codebase_memory_files", manifest)
+        self.assertIn("receipts/mcp-lab-x.json", manifest["codebase_memory_files"])
+        # The transient runtime locks are not part of the durable backup.
+        self.assertNotIn("runtime/stale.lock", manifest["codebase_memory_files"])
+
+        state.rename(self.root / "state-rollback")
+        cbm.rename(self.root / "cbm-rollback")
+        restore_backup(bundle)
+        self.assertEqual(
+            (cbm / "receipts" / "mcp-lab-x.json").read_text(), '{"git_head_sha": "abc"}'
+        )
+        self.assertFalse((cbm / "runtime").exists())
+
     def test_managed_beads_backup_and_restore_round_trip(self):
         from types import SimpleNamespace
 

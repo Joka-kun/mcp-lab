@@ -1785,3 +1785,31 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(resolved_id, self.publish_workspace_id)
         self.assertEqual(root, self.publish_repo)
 
+
+    def test_publish_requires_git_root_write_acl(self):
+        # The publish transaction verifies HEAD, which creates .git/HEAD.lock;
+        # the broker must refuse early when the common Git directory is not
+        # writable rather than failing deep inside update-ref.
+        candidate, tree = self._candidate()
+        git_root = self.publish_repo / ".git"
+        real_access = os.access
+
+        def fake_access(path, mode):
+            if Path(path) == git_root and mode & os.W_OK:
+                return False
+            return real_access(path, mode)
+
+        with patch("mcp_lab.broker.os.access", side_effect=fake_access):
+            with self.assertRaisesRegex(BrokerError, "lacks Git metadata write ACLs"):
+                _handle(self.service, self._request(candidate, tree))
+
+    def test_publish_leaves_head_and_config_content_untouched(self):
+        candidate, tree = self._candidate()
+        head_path = self.publish_repo / ".git" / "HEAD"
+        config_path = self.publish_repo / ".git" / "config"
+        head_before = head_path.read_bytes()
+        config_before = config_path.read_bytes()
+        result = _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(head_path.read_bytes(), head_before)
+        self.assertEqual(config_path.read_bytes(), config_before)

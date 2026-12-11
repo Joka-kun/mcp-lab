@@ -171,7 +171,16 @@ def create_backup(
         runs = source / "runs"
         if runs.exists() or runs.is_symlink():
             _copy_runs(runs, content / "runs", target_db)
+        # Codebase Memory receipts and state live beside the registry under the
+        # shared .state root; capture them (minus the transient runtime locks)
+        # so a restore rebuilds the freshness evidence, not just the registry.
+        cbm_source = source.parent / "codebase-memory"
+        cbm_destination = bundle / "codebase-memory"
+        if cbm_source.is_dir():
+            shutil.copytree(cbm_source, cbm_destination, ignore=shutil.ignore_patterns("runtime"))
         manifest = {"schema": 1, "state_dir": str(source), "files": _inventory(content)}
+        if cbm_destination.is_dir():
+            manifest["codebase_memory_files"] = _inventory(cbm_destination)
         if managed_beads is not None:
             manifest["beads_workspace"] = {"id": workspace_id, "path": str(workspace)}
         if beads_backup is not None:
@@ -213,6 +222,10 @@ def verify_backup(bundle: Path) -> dict:
     if _inventory(content) != manifest["files"]:
         raise ValueError("backup manifest or file checksums do not match")
     _check_database(content / "state.sqlite3")
+    if "codebase_memory_files" in manifest:
+        cbm = (bundle / "codebase-memory").absolute()
+        if _inventory(cbm) != manifest["codebase_memory_files"]:
+            raise ValueError("Codebase Memory backup checksums do not match")
     return manifest
 
 
@@ -232,6 +245,13 @@ def restore_backup(bundle: Path) -> Path:
             raise ValueError("backup manifest or file checksums do not match")
         _check_database(staged / "state.sqlite3")
         staged.rename(destination)
+    if "codebase_memory_files" in manifest:
+        cbm_destination = destination.parent / "codebase-memory"
+        if cbm_destination.exists() or cbm_destination.is_symlink():
+            raise ValueError("move the current Codebase Memory state aside before restoring")
+        shutil.copytree(bundle / "codebase-memory", cbm_destination)
+        if _inventory(cbm_destination) != manifest["codebase_memory_files"]:
+            raise ValueError("Codebase Memory backup checksums do not match")
     return destination
 
 

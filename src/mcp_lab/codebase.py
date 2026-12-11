@@ -216,6 +216,10 @@ def _env(product: Path, workspace: Path) -> dict[str, str]:
         identity = hashlib.sha256(os.fsencode(str(product))).hexdigest()[:16]
         runtime = Path("/tmp") / f"mcp-lab-cbm-{os.getuid()}-{identity}"
     _ensure_private_directory(runtime, create=True)
+    # A host reboot or a crashed operation leaves the binary's coordination
+    # locks behind; reap the unheld ones so the next call re-establishes a
+    # fresh cohort instead of failing exact-build admission.
+    _reap_stale_runtime(runtime)
     environment = {
         "PATH": os.defpath, "HOME": str(state / "home"),
         "TMPDIR": str(runtime), "CBM_CACHE_DIR": str(state / "cache"),
@@ -667,6 +671,45 @@ def _lock(path: Path) -> Iterator[None]:
         if locked:
             fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+def _flock_unheld(path: Path) -> bool:
+    """True when no live process holds an exclusive flock on path."""
+    descriptor = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+
+
+def _reap_stale_runtime(runtime: Path) -> int:
+    """Remove Codebase Memory daemon locks that no live process holds.
+
+    The binary leaves its coordination locks behind after a normal exit, a
+    crash or a host reboot. A lock whose flock is unheld is stale; clearing
+    the daemon directory lets the next operation re-establish a fresh cohort.
+    A directory with any held lock belongs to a live operation and is kept,
+    so parallel indexing never reaps an active cohort. Receipts, cache and
+    the index are never touched. Returns the number of files removed.
+    """
+    if not runtime.is_dir():
+        return 0
+    removed = 0
+    with _lock(runtime / ".mcp-lab-reap.lock"):
+        for daemon_dir in sorted(runtime.glob("cbm-daemon-*")):
+            if not daemon_dir.is_dir():
+                continue
+            locks = sorted(daemon_dir.glob("*.lock"))
+            if any(not _flock_unheld(lock) for lock in locks):
+                continue
+            for path in sorted(daemon_dir.iterdir()):
+                if path.is_file():
+                    path.unlink()
+                    removed += 1
+    return removed
 
 def index_workspace(
     product_root: Path,

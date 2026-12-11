@@ -1033,6 +1033,14 @@ class BrokerService:
                     "'sudo bash scripts/grant-git-publish-acl.sh <project-catalog>' once",
                     code="forbidden",
                 )
+        # The publish transaction verifies HEAD, which creates .git/HEAD.lock;
+        # the common Git directory itself must be writable for that lock file.
+        if not os.access(common_dir, os.W_OK | os.X_OK):
+            raise BrokerError(
+                "broker lacks Git metadata write ACLs; run "
+                "'sudo bash scripts/grant-git-publish-acl.sh <project-catalog>' once",
+                code="forbidden",
+            )
         object_format = checked(["rev-parse", "--show-object-format"])
         if object_format not in {"sha1", "sha256"}:
             raise BrokerError("unsupported Git object format", code="unavailable")

@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab.artifacts import ComponentInstallEvidence
-from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _env, _root, _run, index_status, index_workspace, query_graph
+from mcp_lab.codebase import CodebaseMemoryError, _cbm, _coverage_path, _env, _flock_unheld, _reap_stale_runtime, _root, _run, index_status, index_workspace, query_graph
 from mcp_lab.state import WorkspaceResolutionError, register_workspace, resolve_workspace
 
 HEAD = "a" * 40
@@ -964,6 +968,117 @@ class CodebaseReceiptTests(unittest.TestCase):
         with patch("mcp_lab.codebase._run", return_value=str(self.workspace)):
             with self.assertRaisesRegex(CodebaseMemoryError, "invalid repository identity"):
                 _git_snapshot(self.workspace)
+
+
+
+class CodebaseRuntimeReapTests(unittest.TestCase):
+    """Stale Codebase Memory daemon locks are reaped safely after failures."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.runtime = Path(temporary.name) / "runtime"
+        self.daemon = self.runtime / "cbm-daemon-1000"
+        self.daemon.mkdir(parents=True)
+
+    def _write_locks(self, names=("a.lock", "a.rw", "a.turn", "b.lock")):
+        for name in names:
+            (self.daemon / name).write_bytes(b"")
+
+    def _hold(self, name):
+        """Start a subprocess that holds an exclusive flock on daemon/name."""
+        script = (
+            "import fcntl,os,sys,time;"
+            "fd=os.open(sys.argv[1],os.O_RDWR);"
+            "fcntl.flock(fd,fcntl.LOCK_EX);"
+            "time.sleep(10)"
+        )
+        return subprocess.Popen(
+            [sys.executable, "-c", script, str(self.daemon / name)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def _await_held(self, name):
+        deadline = time.time() + 5
+        while time.time() < deadline and _flock_unheld(self.daemon / name):
+            time.sleep(0.05)
+
+    def test_reap_removes_unheld_daemon_locks(self):
+        self._write_locks()
+        removed = _reap_stale_runtime(self.runtime)
+        self.assertEqual(removed, 4)
+        self.assertEqual(list(self.daemon.iterdir()), [])
+
+    def test_reap_keeps_directory_with_held_lock(self):
+        self._write_locks()
+        holder = self._hold("a.lock")
+        self.addCleanup(holder.wait)
+        self._await_held("a.lock")
+        removed = _reap_stale_runtime(self.runtime)
+        self.assertEqual(removed, 0)
+        self.assertTrue((self.daemon / "a.lock").exists())
+        holder.send_signal(signal.SIGKILL)
+        holder.wait()
+
+    def test_reap_after_forced_kill_releases_locks(self):
+        self._write_locks()
+        holder = self._hold("a.lock")
+        self._await_held("a.lock")
+        holder.send_signal(signal.SIGKILL)
+        holder.wait()
+        removed = _reap_stale_runtime(self.runtime)
+        self.assertEqual(removed, 4)
+        self.assertEqual(list(self.daemon.iterdir()), [])
+
+    def test_reap_after_reboot_simulation_clears_everything(self):
+        # After a host reboot no process holds any flock; every lock is stale.
+        self._write_locks(("x.lock", "x.rw", "y.lock", "y.turn", "z.lifetime.lock"))
+        removed = _reap_stale_runtime(self.runtime)
+        self.assertEqual(removed, 5)
+        self.assertEqual(list(self.daemon.iterdir()), [])
+
+    def test_reap_pid_reuse_does_not_reap_a_held_lock(self):
+        # A recycled PID holding the lock must not cause a reap: the flock,
+        # not the PID, decides staleness.
+        self._write_locks()
+        holder = self._hold("b.lock")
+        self.addCleanup(holder.wait)
+        self._await_held("b.lock")
+        removed = _reap_stale_runtime(self.runtime)
+        self.assertEqual(removed, 0)
+        holder.send_signal(signal.SIGKILL)
+        holder.wait()
+
+    def test_reap_parallel_calls_are_serialized_and_idempotent(self):
+        self._write_locks()
+        results = []
+
+        def run():
+            results.append(_reap_stale_runtime(self.runtime))
+
+        threads = [threading.Thread(target=run) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        # The reap lock serializes the reapers; exactly one removes the files.
+        self.assertEqual(sum(results), 4)
+        self.assertEqual(list(self.daemon.iterdir()), [])
+
+    def test_reap_preserves_receipts_and_cache(self):
+        self._write_locks()
+        receipts = self.runtime.parent / "receipts"
+        cache = self.runtime.parent / "cache"
+        receipts.mkdir()
+        cache.mkdir()
+        (receipts / "p.json").write_text("{}")
+        (cache / "db").write_bytes(b"x")
+        _reap_stale_runtime(self.runtime)
+        self.assertTrue((receipts / "p.json").exists())
+        self.assertTrue((cache / "db").exists())
+
+    def test_reap_missing_runtime_is_noop(self):
+        self.assertEqual(_reap_stale_runtime(self.runtime.parent / "nope"), 0)
 
 if __name__ == "__main__":
     unittest.main()
