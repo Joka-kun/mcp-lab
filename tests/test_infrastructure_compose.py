@@ -17,6 +17,7 @@ from mcp_lab.infrastructure_compose import (
     resolve_compose_path,
     resolve_compose_project,
 )
+from tests.docker_probe import docker_daemon_available
 
 
 class ComposeProjectRegistryTests(unittest.TestCase):
@@ -208,7 +209,7 @@ class ComposeAdapterUnitTests(unittest.TestCase):
         self.assertIn("services", snapshot["config"])
 
 
-@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+@unittest.skipUnless(docker_daemon_available(), "docker CLI or daemon is not available")
 class ComposeAdapterIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

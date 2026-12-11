@@ -15,6 +15,7 @@ from mcp_lab.infrastructure_state import (
     register_target,
     set_target_permissions,
 )
+from tests.docker_probe import docker_daemon_available
 
 
 class _FakeBase:
@@ -132,7 +133,7 @@ class DockerAdapterParsingTests(unittest.TestCase):
             adapter.execute(self.target, "docker.inventory", {})
 
 
-@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+@unittest.skipUnless(docker_daemon_available(), "docker CLI or daemon is not available")
 class DockerAdapterIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -309,7 +310,7 @@ class DockerControlPlaneTests(unittest.TestCase):
         self.assertEqual(result.status, "completed")
 
 
-@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+@unittest.skipUnless(docker_daemon_available(), "docker CLI or daemon is not available")
 class DockerLifecycleIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -475,7 +476,7 @@ class DockerPrivilegeTests(unittest.TestCase):
         self.assertEqual(execute_operation_plan(plan.id).status, "completed")
 
 
-@unittest.skipUnless(shutil.which("docker"), "docker CLI is not available")
+@unittest.skipUnless(docker_daemon_available(), "docker CLI or daemon is not available")
 class DockerPrivilegeIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

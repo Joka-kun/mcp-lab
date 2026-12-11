@@ -872,12 +872,25 @@ class CodebaseReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(CodebaseMemoryError, "must include a timezone"):
             index_status(self.product, self.workspace_id)
 
-    def test_state_directories_are_hardened_to_owner_only(self):
+    def test_shared_state_root_preserves_broker_mode_and_codebase_state_is_private(self):
+        state = self.product / ".state"
+        state.mkdir(mode=0o700)
+        state.chmod(0o2710)
+        self.index_once()
+        self.assertEqual(state.stat().st_mode & 0o7777, 0o2710)
+        private = state / "codebase-memory"
+        for directory in (private, private / "home", private / "cache", private / "receipts"):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700, str(directory))
+        runtime = Path(_env(self.product, self.workspace)["CBM_RUNTIME_DIR"])
+        self.assertEqual(runtime.stat().st_mode & 0o777, 0o700)
+
+    def test_shared_state_root_rejects_broad_permissions_without_chmod(self):
         state = self.product / ".state"
         state.mkdir(mode=0o755)
         state.chmod(0o755)
-        self.index_once()
-        self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+        with self.assertRaisesRegex(CodebaseMemoryError, "safe mode 0700 or 2710"):
+            _env(self.product, self.workspace)
+        self.assertEqual(state.stat().st_mode & 0o777, 0o755)
 
     def test_git_snapshot_disables_repository_fsmonitor(self):
         from mcp_lab.codebase import _git_snapshot

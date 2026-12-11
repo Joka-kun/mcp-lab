@@ -89,10 +89,45 @@ def _ensure_private_directory(path: Path, *, create: bool) -> None:
         os.close(descriptor)
 
 
+def _ensure_shared_state_root(path: Path, *, create: bool) -> None:
+    """Validate the shared Broker/Core state root without changing its mode."""
+    if path.is_symlink():
+        raise CodebaseMemoryError(f"refusing symlinked MCP Lab state path: {path}")
+    if create:
+        try:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as exc:
+            raise CodebaseMemoryError("cannot create MCP Lab shared state root") from exc
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        if create:
+            raise CodebaseMemoryError("MCP Lab shared state root was not created")
+        return
+    except OSError as exc:
+        raise CodebaseMemoryError("MCP Lab shared state root is unsafe") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISDIR(info.st_mode):
+            raise CodebaseMemoryError("MCP Lab shared state root is not a directory")
+        getuid = getattr(os, "getuid", None)
+        if getuid is not None and info.st_uid != getuid():
+            raise CodebaseMemoryError("MCP Lab shared state root is not owned by the current user")
+        mode = stat.S_IMODE(info.st_mode)
+        if mode not in (0o700, 0o2710):
+            raise CodebaseMemoryError(
+                "MCP Lab shared state root must have safe mode 0700 or 2710"
+            )
+    finally:
+        os.close(descriptor)
+
+
 def _state(product: Path, workspace: Path, *, create: bool) -> tuple[Path, Path, Path]:
     state = product / ".state" / "codebase-memory"
     receipts = state / "receipts"
-    dirs = (product / ".state", state, state / "home", state / "cache", receipts)
+    _ensure_shared_state_root(product / ".state", create=create)
+    dirs = (state, state / "home", state / "cache", receipts)
     for directory in dirs:
         _ensure_private_directory(directory, create=create)
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(workspace))).hexdigest()[:16]
