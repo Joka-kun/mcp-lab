@@ -79,7 +79,7 @@ services:
       - --rootless-worker-user
       - "65532:65532"
       - --rootless-worker-group-add
-      - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
+      - "${MCP_LAB_ROOTLESS_WORKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
       - --staging-gid
       - "${MCP_LAB_BROKER_DOCKER_GID:?run python3 scripts/prepare-rootless-broker.py --apply}"
     restart: unless-stopped

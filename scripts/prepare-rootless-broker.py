@@ -390,7 +390,7 @@ def rollback_setup(receipt_path: Path, env_file: Path) -> None:
          "setfacl", "-x", f"u:{uid}", "{}", "+")
     sudo("chown", f"{receipt['state_root_uid']}:{receipt['state_root_gid']}", str(state_root))
     sudo("chmod", oct(int(receipt["state_root_mode"]))[2:], str(state_root))
-    remove_env_keys(env_file, {"MCP_LAB_DOCKER_SOCKET_DIR", "MCP_LAB_BROKER_DOCKER_GID"})
+    remove_env_keys(env_file, {"MCP_LAB_DOCKER_SOCKET_DIR", "MCP_LAB_BROKER_DOCKER_GID", "MCP_LAB_ROOTLESS_WORKER_GID"})
     receipt_path.unlink()
     print("Rootless Broker ACL entries removed; project/state data was preserved.")
 
@@ -484,7 +484,8 @@ def main() -> int:
 
         update_env_file(args.env_file, {
             "MCP_LAB_DOCKER_SOCKET_DIR": str(socket_dir),
-            "MCP_LAB_BROKER_DOCKER_GID": str(container_socket_gid),
+            "MCP_LAB_BROKER_DOCKER_GID": str(socket_info.st_gid),
+            "MCP_LAB_ROOTLESS_WORKER_GID": str(container_socket_gid),
         })
         receipt.update({
             "qualified": True,
