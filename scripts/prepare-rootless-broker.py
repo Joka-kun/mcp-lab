@@ -499,9 +499,8 @@ def main() -> int:
             "broker_container_uid": args.container_uid,
             "broker_container_gid": container_socket_gid,
             "probe_repository": str(probe_repo),
-            "qualified": True,
         })
-        args.receipt_file.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+        args.receipt_file.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps(receipt, indent=2, sort_keys=True))
         print(f"Compose identity written to {args.env_file}; restart Broker/Core with the Docker Compose deployment.")
         return 0
