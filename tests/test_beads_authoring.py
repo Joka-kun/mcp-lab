@@ -616,6 +616,86 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertTrue((expected_store / "config.yaml").is_file())
         self.assertFalse((workspace / ".beads").exists())
 
+    def test_external_provisioning_persists_issue_prefix_when_native_init_omits_it(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-without-prefix"
+        workspace.mkdir()
+        state = root / "prefix-state"
+
+        def initialize(*args, environment, **kwargs):
+            store = Path(environment["BEADS_DIR"])
+            (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
+            # bd 1.3.4 leaves --prefix commented out in config.yaml.
+            (store / "config.yaml").write_text(
+                '# Beads Configuration File\n# issue-prefix: ""\n', encoding="utf-8"
+            )
+            (store / "config.yaml").chmod(0o600)
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Prefix persistence fixture", workspace)
+            with (
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=initialize),
+            ):
+                store = beads.ensure_workspace_store(self.project_root, workspace_id.id)
+
+        expected = beads._workspace_prefix("Prefix persistence fixture")
+        self.assertEqual(beads._issue_prefix(store), expected)
+        config = store / "config.yaml"
+        self.assertIn(f'issue-prefix: "{expected}"', config.read_text(encoding="utf-8"))
+        self.assertEqual(config.lstat().st_mode & 0o777, 0o600)
+
+    def test_external_provisioning_does_not_duplicate_existing_prefix(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-with-prefix"
+        workspace.mkdir()
+        state = root / "duplicate-state"
+
+        def initialize(*args, environment, **kwargs):
+            store = Path(environment["BEADS_DIR"])
+            (store / "embeddeddolt").mkdir(mode=0o700, exist_ok=True)
+            (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Duplicate prefix fixture", workspace)
+            with (
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch("mcp_lab.beads.run_bounded_process", side_effect=initialize),
+            ):
+                store = beads.ensure_workspace_store(self.project_root, workspace_id.id)
+
+        text = (store / "config.yaml").read_text(encoding="utf-8")
+        self.assertEqual(text.count("issue-prefix:"), 1)
+        self.assertEqual(beads._issue_prefix(store), "fixture")
+
+    def test_read_failure_surfaces_native_stderr(self):
+        root = Path(self.temporary.name)
+        workspace = root / "workspace-read-failure"
+        workspace.mkdir()
+        state = root / "read-failure-state"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+            workspace_id = register_workspace("Read failure fixture", workspace)
+            beads_root = state / "beads"
+            beads_root.mkdir(mode=0o700)
+            store = beads_root / workspace_id.id
+            store.mkdir(mode=0o700)
+            (store / "embeddeddolt").mkdir(mode=0o700)
+            (store / "config.yaml").write_text("issue-prefix: fixture\n", encoding="utf-8")
+            marker = state / f"beads-{workspace_id.id}.ready"
+            marker.write_bytes(b"mcp-lab-beads-store-v1")
+            marker.chmod(0o600)
+            with (
+                patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+                patch(
+                    "mcp_lab.beads.run_bounded_process",
+                    return_value=SimpleNamespace(returncode=1, stdout="", stderr="permission denied"),
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "permission denied"):
+                    beads.search_tasks(self.project_root, workspace_id.id, "x")
+
     def test_create_is_idempotent_and_uses_workspace_prefix(self):
         first = self.create()
         second = self.create()

@@ -52,7 +52,7 @@ class ComponentManifestTests(unittest.TestCase):
 
     def test_qualified_component_with_open_checks_is_rejected(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
-        component = data["components"][0]
+        component = data["components"][2]
         component["verification"]["status"] = "qualified"
         with self.assertRaisesRegex(ValueError, "no remaining native checks"):
             validate_manifest(data)
