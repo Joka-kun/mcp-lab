@@ -73,7 +73,7 @@ async def main() -> None:
                 "state_status": "ready",
                 "developer_component_count": 4,
                 "installed_developer_component_count": 3,
-                "component_integrity_status": "not_checked",
+                "component_integrity_status": "verified",
                 "agent_side_developer_component_count": 1,
                 "registered_workspace_count": 0,
             }
@@ -87,8 +87,11 @@ async def main() -> None:
             components = unwrap(components_result)
             if not isinstance(components, list) or len(components) != 4:
                 raise RuntimeError(f"unexpected Developer inventory: {components}")
-            if any(item.get("integrity_verified") is not False for item in components):
-                raise RuntimeError("read-only MCP inventory must explicitly report reduced assurance")
+            # Every component carries a verifiable identity over MCP: installed
+            # binaries match their receipt digests and the vendored Superpowers
+            # skills match the pinned commit's blob SHAs.
+            if any(item.get("integrity_verified") is not True for item in components):
+                raise RuntimeError("MCP inventory must report verified integrity for every component")
 
             expected_installed = {"beads", "openspec", "codebase-memory"}
             installed = {item["id"] for item in components if item["installed"]}

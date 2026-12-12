@@ -1,0 +1,53 @@
+# MCP Lab — Configuration
+
+All deployment configuration lives in `.env` at the checkout root (created by
+`./mcp-lab install` from [.env.example](.env.example); gitignored). Compose
+reads it automatically.
+
+## Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MCP_LAB_IMAGE` | `mcp-lab:local` | Image reference for Core, Broker and Workers. Never a floating `latest`. |
+| `MCP_LAB_GIT_SHA` | checkout HEAD | Build identity stamp reported by `lab_status.build_git_sha`. |
+| `MCP_LAB_STATE_ROOT` | `/var/lib/mcp-lab/.state` | Host state root (registry, Broker data, worker staging, sockets). Bind-mounted at the identical path in Core and Broker — do not change after first install without migrating. |
+| `MCP_LAB_DOCKER_SOCKET` | `/var/run/docker.sock` | Host Docker socket the Broker drives. |
+| `MCP_LAB_DOCKER_ENDPOINT` | `unix:///var/run/docker.sock` | Docker endpoint inside the Broker container. |
+| `MCP_LAB_DOCKER_GID` | `0` | Host GID of the socket's group; the non-root Broker joins it. Installer detects it. |
+| `MCP_LAB_STATE_GID` | `65532` | GID owning the state root; the Broker joins it as its staging group. Installer writes the detected value. |
+| `MCP_LAB_WORKER_USER` | `65532:65532` | UID:GID for worker containers. |
+| `MCP_LAB_TEST_PROFILES_JSON` | empty | Operator-owned worker profile allowlist (JSON). Without it `dev_claim` fails closed. |
+| `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Default profile ID selected by the agent. |
+| `MCP_LAB_REVIEWER` | empty | Absolute path of the independent reviewer inside the worker image. |
+| `MCP_LAB_PROJECTS_ROOT` | empty | Registered-project catalog root for local Git publication. |
+
+## Worker test profiles
+
+`MCP_LAB_TEST_PROFILES_JSON` maps profile IDs to fixed argv checks:
+
+```json
+{"python-unit": {"worker_image": "mcp-lab:local",
+  "check": ["/opt/mcp-lab/.venv/bin/python", "-c", "import sys,unittest; sys.path.insert(0,'src'); suite=unittest.defaultTestLoader.discover('tests'); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"]}}
+```
+
+The agent selects only a profile ID; the Broker independently enforces the
+image allowlist and fixed argv.
+
+## Compose overrides
+
+`compose.yaml` is the generic deployment. `deploy/compose.minipc.yaml` is an
+opt-in machine-specific override (fixed catalog root, rootless daemon socket,
+dedicated GIDs) enabled with:
+
+```bash
+export COMPOSE_FILE=compose.yaml:deploy/compose.minipc.yaml
+```
+
+A generic checkout never loads it automatically.
+
+## State layout
+
+Under `MCP_LAB_STATE_ROOT`: `registry/` (SQLite + component receipts),
+`broker/` (intents, audit), `run/broker.sock`, `broker-home/`,
+`broker-staging/`, `codebase-memory/`, backups and update history. Owner-only
+or group-traversable as required by each consumer; never committed to Git.

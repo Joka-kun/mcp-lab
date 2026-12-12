@@ -12,11 +12,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from mcp_lab.cli import main
+from tests import HermeticStateMixin
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class CLITests(unittest.TestCase):
+class CLITests(HermeticStateMixin, unittest.TestCase):
     def run_cli(self, arguments: list[str], *, clean_root: bool = False) -> tuple[int, str]:
         output = StringIO()
         with tempfile.TemporaryDirectory() as state_dir:

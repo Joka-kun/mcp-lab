@@ -29,6 +29,10 @@ fi
 # volume layout come from the compose files, so an explicit base-only -f would
 # resolve a different project and operate on the wrong stack.
 compose=(docker compose --project-directory "$root")
+# The state root comes from the deployment .env so backups and the update
+# history land beside the rest of the state, not at a hardcoded path.
+state_root="$(sed -n 's/^MCP_LAB_STATE_ROOT=//p' "$root/.env" 2>/dev/null | head -1 || true)"
+: "${state_root:=/var/lib/mcp-lab/.state}"
 "${compose[@]}" config --quiet
 
 container="$("${compose[@]}" ps -q mcp)"
@@ -39,12 +43,12 @@ else
 fi
 stamp="$(date -u +%Y%m%dT%H%M%S%NZ)"
 rollback_ref="mcp-lab:rollback"
-backup_path="/var/lib/mcp-lab/.state/upgrade-backup-$stamp"
+backup_path="$state_root/upgrade-backup-$stamp"
 baseline_tagged=false
 snapshot_ready=false
 stop_attempted=false
 core_stopped=false
-broker_backup_path="/var/lib/mcp-lab/.state/broker-backup-$stamp"
+broker_backup_path="$state_root/broker-backup-$stamp"
 broker_source="$root/src/mcp_lab"
 broker_target="/var/lib/mcp-lab/broker/src/mcp_lab"
 broker_updated=false
@@ -147,7 +151,7 @@ record_audit() {
     "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -c '
 import json, os, stat, sys
 from datetime import datetime, timezone
-path = "/var/lib/mcp-lab/.state/update-history.jsonl"
+path = sys.argv[5]
 record = {
     "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     "status": sys.argv[1],
@@ -166,7 +170,7 @@ try:
 finally:
     if fd >= 0:
         os.close(fd)
-' "$outcome" "$baseline_id" "$candidate_id" "$backup_path"
+' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root"
 }
 
 stop_core() {

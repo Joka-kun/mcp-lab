@@ -1,0 +1,23 @@
+#!/bin/sh
+# MCP Lab launcher: guarantees the pinned runtime exists, then delegates to
+# the mcp-lab CLI. Usage: ./mcp-lab <command> [args...]
+#
+# The first run materialises .venv from the checked-in uv lock (no global
+# Python packages, nothing outside this checkout). Subsequent runs reuse it.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$root"
+
+if [ ! -x .venv/bin/mcp-lab ]; then
+    if ! command -v uv >/dev/null 2>&1; then
+        echo "mcp-lab: uv is required to build the pinned runtime." >&2
+        echo "mcp-lab: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
+        echo "mcp-lab: then re-run ./mcp-lab install" >&2
+        exit 1
+    fi
+    echo "mcp-lab: creating the pinned runtime (.venv) from uv.lock..." >&2
+    uv sync --locked --no-dev
+fi
+
+exec .venv/bin/mcp-lab "$@"

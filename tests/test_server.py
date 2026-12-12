@@ -16,6 +16,7 @@ from mcp.client.stdio import stdio_client
 
 from mcp_lab.server import create_server, lab_status_snapshot
 from mcp_lab.state import register_workspace
+from tests import HermeticStateMixin
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,7 +106,7 @@ def _clean_root_with_manifest():
         )
         yield root
 
-class MCPServerTests(unittest.IsolatedAsyncioTestCase):
+class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
     async def test_in_process_initialize_list_and_calls(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace, _clean_root_with_manifest() as root:
             with patch.dict(os.environ, {"MCP_LAB_ROOT": str(root), "MCP_LAB_STATE_DIR": state_dir}, clear=False):

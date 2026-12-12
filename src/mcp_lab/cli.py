@@ -346,6 +346,27 @@ def _parser() -> argparse.ArgumentParser:
         help="GID shared with the rootless Docker daemon for read-only bind-source traversal",
     )
     broker_run.set_defaults(handler="broker_run")
+    deploy_install = commands.add_parser("install", help="install or repair the standalone Compose deployment")
+    deploy_install.add_argument("--skip-build", action="store_true", help="reuse the existing image instead of rebuilding")
+    deploy_install.set_defaults(handler="deploy_install")
+    deploy_start = commands.add_parser("start", help="start the Compose deployment and wait for readiness")
+    deploy_start.set_defaults(handler="deploy_start")
+    deploy_stop = commands.add_parser("stop", help="stop the Compose deployment")
+    deploy_stop.set_defaults(handler="deploy_stop")
+    deploy_restart = commands.add_parser("restart", help="restart the Compose deployment and wait for readiness")
+    deploy_restart.set_defaults(handler="deploy_restart")
+    deploy_update = commands.add_parser("update", help="run the confirmed Compose update with rollback")
+    deploy_update.add_argument("--include-broker", action="store_true", help="also update the host Broker source")
+    deploy_update.set_defaults(handler="deploy_update")
+    deploy_logs = commands.add_parser("logs", help="show Compose deployment logs")
+    deploy_logs.add_argument("--service", help="limit to one service (mcp or broker)")
+    deploy_logs.add_argument("--tail", type=int, default=200, help="number of recent lines (default 200)")
+    deploy_logs.add_argument("-f", "--follow", action="store_true", help="follow log output")
+    deploy_logs.set_defaults(handler="deploy_logs")
+    deploy_uninstall = commands.add_parser("uninstall", help="remove the Compose deployment")
+    deploy_uninstall.add_argument("--purge", action="store_true", help="also remove the host state root")
+    deploy_uninstall.add_argument("--confirm", action="store_true", help="required with --purge")
+    deploy_uninstall.set_defaults(handler="deploy_uninstall")
     return parser
 
 
@@ -765,6 +786,45 @@ def main(argv: Sequence[str] | None = None) -> int:
                 manifest_path=manifest_path,
             )
             return _emit_native_result(result)
+        if args.handler in {
+            "deploy_install", "deploy_start", "deploy_stop", "deploy_restart",
+            "deploy_update", "deploy_logs", "deploy_uninstall",
+        }:
+            from mcp_lab import deploy
+
+            if args.handler == "deploy_install":
+                result = deploy.install(project_root, skip_build=args.skip_build)
+                _print_json(result)
+                print(
+                    "mcp-lab: deployment ready.\n"
+                    "  MCP client stdio: docker compose exec -T mcp mcp-lab server run\n"
+                    "  ChatGPT tunnel:   bind the official tunnel-client to that command\n"
+                    "  Operator CLI:     ./mcp-lab status | doctor | logs | backup create <path>",
+                    flush=True,
+                )
+                return 0
+            if args.handler == "deploy_start":
+                deploy.start(project_root)
+                _print_json({"status": "started"})
+                return 0
+            if args.handler == "deploy_stop":
+                deploy.stop(project_root)
+                _print_json({"status": "stopped"})
+                return 0
+            if args.handler == "deploy_restart":
+                deploy.restart(project_root)
+                _print_json({"status": "restarted"})
+                return 0
+            if args.handler == "deploy_update":
+                deploy.update(project_root, include_broker=args.include_broker)
+                _print_json({"status": "updated"})
+                return 0
+            if args.handler == "deploy_logs":
+                deploy.logs(project_root, args.service, args.tail, args.follow)
+                return 0
+            deploy.uninstall(project_root, purge=args.purge, confirmed=args.confirm)
+            _print_json({"status": "uninstalled", "purged": args.purge})
+            return 0
         if args.handler == "broker_run":
             import signal
             import threading

@@ -1,3 +1,11 @@
+name: mcp-lab
+
+# Generic standalone deployment: one Compose project, two services running the
+# same immutable image. Core and Broker share the state root at an identical
+# absolute host/container path, because every Worker bind source the Broker
+# issues is resolved by the Docker daemon on the host. The installer
+# (./mcp-lab install) writes MCP_LAB_STATE_ROOT and the Docker socket identity
+# into .env; deploy/compose.minipc.yaml remains the opt-in mini-PC override.
 services:
   mcp:
     logging:
@@ -17,12 +25,20 @@ services:
     network_mode: none
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    depends_on:
+      broker:
+        condition: service_healthy
+    # Core runs as 65532 but the state root may be owned by the invoking
+    # user's group (no-root install); join it so Core can traverse and write.
+    group_add:
+      - "${MCP_LAB_STATE_GID:-65532}"
     environment:
       # Hardened execution: every container worker goes through the
       # Broker sidecar in the deployment Compose project. There is no
       # fallback to direct Docker execution; an unavailable Broker fails closed.
       MCP_LAB_EXECUTION_MODE: broker
-      MCP_LAB_BROKER_SOCKET: /var/lib/mcp-lab/.state/run/broker.sock
+      MCP_LAB_BROKER_SOCKET: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock
+      MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
       # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
       MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
@@ -31,7 +47,74 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
-      - state:/var/lib/mcp-lab/.state
+      - type: bind
+        source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      # The registered-project catalog, at its identical host/container path.
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
 
-volumes:
-  state:
+  broker:
+    # Same immutable image tag as Core; Compose builds mcp once and both
+    # services run that exact image revision.
+    image: ${MCP_LAB_IMAGE:-mcp-lab:local}
+    command:
+      - broker
+      - run
+      - --socket
+      - ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock
+      - --execution-root
+      - ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      - --data-dir
+      - ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/broker
+      - --workspace-root
+      - ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+      - --docker-endpoint
+      - ${MCP_LAB_DOCKER_ENDPOINT:-unix:///var/run/docker.sock}
+      - --image
+      - ${MCP_LAB_IMAGE:-mcp-lab:local}
+      - --max-total-pids
+      - "512"
+      - --staging-gid
+      - ${MCP_LAB_STATE_GID:-65532}
+      - --rootless-worker-user
+      - ${MCP_LAB_WORKER_USER:-65532:65532}
+    restart: unless-stopped
+    # The Broker stays non-root; the Docker socket group and the state group
+    # are supplementary.
+    user: "65532:65532"
+    group_add:
+      - "${MCP_LAB_DOCKER_GID:-0}"
+      - "${MCP_LAB_STATE_GID:-65532}"
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    volumes:
+      - type: bind
+        source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+        target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      # The registered-project catalog for local Git publication.
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+      # Mount the host Docker socket read-only; the Broker is the only service
+      # that receives it. Core never sees the socket.
+      - type: bind
+        source: ${MCP_LAB_DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        read_only: true
+    healthcheck:
+      test:
+        - CMD
+        - /opt/mcp-lab/.venv/bin/python
+        - -c
+        - "import socket; s=socket.socket(socket.AF_UNIX); s.connect('${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/run/broker.sock'); s.close()"
+      interval: 2s
+      timeout: 1s
+      retries: 30
+      start_period: 3s
+    stop_grace_period: 30s
