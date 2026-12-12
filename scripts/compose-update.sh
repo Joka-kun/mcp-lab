@@ -31,7 +31,7 @@ fi
 compose=(docker compose --project-directory "$root")
 # The state root comes from the deployment .env so backups and the update
 # history land beside the rest of the state, not at a hardcoded path.
-state_root="$(sed -n 's/^MCP_LAB_STATE_ROOT=//p' "$root/.env" 2>/dev/null | head -1)"
+state_root="$(sed -n 's/^MCP_LAB_STATE_ROOT=//p' "$root/.env" 2>/dev/null | head -1 || true)"
 : "${state_root:=/var/lib/mcp-lab/.state}"
 "${compose[@]}" config --quiet
 
