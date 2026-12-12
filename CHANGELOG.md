@@ -6,6 +6,16 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-12
+
+### Fixed
+- `mcp-lab status` inside the Core container reports the runtime view again.
+  The layered host view added in 0.2.4 keyed off the state root existing, but
+  that root is also mounted inside the container, so the container received
+  the host view (Core "unreachable", exit 1) instead of the runtime snapshot.
+  `deployment_present` now excludes the container scope, which keeps the
+  install readiness probe and the runtime status contract intact.
+
 ## [0.2.4] - 2026-12-12
 
 ### Added

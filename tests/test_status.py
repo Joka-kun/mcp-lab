@@ -173,5 +173,34 @@ class BuildStampTests(unittest.TestCase):
         self.assertEqual(identity["schema_version"], _SCHEMA_VERSION)
         self.assertEqual(identity["mcp_interface_version"], MCP_INTERFACE_VERSION)
 
+
+class DeploymentPresentTests(unittest.TestCase):
+    """The layered host view applies on the host, never inside the Core container."""
+
+    def test_container_scope_reports_runtime_view_even_with_state_root(self):
+        from mcp_lab.status import deployment_present
+        with tempfile.TemporaryDirectory() as temporary:
+            state_root = Path(temporary) / ".state"
+            state_root.mkdir()
+            with patch("mcp_lab.infrastructure._container_scope", return_value=True), \
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root):
+                self.assertFalse(deployment_present(Path(temporary)))
+
+    def test_host_with_state_root_reports_deployment_present(self):
+        from mcp_lab.status import deployment_present
+        with tempfile.TemporaryDirectory() as temporary:
+            state_root = Path(temporary) / ".state"
+            state_root.mkdir()
+            with patch("mcp_lab.infrastructure._container_scope", return_value=False), \
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root):
+                self.assertTrue(deployment_present(Path(temporary)))
+
+    def test_host_without_state_root_reports_not_present(self):
+        from mcp_lab.status import deployment_present
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch("mcp_lab.infrastructure._container_scope", return_value=False), \
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=Path(temporary) / "missing"):
+                self.assertFalse(deployment_present(Path(temporary)))
+
 if __name__ == "__main__":
     unittest.main()
