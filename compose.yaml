@@ -44,6 +44,9 @@ services:
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
       # Optional absolute executable path inside the selected worker image; no default is supplied.
       MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
+      # The registered-project catalog path, identical to the bind source, so
+      # catalog Git ownership exceptions resolve inside Core.
+      MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than Core/Broker.
       GIT_CONFIG_COUNT: ${MCP_LAB_GIT_SAFE_COUNT:-}
