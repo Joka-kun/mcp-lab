@@ -204,6 +204,7 @@ def ensure_state_root(root: Path) -> tuple[Path, str]:
             # group-writable; the Broker joins that GID through group_add.
             gid = str(os.stat(state_root).st_gid)
             os.chmod(state_root, 0o2770)
+    (state_root / "projects").mkdir(mode=0o2770, exist_ok=True)
     write_env_values(root, {"MCP_LAB_STATE_GID": gid})
     return state_root, gid
 

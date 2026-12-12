@@ -50,6 +50,10 @@ services:
       - type: bind
         source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
         target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      # The registered-project catalog, at its identical host/container path.
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
 
   broker:
     # Same immutable image tag as Core; Compose builds mcp once and both
@@ -64,6 +68,8 @@ services:
       - ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
       - --data-dir
       - ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/broker
+      - --workspace-root
+      - ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
       - --docker-endpoint
       - ${MCP_LAB_DOCKER_ENDPOINT:-unix:///var/run/docker.sock}
       - --image
@@ -91,6 +97,10 @@ services:
       - type: bind
         source: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
         target: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}
+      # The registered-project catalog for local Git publication.
+      - type: bind
+        source: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
+        target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
       # Mount the host Docker socket read-only; the Broker is the only service
       # that receives it. Core never sees the socket.
       - type: bind
