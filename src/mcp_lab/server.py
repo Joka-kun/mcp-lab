@@ -417,6 +417,77 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             name, path=Path(path), repository=None, remote=None, catalog_only=True,
         )))
 
+
+    @server.tool()
+    def project_git_inspect(workspace_id: str) -> dict[str, Any]:
+        """Return bounded read-only Git facts for one registered project."""
+        from mcp_lab.project_git import inspect_source
+
+        return inspect_source(workspace_id)
+
+    @server.tool()
+    def project_git_branches(workspace_id: str) -> dict[str, Any]:
+        """List local and remote branches of one registered project with upstream tracking."""
+        from mcp_lab.project_git import list_branches
+
+        return list_branches(workspace_id)
+
+    @server.tool()
+    def project_git_history(workspace_id: str, limit: int = 20, path: str | None = None) -> dict[str, Any]:
+        """Return a bounded commit history for one registered project, optionally by path."""
+        from mcp_lab.project_git import list_history
+
+        return list_history(workspace_id, limit=limit, path=path)
+
+    @server.tool()
+    def project_git_remotes(workspace_id: str) -> dict[str, Any]:
+        """List remote names and credential-redacted URLs for one registered project."""
+        from mcp_lab.project_git import list_remotes
+
+        return list_remotes(workspace_id)
+
+    @server.tool()
+    def project_git_validate(workspace_id: str) -> dict[str, Any]:
+        """Validate one registered Git repository and report rollback capability."""
+        from mcp_lab.project_git import validate_repository
+
+        return validate_repository(workspace_id)
+
+    @server.tool()
+    def project_git_compare(
+        target_workspace_id: str, source_workspace_id: str,
+        target_branch: str = "HEAD", source_branch: str = "HEAD",
+    ) -> dict[str, Any]:
+        """Compare two registered Git repositories and report their relationship."""
+        from mcp_lab.project_git import compare_repositories
+
+        return compare_repositories(
+            target_workspace_id, source_workspace_id,
+            target_branch=target_branch, source_branch=source_branch,
+        )
+
+    @server.tool()
+    def project_git_merge_preview(
+        target_workspace_id: str, source_workspace_id: str,
+        target_branch: str = "HEAD", source_branch: str = "HEAD",
+        destination: str | None = None, strategy: str = "refuse", branch: str | None = None,
+    ) -> dict[str, Any]:
+        """Preview a merge in a disposable scratch repository and persist a plan."""
+        from mcp_lab.project_git import merge_preview
+
+        return merge_preview(
+            target_workspace_id, source_workspace_id,
+            target_branch=target_branch, source_branch=source_branch,
+            destination=destination, strategy=strategy, branch=branch,
+        )
+
+    @server.tool()
+    def project_git_merge_apply(plan_id: str, confirmed: bool = False) -> dict[str, Any]:
+        """Apply a previewed merge as one new branch through the Host Execution Broker."""
+        require_write()
+        from mcp_lab.project_git import merge_apply
+
+        return merge_apply(plan_id, confirmed=confirmed)
     @server.tool()
     def dev_test_profiles() -> dict[str, Any]:
         """List safe profile IDs/default markers; never expose worker images or check argv."""

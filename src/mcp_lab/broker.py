@@ -52,10 +52,10 @@ _MAX_CONNECTIONS = 16  # one thread per connection; matches the listen backlog
 _MAX_RESULT_BYTES = 2 * 1024 * 1024
 _OPERATIONS = frozenset({
     "worker.start", "worker.status", "worker.cancel", "worker.result", "health",
-    "workspace.git.publish",
+    "workspace.git.publish", "workspace.git.merge",
 })
 _STATE_CHANGING_OPERATIONS = frozenset({
-    "worker.start", "worker.cancel", "workspace.git.publish",
+    "worker.start", "worker.cancel", "workspace.git.publish", "workspace.git.merge",
 })
 _RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 _MAX_LOCAL_PATCH_BYTES = 2 * 1024 * 1024
@@ -1251,9 +1251,169 @@ class BrokerService:
                 "conflicts_checked": True,
             }
 
+    def _merge_workspace_branch(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Create one merge branch in the target repository; never touch a worktree."""
+        if request.get("confirmed") is not True:
+            raise BrokerError("merge apply requires explicit confirmation", code="forbidden")
+        from mcp_lab.project_git import (
+            ProjectGitError, _branch_name, _compute_merge, _fetch_pair, _sha,
+        )
+
+        plan_id = request.get("plan_id")
+        if not isinstance(plan_id, str) or not _RUN_ID.fullmatch(plan_id):
+            raise BrokerError("plan_id must be a canonical 32-character hexadecimal ID", code="invalid")
+        target_id, target_root = self._require_workspace(request.get("target_workspace_id"))
+        source_id, source_root = self._require_workspace(request.get("source_workspace_id"))
+        configured_workspace_root = self.config.workspace_root
+        if configured_workspace_root is None:
+            raise BrokerError("broker workspace_root is not configured for Git merges", code="unavailable")
+        workspace_root = configured_workspace_root.resolve(strict=True)
+        for root in (target_root, source_root):
+            root = root.resolve(strict=True)
+            if root == workspace_root or not root.is_relative_to(workspace_root):
+                raise BrokerError(
+                    "Git merges are limited to registered projects under the configured workspace root",
+                    code="forbidden",
+                )
+        target_branch = str(request.get("target_branch") or "HEAD")
+        source_branch = str(request.get("source_branch") or "HEAD")
+        target_branch = "HEAD" if target_branch == "HEAD" else _branch_name(target_branch, "target branch")
+        source_branch = "HEAD" if source_branch == "HEAD" else _branch_name(source_branch, "source branch")
+
+        def observe(root: Path, branch: str) -> str:
+            reference = "HEAD" if branch == "HEAD" else f"refs/heads/{branch}"
+            try:
+                return _sha(self._git_checked(root, "rev-parse", reference))
+            except ProjectGitError as exc:
+                raise BrokerError(str(exc), code="conflict") from exc
+
+        expected_target_head = str(request.get("target_head") or "")
+        expected_source_head = str(request.get("source_head") or "")
+        if observe(target_root, target_branch) != expected_target_head:
+            raise BrokerError("target HEAD changed since the merge plan; no branch was created", code="conflict")
+        if observe(source_root, source_branch) != expected_source_head:
+            raise BrokerError("source HEAD changed since the merge plan; no branch was created", code="conflict")
+
+        branch = request.get("branch")
+        branch = (
+            _branch_name(str(branch), "result branch") if isinstance(branch, str) and branch
+            else f"mcp-lab/merge-{plan_id[:12]}"
+        )
+        branch_ref = f"refs/heads/{branch}"
+        destination = request.get("destination")
+        strategy = str(request.get("strategy") or "refuse")
+        expected_tree = str(request.get("result_tree") or "")
+
+        with tempfile.TemporaryDirectory(prefix="git-merge-", dir=self.config.data_dir) as temporary:
+            scratch = Path(temporary) / "repo"
+            scratch.mkdir()
+            self._git_checked(scratch, "init", "-q", "-b", "result")
+            _fetch_pair(scratch, target_root, target_branch, source_root, source_branch)
+            computed = _compute_merge(
+                scratch, target_branch=target_branch, source_branch=source_branch,
+                destination=destination, strategy=strategy, source_head=expected_source_head,
+            )
+            if computed["tree"] != expected_tree:
+                raise BrokerError("recomputed merge tree does not match the planned tree", code="conflict")
+            if computed["conflicts"] and strategy == "refuse":
+                raise BrokerError(
+                    "merge conflicts remain and the plan strategy is refuse", code="conflict",
+                )
+            commit_environment = dict(
+                self._git_environment(),
+                GIT_AUTHOR_NAME="MCP Lab", GIT_AUTHOR_EMAIL="mcp-lab@localhost",
+                GIT_COMMITTER_NAME="MCP Lab", GIT_COMMITTER_EMAIL="mcp-lab@localhost",
+                GIT_AUTHOR_DATE=self._plan_date(plan_id), GIT_COMMITTER_DATE=self._plan_date(plan_id),
+            )
+            commit = self._git_checked(
+                scratch, "commit-tree", computed["tree"],
+                "-p", expected_target_head, "-p", expected_source_head,
+                "-m", f"MCP Lab merge {plan_id}", environment=commit_environment,
+            )
+            self._git_checked(scratch, "update-ref", "refs/heads/result", commit)
+            self._git_checked(target_root, "fetch", "--no-tags", str(scratch), "refs/heads/result")
+            transaction = (
+                "start\n"
+                f"verify HEAD {expected_target_head}\n"
+                f"create {branch_ref} {commit}\n"
+                "prepare\ncommit\n"
+            ).encode("ascii")
+            updated = self._git_run(target_root, ["update-ref", "--stdin", "-m", f"MCP Lab merge {plan_id}"],
+                                    input_data=transaction)
+            if updated.returncode:
+                detail = (updated.stderr or updated.stdout).strip()[:1000]
+                if "already exists" in detail:
+                    raise BrokerError(f"result branch {branch} already exists; it was not overwritten", code="conflict")
+                raise BrokerError(f"could not create the merge branch: {detail}", code="conflict")
+            written = self._git_checked(target_root, "rev-parse", f"{branch_ref}^{{tree}}")
+            if written != expected_tree:
+                raise BrokerError("merge branch failed its post-write verification", code="error")
+            return {
+                "status": "created", "plan_id": plan_id,
+                "target_workspace_id": target_id, "source_workspace_id": source_id,
+                "branch": branch, "commit_sha": commit, "tree_sha": expected_tree,
+                "target_head": expected_target_head, "source_head": expected_source_head,
+                "conflicts": computed["conflicts"], "resolved": computed["resolved"],
+                "worktree_modified": False, "index_modified": False,
+            }
+
+    @staticmethod
+    def _plan_date(plan_id: str) -> str:
+        # Deterministic merge commits: the same plan always reproduces the same
+        # commit, so a repeated apply is idempotent.
+        return "2026-01-01T00:00:00+00:00"
+
+    def _git_environment(self) -> dict[str, str]:
+        from mcp_lab._process import git_environment
+        from mcp_lab.state import private_state_dir
+
+        return git_environment(private_state_dir())
+
+    def _git_checked(self, root: Path, *arguments: str, environment: dict[str, str] | None = None) -> str:
+        result = self._git_run(root, list(arguments), environment=environment)
+        if result.returncode:
+            from mcp_lab.project_git import ProjectGitError
+
+            detail = (result.stderr or result.stdout).strip()[:1000]
+            raise ProjectGitError(f"Git {arguments[0]} failed: {detail or 'no diagnostic output'}")
+        return result.stdout.strip()
+
+    def _git_run(
+        self, root: Path, arguments: list[str],
+        *, environment: dict[str, str] | None = None,
+        input_data: bytes | None = None, timeout: int = 120,
+    ):
+        from mcp_lab._process import git_environment
+        from mcp_lab.state import private_state_dir
+
+        executable = shutil.which("git", path=os.defpath)
+        if executable is None:
+            raise BrokerError("Git CLI is unavailable on the broker host", code="unavailable")
+        argv = [
+            executable,
+            "-c", f"safe.directory={root}",
+            "-c", "core.hooksPath=/dev/null",
+            "-c", "core.fsmonitor=false",
+            "-c", "core.attributesFile=/dev/null",
+            "-c", "commit.gpgsign=false",
+            "-C", str(root),
+            *arguments,
+        ]
+        try:
+            return run_bounded_process(
+                argv, cwd=root,
+                environment=environment or git_environment(private_state_dir()),
+                timeout_seconds=timeout, max_total_output_bytes=512 * 1024,
+                input=input_data,
+            )
+        except Exception as exc:  # noqa: BLE001 - typed broker refusal
+            raise BrokerError(f"bounded Git operation failed: {exc}", code="git_failed") from exc
+
     def _dispatch(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
         if operation == "health":
             return self.capacity()
+        if operation == "workspace.git.merge":
+            return self._merge_workspace_branch(request)
         if operation == "worker.start":
             return self._start_worker(request)
         if operation == "workspace.git.publish":
