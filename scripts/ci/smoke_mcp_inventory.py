@@ -63,6 +63,7 @@ async def main() -> None:
                 "project_git_inspect", "project_git_branches", "project_git_history",
                 "project_git_remotes", "project_git_validate", "project_git_compare",
                 "project_git_merge_preview", "project_git_merge_apply",
+                "project_import", "project_move",
             })
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")

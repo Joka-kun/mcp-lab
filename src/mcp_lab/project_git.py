@@ -494,3 +494,94 @@ def merge_apply(plan_id: str, *, confirmed: bool = False) -> dict[str, Any]:
         json.dumps(plan, sort_keys=True), encoding="utf-8",
     )
     return {"plan_id": plan_id, "status": receipt["status"], "receipt": receipt}
+
+
+def _workspace_id_for(path: Path) -> str:
+    from mcp_lab.state import list_workspaces
+
+    for workspace in list_workspaces():
+        if workspace.path == str(path):
+            return workspace.id
+    raise ProjectGitError("imported workspace is not registered")
+
+
+def _is_git_root(path: Path) -> bool:
+    return (path / ".git").is_dir()
+
+
+def _root_commit(root: Path) -> str | None:
+    result = _git(root, "rev-list", "--max-parents=0", "HEAD")
+    shas = result.stdout.split()
+    return shas[0] if shas else None
+
+
+def import_repository(
+    name: str, source: str, *, destination: str | None = None,
+    branch: str | None = None, confirm: bool = False,
+) -> dict[str, Any]:
+    """Clone a Git repository into the managed catalog and register it idempotently."""
+    from mcp_lab.projects import _catalog_contains, _catalog_root, attach_project
+    from mcp_lab.state import _canonical_workspace_path, _validate_name
+
+    if confirm is not True:
+        raise ProjectGitError("project import requires explicit confirmation")
+    name, _ = _validate_name(name)
+    catalog = _catalog_root()
+    target = Path(destination) if destination else catalog / name
+    if not target.is_absolute():
+        target = catalog / target
+    if not _catalog_contains(target, catalog):
+        raise ProjectGitError("import destination must be inside the project catalog")
+    if _is_git_root(target):
+        if _root_commit(target) and _root_commit(target) == _root_commit(Path(source)):
+            workspace = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
+            return {"status": "existing", "workspace_id": workspace.id, "path": str(target)}
+        raise ProjectGitError("import destination already holds a different repository")
+    if target.exists():
+        raise ProjectGitError("import destination exists and is not a Git repository")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    arguments = ["clone", "--no-single-branch"]
+    if branch:
+        arguments += ["--branch", _branch_name(branch, "branch")]
+    arguments += [source, str(target)]
+    _checked(target.parent, *arguments)
+    target = _canonical_workspace_path(target)
+    source_root = _root_commit(Path(source))
+    imported_root = _root_commit(target)
+    if source_root != imported_root:
+        raise ProjectGitError("imported history does not match the source repository")
+    attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
+    return {
+        "status": "imported", "workspace_id": _workspace_id_for(target), "path": str(target),
+        "root_commit": imported_root, "source": source,
+    }
+
+
+def move_project(workspace_id: str, destination: str, *, confirm: bool = False) -> dict[str, Any]:
+    """Move a registered project to a new catalog path and re-register it."""
+    from mcp_lab.projects import _catalog_contains, _catalog_root
+    from mcp_lab.state import _canonical_workspace_path, register_workspace, unregister_workspace
+
+    if confirm is not True:
+        raise ProjectGitError("project move requires explicit confirmation")
+    _, root = _repository(workspace_id)
+    catalog = _catalog_root()
+    target = Path(destination)
+    if not target.is_absolute():
+        target = catalog / target
+    if not _catalog_contains(target, catalog):
+        raise ProjectGitError("move destination must be inside the project catalog")
+    if target.exists():
+        raise ProjectGitError("move destination already exists")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(root), str(target))
+    target = _canonical_workspace_path(target)
+    unregister_workspace(workspace_id, root.name)
+    moved = register_workspace(root.name, target)
+    moved_root = _root_commit(target)
+    if moved_root is None:
+        raise ProjectGitError("moved repository lost its history")
+    return {
+        "status": "moved", "workspace_id": moved.id, "path": str(target),
+        "root_commit": moved_root,
+    }

@@ -261,6 +261,30 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         ),
     )
 
+    # One catalog, one source: the tool set is registered once below and never
+    # filtered per profile. Advertise the list-changed capability and push a
+    # change notification on every new session so a client that cached
+    # tools/list re-lists instead of keeping a stale subset.
+    from mcp.server.lowlevel.server import NotificationOptions
+    from mcp.types import NotificationParams
+
+    lowlevel = server._lowlevel_server
+    _base_initialization_options = lowlevel.create_initialization_options
+
+    def _initialization_options(notification_options=None, **kwargs):
+        return _base_initialization_options(
+            notification_options or NotificationOptions(tools_changed=True), **kwargs,
+        )
+
+    lowlevel.create_initialization_options = _initialization_options
+
+    async def _announce_tool_catalog(context, _params):
+        await context.session.send_tool_list_changed()
+
+    lowlevel.add_notification_handler(
+        "notifications/initialized", NotificationParams, _announce_tool_catalog,
+    )
+
     @server.tool()
     def lab_status() -> LabStatus:
         """Return Core/workspace status and a lightweight Developer summary without binary digest checks."""
@@ -465,6 +489,27 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             target_workspace_id, source_workspace_id,
             target_branch=target_branch, source_branch=source_branch,
         )
+
+    @server.tool()
+    def project_import(
+        name: str, source: str, destination: str | None = None,
+        branch: str | None = None, confirmed: bool = False,
+    ) -> dict[str, Any]:
+        """Clone a Git repository into the managed catalog and register it."""
+        require_write()
+        from mcp_lab.project_git import import_repository
+
+        return import_repository(
+            name, source, destination=destination, branch=branch, confirm=confirmed,
+        )
+
+    @server.tool()
+    def project_move(workspace_id: str, destination: str, confirmed: bool = False) -> dict[str, Any]:
+        """Move a registered project to a new catalog path and re-register it."""
+        require_write()
+        from mcp_lab.project_git import move_project
+
+        return move_project(workspace_id, destination, confirm=confirmed)
 
     @server.tool()
     def project_git_merge_preview(

@@ -1,7 +1,11 @@
 # project-git-lifecycle Specification
 
 ## Purpose
-TBD - created by archiving change project-git-lifecycle. Update Purpose after archive.
+
+Give MCP Lab one bounded Project Manager surface for the whole Git project
+lifecycle: inspect, compare, validate, import, move, preview and safely apply
+merges of registered repositories, preserving history without ever mutating a
+source worktree, index or existing ref.
 
 ## Requirements
 

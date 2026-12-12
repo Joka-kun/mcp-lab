@@ -267,6 +267,16 @@ def _parser() -> argparse.ArgumentParser:
     project_git_apply = project_git_commands.add_parser("merge-apply", help="apply a previewed merge as one branch")
     project_git_apply.add_argument("plan_id")
     project_git_apply.add_argument("--confirm", action="store_true")
+    project_import = project_commands.add_parser("import", help="clone a Git repository into the catalog")
+    project_import.add_argument("name")
+    project_import.add_argument("source")
+    project_import.add_argument("--destination")
+    project_import.add_argument("--branch")
+    project_import.add_argument("--confirm", action="store_true")
+    project_move = project_commands.add_parser("move", help="move a registered project within the catalog")
+    project_move.add_argument("workspace_id")
+    project_move.add_argument("destination")
+    project_move.add_argument("--confirm", action="store_true")
 
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
@@ -542,6 +552,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "project":
             from mcp_lab.projects import attach_project, get_project, inspect_github_project, list_projects
 
+            if args.project_action == "import":
+                from mcp_lab.project_git import import_repository
+
+                result = import_repository(
+                    args.name, args.source, destination=args.destination,
+                    branch=args.branch, confirm=args.confirm,
+                )
+                _print_json(result)
+                return 0
+            if args.project_action == "move":
+                from mcp_lab.project_git import move_project
+
+                result = move_project(args.workspace_id, args.destination, confirm=args.confirm)
+                _print_json(result)
+                return 0
             if args.project_action == "git":
                 from mcp_lab import project_git
 
