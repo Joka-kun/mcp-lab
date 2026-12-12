@@ -1,5 +1,13 @@
 # MCP Lab engineering contract
 
+## Repository and deployment
+
+- **Source checkout:** `/home/admin/project/MCP_Lab` (Git remote `origin` → `Joka-kun/mcp-lab`, default branch `main`). Work directly in this checkout; do not create parallel clones for routine work.
+- **Runtime entry point:** the root `./mcp-lab` wrapper (pinned uv runtime, `uv sync --locked --no-dev`, then `.venv/bin/mcp-lab`). CLI entry point is `mcp_lab.cli:main`.
+- **Tests:** `python -m unittest discover -s tests` from the checkout root. There is no pytest config, no conftest and no markers; tests are `unittest` and must stay hermetic via `HermeticStateMixin` / `MCP_LAB_STATE_DIR`.
+- **Deployment target:** the production stack runs on the **mini-PC at `192.168.2.100`, reached over SSH**. Deployment is Compose-based: generic `compose.yaml` plus the opt-in machine override `deploy/compose.minipc.yaml` (Compose project `mcp-lab-live`). Update it with `scripts/compose-update.sh --confirm`, which keeps a rollback image and a state snapshot.
+- **Do not disturb production:** the mini-PC stack and its override are live. Never rebuild, restart or reconfigure `192.168.2.100` as a side effect of development work; treat deployment as an explicit, confirmed action.
+- **State:** operator state lives under the state root (`MCP_LAB_STATE_DIR`), not in the checkout. Never write runtime state into the source tree.
 ## Source-of-truth ownership
 
 - **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads owns engineering tasks and dependencies, with one native store per registered workspace: reuse `<workspace>/.beads` when present; otherwise the first task mutation provisions `beads/<workspace-id>` under MCP Lab's private state directory via pinned Beads `BEADS_DIR` and `--stealth`. Read-only task listing never creates a store. Never make a source checkout writable or create `.beads` inside it just to enable task tracking. The repository ships its MCP Lab configuration and initial backlog. SQLite owns execution history.

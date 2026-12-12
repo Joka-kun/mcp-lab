@@ -6,6 +6,21 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+### Added
+- Git project lifecycle management. A new Project Manager module
+  (`mcp_lab.project_git`) owns bounded inspection, branch/history/remote
+  listing, repository validation, two-repository comparison and a two-phase
+  merge. The merge computes its result in a disposable scratch repository,
+  persists a plan, and applies it as one new uniquely named branch through the
+  Host Execution Broker (`workspace.git.merge`), which reuses the hardened Git
+  template and the compare-and-swap `update-ref` transaction. Source
+  worktrees, indexes and HEADs are never modified; existing branches are never
+  overwritten; a HEAD that moved between preview and apply is refused.
+- Eight MCP tools (`project_git_inspect`, `project_git_branches`,
+  `project_git_history`, `project_git_remotes`, `project_git_validate`,
+  `project_git_compare`, `project_git_merge_preview`,
+  `project_git_merge_apply`) and a `mcp-lab project git` CLI group.
+
 ## [0.2.6] - 2026-12-12
 
 ### Fixed

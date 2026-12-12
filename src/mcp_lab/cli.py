@@ -236,6 +236,38 @@ def _parser() -> argparse.ArgumentParser:
 
     project_github.add_argument("--limit", type=int, default=20, help="maximum remote rows to request, from 1 to 20")
 
+    project_git = project_commands.add_parser("git", help="inspect, compare and merge registered Git projects")
+    project_git.set_defaults(project_git_action=None)
+    project_git_commands = project_git.add_subparsers(dest="project_git_action", required=True)
+    project_git_inspect = project_git_commands.add_parser("inspect", help="bounded read-only Git facts")
+    project_git_inspect.add_argument("workspace_id")
+    project_git_branches = project_git_commands.add_parser("branches", help="list local and remote branches")
+    project_git_branches.add_argument("workspace_id")
+    project_git_history = project_git_commands.add_parser("history", help="bounded commit history")
+    project_git_history.add_argument("workspace_id")
+    project_git_history.add_argument("--limit", type=int, default=20)
+    project_git_history.add_argument("--path")
+    project_git_remotes = project_git_commands.add_parser("remotes", help="credential-redacted remotes")
+    project_git_remotes.add_argument("workspace_id")
+    project_git_validate = project_git_commands.add_parser("validate", help="integrity and rollback capability")
+    project_git_validate.add_argument("workspace_id")
+    project_git_compare = project_git_commands.add_parser("compare", help="compare two registered repositories")
+    project_git_compare.add_argument("target_workspace_id")
+    project_git_compare.add_argument("source_workspace_id")
+    project_git_compare.add_argument("--target-branch", default="HEAD")
+    project_git_compare.add_argument("--source-branch", default="HEAD")
+    project_git_preview = project_git_commands.add_parser("merge-preview", help="preview a merge and persist a plan")
+    project_git_preview.add_argument("target_workspace_id")
+    project_git_preview.add_argument("source_workspace_id")
+    project_git_preview.add_argument("--target-branch", default="HEAD")
+    project_git_preview.add_argument("--source-branch", default="HEAD")
+    project_git_preview.add_argument("--destination")
+    project_git_preview.add_argument("--strategy", choices=("refuse", "target", "source"), default="refuse")
+    project_git_preview.add_argument("--branch")
+    project_git_apply = project_git_commands.add_parser("merge-apply", help="apply a previewed merge as one branch")
+    project_git_apply.add_argument("plan_id")
+    project_git_apply.add_argument("--confirm", action="store_true")
+
     codebase = commands.add_parser("codebase", help="manage Codebase Memory for an explicit workspace")
     codebase_commands = codebase.add_subparsers(dest="codebase_action", required=True)
     codebase_index = codebase_commands.add_parser("index", help="index a clean Git workspace and record its revision")
@@ -509,6 +541,36 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "project":
             from mcp_lab.projects import attach_project, get_project, inspect_github_project, list_projects
+
+            if args.project_action == "git":
+                from mcp_lab import project_git
+
+                action = args.project_git_action
+                if action == "inspect":
+                    result = project_git.inspect_source(args.workspace_id)
+                elif action == "branches":
+                    result = project_git.list_branches(args.workspace_id)
+                elif action == "history":
+                    result = project_git.list_history(args.workspace_id, limit=args.limit, path=args.path)
+                elif action == "remotes":
+                    result = project_git.list_remotes(args.workspace_id)
+                elif action == "validate":
+                    result = project_git.validate_repository(args.workspace_id)
+                elif action == "compare":
+                    result = project_git.compare_repositories(
+                        args.target_workspace_id, args.source_workspace_id,
+                        target_branch=args.target_branch, source_branch=args.source_branch,
+                    )
+                elif action == "merge-preview":
+                    result = project_git.merge_preview(
+                        args.target_workspace_id, args.source_workspace_id,
+                        target_branch=args.target_branch, source_branch=args.source_branch,
+                        destination=args.destination, strategy=args.strategy, branch=args.branch,
+                    )
+                else:
+                    result = project_git.merge_apply(args.plan_id, confirmed=args.confirm)
+                _print_json(result)
+                return 0
 
             if args.project_action == "attach":
                 result = asdict(attach_project(args.name, path=args.path, repository=args.repo, remote=args.remote))

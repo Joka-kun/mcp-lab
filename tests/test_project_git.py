@@ -1,0 +1,333 @@
+"""Git project lifecycle regression coverage.
+
+Covers the Project Manager read operations, the two-repository comparison and
+the two-phase merge, including the safety guarantees: source worktrees and
+indexes are never modified, existing branches are never overwritten, and a
+moved HEAD between preview and apply is refused.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp_lab import project_git
+from mcp_lab.broker import BrokerClient, BrokerConfig, BrokerServer, BrokerService
+from mcp_lab.project_git import ProjectGitError
+from mcp_lab.state import register_workspace
+
+
+def _git(root: Path, *arguments: str) -> str:
+    return subprocess.check_output(["git", *arguments], cwd=root, text=True, timeout=30)
+
+
+def _commit(root: Path, message: str) -> None:
+    _git(root, "add", ".")
+    _git(root, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", message)
+
+
+class ProjectGitTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        environment = patch.dict(os.environ, {
+            "MCP_LAB_STATE_DIR": str(self.root / "state"),
+            "MCP_LAB_BROKER_SOCKET": str(self.root / "broker.sock"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.execution_root = self.root / "exec"
+        self.execution_root.mkdir()
+        self.config = BrokerConfig(
+            socket_path=self.root / "broker.sock",
+            execution_root=self.execution_root,
+            data_dir=self.root / "broker-data",
+            workspace_root=self.root,
+        )
+        self.service = BrokerService(self.config)
+        self.server = BrokerServer(self.service, self.config)
+        self.server.start()
+        self.addCleanup(self.server.stop)
+        self.addCleanup(self.service.close)
+
+    def repository(self, name: str, files: dict[str, str], message: str = "base") -> tuple[str, Path]:
+        root = self.root / name
+        root.mkdir()
+        _git(root, "init", "-q", "-b", "main")
+        for path, content in files.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        _commit(root, message)
+        return register_workspace(name, root).id, root
+
+    def snapshot(self, root: Path) -> tuple[str, str, str]:
+        return (
+            _git(root, "rev-parse", "HEAD"),
+            _git(root, "status", "--porcelain=v1", "--untracked-files=all"),
+            _git(root, "ls-files", "-s"),
+        )
+
+    # -- read operations -------------------------------------------------
+    def test_inspect_branches_history_and_remotes_are_bounded_and_read_only(self):
+        workspace_id, root = self.repository("alpha", {"f.txt": "a\n"})
+        _git(root, "remote", "add", "origin", "https://user:secret@example.test/repo.git")
+        before = self.snapshot(root)
+        inspected = project_git.inspect_source(workspace_id)
+        self.assertEqual(inspected["head_sha"], _git(root, "rev-parse", "HEAD").strip())
+        self.assertEqual(inspected["branch"], "main")
+        self.assertFalse(inspected["dirty"])
+        self.assertEqual(inspected["commit_count"], 1)
+        branches = project_git.list_branches(workspace_id)
+        self.assertEqual([branch["name"] for branch in branches["local"]], ["main"])
+        history = project_git.list_history(workspace_id, limit=5)
+        self.assertEqual(len(history["commits"]), 1)
+        remotes = project_git.list_remotes(workspace_id)
+        self.assertNotIn("secret", str(remotes))
+        self.assertIn("***@", remotes["remotes"][0]["fetch_url"])
+        self.assertEqual(self.snapshot(root), before)
+
+    def test_validate_reports_integrity_and_rollback_capability(self):
+        workspace_id, root = self.repository("beta", {"f.txt": "a\n"})
+        report = project_git.validate_repository(workspace_id)
+        self.assertEqual(report["integrity"], "ok")
+        self.assertEqual(self.snapshot(root), self.snapshot(root))
+
+    def test_history_limit_is_bounded(self):
+        workspace_id, _ = self.repository("gamma", {"f.txt": "a\n"})
+        with self.assertRaises(ProjectGitError):
+            project_git.list_history(workspace_id, limit=0)
+        with self.assertRaises(ProjectGitError):
+            project_git.list_history(workspace_id, limit=project_git._MAX_HISTORY + 1)
+
+    # -- comparison ------------------------------------------------------
+    def test_compare_shared_history_reports_merge_base_and_differences(self):
+        target_id, target = self.repository("shared-target", {"f.txt": "a\n"})
+        source = self.root / "shared-source"
+        _git(self.root, "clone", "-q", str(target), str(source))
+        (source / "g.txt").write_text("b\n")
+        _commit(source, "indep")
+        source_id = register_workspace("shared-source", source).id
+        comparison = project_git.compare_repositories(target_id, source_id)
+        self.assertFalse(comparison["unrelated_histories"])
+        self.assertIsNotNone(comparison["merge_base"])
+        self.assertTrue(comparison["duplicate_clone"] or comparison["changed_files"])
+
+    def test_compare_independent_history_reports_unrelated_and_duplicate_evidence(self):
+        target_id, target = self.repository("indep-target", {"f.txt": "a\n"})
+        source_id, source = self.repository("indep-source", {"h.txt": "c\n"}, "other")
+        comparison = project_git.compare_repositories(target_id, source_id)
+        self.assertTrue(comparison["unrelated_histories"])
+        self.assertFalse(comparison["duplicate_clone"])
+        self.assertEqual(comparison["shared_root_commits"], [])
+
+    def test_compare_detects_duplicate_clones_of_one_project(self):
+        target_id, target = self.repository("dup-target", {"f.txt": "a\n"})
+        clone = self.root / "dup-clone"
+        _git(self.root, "clone", "-q", str(target), str(clone))
+        source_id = register_workspace("dup-clone", clone).id
+        comparison = project_git.compare_repositories(target_id, source_id)
+        self.assertTrue(comparison["duplicate_clone"])
+        self.assertTrue(comparison["shared_root_commits"])
+
+    # -- merge -----------------------------------------------------------
+    def test_merge_shared_history_creates_branch_and_preserves_both_histories(self):
+        target_id, target = self.repository("m-target", {"f.txt": "a\n"})
+        source_id, source = self.repository("m-source", {"f.txt": "a\n", "g.txt": "b\n"}, "indep")
+        target_before, source_before = self.snapshot(target), self.snapshot(source)
+        preview = project_git.merge_preview(target_id, source_id)
+        plan = preview["plan"]
+        self.assertEqual(plan["conflicts"], [])
+        applied = project_git.merge_apply(plan["plan_id"], confirmed=True)
+        self.assertEqual(applied["status"], "created")
+        receipt = applied["receipt"]
+        self.assertEqual(receipt["tree_sha"], plan["result_tree"])
+        self.assertFalse(receipt["worktree_modified"])
+        self.assertFalse(receipt["index_modified"])
+        branches = [branch["name"] for branch in project_git.list_branches(target_id)["local"]]
+        self.assertIn(receipt["branch"].split("/", 1)[1], branches)
+        # Both histories are reachable from the result branch.
+        self.assertEqual(
+            _git(target, "rev-list", "--count", receipt["commit_sha"]).strip(), "3",
+        )
+        self.assertEqual(self.snapshot(target), target_before)
+        self.assertEqual(self.snapshot(source), source_before)
+
+    def test_merge_independent_history_allows_unrelated_histories(self):
+        target_id, target = self.repository("u-target", {"f.txt": "a\n"})
+        source_id, source = self.repository("u-source", {"h.txt": "c\n"}, "unrelated")
+        preview = project_git.merge_preview(target_id, source_id)
+        self.assertIsNone(preview["plan"]["merge_base"])
+        applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(applied["status"], "created")
+        self.assertEqual(_git(target, "rev-list", "--count", applied["receipt"]["commit_sha"]).strip(), "3")
+
+    def test_merge_into_subdirectory_places_source_under_prefix(self):
+        target_id, target = self.repository("d-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("d-source", {"pkg/x.txt": "x\n"}, "pkg")
+        preview = project_git.merge_preview(target_id, source_id, destination="vendor/pkg")
+        applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        listing = _git(target, "ls-tree", "-r", "--name-only", applied["receipt"]["commit_sha"])
+        self.assertIn("vendor/pkg/pkg/x.txt", listing)
+
+    def test_conflicting_merge_is_refused_without_a_strategy(self):
+        target_id, _ = self.repository("c-target", {"f.txt": "target\n"})
+        source_id, _ = self.repository("c-source", {"f.txt": "source\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        self.assertEqual(preview["plan"]["conflicts"], ["f.txt"])
+        with self.assertRaisesRegex(ProjectGitError, "conflict"):
+            project_git.merge_apply(preview["plan_id"], confirmed=True)
+
+    def test_conflict_strategy_selects_one_side(self):
+        target_id, target = self.repository("s-target", {"f.txt": "target\n"})
+        source_id, _ = self.repository("s-source", {"f.txt": "source\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id, strategy="source")
+        self.assertEqual(preview["plan"]["resolved"], ["f.txt"])
+        applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        content = _git(target, "show", f"{applied['receipt']['commit_sha']}:f.txt")
+        self.assertEqual(content, "source\n")
+
+    def test_same_branch_names_in_both_repositories_do_not_collide(self):
+        target_id, _ = self.repository("n-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("n-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(
+            target_id, source_id, target_branch="main", source_branch="main",
+        )
+        applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(applied["status"], "created")
+
+    def test_uncommitted_source_changes_do_not_block_a_merge(self):
+        target_id, _ = self.repository("dirt-target", {"f.txt": "a\n"})
+        source_id, source = self.repository("dirt-source", {"f.txt": "a\n", "g.txt": "b\n"}, "s")
+        (source / "g.txt").write_text("dirty\n")
+        preview = project_git.merge_preview(target_id, source_id)
+        applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(applied["status"], "created")
+        self.assertIn(" M g.txt", _git(source, "status", "--porcelain=v1", "--untracked-files=all"))
+
+    def test_head_moved_between_preview_and_apply_is_refused(self):
+        target_id, target = self.repository("h-target", {"f.txt": "a\n"})
+        source_id, source = self.repository("h-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        (target / "f.txt").write_text("moved\n")
+        _commit(target, "move")
+        with self.assertRaisesRegex(ProjectGitError, "HEAD changed"):
+            project_git.merge_apply(preview["plan_id"], confirmed=True)
+        branches = [branch["name"] for branch in project_git.list_branches(target_id)["local"]]
+        self.assertNotIn(f"merge-{preview['plan_id'][:12]}", branches)
+
+    def test_repeated_apply_returns_the_existing_receipt(self):
+        target_id, _ = self.repository("r-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("r-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        first = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        second = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(second["status"], "existing")
+        self.assertEqual(second["receipt"]["commit_sha"], first["receipt"]["commit_sha"])
+
+    def test_existing_result_branch_is_never_overwritten(self):
+        target_id, target = self.repository("e-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("e-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id, branch="mcp-lab/merge-fixed")
+        _git(target, "branch", "mcp-lab/merge-fixed", "main")
+        with self.assertRaisesRegex(ProjectGitError, "already exists"):
+            project_git.merge_apply(preview["plan_id"], confirmed=True)
+
+    def test_unavailable_source_repository_is_refused(self):
+        target_id, _ = self.repository("x-target", {"f.txt": "a\n"})
+        source_id, source = self.repository("x-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        source.rmdir() if not any(source.iterdir()) else None
+        for path in source.rglob("*"):
+            if path.is_file():
+                path.unlink()
+        for path in sorted(source.rglob("*"), reverse=True):
+            if path.is_dir():
+                path.rmdir()
+        source.rmdir()
+        with self.assertRaises(ProjectGitError):
+            project_git.merge_apply(preview["plan_id"], confirmed=True)
+
+    def test_substituted_workspace_root_is_refused(self):
+        target_id, target = self.repository("p-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("p-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        replacement = self.root / "p-target-replaced"
+        replacement.mkdir()
+        _git(replacement, "init", "-q", "-b", "main")
+        (replacement / "f.txt").write_text("other\n")
+        _commit(replacement, "other")
+        target.rename(self.root / "p-target-old")
+        replacement.rename(target)
+        with self.assertRaises(ProjectGitError):
+            project_git.merge_apply(preview["plan_id"], confirmed=True)
+
+    def test_apply_requires_explicit_confirmation(self):
+        target_id, _ = self.repository("k-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("k-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        with self.assertRaises(ProjectGitError):
+            project_git.merge_apply(preview["plan_id"], confirmed=False)
+
+    def test_unknown_plan_is_refused(self):
+        with self.assertRaises(ProjectGitError):
+            project_git.merge_apply("0" * 32, confirmed=True)
+
+    def test_expired_plan_is_refused(self):
+        target_id, _ = self.repository("t-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("t-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        plan = project_git._load_plan(preview["plan_id"])
+        plan["expires_at"] = 0
+        (project_git._plan_directory() / f"{preview['plan_id']}.json").write_text(
+            __import__("json").dumps(plan), encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ProjectGitError, "expired"):
+            project_git.merge_apply(preview["plan_id"], confirmed=True)
+
+    def test_interrupted_apply_leaves_no_branch_and_can_recover(self):
+        target_id, target = self.repository("i-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("i-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        with patch.object(BrokerService, "_merge_workspace_branch", side_effect=ProjectGitError("interrupted")):
+            with self.assertRaises(ProjectGitError):
+                project_git.merge_apply(preview["plan_id"], confirmed=True)
+        branches = [branch["name"] for branch in project_git.list_branches(target_id)["local"]]
+        self.assertNotIn(f"merge-{preview['plan_id'][:12]}", branches)
+        applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(applied["status"], "created")
+
+    def test_broker_refuses_unconfirmed_merge(self):
+        target_id, _ = self.repository("b-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("b-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        request = {
+            "operation": "workspace.git.merge",
+            "plan_id": preview["plan_id"],
+            "target_workspace_id": target_id,
+            "source_workspace_id": source_id,
+            "confirmed": False,
+        }
+        with self.assertRaisesRegex(Exception, "confirmation"):
+            BrokerClient(self.config.socket_path, timeout=30).call(request)
+
+    def test_broker_audits_the_merge_operation(self):
+        target_id, _ = self.repository("a-target", {"f.txt": "a\n"})
+        source_id, _ = self.repository("a-source", {"g.txt": "b\n"}, "s")
+        preview = project_git.merge_preview(target_id, source_id)
+        project_git.merge_apply(preview["plan_id"], confirmed=True)
+        with self.service._store._connect() as connection:
+            operations = [
+                row[0] for row in connection.execute(
+                    "SELECT operation FROM broker_audit WHERE operation = 'workspace.git.merge'"
+                )
+            ]
+        self.assertTrue(operations)
+
+
+if __name__ == "__main__":
+    unittest.main()

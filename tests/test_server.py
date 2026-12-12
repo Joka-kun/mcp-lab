@@ -81,8 +81,18 @@ _DEV_WRITE_TOOLS = {
     "dev_resume",
     "dev_complete",
 }
+_PROJECT_GIT_TOOLS = {
+    "project_git_inspect",
+    "project_git_branches",
+    "project_git_history",
+    "project_git_remotes",
+    "project_git_validate",
+    "project_git_compare",
+    "project_git_merge_preview",
+    "project_git_merge_apply",
+}
 FULL_TOOL_SET = (
-    _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS
+    _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS | _PROJECT_GIT_TOOLS
     | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
 READ_ONLY_TOOL_SET = FULL_TOOL_SET
