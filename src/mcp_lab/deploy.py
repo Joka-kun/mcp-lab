@@ -17,6 +17,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -129,7 +130,17 @@ def write_env_values(root: Path, updates: dict[str, str]) -> None:
     for key, value in updates.items():
         if key not in seen:
             lines.append(f"{key}={value}")
-    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    content = "\n".join(lines) + "\n"
+    # Replace atomically: an interrupted write must not leave a half-written
+    # .env that the next install or compose run would misread.
+    temporary = env_file.parent / f".env.tmp.{os.getpid()}"
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        mode = stat.S_IMODE(env_file.stat().st_mode) if env_file.exists() else 0o600
+        temporary.chmod(mode)
+        os.replace(temporary, env_file)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def detect_docker_identity() -> tuple[str, str]:
@@ -146,12 +157,16 @@ def detect_docker_identity() -> tuple[str, str]:
         group = shutil.which("getent")
         if group is not None:
             try:
-                result = subprocess.run(
-                    [group, "group", "docker"], capture_output=True, text=True, timeout=10, check=False,
+                result = run_bounded_process(
+                    [group, "group", "docker"],
+                    cwd=Path.cwd(),
+                    environment=dict(os.environ),
+                    timeout_seconds=10,
+                    max_total_output_bytes=65_536,
                 )
                 if result.returncode == 0 and result.stdout.strip():
                     gid = result.stdout.strip().rsplit(":", 1)[-1]
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, RuntimeError):
                 pass
     return socket_path, gid
 

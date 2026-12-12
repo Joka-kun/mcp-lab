@@ -6,6 +6,7 @@ import os
 import selectors
 import signal
 import subprocess
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -200,14 +201,22 @@ def run_bounded_process(
         raise
 
     if input is not None:
-        try:
-            assert process.stdin is not None
-            process.stdin.write(input)
-            process.stdin.close()
-        except (BrokenPipeError, OSError):
-            # The process may exit before reading all input; the drain loop
-            # below still reaps it and surfaces its exit status or output.
-            pass
+        # Write stdin from a bounded thread: a child that never drains its
+        # input must not block the runner forever on a full pipe. The drain
+        # loop below still reaps the process and enforces the deadline.
+        def _write_input() -> None:
+            try:
+                assert process.stdin is not None
+                process.stdin.write(input)
+                process.stdin.close()
+            except (BrokenPipeError, OSError):
+                # The process may exit before reading all input; the drain loop
+                # below still reaps it and surfaces its exit status or output.
+                pass
+
+        writer = threading.Thread(target=_write_input, daemon=True)
+        writer.start()
+        writer.join(timeout_seconds)
 
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     output = {"stdout": bytearray(), "stderr": bytearray()}

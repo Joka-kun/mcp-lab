@@ -1652,7 +1652,12 @@ class BrokerClient:
             connection.close()
         if not buffer.strip():
             raise BrokerError("broker closed the connection without a response", code="error")
-        payload = json.loads(buffer)
+        try:
+            payload = json.loads(buffer)
+        except ValueError as exc:
+            # A truncated or non-JSON broker reply is a protocol error, not a
+            # crash: map it to BrokerError so every caller sees one error type.
+            raise BrokerError("broker sent an invalid JSON response", code="error") from exc
         if payload.get("ok"):
             return payload.get("result") or {}
         error = payload.get("error") or {}

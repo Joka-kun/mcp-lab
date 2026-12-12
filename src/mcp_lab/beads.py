@@ -609,7 +609,6 @@ class OwnershipError(ValueError):
 
 
 def _owned_issue(run: Callable[..., Any], task_id: str) -> dict[str, Any]:
-    code, out, _ = run("show", task_id, "--json", "--brief-deps")
     code, out, err = run("show", task_id, "--json", "--brief-deps")
     if code:
         raise OwnershipError(
