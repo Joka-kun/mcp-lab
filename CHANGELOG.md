@@ -8,6 +8,9 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+## [Unreleased]
+
+## [0.2.0] - 2026-12-12
 - `./mcp-lab` root wrapper: materialises the pinned uv runtime and delegates
   to the CLI; the single entry point for installation and operation.
 - CLI lifecycle commands: `install`, `start`, `stop`, `restart`, `update`,
