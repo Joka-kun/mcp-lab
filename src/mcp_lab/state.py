@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import stat
 import threading
+import time
 import unicodedata
 import uuid
 from contextlib import contextmanager
@@ -137,7 +138,7 @@ _LOCK_NESTING = threading.local()
 
 
 @contextmanager
-def maintenance_lock(*, exclusive: bool = False) -> Iterator[None]:
+def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -> Iterator[None]:
     """Coordinate state operations across local processes.
 
     Cross-process coordination stays a real non-blocking flock. A nested
@@ -166,10 +167,22 @@ def maintenance_lock(*, exclusive: bool = False) -> Iterator[None]:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
             raise PermissionError("maintenance lock must be an owner-only regular file")
-        try:
-            fcntl.flock(descriptor, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RuntimeError("MCP Lab state is busy with maintenance or active operations") from exc
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        if timeout is None:
+            try:
+                fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("MCP Lab state is busy with maintenance or active operations") from exc
+        else:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("MCP Lab state is busy with maintenance or active operations")
+                    time.sleep(0.05)
         holds[canonical] = holds.get(canonical, 0) + 1
         try:
             yield

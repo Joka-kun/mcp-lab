@@ -203,18 +203,21 @@ class WorkspaceRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Beads backup file checksums"):
             verify_backup(bundle)
         bundled_beads.write_text("Beads export")
-        with self.assertRaisesRegex(ValueError, "move the current state"):
-            restore_backup(bundle)
-        state.rename(self.root / "rollback")
+        # A corrupt bundle artifact is rejected before the live state changes,
+        # and the saved state is moved back so the original data survives.
         backup_artifact = bundle / "state" / "runs" / artifact.name
         backup_artifact.write_text("damaged patch")
         with self.assertRaisesRegex(ValueError, "checksums"):
             restore_backup(bundle)
-        self.assertFalse(state.exists())
+        self.assertTrue(state.exists())
+        self.assertEqual(list_workspaces(), [workspace])
+        self.assertEqual(artifact.read_text(), "verified patch")
+        # A good bundle restores over the live state and saves it aside.
         backup_artifact.write_text("verified patch")
         restore_backup(bundle)
         self.assertEqual(list_workspaces(), [workspace])
         self.assertEqual(artifact.read_text(), "verified patch")
+        self.assertTrue(sorted(self.root.glob("pre-restore-*")))
 
     def test_backup_captures_codebase_memory_state_and_restores_it(self):
         from mcp_lab.backup import create_backup, restore_backup, verify_backup
