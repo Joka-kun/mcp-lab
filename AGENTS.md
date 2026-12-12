@@ -68,6 +68,16 @@ A task is complete only with the required tests, a source commit, OpenSpec verif
 
 Update root ROADMAP.md after every project work session. Keep it focused on milestone status and active work.
 
+### Rollout of verified changes
+
+Once a change is verified (tests green, OpenSpec validated, review approved), roll it out to **all three surfaces**, never just one:
+
+1. **Local** — the change is committed on `main` in `/home/admin/project/MCP_Lab`.
+2. **GitHub** — the change is merged into `origin/main` (PR merged, branch deleted); CI green on `main`.
+3. **Production** — the mini-PC stack at `192.168.2.100` (SSH, Compose project `mcp-lab-live`) is rebuilt and recreated from the merged revision via `scripts/compose-update.sh --confirm`, keeping the rollback image and a state snapshot; verify `lab_status.build_git_sha`, Core readiness, broker health and the exposed tool catalog afterwards.
+
+Do not declare a change shipped while any of the three surfaces still runs the previous revision. Record the rollout evidence (image id, `build_git_sha`, backup path) in ROADMAP.md.
+
 ## Qualification evidence
 
 Use the pinned component manifest for artifact identity and the root roadmap for verification and remaining acceptance. Installing a candidate does not qualify or activate it. Keep native scratch tests separate from engineering task state.
