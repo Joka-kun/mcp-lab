@@ -91,6 +91,9 @@ services:
     environment:
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than the Broker.
+      # Share Core's run/workspace registry so broker workspace resolution
+      # sees the same registrations as the Core service.
+      MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
       GIT_CONFIG_COUNT: ${MCP_LAB_GIT_SAFE_COUNT:-}
       GIT_CONFIG_KEY_0: ${MCP_LAB_GIT_SAFE_KEY_0:-}
       GIT_CONFIG_VALUE_0: ${MCP_LAB_GIT_SAFE_VALUE_0:-}
