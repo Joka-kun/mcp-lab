@@ -60,6 +60,9 @@ async def main() -> None:
                 "dev_task_dependency", "openspec_create_change",
                 "openspec_write_artifact", "openspec_archive", "codebase_index",
                 "dev_heartbeat", "dev_resume", "dev_complete", "dev_read_file", "dev_publish_preview",
+                "project_git_inspect", "project_git_branches", "project_git_history",
+                "project_git_remotes", "project_git_validate", "project_git_compare",
+                "project_git_merge_preview", "project_git_merge_apply",
             })
             if names != expected_tools:
                 raise RuntimeError(f"unexpected MCP tool surface: {sorted(names)}")
