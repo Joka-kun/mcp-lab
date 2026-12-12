@@ -164,12 +164,19 @@ def _codebase_memory_summary(state_root: Path) -> dict[str, Any]:
     cbm = state_root / "codebase-memory"
     receipts = cbm / "receipts"
     count = 0
-    if receipts.is_dir():
-        try:
+    state_present = False
+    try:
+        state_present = cbm.is_dir()
+        if receipts.is_dir():
             count = sum(1 for child in receipts.iterdir() if child.is_file())
-        except OSError:
-            count = 0
-    return {"state_present": cbm.is_dir(), "receipt_count": count}
+    except OSError:
+        # The deployment state root can be container-owned (65532, mode 2710)
+        # and unreadable by the host user; Path.is_dir re-raises PermissionError
+        # (it only swallows not-found errors), so report CBM as absent rather
+        # than failing the whole host status.
+        state_present = False
+        count = 0
+    return {"state_present": state_present, "receipt_count": count}
 
 
 def host_status_snapshot(project_root: Path) -> dict[str, Any]:

@@ -202,5 +202,19 @@ class DeploymentPresentTests(unittest.TestCase):
                  patch("mcp_lab.deploy.state_root_from_env", return_value=Path(temporary) / "missing"):
                 self.assertFalse(deployment_present(Path(temporary)))
 
+
+class CodebaseMemorySummaryTests(unittest.TestCase):
+    """The host status degrades gracefully on a container-owned state root."""
+
+    def test_unreadable_state_root_reports_absent_without_raising(self):
+        from mcp_lab.status import _codebase_memory_summary
+        with tempfile.TemporaryDirectory() as temporary:
+            # Path.is_dir re-raises PermissionError (it only swallows
+            # not-found errors), which is what a container-owned state root
+            # (65532, mode 2710) triggers for the host user.
+            with patch.object(Path, "is_dir", side_effect=PermissionError(13, "Permission denied")):
+                summary = _codebase_memory_summary(Path(temporary))
+        self.assertEqual(summary, {"state_present": False, "receipt_count": 0})
+
 if __name__ == "__main__":
     unittest.main()

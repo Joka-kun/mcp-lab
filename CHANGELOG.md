@@ -6,6 +6,16 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-12
+
+### Fixed
+- `mcp-lab status` no longer crashes on a container-owned state root. The
+  Codebase Memory summary called `Path.is_dir`, which re-raises
+  `PermissionError` (it only swallows not-found errors); with the state root
+  owned by the container identity (65532, mode 2710) the host user could not
+  traverse it, so the whole host status failed with exit 2 and no JSON. The
+  summary now catches `OSError` and reports Codebase Memory as absent.
+
 ## [0.2.5] - 2026-12-12
 
 ### Fixed
