@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -148,6 +149,27 @@ class BeadsAuthoringTests(unittest.TestCase):
             store = beads.workspace_store_path(workspace_id.id)
         self.assertEqual(store, state / "beads" / workspace_id.id)
         self.assertFalse((workspace / ".beads").exists())
+
+    def test_private_directory_clears_inherited_setgid_under_setgid_parent(self):
+        # A setgid state root propagates the setgid bit to new children; the
+        # Beads directory must still end up owner-only (mode 0700), not 0o2700.
+        root = Path(self.temporary.name)
+        parent = root / "setgid-parent"
+        parent.mkdir()
+        os.chmod(parent, 0o2710)
+        store = parent / "beads"
+        self.assertTrue(beads._assert_private_directory(store, create=True))
+        self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o700)
+
+    def test_private_directory_repairs_preexisting_setgid_mode(self):
+        # An existing Beads directory left at 0o2700 by an earlier run under a
+        # setgid parent is repaired to owner-only instead of failing closed.
+        root = Path(self.temporary.name)
+        store = root / "beads-repair"
+        store.mkdir()
+        os.chmod(store, 0o2700)
+        self.assertTrue(beads._assert_private_directory(store))
+        self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o700)
 
     def test_read_only_missing_external_store_does_not_create_lock_state(self):
         root = Path(self.temporary.name)
