@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from mcp_lab import delivery, run_store
@@ -320,5 +321,102 @@ class RecordPrFormatTests(unittest.TestCase):
         find.assert_not_called()
         record.assert_not_called()
 
+class DeliveryExportTests(unittest.TestCase):
+    def _export(self, name_status, ls_files, batch):
+        run_id = "a" * 32
+        tree = "b" * 40
+        run = {
+            "status": "verified",
+            "workspace_id": "workspace-1",
+            "base_commit": "c" * 40,
+            "project_id": "project-1",
+            "attempts": [{"verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree, "summary": "ok"},
+        }
+        directory = Path("/tmp/mcp-lab-delivery-export-test")
+
+        @contextmanager
+        def locked(_run_id):
+            yield directory, run
+
+        @contextmanager
+        def scratch(_directory):
+            with tempfile.TemporaryDirectory() as temporary:
+                yield Path(temporary)
+
+        project = SimpleNamespace(id="project-1", repository="Joka-kun/mcp-lab", workspace_id="workspace-1")
+        git_calls: list[tuple] = []
+
+        def fake_git(checkout, home, *args):
+            git_calls.append(args)
+            if "--name-status" in args:
+                return name_status
+            return ls_files
+
+        large_calls: list[tuple] = []
+        def fake_large(checkout, home, *args, max_output_bytes, input=None):
+            large_calls.append((args, input))
+            return batch
+
+        with (
+            patch("mcp_lab.delivery._locked_run", locked),
+            patch("mcp_lab.delivery._workflow_scratch", scratch),
+            patch("mcp_lab.delivery._snapshot", return_value=(Path("/tmp/checkout"), Path("/tmp/home"), Path("/tmp/candidate.patch"), tree)),
+            patch("mcp_lab.delivery._git", side_effect=fake_git),
+            patch("mcp_lab.delivery._git_large", side_effect=fake_large),
+            patch("mcp_lab.delivery._read_patch", return_value=b"patch"),
+            patch("mcp_lab.projects.get_project", return_value=project),
+        ):
+            result = delivery.export_run(run_id)
+        return result, git_calls, large_calls
+
+    def test_export_batches_ls_files_and_cat_file(self):
+        content = "after\n"
+        blob_sha = hashlib.sha1(b"blob %d\0%s" % (len(content), content.encode())).hexdigest()
+        result, git_calls, large_calls = self._export(
+            "M\0value.txt\0",
+            f"100644 {blob_sha} 0\tvalue.txt\0",
+            f"{blob_sha} blob {len(content)}\n{content}\n",
+        )
+        # One diff call plus one batched ls-files; one cat-file --batch total.
+        self.assertEqual(len(git_calls), 2)
+        self.assertEqual(len(large_calls), 1)
+        self.assertEqual(large_calls[0][0], ("cat-file", "--batch"))
+        self.assertEqual(large_calls[0][1], f"{blob_sha}\n")
+        self.assertEqual(result["files"], [{
+            "action": "write", "path": "value.txt", "mode": "100644",
+            "content": content, "blob_sha": blob_sha, "size_bytes": len(content),
+        }])
+        self.assertEqual(result["total_bytes"], len(content))
+
+    def test_export_delete_needs_no_content_lookup(self):
+        result, git_calls, large_calls = self._export("D\0gone.txt\0", "", "")
+        self.assertEqual(result["files"], [{"action": "delete", "path": "gone.txt"}])
+        self.assertEqual(len(git_calls), 1)
+        self.assertEqual(large_calls, [])
+
+    def test_export_rejects_unstaged_path(self):
+        with self.assertRaisesRegex(ValueError, "not staged"):
+            self._export("M\0value.txt\0", "", "")
+
+    def test_export_rejects_binary_content(self):
+        content = "a\x00b"
+        blob_sha = hashlib.sha1(b"blob %d\0%s" % (len(content), content.encode())).hexdigest()
+        with self.assertRaisesRegex(ValueError, "binary"):
+            self._export(
+                "M\0value.txt\0",
+                f"100644 {blob_sha} 0\tvalue.txt\0",
+                f"{blob_sha} blob {len(content)}\n{content}\n",
+            )
+
+    def test_export_rejects_blob_mismatch(self):
+        content = "after\n"
+        blob_sha = "f" * 40
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            self._export(
+                "M\0value.txt\0",
+                f"100644 {blob_sha} 0\tvalue.txt\0",
+                f"{blob_sha} blob {len(content)}\n{content}\n",
+            )
 if __name__ == "__main__":
     unittest.main()
