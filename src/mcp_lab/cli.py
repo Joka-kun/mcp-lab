@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 from dataclasses import asdict
 import sqlite3
 import sys
@@ -37,6 +38,43 @@ def _parse_json_arguments(raw: str | None) -> dict[str, Any] | None:
     if not isinstance(parsed, dict):
         raise ValueError("--arguments must be a JSON object")
     return parsed
+
+
+def _require_delegation(project_root: Path) -> bool:
+    """True when state operations must run inside the Core container.
+
+    The state root is container-owned whenever the deployment installer gave it
+    to the container identity; the host CLI then delegates so the operation runs
+    as the owner. Host-owned state runs locally.
+    """
+    from mcp_lab import deploy
+    if not deploy.container_owned_state(project_root):
+        return False
+    if shutil.which("docker") is None:
+        raise ValueError(
+            "the state root is owned by the container identity but Docker is not "
+            "available; install Docker or run the command on the deployment host"
+        )
+    return True
+
+
+def _restore_delegated(project_root: Path, reference: str) -> int:
+    """Restore a backup in a deployed stack: stop Core, restore, restart, verify."""
+    from mcp_lab import deploy
+    deploy.stop_service(project_root, "mcp")
+    returncode = 0
+    try:
+        result = deploy.delegate_state_command(project_root, ["backup", "restore", reference], timeout=900)
+        _emit_native_result(result)
+        returncode = result.returncode
+    finally:
+        try:
+            deploy.start_service(project_root, "mcp")
+        except deploy.DeployError as exc:
+            print(f"mcp-lab: Core did not become ready after restore: {exc}", file=sys.stderr)
+            if returncode == 0:
+                returncode = 1
+    return returncode
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -101,20 +139,31 @@ def _parser() -> argparse.ArgumentParser:
     infra_reconcile = infra_commands.add_parser("reconcile", help="reconcile runs orphaned by a restart")
     infra_reconcile.set_defaults(handler="infra_reconcile")
 
-    backup = commands.add_parser("backup", help="create, verify or restore MCP Lab state")
+    backup = commands.add_parser("backup", help="create, list, verify or restore MCP Lab state")
     backup_commands = backup.add_subparsers(dest="backup_action", required=True)
-    for action in ("create", "verify", "restore", "restore-beads"):
-        command = backup_commands.add_parser(action)
-        command.add_argument("path", type=Path)
-        if action == "create":
-            options = command.add_mutually_exclusive_group()
-            options.add_argument("--beads-backup", type=Path, help="include a quiesced backup produced by bd")
-            options.add_argument("--sync-beads", nargs=2, metavar=("WORKSPACE_ID", "PRIVATE_BACKUP_DIR"))
-        if action == "restore-beads":
-            command.add_argument("--workspace-id", required=True)
-        if action in ("create", "restore-beads"):
-            command.add_argument("--beads-quiesced", action="store_true", help="confirm independent Beads writers are stopped")
-        command.set_defaults(handler="backup")
+    create = backup_commands.add_parser("create", help="create a backup (default: the state root's backups directory)")
+    create.add_argument("path", type=Path, nargs="?", help="destination bundle; defaults to a generated ID under <state-root>/backups")
+    options = create.add_mutually_exclusive_group()
+    options.add_argument("--beads-backup", type=Path, help="include a quiesced backup produced by bd")
+    options.add_argument("--sync-beads", nargs=2, metavar=("WORKSPACE_ID", "PRIVATE_BACKUP_DIR"))
+    create.add_argument("--beads-quiesced", action="store_true", help="confirm independent Beads writers are stopped")
+    create.set_defaults(handler="backup")
+    verify = backup_commands.add_parser("verify", help="verify a backup (default: the newest)")
+    verify.add_argument("path", type=Path, nargs="?", help="backup ID or path; defaults to the newest backup")
+    verify.set_defaults(handler="backup")
+    backup_commands.add_parser("list", help="list backups, newest first").set_defaults(handler="backup")
+    restore = backup_commands.add_parser("restore", help="restore a backup by ID or path")
+    restore.add_argument("path", type=Path)
+    restore.set_defaults(handler="backup")
+    restore_beads = backup_commands.add_parser("restore-beads", help="restore a managed Beads store")
+    restore_beads.add_argument("path", type=Path)
+    restore_beads.add_argument("--workspace-id", required=True)
+    restore_beads.add_argument("--beads-quiesced", action="store_true", help="confirm independent Beads writers are stopped")
+    restore_beads.set_defaults(handler="backup")
+
+    restore_command = commands.add_parser("restore", help="restore MCP Lab state from a backup ID or path")
+    restore_command.add_argument("backup", help="backup ID or absolute path")
+    restore_command.set_defaults(handler="restore")
 
     components = commands.add_parser("components", help="inspect or install upstream components")
     component_commands = components.add_subparsers(dest="component_action", required=True)
@@ -396,26 +445,67 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.handler == "backup":
-            from mcp_lab.backup import create_backup, restore_backup, restore_beads, verify_backup
-
+            from mcp_lab import deploy
+            delegate = _require_delegation(project_root)
+            if args.backup_action == "list":
+                if delegate:
+                    return _emit_native_result(deploy.delegate_state_command(project_root, ["backup", "list"], timeout=120))
+                from mcp_lab.backup import list_backups
+                _print_json(list_backups())
+                return 0
             if args.backup_action == "verify":
-                _print_json(verify_backup(args.path))
-            elif args.backup_action == "create":
+                reference = str(args.path) if args.path is not None else None
+                if delegate:
+                    arguments = ["backup", "verify"] + ([reference] if reference else [])
+                    return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=300))
+                from mcp_lab.backup import verify_backup, verify_latest_backup
+                _print_json(verify_backup(reference) if reference else verify_latest_backup())
+                return 0
+            if args.backup_action == "create":
                 managed = None
                 if args.sync_beads:
                     if not args.beads_quiesced:
                         raise ValueError("stop independent Beads writers and pass --beads-quiesced")
                     workspace_id, directory = args.sync_beads
                     managed = (project_root, workspace_id, Path(directory))
+                if delegate:
+                    arguments = ["backup", "create"]
+                    if args.path is not None:
+                        arguments.append(str(args.path))
+                    if args.beads_backup is not None:
+                        arguments += ["--beads-backup", str(args.beads_backup)]
+                    if managed is not None:
+                        arguments += ["--sync-beads", managed[1], str(managed[2])]
+                    if args.beads_quiesced:
+                        arguments.append("--beads-quiesced")
+                    return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=900))
+                from mcp_lab.backup import create_backup
                 path = create_backup(args.path, beads_backup=args.beads_backup, managed_beads=managed)
-                _print_json({"path": str(path)})
-            elif args.backup_action == "restore-beads":
+                _print_json({"id": path.name, "path": str(path)})
+                return 0
+            if args.backup_action == "restore-beads":
                 if not args.beads_quiesced:
                     raise ValueError("stop independent Beads writers and pass --beads-quiesced to confirm replacement")
+                if delegate:
+                    arguments = ["backup", "restore-beads", str(args.path), "--workspace-id", args.workspace_id, "--beads-quiesced"]
+                    return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=600))
+                from mcp_lab.backup import restore_beads
                 restore_beads(args.path, project_root=project_root, workspace_id=args.workspace_id)
                 _print_json({"workspace_id": args.workspace_id, "restored": True})
-            else:
-                _print_json({"path": str(restore_backup(args.path))})
+                return 0
+            reference = str(args.path)
+            if delegate:
+                return _restore_delegated(project_root, reference)
+            from mcp_lab.backup import restore_backup
+            _print_json({"id": Path(reference).name, "path": str(restore_backup(reference))})
+            return 0
+        if args.handler == "restore":
+            from mcp_lab import deploy
+            reference = args.backup
+            if _require_delegation(project_root):
+                return _restore_delegated(project_root, reference)
+            from mcp_lab.backup import restore_backup
+            _print_json({"id": Path(reference).name, "path": str(restore_backup(reference))})
             return 0
         if args.command == "project":
             from mcp_lab.projects import attach_project, get_project, inspect_github_project, list_projects
@@ -542,11 +632,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json(run)
             return 1 if args.handler != "workflow_status" and run["status"] == "failed" else 0
         if args.handler == "doctor":
-            from mcp_lab.diagnostics import build_identity, host_snapshot
+            from mcp_lab.diagnostics import doctor_report
 
-            snapshot = host_snapshot()
-            snapshot.update(build_identity())
-            _print_json(snapshot)
+            _print_json(doctor_report(project_root))
             return 0
         if args.handler == "infra_status":
             from mcp_lab.infrastructure import host_network_snapshot
@@ -619,8 +707,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json([asdict(record) for record in reconcile_interrupted_runs(channel="cli")])
             return 0
         if args.handler == "status":
-            from mcp_lab.status import lab_status_snapshot
+            from mcp_lab.status import deployment_present, host_status_snapshot, lab_status_snapshot
 
+            if deployment_present(project_root):
+                snapshot = host_status_snapshot(project_root)
+                _print_json(snapshot)
+                return 0 if snapshot.get("core", {}).get("status") == "healthy" else 1
             snapshot = lab_status_snapshot()
             _print_json(snapshot)
             return 0 if snapshot["state_status"] == "ready" else 1

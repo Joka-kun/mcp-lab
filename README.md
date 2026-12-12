@@ -239,11 +239,11 @@ Use `mcp-lab workflow cancel <run-id>` to cancel a waiting run and `workflow ret
 
 If draft publication loses its response, `mcp-lab workflow list` shows pending publication intents. Run `workflow reconcile RUN_ID` to look for the matching pull request and record its URL using GitHub reads. It exits with status 1 while the intent is pending. Publishing again requires `--confirm`.
 
-Use `mcp-lab doctor` on the operator host for CPU, disk, state directory and Docker availability indicators.
+Use `mcp-lab doctor` on the operator host for explained findings: CPU, disk, state directory, Docker availability, service and Core reachability, each stating what was checked, where it ran, why it warns, whether it is a real problem and what to do. `mcp-lab status` reports the layered host/container/component picture and never reports an unreachable Core as healthy.
 
 To qualify a prebuilt image with fresh product state and no network, run `MCP_LAB_IMAGE=mcp-lab:local bash scripts/ci/accept_clean_room.sh` on a native Docker host. It checks the engine and image architectures match, boots with a disposable state volume, verifies the bundled component health, and checks the MCP STDIO catalog with a read-only connection using the SDK inside the image. It does not build or download the image. Native ARM64 qualification requires an ARM64 Docker Engine.
 
-See [backup and recovery](docs/recovery.md) for a tested restore and rollback procedure.
+Back up and restore with ordinary commands — `mcp-lab backup create`, `backup list`, `backup verify` and `mcp-lab restore <backup-id>` — with no manual chown/chmod, env edits or full-stack stop; on a Docker deployment the host CLI runs them inside the Core container as the state owner. See [backup and recovery](docs/recovery.md) and [BACKUP_RESTORE.md](BACKUP_RESTORE.md) for the tested procedure and rollback.
 
 For a confirmed Compose update from a clean checkout, run `scripts/compose-update.sh --confirm`. It builds a candidate, rehearses the upgrade on a disposable volume, snapshots the active state, recreates the MCP service, and verifies Core and bundled component health. On a failed check it restores the prior image and snapshot. It retains the rollback image, state snapshot and a private update history in the persistent state volume.
 

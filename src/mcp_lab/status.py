@@ -61,7 +61,12 @@ def lab_status_snapshot() -> dict[str, Any]:
     from mcp_lab.state import _SCHEMA_VERSION, default_state_dir, registry_status_counts
 
     identity = stamp()
-    components = component_inventory(current_project_root(), verify_integrity=False)
+    try:
+        components = component_inventory(current_project_root(), verify_integrity=False)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        # A state or lock problem must not crash the whole status; degrade to
+        # an empty inventory so the profile reports pending instead.
+        components = []
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
     agent_side = sum(item["installation_model"] == "agent-side" for item in components)
@@ -117,3 +122,108 @@ def lab_status_snapshot() -> dict[str, Any]:
         "broker_capacity": broker_capacity,
         "effective_worker_capacity": worker_capacity,
     }
+
+
+def deployment_present(project_root: Path) -> bool:
+    """True when a Compose deployment state root exists for this checkout."""
+    from mcp_lab import deploy
+    return deploy.state_root_from_env(project_root).exists()
+
+
+def _probe_core(project_root: Path, *, running: bool | None = None) -> dict[str, Any] | None:
+    """Return the live Core status snapshot, or None when Core is unreachable."""
+    import json
+    from mcp_lab import deploy
+    if running is None:
+        running = deploy.service_running(project_root, "mcp")
+    if not running:
+        return None
+    result = deploy.compose(
+        project_root, "exec", "-T", "mcp", "mcp-lab", "status", timeout=60, check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    try:
+        snapshot = json.loads(result.stdout)
+    except ValueError:
+        return None
+    return snapshot if isinstance(snapshot, dict) else None
+
+
+def _codebase_memory_summary(state_root: Path) -> dict[str, Any]:
+    cbm = state_root / "codebase-memory"
+    receipts = cbm / "receipts"
+    count = 0
+    if receipts.is_dir():
+        try:
+            count = sum(1 for child in receipts.iterdir() if child.is_file())
+        except OSError:
+            count = 0
+    return {"state_present": cbm.is_dir(), "receipt_count": count}
+
+
+def host_status_snapshot(project_root: Path) -> dict[str, Any]:
+    """Layered host view: host environment, container runtime, components.
+
+    The three layers are kept separate so a missing host binary is never
+    reported as a missing container component. Core and Broker reachability are
+    probed honestly; an unreachable Core reports ``unreachable``, never healthy.
+    """
+    from mcp_lab import deploy
+    from mcp_lab.diagnostics import host_snapshot
+
+    state_root = deploy.state_root_from_env(project_root)
+    env = deploy.read_env(project_root)
+    mcp_running = deploy.service_running(project_root, "mcp")
+    broker_running = deploy.service_running(project_root, "broker")
+    core = _probe_core(project_root, running=mcp_running)
+    snapshot: dict[str, Any] = {
+        "product": "MCP Lab",
+        "version": __version__,
+        "installation": {
+            "status": "installed" if state_root.exists() else "not-installed",
+            "state_root": str(state_root),
+            "image": env.get("MCP_LAB_IMAGE", deploy.DEFAULT_IMAGE),
+            "state_root_owner": "container" if deploy.container_owned_state(project_root) else "host",
+        },
+        "host": host_snapshot(),
+        "services": {
+            "mcp": {
+                "running": mcp_running,
+                "health": deploy.container_health(project_root, "mcp") if mcp_running else "missing",
+            },
+            "broker": {
+                "running": broker_running,
+                "health": deploy.container_health(project_root, "broker") if broker_running else "missing",
+            },
+        },
+        "codebase_memory": _codebase_memory_summary(state_root),
+    }
+    if core is not None:
+        snapshot["core"] = {
+            "status": "healthy" if core.get("state_status") == "ready" else "degraded",
+            "state_status": core.get("state_status"),
+            "registered_workspace_count": core.get("registered_workspace_count"),
+            "workflow_queued_runs": core.get("workflow_queued_runs"),
+            "workflow_running_runs": core.get("workflow_running_runs"),
+        }
+        snapshot["mcp_connectivity"] = "connected"
+        snapshot["developer_components"] = {
+            "source": "container",
+            "profile_status": core.get("developer_profile_status"),
+            "integrity_status": core.get("component_integrity_status"),
+            "component_count": core.get("developer_component_count"),
+            "installed_count": core.get("installed_developer_component_count"),
+            "qualified_count": core.get("qualified_developer_component_count"),
+            "agent_side_count": core.get("agent_side_developer_component_count"),
+        }
+    else:
+        snapshot["core"] = {"status": "unreachable"}
+        snapshot["mcp_connectivity"] = "unreachable"
+        snapshot["developer_components"] = {
+            "source": "host",
+            "profile_status": "unknown",
+            "integrity_status": "not_checked",
+            "note": "Core is unreachable; container-side component state is unknown",
+        }
+    return snapshot

@@ -45,10 +45,23 @@ surface use `mcp-lab server run --read-only`.
 ## Verify and operate
 
 ```bash
-./mcp-lab status     # Core and component status (JSON)
-./mcp-lab doctor     # host, state and Docker indicators
+./mcp-lab status     # layered host/container/component status (JSON)
+./mcp-lab doctor     # explained host, state, Docker and service findings
 ./mcp-lab logs       # deployment logs
-./mcp-lab backup create /path/to/backup.tar.gz
 ```
+
+## Back up and restore
+
+```bash
+./mcp-lab backup create          # snapshot into <state-root>/backups, prints the ID
+./mcp-lab backup list            # available backups, newest first
+./mcp-lab backup verify          # verify the newest backup
+./mcp-lab restore <backup-id>    # restore by ID; saves the current state for rollback
+```
+
+These are ordinary commands: no manual `chown`/`chmod`, no `.env` or Compose
+edits and no full-stack stop. On a Docker deployment the host CLI runs them
+inside the Core container so they act as the state owner. See
+[BACKUP_RESTORE.md](BACKUP_RESTORE.md).
 
 Full command reference: [INSTALL.md](INSTALL.md) and [CONFIGURATION.md](CONFIGURATION.md).

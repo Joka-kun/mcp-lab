@@ -1,7 +1,9 @@
 # MCP Lab — Troubleshooting
 
-Start with `./mcp-lab doctor` (host, state and Docker indicators) and
-`./mcp-lab logs`.
+Start with `./mcp-lab doctor` (explained host, state, Docker and service
+findings) and `./mcp-lab logs`. `./mcp-lab status` reports the layered
+host/container/component picture; every doctor finding states what was checked,
+where it ran, why it warns, whether it is a real problem and what to do.
 
 ## Install fails
 
@@ -45,10 +47,32 @@ The deployment declares scoped `safe.directory` via `GIT_CONFIG_*`; on custom
 overrides add the repository path to that allowlist (see
 deploy/compose.minipc.yaml for the pattern).
 
+## Status reports `partial`, or components look missing
+
+Developer components (Beads, OpenSpec, Codebase Memory, Superpowers) are
+installed **inside the Core container**, not on the host. `./mcp-lab status`
+therefore reads the inventory from the live container and labels its source; a
+missing host binary is not a fault. If Core is unreachable, status reports the
+container side as `unknown` instead of guessing. Superpowers is agent-side and
+counts through its qualification alone — it never needs a host binary.
+
 ## State directory permission errors
 
-`MCP Lab state path must be owner-only` — the state directory is not 0700.
-`chmod 700` it, or point `MCP_LAB_STATE_DIR`/`MCP_LAB_STATE_ROOT` elsewhere.
+`MCP Lab state path must be owner-only` — the state directory is not 0700. On a
+Docker deployment the state root is intentionally owned by the container
+identity (65532:65532); backup, restore, list, verify and status delegate to
+the container, so you do not chown/chmod it by hand. For a host-owned state
+directory, `chmod 700` it, or point `MCP_LAB_STATE_DIR`/`MCP_LAB_STATE_ROOT`
+elsewhere.
+
+## Backup or restore fails
+
+- `state is busy with maintenance` — an active write operation holds the
+  barrier; re-run once it completes.
+- `not enough disk space` — free space under `<state-root>` and re-run.
+- `backup not found` — check `./mcp-lab backup list` for the ID.
+- A restore that fails partway moves the saved state back, so the original data
+  stays available; the previous state is under `<state-root>/pre-restore-*`.
 
 ## Update failed
 

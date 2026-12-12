@@ -1,4 +1,10 @@
-"""Private, verified snapshots of MCP Lab state."""
+"""Private, verified snapshots of MCP Lab state.
+
+Backups live under the state root's ``backups`` directory by default and are
+addressed by a stable sortable ID. State operations run as the owner of the
+state root: the host CLI delegates to the Core container when the state root is
+container-owned (see ``mcp_lab.deploy``), so no manual chown/chmod is needed.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -8,16 +14,51 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+import uuid
 from collections.abc import Callable
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 from mcp_lab import run_store
 from mcp_lab._process import run_bounded_process
 from mcp_lab.state import (
-    WORKFLOW_SCRATCH, _assert_owned_private, default_state_dir, maintenance_lock,
-    private_state_dir, remove_workflow_scratch, resolve_workspace,
+    WORKFLOW_SCRATCH, _SCHEMA_VERSION, _assert_owned_private, default_state_dir,
+    maintenance_lock, private_state_dir, remove_workflow_scratch, resolve_workspace,
 )
+
+BACKUP_DIRNAME = "backups"
+BACKUP_ID_PREFIX = "backup-"
+_LOCK_TIMEOUT_SECONDS = 30.0
+_DISK_HEADROOM_BYTES = 64 << 20
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def default_backup_dir() -> Path:
+    """The state root's backups directory; created on demand by the commands."""
+    return private_state_dir().parent / BACKUP_DIRNAME
+
+
+def new_backup_id() -> str:
+    return f"{BACKUP_ID_PREFIX}{_utc_stamp()}-{uuid.uuid4().hex[:4]}"
+
+
+def _directory_size(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            total += path.stat().st_size
+    return total
+
+
+def _remove(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
 
 
 def _inventory(root: Path, *, hash_files: bool = True, owner_only: bool = True) -> dict[str, str]:
@@ -144,11 +185,16 @@ def _beads_runner(
 
 
 def create_backup(
-    destination: Path, *, beads_backup: Path | None = None,
+    destination: Path | None = None, *, beads_backup: Path | None = None,
     managed_beads: tuple[Path, str, Path] | None = None,
 ) -> Path:
     source = private_state_dir()
-    destination = destination.parent.resolve(strict=True) / destination.name
+    if destination is None:
+        directory = default_backup_dir()
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        destination = directory / new_backup_id()
+    else:
+        destination = destination.parent.resolve(strict=True) / destination.name
     if destination.is_relative_to(source) or destination.exists() or destination.is_symlink():
         raise ValueError("choose a new backup destination outside the active state directory")
     if managed_beads is not None:
@@ -167,7 +213,19 @@ def create_backup(
             raise ValueError("keep the native backup and bundle outside the workspace and active state")
     if beads_backup is not None and destination.is_relative_to(beads_backup.resolve(strict=True)):
         raise ValueError("choose a destination outside the Beads backup directory")
-    with maintenance_lock(exclusive=True), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+
+    cbm_source = source.parent / "codebase-memory"
+    needed = _directory_size(source)
+    if cbm_source.is_dir():
+        needed += _directory_size(cbm_source)
+    free = shutil.disk_usage(destination.parent).free
+    if free < needed + _DISK_HEADROOM_BYTES:
+        raise ValueError(
+            f"not enough disk space for the backup: need about {needed + _DISK_HEADROOM_BYTES} bytes, "
+            f"have {free}"
+        )
+
+    with maintenance_lock(exclusive=True, timeout=_LOCK_TIMEOUT_SECONDS), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         bundle = Path(temp) / "bundle"
         bundle.mkdir(mode=0o700)
         content = bundle / "state"
@@ -198,11 +256,15 @@ def create_backup(
         # Codebase Memory receipts and state live beside the registry under the
         # shared .state root; capture them (minus the transient runtime locks)
         # so a restore rebuilds the freshness evidence, not just the registry.
-        cbm_source = source.parent / "codebase-memory"
         cbm_destination = bundle / "codebase-memory"
         if cbm_source.is_dir():
             shutil.copytree(cbm_source, cbm_destination, ignore=shutil.ignore_patterns("runtime"))
-        manifest = {"schema": 1, "state_dir": str(source), "files": _inventory(content)}
+        manifest = {
+            "schema": 1,
+            "state_dir": str(source),
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "files": _inventory(content),
+        }
         if cbm_destination.is_dir():
             manifest["codebase_memory_files"] = _inventory(cbm_destination, owner_only=False)
         if managed_beads is not None:
@@ -228,9 +290,10 @@ def _read_manifest(bundle: Path) -> dict:
     receipt = bundle / "manifest.json"
     _assert_owned_private(receipt, directory=False)
     manifest = json.loads(receipt.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+        raise ValueError("unsupported backup manifest schema version")
     if (
         not isinstance(manifest, dict)
-        or manifest.get("schema") != 1
         or not isinstance(manifest.get("state_dir"), str)
         or not isinstance(manifest.get("files"), dict)
         or "state.sqlite3" not in manifest["files"]
@@ -243,7 +306,46 @@ def _read_manifest(bundle: Path) -> dict:
     return manifest
 
 
-def verify_backup(bundle: Path) -> dict:
+def resolve_backup(reference: Path | str) -> Path:
+    """Resolve a backup ID or path to an absolute bundle directory."""
+    path = Path(reference)
+    if path.exists() or path.is_symlink():
+        return path
+    candidate = default_backup_dir() / str(reference)
+    if candidate.is_dir():
+        return candidate
+    raise ValueError(f"backup not found: {reference}")
+
+
+def list_backups() -> list[dict]:
+    """List valid backup bundles in the default directory, newest first."""
+    directory = default_backup_dir()
+    if not directory.is_dir():
+        return []
+    items = []
+    for child in sorted(directory.iterdir()):
+        receipt = child / "manifest.json"
+        if not child.is_dir() or not receipt.is_file():
+            continue
+        try:
+            manifest = json.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+            continue
+        items.append({
+            "id": child.name,
+            "path": str(child),
+            "created_at": manifest.get("created_at"),
+            "state_dir": manifest.get("state_dir"),
+            "file_count": len(manifest.get("files") or {}),
+        })
+    items.sort(key=lambda item: str(item["id"]), reverse=True)
+    return items
+
+
+def verify_backup(reference: Path | str) -> dict:
+    bundle = resolve_backup(reference)
     manifest = _read_manifest(bundle)
     content = (bundle / "state").absolute()
     if _inventory(content) != manifest["files"]:
@@ -256,44 +358,92 @@ def verify_backup(bundle: Path) -> dict:
     return manifest
 
 
-def restore_backup(bundle: Path) -> Path:
+def verify_latest_backup() -> dict:
+    items = list_backups()
+    if not items:
+        raise ValueError("no backups found to verify")
+    return verify_backup(items[0]["path"])
+
+
+def _check_restore_compatibility(manifest: dict, bundle: Path) -> None:
+    if manifest.get("schema") != 1:
+        raise ValueError("unsupported backup schema version")
+    database = bundle / "state" / "state.sqlite3"
+    try:
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            version = int(db.execute("PRAGMA user_version").fetchone()[0])
+    except sqlite3.Error as exc:
+        raise ValueError("backup database is not readable") from exc
+    if version > _SCHEMA_VERSION:
+        raise ValueError(
+            f"backup schema version {version} is newer than the supported {_SCHEMA_VERSION}"
+        )
+
+
+def _rollback_restore(
+    destination: Path, saved_state: Path | None,
+    cbm_destination: Path, saved_cbm: Path | None,
+) -> None:
+    """Undo a partial publish so the saved state stays available."""
+    if destination.exists() or destination.is_symlink():
+        _remove(destination)
+    if saved_state is not None:
+        saved_state.rename(destination)
+    if cbm_destination.exists() or cbm_destination.is_symlink():
+        _remove(cbm_destination)
+    if saved_cbm is not None:
+        saved_cbm.rename(cbm_destination)
+
+
+def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT_SECONDS) -> Path:
+    bundle = resolve_backup(reference)
     manifest = _read_manifest(bundle)
+    _check_restore_compatibility(manifest, bundle)
     configured = default_state_dir()
     destination = configured.parent.resolve(strict=True) / configured.name
     if str(destination) != manifest["state_dir"]:
         raise ValueError("restore requires the original absolute MCP Lab state path")
-    if destination.exists() or destination.is_symlink():
-        raise ValueError("stop MCP Lab and move the current state aside before restoring")
     has_cbm = "codebase_memory_files" in manifest
-    cbm_source = bundle / "codebase-memory"
     cbm_destination = destination.parent / "codebase-memory"
-    if has_cbm and (cbm_destination.exists() or cbm_destination.is_symlink()):
-        raise ValueError("move the current Codebase Memory state aside before restoring")
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-        staged = Path(temp) / "state"
-        _inventory(bundle / "state", hash_files=False)
-        shutil.copytree(bundle / "state", staged)
-        if _inventory(staged) != manifest["files"]:
-            raise ValueError("backup manifest or file checksums do not match")
-        _check_database(staged / "state.sqlite3")
-        # Stage and verify Codebase Memory before publishing the state so a
-        # checksum mismatch cannot leave the state published without its cbm.
-        staged_cbm = None
-        if has_cbm:
-            staged_cbm = Path(temp) / "codebase-memory"
-            shutil.copytree(cbm_source, staged_cbm)
-            if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
-                raise ValueError("Codebase Memory backup checksums do not match")
-        staged.rename(destination)
-        if staged_cbm is not None:
-            staged_cbm.rename(cbm_destination)
+    stamp = _utc_stamp()
+    with maintenance_lock(exclusive=True, timeout=lock_timeout):
+        saved_state = None
+        saved_cbm = None
+        if destination.exists() or destination.is_symlink():
+            saved_state = destination.parent / f"pre-restore-{stamp}"
+            destination.rename(saved_state)
+        if has_cbm and (cbm_destination.exists() or cbm_destination.is_symlink()):
+            saved_cbm = cbm_destination.parent / f"pre-restore-cbm-{stamp}"
+            cbm_destination.rename(saved_cbm)
+        try:
+            with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+                staged = Path(temp) / "state"
+                _inventory(bundle / "state", hash_files=False)
+                shutil.copytree(bundle / "state", staged)
+                if _inventory(staged) != manifest["files"]:
+                    raise ValueError("backup manifest or file checksums do not match")
+                _check_database(staged / "state.sqlite3")
+                # Stage and verify Codebase Memory before publishing the state so a
+                # checksum mismatch cannot leave the state published without its cbm.
+                staged_cbm = None
+                if has_cbm:
+                    staged_cbm = Path(temp) / "codebase-memory"
+                    shutil.copytree(bundle / "codebase-memory", staged_cbm)
+                    if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
+                        raise ValueError("Codebase Memory backup checksums do not match")
+                staged.rename(destination)
+                if staged_cbm is not None:
+                    staged_cbm.rename(cbm_destination)
+        except Exception:
+            _rollback_restore(destination, saved_state, cbm_destination, saved_cbm)
+            raise
     return destination
 
 
 def restore_beads(bundle: Path, *, project_root: Path, workspace_id: str) -> None:
     _, workspace = resolve_workspace(workspace_id)
     bundle = bundle.absolute()
-    with maintenance_lock(exclusive=True), tempfile.TemporaryDirectory(dir=private_state_dir()) as temp:
+    with maintenance_lock(exclusive=True, timeout=_LOCK_TIMEOUT_SECONDS), tempfile.TemporaryDirectory(dir=private_state_dir()) as temp:
         manifest = verify_backup(bundle)
         if manifest.get("beads_workspace") != {"id": workspace_id, "path": str(workspace)}:
             raise ValueError("Beads restore requires a managed backup for the original registered workspace")

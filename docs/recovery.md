@@ -12,21 +12,26 @@ orphaned, so no aggregate budget leaks after a crash. See
 
 ## Execution state
 
-Run `mcp-lab backup create /absolute/new-bundle` to capture SQLite and workflow
-artifacts under the maintenance lock. An active operation can make backup
-report that the state is busy. Run `mcp-lab backup verify /absolute/new-bundle`
-to check file checksums and SQLite integrity. Backup maintenance also removes
-marked submission files with no committed SQLite run. Recorded runs and
-legacy receipts remain in the snapshot. Disposable checkout files left by
-review or delivery are removed under the maintenance lock. Review logs
-remain available.
+Run `mcp-lab backup create` to capture SQLite and workflow artifacts under the
+maintenance lock into `<state-root>/backups/` with a stable ID (or pass an
+explicit destination). An active operation can make backup report that the
+state is busy. Run `mcp-lab backup verify` (newest) or
+`mcp-lab backup verify <id|path>` to check file checksums and SQLite
+integrity. Backup maintenance also removes marked submission files with no
+committed SQLite run. Recorded runs and legacy receipts remain in the snapshot.
+Disposable checkout files left by review or delivery are removed under the
+maintenance lock. Review logs remain available.
 
-Before restoring, stop MCP Lab and move the current state directory aside for
-rollback. Set `MCP_LAB_STATE_DIR` to the original absolute path and run
-`mcp-lab backup restore /absolute/new-bundle`. The command verifies and stages
-the snapshot before publishing it. Check the registry and `mcp-lab workflow
-status RUN_ID` before restarting the coordinator. Keep the previous state
-until the restored runs and artifacts have been checked.
+Restore with `mcp-lab restore <backup-id>` (or an absolute path). The command
+verifies and stages the snapshot before publishing it, saves the current state
+aside to `<state-root>/pre-restore-<stamp>` for rollback, and takes the
+exclusive maintenance barrier so active writes are coordinated without
+stopping the whole stack. In a deployed stack it restarts only the `mcp`
+service and probes Core, Broker and the index state before confirming. If any
+step fails, the saved state is moved back so the original data stays
+available. Check the registry and `mcp-lab workflow status RUN_ID` after a
+restore; keep the `pre-restore-*` state until the restored runs and artifacts
+have been checked.
 
 ## Managed Beads capture and restore
 

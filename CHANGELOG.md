@@ -6,6 +6,38 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-12
+
+### Added
+- One-command backup/restore UX: `mcp-lab backup create` (default
+  `<state-root>/backups/<id>`), `backup list`, `backup verify` (newest or by
+  ID/path) and top-level `mcp-lab restore <backup-id>`. Restore verifies the
+  archive first, checks schema compatibility, saves the current state aside for
+  rollback, takes the maintenance barrier, restores registry/runs/Codebase
+  Memory and recovers on partial failure.
+- Container delegation: when the state root is owned by the container identity,
+  the host CLI runs backup/restore/list/verify inside the existing Core
+  container (running service or a short-lived process), so operations run as the
+  correct owner with no manual chown/chmod, env edits, Compose edits or
+  full-stack stop.
+- Layered host `status`: host environment, container runtime and developer
+  components are reported separately; Core/Broker reachability is probed
+  honestly (unreachable, never healthy); `developer_profile_status` is read
+  from the live container.
+- `doctor` explained findings: each states what was checked, where, why it
+  warns, whether it is a real problem and the operator action.
+
+### Changed
+- `maintenance_lock` accepts a bounded wait so backup/restore coordinate active
+  writes instead of failing immediately.
+- `lab_status_snapshot` degrades gracefully when the component inventory
+  cannot be read instead of crashing.
+
+### Fixed
+- Backup IDs are microsecond-stamped and monotonic; `backup list` is
+  newest-first. Restore over existing state no longer requires a manual
+  move-aside.
+
 ## [0.2.3] - 2026-12-12
 
 ### Fixed

@@ -390,3 +390,73 @@ def uninstall(root: Path, *, purge: bool = False, confirmed: bool = False) -> No
                     ) from None
                 _run(root, [sudo, "rm", "-rf", str(state_root)], timeout=120)
         print(f"mcp-lab: removed state root {state_root}", flush=True)
+
+
+def state_root_from_env(root: Path) -> Path:
+    """The deployment state root recorded in the checkout .env."""
+    return Path(read_env(root).get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT))
+
+
+def container_owned_state(root: Path) -> bool:
+    """True when the deployment state root is owned by the container identity.
+
+    The host CLI cannot safely operate on such state directly (the ownership
+    checks require the invoking user), so state operations are delegated to the
+    Core container, which runs as that identity. Host-owned state returns False
+    and keeps executing locally.
+    """
+    state_root = state_root_from_env(root)
+    if not state_root.exists():
+        return False
+    try:
+        info = state_root.stat()
+    except OSError:
+        return False
+    return info.st_uid != os.getuid()
+
+
+def service_running(root: Path, service: str) -> bool:
+    container = _container_id(root, service)
+    if not container:
+        return False
+    result = _run(
+        root, ["docker", "inspect", "--format", "{{.State.Running}}", container],
+        timeout=30, check=False,
+    )
+    return result.stdout.strip() == "true"
+
+
+def container_health(root: Path, service: str) -> str:
+    """Docker health of a service container: healthy/unhealthy/starting/missing."""
+    container = _container_id(root, service)
+    if not container:
+        return "missing"
+    result = _run(
+        root, ["docker", "inspect", "--format", "{{.State.Health.Status}}", container],
+        timeout=30, check=False,
+    )
+    return result.stdout.strip() or "unknown"
+
+
+def delegate_state_command(
+    root: Path, arguments: list[str], *, timeout: float = 600.0, service: str = "mcp",
+) -> ProcessResult:
+    """Run ``mcp-lab <arguments>`` inside the Core container as its owner.
+
+    Uses the running service when it is up, otherwise a short-lived isolated
+    process from the same image. ``arguments`` omits the ``mcp-lab`` prefix;
+    the image entrypoint supplies it for ``run`` and the explicit command for
+    ``exec``.
+    """
+    if service_running(root, service):
+        return compose(root, "exec", "-T", service, "mcp-lab", *arguments, timeout=timeout)
+    return compose(root, "run", "--rm", "-T", service, *arguments, timeout=timeout)
+
+
+def stop_service(root: Path, service: str) -> None:
+    compose(root, "stop", service, timeout=120)
+
+
+def start_service(root: Path, service: str, *, timeout: float = READY_TIMEOUT_SECONDS) -> None:
+    compose(root, "up", "-d", service, timeout=300)
+    wait_ready(root, timeout=timeout)
