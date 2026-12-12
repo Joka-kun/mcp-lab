@@ -112,7 +112,7 @@ Every native CLI adapter must use a fixed executable and operation-to-argv mappi
 | Codebase Memory index receipts and lock files | MCP Lab project-local state; directories 0700 and files 0600 |
 | Secrets | Supported secret files/references outside Git |
 
-The workspace database defaults to XDG_STATE_HOME/mcp-lab/state.sqlite3, or ~/.local/state/mcp-lab/state.sqlite3 when XDG state is unset. MCP_LAB_STATE_DIR can explicitly override the directory and must be absolute. The state directory and database are owner-only (0700/0600). The database is embedded in the Core process; no database server, Home Lab service or external registry is required. The initial schema stores workspace IDs, display names, canonical directory paths and creation timestamps only. It does not store project contents or secrets.
+The workspace database defaults to XDG_STATE_HOME/mcp-lab/state.sqlite3, or ~/.local/state/mcp-lab/state.sqlite3 when XDG state is unset. MCP_LAB_STATE_DIR can explicitly override the directory and must be absolute. The state directory and database are owner-only (0700/0600). The database is embedded in the Core process; no database server, Home Lab service or external registry is required. Schema v8 stores workspace and project registrations, workflow run/event history, component activations, the infrastructure target/plan/run/lease/event tables and Compose project metadata — lifecycle metadata only. It does not store project contents or secrets.
 
 Downloaded component binaries and installation receipts remain in project-local ignored state under the selected MCP Lab root. No downloaded binaries, caches or model artifacts are committed to Git.
 

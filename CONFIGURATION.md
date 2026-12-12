@@ -20,6 +20,9 @@ reads it automatically.
 | `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Default profile ID selected by the agent. |
 | `MCP_LAB_REVIEWER` | empty | Absolute path of the independent reviewer inside the worker image. |
 | `MCP_LAB_PROJECTS_ROOT` | empty | Registered-project catalog root for local Git publication. |
+| `MCP_LAB_DOCKER_CONTEXT` | empty | Docker context name (ssh:// endpoint) for the read-only `docker_inventory` integration. |
+| `MCP_LAB_DOCKER_CONTEXTS` | empty | Comma-separated context list; same semantics as the singular variable. |
+| `MCP_LAB_GIT_SAFE_COUNT/KEY_0/VALUE_0` | empty | Targeted Git `safe.directory` exceptions passed through to Core/Broker for repositories owned by another user. |
 
 ## Worker test profiles
 

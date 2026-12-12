@@ -861,7 +861,6 @@ def install_component(
 _INTEGRITY_VERIFIED = "verified"
 _INTEGRITY_MISMATCH = "mismatch"
 _INTEGRITY_UNAVAILABLE = "unavailable"
-_INTEGRITY_NOT_APPLICABLE = "not_applicable"
 
 # Process-local digest cache for vendored skill files, keyed by the same file
 # identity used for binaries; replacing or modifying a skill invalidates it.

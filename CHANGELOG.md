@@ -6,10 +6,54 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
-### Added
+## [0.2.1] - 2026-12-12
 
-## [Unreleased]
+### Fixed
 
+- `developer_profile_status`: the agent-side Superpowers component no longer
+  blocks profile readiness — it counts through its qualification, while a real
+  integrity violation (or an integrity state that cannot be verified) still
+  prevents the profile from being reported as qualified. Binary and agent-side
+  components keep separate counters; `installed` stays false for agent-side by
+  design. Regression tests cover every state.
+- `compose-update.sh`: the update audit record was passed the state root
+  directory instead of `update-history.jsonl`, so every update/rollback raised
+  IsADirectoryError and the history file promised by docs/recovery.md was never
+  created. Concurrent runs are now serialized by a checkout-local flock; INT
+  and TERM exit with 130/143 instead of a possibly-zero status; a broker
+  rollback whose health check fails now reports failure instead of success.
+- `backup`: `_copy_runs` cleaned the live runs directory before the bundle was
+  finalized — a later failure left the state mutated with no backup; the
+  cleanup now applies to the copy. `restore_backup` stages and verifies Codebase
+  Memory before publishing the state, so a checksum mismatch cannot leave the
+  state published without its cbm.
+- `broker`: a truncated or non-JSON broker reply raised JSONDecodeError instead
+  of BrokerError, crashing the coordinator dispatch cycle.
+- `beads`: `_owned_issue` ran the same `bd show` twice per operation.
+- `delivery`: candidate export issued two Git subprocesses per file; it now
+  uses one batched `ls-files` and one `cat-file --batch` (O(1) subprocesses),
+  with the same per-file and aggregate limits.
+- `_process`: a child that never drained its stdin could block the runner
+  forever on a full pipe; the write is now bounded by the process deadline.
+- `deploy`: `.env` upserts are atomic (temp file + rename); the getent probe
+  uses the shared bounded process runner.
+
+### Changed
+
+- Declared the direct dependencies `anyio==4.16.0` and `pydantic==2.14.3`
+  (previously only transitive via `mcp`).
+- Documented `MCP_LAB_DOCKER_CONTEXT(S)` and `MCP_LAB_GIT_SAFE_*` in
+  `.env.example` and CONFIGURATION.md.
+
+### Removed
+
+- Dead `scripts/benchmarks/benchmark_worker_scaling.py` (zero references).
+- Dead constant `_INTEGRITY_NOT_APPLICABLE` in `artifacts.py`.
+
+### Docs
+
+- `docs/architecture.md`: the schema description now matches the real v8
+  schema (11 tables) instead of the initial three-column claim.
 ## [0.2.0] - 2026-12-12
 - `./mcp-lab` root wrapper: materialises the pinned uv runtime and delegates
   to the CLI; the single entry point for installation and operation.

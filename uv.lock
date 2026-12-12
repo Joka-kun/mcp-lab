@@ -243,11 +243,17 @@ name = "mcp-lab"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "mcp" },
+    { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mcp", specifier = "==2.3.0" }]
+requires-dist = [
+    { name = "anyio", specifier = "==4.16.0" },
+    { name = "mcp", specifier = "==2.3.0" },
+    { name = "pydantic", specifier = "==2.14.3" },
+]
 
 [[package]]
 name = "mcp-types"
