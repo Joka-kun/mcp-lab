@@ -6,6 +6,15 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-12
+
+### Fixed
+
+- `./mcp-lab` wrapper: pin uv to the version required by the lock before
+  the first sync. The generic astral installer provides the newest uv,
+  which refuses to sync the locked runtime, so a fresh-host install failed
+  until uv was manually downgraded. Surfaced by the clean-VM E2E of the
+  v0.2.1 release.
 ## [0.2.1] - 2026-12-12
 
 ### Fixed
