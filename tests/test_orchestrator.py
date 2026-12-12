@@ -54,6 +54,18 @@ class LocalWorkflowTests(unittest.TestCase):
         self.patch = self.root / "candidate.patch"
         self.patch.write_text(_PATCH)
         self.workspace = register_workspace("local", self.repo).id
+    def test_directory_clears_inherited_setgid_on_runs(self):
+        # A setgid state root propagates the setgid bit to runs/; the run
+        # directory must be forced back to owner-only mode 0700.
+        from mcp_lab.orchestrator import _directory
+
+        runs = self.root / "state" / "runs"
+        runs.mkdir(parents=True)
+        os.chmod(runs, 0o2700)
+        directory = _directory("a" * 32)
+        self.assertEqual(directory, runs / ("a" * 32))
+        self.assertEqual(runs.stat().st_mode & 0o7777, 0o700)
+
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, text=True, timeout=10).strip()
