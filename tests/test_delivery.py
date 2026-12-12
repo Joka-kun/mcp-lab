@@ -370,6 +370,27 @@ class DeliveryExportTests(unittest.TestCase):
             result = delivery.export_run(run_id)
         return result, git_calls, large_calls
 
+    def test_parse_cat_file_batch_handles_utf8_empty_and_repeated_blobs(self):
+        content = "before" + chr(0x1f642)
+        content_bytes = content.encode("utf-8")
+        content_sha = hashlib.sha256(
+            b"blob " + str(len(content_bytes)).encode("ascii") + b"\0" + content_bytes
+        ).hexdigest()
+        empty_sha = hashlib.sha256(b"blob 0\0").hexdigest()
+        newline = chr(10)
+        batch = (
+            content_sha + " blob " + str(len(content_bytes)) + newline
+            + content + newline
+            + empty_sha + " blob 0" + newline + newline
+            + content_sha + " blob " + str(len(content_bytes)) + newline
+            + content + newline
+        )
+
+        self.assertEqual(
+            delivery._parse_cat_file_batch(batch, [content_sha, empty_sha, content_sha]),
+            {content_sha: content, empty_sha: ""},
+        )
+
     def test_export_batches_ls_files_and_cat_file(self):
         content = "after\n"
         blob_sha = hashlib.sha1(b"blob %d\0%s" % (len(content), content.encode())).hexdigest()
@@ -388,6 +409,53 @@ class DeliveryExportTests(unittest.TestCase):
             "content": content, "blob_sha": blob_sha, "size_bytes": len(content),
         }])
         self.assertEqual(result["total_bytes"], len(content))
+
+    def test_export_uses_byte_lengths_for_multibyte_blobs_in_one_batch(self):
+        first = "text: \u043f\u0440\u0438\u0432\u0435\u0442 \U0001f600\n"
+        second = "second file\n"
+        contents = [first, second]
+        shas = [
+            hashlib.sha1(
+                b"blob " + str(len(content.encode("utf-8"))).encode("ascii")
+                + b"\0" + content.encode("utf-8")
+            ).hexdigest()
+            for content in contents
+        ]
+        paths = ["first.txt", "second.txt"]
+        name_status = "M\0first.txt\0M\0second.txt\0"
+        ls_files = "".join(
+            f"100644 {sha} 0\t{path}\0" for sha, path in zip(shas, paths)
+        )
+        batch = "".join(
+            f"{sha} blob {len(content.encode('utf-8'))}\n{content}\n"
+            for sha, content in zip(shas, contents)
+        )
+
+        result, git_calls, large_calls = self._export(name_status, ls_files, batch)
+
+        self.assertEqual(len(git_calls), 2)
+        self.assertEqual(len(large_calls), 1)
+        self.assertEqual([item["content"] for item in result["files"]], contents)
+        self.assertEqual([item["size_bytes"] for item in result["files"]], [
+            len(content.encode("utf-8")) for content in contents
+        ])
+        self.assertEqual(result["total_bytes"], sum(
+            len(content.encode("utf-8")) for content in contents
+        ))
+
+    def test_cat_file_batch_rejects_malformed_and_truncated_framing(self):
+        sha = "a" * 40
+        malformed = (
+            f"{'b' * 40} blob 1\nx\n",
+            f"{sha} tree 1\nx\n",
+            f"{sha} blob +1\nx\n",
+            f"{sha} blob 1\nx!",
+            f"{sha} blob 2\nx\n",
+            f"{sha} blob 1\nx\nextra",
+        )
+        for batch in malformed:
+            with self.subTest(batch=batch), self.assertRaises(ValueError):
+                delivery._parse_cat_file_batch(batch, [sha])
 
     def test_export_delete_needs_no_content_lookup(self):
         result, git_calls, large_calls = self._export("D\0gone.txt\0", "", "")

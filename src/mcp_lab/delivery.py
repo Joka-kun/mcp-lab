@@ -162,29 +162,38 @@ def _parse_cat_file_batch(batch: str, blob_shas: list[str]) -> dict[str, str]:
     blob. Cumulative sizes are bounded here so a pathological candidate
     cannot make the batch exceed the export aggregate limit by much.
     """
+    raw = batch.encode("utf-8")
     result: dict[str, str] = {}
     position = 0
     cumulative = 0
     for sha in blob_shas:
-        header_end = batch.find("\n", position)
+        header_end = raw.find(b"\n", position)
         if header_end < 0:
             raise ValueError("Git cat-file --batch output is truncated")
-        header = batch[position:header_end]
+        header = raw[position:header_end]
         position = header_end + 1
-        parts = header.split(" ")
-        if len(parts) != 3 or parts[0] != sha:
+        parts = header.split(b" ")
+        if len(parts) != 3 or parts[0] != sha.encode("ascii") or parts[1] != b"blob":
             raise ValueError("Git cat-file --batch returned an unexpected record")
-        if parts[1] == "missing":
-            raise ValueError(f"candidate blob is missing from the Git object store: {sha}")
+        if not parts[2] or not re.fullmatch(rb"[0-9]+", parts[2]):
+            raise ValueError("Git cat-file --batch returned an invalid blob size")
         size = int(parts[2])
         if size > _EXPORT_FILE_LIMIT:
             raise ValueError(f"candidate file exceeds the 256 KiB export limit: {sha}")
         cumulative += size
         if cumulative > _EXPORT_AGGREGATE_LIMIT + 64 * 1024:
             raise ValueError("candidate export exceeds the 2 MiB aggregate limit")
-        content = batch[position:position + size]
-        position += size + 1
+        payload_end = position + size
+        if payload_end >= len(raw) or raw[payload_end:payload_end + 1] != b"\n":
+            raise ValueError("Git cat-file --batch output is truncated or malformed")
+        try:
+            content = raw[position:payload_end].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Git cat-file --batch returned invalid UTF-8 content") from exc
         result[sha] = content
+        position = payload_end + 1
+    if position != len(raw):
+        raise ValueError("Git cat-file --batch output contains trailing data")
     return result
 
 
