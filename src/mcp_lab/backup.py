@@ -51,23 +51,33 @@ def _check_database(path: Path) -> None:
             raise ValueError("backup SQLite integrity check failed")
 
 
+def _clean_uncommitted_runs(runs: Path, snapshot: Path) -> None:
+    """Drop submission markers and run directories the registry never committed."""
+    pending = tuple(runs.glob(run_store.SUBMISSION_PREFIX + "*"))
+    if not pending:
+        return
+    with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as db:
+        for marker in pending:
+            run_id = marker.name.removeprefix(run_store.SUBMISSION_PREFIX)
+            if not run_store.RUN_ID.fullmatch(run_id) or not marker.is_file():
+                continue
+            directory = runs / run_id
+            legacy = directory / "run.json"
+            if directory.is_dir() and not legacy.exists():
+                row = db.execute("SELECT 1 FROM workflow_runs WHERE id = ?", (run_id,)).fetchone()
+                if row is None:
+                    shutil.rmtree(directory)
+            marker.unlink()
+
+
 def _copy_runs(source: Path, destination: Path, snapshot: Path) -> None:
     _inventory(source, hash_files=False)
-    pending = tuple(source.glob(run_store.SUBMISSION_PREFIX + "*"))
-    if pending:
-        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as db:
-            for marker in pending:
-                run_id = marker.name.removeprefix(run_store.SUBMISSION_PREFIX)
-                if not run_store.RUN_ID.fullmatch(run_id) or not marker.is_file():
-                    continue
-                directory = source / run_id
-                legacy = directory / "run.json"
-                if directory.is_dir() and not legacy.exists():
-                    row = db.execute("SELECT 1 FROM workflow_runs WHERE id = ?", (run_id,)).fetchone()
-                    if row is None:
-                        shutil.rmtree(directory)
-                marker.unlink()
+    # Copy first and clean the copy: mutating the live runs directory before
+    # the bundle is finalized would leave the state changed with no backup if
+    # a later create_backup step fails. The live directory is cleaned only
+    # after the bundle rename succeeds (see create_backup).
     shutil.copytree(source, destination)
+    _clean_uncommitted_runs(destination, snapshot)
 
 
 def _copy_beads_backup(source: Path, destination: Path) -> None:
@@ -206,6 +216,9 @@ def create_backup(
         receipt.touch(mode=0o600)
         receipt.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         bundle.rename(destination)
+        # The bundle is durable: now clean the live runs directory. The
+        # snapshot database lives inside the published bundle.
+        _clean_uncommitted_runs(runs, destination / "state" / source_db.name)
     return destination
 
 
@@ -251,6 +264,11 @@ def restore_backup(bundle: Path) -> Path:
         raise ValueError("restore requires the original absolute MCP Lab state path")
     if destination.exists() or destination.is_symlink():
         raise ValueError("stop MCP Lab and move the current state aside before restoring")
+    has_cbm = "codebase_memory_files" in manifest
+    cbm_source = bundle / "codebase-memory"
+    cbm_destination = destination.parent / "codebase-memory"
+    if has_cbm and (cbm_destination.exists() or cbm_destination.is_symlink()):
+        raise ValueError("move the current Codebase Memory state aside before restoring")
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         staged = Path(temp) / "state"
         _inventory(bundle / "state", hash_files=False)
@@ -258,14 +276,17 @@ def restore_backup(bundle: Path) -> Path:
         if _inventory(staged) != manifest["files"]:
             raise ValueError("backup manifest or file checksums do not match")
         _check_database(staged / "state.sqlite3")
+        # Stage and verify Codebase Memory before publishing the state so a
+        # checksum mismatch cannot leave the state published without its cbm.
+        staged_cbm = None
+        if has_cbm:
+            staged_cbm = Path(temp) / "codebase-memory"
+            shutil.copytree(cbm_source, staged_cbm)
+            if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
+                raise ValueError("Codebase Memory backup checksums do not match")
         staged.rename(destination)
-    if "codebase_memory_files" in manifest:
-        cbm_destination = destination.parent / "codebase-memory"
-        if cbm_destination.exists() or cbm_destination.is_symlink():
-            raise ValueError("move the current Codebase Memory state aside before restoring")
-        shutil.copytree(bundle / "codebase-memory", cbm_destination)
-        if _inventory(cbm_destination, owner_only=False) != manifest["codebase_memory_files"]:
-            raise ValueError("Codebase Memory backup checksums do not match")
+        if staged_cbm is not None:
+            staged_cbm.rename(cbm_destination)
     return destination
 
 
