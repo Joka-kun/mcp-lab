@@ -21,12 +21,27 @@ def current_project_root() -> Path:
     return Path(os.environ.get("MCP_LAB_ROOT", Path.cwd())).expanduser()
 
 
-def _developer_profile_status(components: list[dict[str, Any]]) -> str:
-    """Report profile readiness only when every required component is usable."""
-    if components and all(
-        item["installed"] and item["qualification"] == "qualified"
-        for item in components
-    ):
+def _developer_profile_status(components: list[dict[str, Any]], integrity_status: str) -> str:
+    """Report Developer Profile readiness for the four-component ecosystem.
+
+    Binary components must be installed and qualified. The agent-side
+    Superpowers component ships vendored skills instead of a binary, so it
+    counts through its qualification alone and its pinned skills are covered
+    by the integrity aggregate; its ``installed`` flag stays False by design.
+    Qualification and integrity remain independent characteristics: a real
+    integrity violation, or an integrity state that cannot be verified, never
+    reports the profile as ready.
+    """
+    if not components:
+        return "pending"
+    binary = [item for item in components if item.get("installation_model") != "agent-side"]
+    agent_side = [item for item in components if item.get("installation_model") == "agent-side"]
+    ready = (
+        all(item["installed"] and item["qualification"] == "qualified" for item in binary)
+        and all(item["qualification"] == "qualified" for item in agent_side)
+        and integrity_status == "verified"
+    )
+    if ready:
         return "qualified"
     if any(
         item["installed"] or item["qualification"] in {"partial", "qualified"}
@@ -85,7 +100,7 @@ def lab_status_snapshot() -> dict[str, Any]:
         "core_status": "ready",
         "state_status": state_status,
         "product_stage": "foundation",
-        "developer_profile_status": _developer_profile_status(components),
+        "developer_profile_status": _developer_profile_status(components, component_integrity_status),
         "developer_component_count": len(components),
         "installed_developer_component_count": installed,
         "component_integrity_status": component_integrity_status,
