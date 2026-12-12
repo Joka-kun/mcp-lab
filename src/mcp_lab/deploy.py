@@ -161,6 +161,11 @@ def git_sha(root: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
+def _sudo_usable(root: Path, sudo: str) -> bool:
+    """True when sudo can run without a password or terminal."""
+    return _run(root, [sudo, "-n", "true"], timeout=30, check=False).returncode == 0
+
+
 def ensure_state_root(root: Path) -> tuple[Path, str]:
     """Create the host state root; return (path, the GID the Broker joins).
 
@@ -178,9 +183,9 @@ def ensure_state_root(root: Path) -> tuple[Path, str]:
         try:
             state_root.mkdir(parents=True, exist_ok=True)
         except PermissionError:
-            if sudo is None:
+            if sudo is None or not _sudo_usable(root, sudo):
                 raise DeployError(
-                    f"Cannot create {state_root}: no write permission and no sudo. "
+                    f"Cannot create {state_root}: no write permission and no usable sudo. "
                     "Create it manually or set MCP_LAB_STATE_ROOT in .env to a writable path."
                 ) from None
             _run(root, [sudo, "mkdir", "-p", str(state_root)], timeout=60)
@@ -190,7 +195,7 @@ def ensure_state_root(root: Path) -> tuple[Path, str]:
         gid = str(CONTAINER_GID)
     except (PermissionError, OSError):
         sudo = shutil.which("sudo")
-        if sudo is not None:
+        if sudo is not None and _sudo_usable(root, sudo):
             _run(root, [sudo, "chown", f"{CONTAINER_UID}:{CONTAINER_GID}", str(state_root)], timeout=60)
             _run(root, [sudo, "chmod", "2710", str(state_root)], timeout=60)
             gid = str(CONTAINER_GID)

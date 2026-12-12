@@ -2,6 +2,24 @@
 
 MCP Lab is a standalone self-hosted AI developer and infrastructure platform. It replaces the previous Home Lab control plane rather than extending it, while keeping domain logic and data ownership in mature upstream projects.
 
+## Quick Start
+
+```bash
+git clone https://github.com/Joka-kun/mcp-lab.git
+cd mcp-lab
+./mcp-lab install
+```
+
+One command checks Docker, writes `.env`, prepares the state root, builds the
+pinned image (components SHA-256 verified), starts Core + Broker, waits for
+readiness and runs a component smoke test. Connect any MCP client with
+`docker compose exec -T mcp mcp-lab server run`.
+
+Documentation: [Quick Start](QUICKSTART.md) · [Installation](INSTALL.md) ·
+[Configuration](CONFIGURATION.md) · [Upgrade](UPGRADE.md) ·
+[Backup and Restore](BACKUP_RESTORE.md) · [Troubleshooting](TROUBLESHOOTING.md) ·
+[Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
 ## Product domains
 
 - **Developer Ecosystem:** Beads, OpenSpec, Codebase Memory and Superpowers.
