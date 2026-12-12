@@ -204,7 +204,21 @@ def ensure_state_root(root: Path) -> tuple[Path, str]:
             # group-writable; the Broker joins that GID through group_add.
             gid = str(os.stat(state_root).st_gid)
             os.chmod(state_root, 0o2770)
-    (state_root / "projects").mkdir(mode=0o2770, exist_ok=True)
+    projects = state_root / "projects"
+    try:
+        projects.mkdir(mode=0o2770, exist_ok=True)
+    except PermissionError:
+        # The state root may already be container-owned from a previous
+        # install (or be on a root-only mount); create the catalog through
+        # sudo in that case so re-installation stays idempotent.
+        sudo = shutil.which("sudo")
+        if sudo is None or not _sudo_usable(root, sudo):
+            raise DeployError(
+                f"Cannot create {projects}: no write permission and no usable sudo. "
+                "Create it manually or set MCP_LAB_STATE_ROOT in .env to a writable path."
+            ) from None
+        _run(root, [sudo, "mkdir", "-p", str(projects)], timeout=60)
+        _run(root, [sudo, "chmod", "2770", str(projects)], timeout=60)
     write_env_values(root, {"MCP_LAB_STATE_GID": gid})
     return state_root, gid
 

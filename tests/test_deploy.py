@@ -89,6 +89,38 @@ class DeployTests(unittest.TestCase):
         self.assertTrue(any("chmod" in call for call in calls))
         self.assertEqual(deploy.read_env(self.root)["MCP_LAB_STATE_GID"], "65532")
 
+    def test_ensure_state_root_creates_projects_catalog_via_sudo_when_state_root_not_user_writable(self) -> None:
+        # A container-owned (or root-only mounted) state root leaves the
+        # invoking user without write access; the projects catalog must then
+        # be created through sudo so re-installation stays idempotent.
+        state = self.root / "state"
+        state.mkdir()
+        state.chmod(0o555)
+        (self.root / ".env").write_text(f"MCP_LAB_STATE_ROOT={state}\n", encoding="utf-8")
+        calls: list[list[str]] = []
+
+        real_chmod = os.chmod
+        real_mkdir = os.mkdir
+
+        def fake_run(_root, argv, *, timeout, check=True):
+            calls.append(list(argv))
+            if "mkdir" in argv:
+                real_chmod(state, 0o755)  # sudo mkdir runs as root, not the test user
+                real_mkdir(state / "projects", 0o755)
+            return result()
+
+        with patch("mcp_lab.deploy.shutil.which", side_effect=lambda name: "/usr/bin/sudo" if name == "sudo" else None), \
+             patch("mcp_lab.deploy._run", side_effect=fake_run), \
+             patch("mcp_lab.deploy.os.chown", side_effect=PermissionError), \
+             patch("mcp_lab.deploy.os.chmod", side_effect=PermissionError):
+            state_root, gid = deploy.ensure_state_root(self.root)
+        self.assertEqual(state_root, state)
+        self.assertEqual(gid, "65532")
+        self.assertTrue((state / "projects").is_dir())
+        self.assertTrue(any("chown" in call for call in calls))
+        self.assertTrue(any("mkdir" in call for call in calls))
+        self.assertEqual(deploy.read_env(self.root)["MCP_LAB_STATE_GID"], "65532")
+
     def test_ensure_state_root_falls_back_to_invoking_group_without_sudo(self) -> None:
         state = self.root / "state"
         state.mkdir()
