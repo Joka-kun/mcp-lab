@@ -44,6 +44,11 @@ services:
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
       # Optional absolute executable path inside the selected worker image; no default is supplied.
       MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
+      # Optional targeted Git safe.directory exceptions for deployments whose
+      # workspace repositories are owned by a different user than Core/Broker.
+      GIT_CONFIG_COUNT: ${MCP_LAB_GIT_SAFE_COUNT:-}
+      GIT_CONFIG_KEY_0: ${MCP_LAB_GIT_SAFE_KEY_0:-}
+      GIT_CONFIG_VALUE_0: ${MCP_LAB_GIT_SAFE_VALUE_0:-}
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     volumes:
@@ -80,6 +85,12 @@ services:
       - ${MCP_LAB_STATE_GID:-65532}
       - --rootless-worker-user
       - ${MCP_LAB_WORKER_USER:-65532:65532}
+    environment:
+      # Optional targeted Git safe.directory exceptions for deployments whose
+      # workspace repositories are owned by a different user than the Broker.
+      GIT_CONFIG_COUNT: ${MCP_LAB_GIT_SAFE_COUNT:-}
+      GIT_CONFIG_KEY_0: ${MCP_LAB_GIT_SAFE_KEY_0:-}
+      GIT_CONFIG_VALUE_0: ${MCP_LAB_GIT_SAFE_VALUE_0:-}
     restart: unless-stopped
     # The Broker stays non-root; the Docker socket group and the state group
     # are supplementary.
