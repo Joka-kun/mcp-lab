@@ -1,11 +1,5 @@
 # MCP Lab engineering contract
 
-## Sky workflow
-
-- Route project investigation, edits, and verification through Sky first. Wait for a terminal receipt before reviewing and integrating its candidate.
-- If Sky or its check environment cannot perform a required action, diagnose and repair Sky or that environment directly when necessary, without routing the repair through the broken Sky capability. Then retry the project task through Sky. Report any remaining specific blocker rather than silently bypassing it.
-- When the user explicitly requests a direct action, carry it out directly; this includes updating agent instructions that Sky cannot modify.
-
 ## Source-of-truth ownership
 
 - **ROADMAP.md** records engineering milestones and outstanding work. OpenSpec carries detailed requirements and implementation tasks. Beads owns engineering tasks and dependencies, with one native store per registered workspace: reuse `<workspace>/.beads` when present; otherwise the first task mutation provisions `beads/<workspace-id>` under MCP Lab's private state directory via pinned Beads `BEADS_DIR` and `--stealth`. Read-only task listing never creates a store. Never make a source checkout writable or create `.beads` inside it just to enable task tracking. The repository ships its MCP Lab configuration and initial backlog. SQLite owns execution history.
