@@ -33,6 +33,16 @@ compose=(docker compose --project-directory "$root")
 # history land beside the rest of the state, not at a hardcoded path.
 state_root="$(sed -n 's/^MCP_LAB_STATE_ROOT=//p' "$root/.env" 2>/dev/null | head -1 || true)"
 : "${state_root:=/var/lib/mcp-lab/.state}"
+# Serialize concurrent updates: the snapshot, image retag and state restore
+# are not atomic, so a second run must fail fast rather than interleave. The
+# lock lives in the checkout (always operator-writable) because a rootful
+# install makes the state root container-owned (65532:65532, mode 2710).
+exec 9>"$root/.compose-update.lock" || { echo "Cannot open the update lock in $root" >&2; exit 2; }
+if ! flock -n 9; then
+    echo "Another compose-update.sh run holds $root/.compose-update.lock" >&2
+    exit 2
+fi
+
 "${compose[@]}" config --quiet
 
 container="$("${compose[@]}" ps -q mcp)"
@@ -138,11 +148,13 @@ except Exception as e:
     sys.exit(1)
 " 2>&1; then
             echo "WARNING: Broker rollback completed but health verification failed." >&2
+            return 1
         else
             echo "Broker rolled back and verified successfully."
         fi
     else
         echo "ERROR: Broker backup not found at $broker_backup_path. Manual intervention required." >&2
+        return 1
     fi
 }
 
@@ -170,7 +182,7 @@ try:
 finally:
     if fd >= 0:
         os.close(fd)
-' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root"
+' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl"
 }
 
 stop_core() {
@@ -206,8 +218,8 @@ rollback_state() {
 }
 
 recover_on_error() {
-    local code=$?
-    trap - ERR
+    local code=$1
+    trap - ERR INT TERM
     if [[ "$snapshot_ready" == true ]]; then
         if ! rollback_state; then
             echo "Automatic Core rollback failed. Retained baseline image: $rollback_ref; state snapshot: $backup_path" >&2
@@ -224,7 +236,9 @@ recover_on_error() {
     rollback_broker || echo "WARNING: Broker rollback failed. Manual intervention may be required." >&2
     exit "$code"
 }
-trap recover_on_error ERR INT TERM
+trap 'recover_on_error "$?"' ERR
+trap 'recover_on_error 130' INT
+trap 'recover_on_error 143' TERM
 
 docker tag "$baseline_id" "$rollback_ref"
 baseline_tagged=true
