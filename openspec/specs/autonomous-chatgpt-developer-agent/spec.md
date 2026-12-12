@@ -1,7 +1,7 @@
 # autonomous-chatgpt-developer-agent Specification
 
 ## Purpose
-TBD - created by archiving change autonomous-chatgpt-developer-agent. Update Purpose after archive.
+Give a connected ChatGPT agent full ownership of the MCP Lab development workflow: it selects a registered workspace, creates and maintains native Beads tasks, authors OpenSpec changes, loads pinned Superpowers skills, safely refreshes Codebase Memory, inspects and patches source, runs every candidate through an isolated Worker and an independent review, and hands the verified result off through confirmed local or GitHub Draft PR publication — recording an exact source receipt at completion — so the operator never has to create tasks, changes or indexes by hand for routine work.
 
 ## Requirements
 
