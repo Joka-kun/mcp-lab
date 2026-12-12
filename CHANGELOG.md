@@ -20,6 +20,14 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   `project_git_history`, `project_git_remotes`, `project_git_validate`,
   `project_git_compare`, `project_git_merge_preview`,
   `project_git_merge_apply`) and a `mcp-lab project git` CLI group.
+- MCP tool catalog is now self-announcing: the server advertises
+  `tools.listChanged` and pushes `notifications/tools/list_changed` on every
+  new session, so a client that cached `tools/list` re-lists instead of keeping
+  a stale subset (the 61-vs-53 divergence).
+- Safe universal project import and move: `project_import` clones any Git
+  repository into the managed catalog preserving history, branches and tags,
+  idempotently and without touching the source; `project_move` relocates a
+  registered project and re-registers it. Exposed as MCP tools and CLI.
 
 ## [0.2.6] - 2026-12-12
 

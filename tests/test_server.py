@@ -90,6 +90,8 @@ _PROJECT_GIT_TOOLS = {
     "project_git_compare",
     "project_git_merge_preview",
     "project_git_merge_apply",
+    "project_import",
+    "project_move",
 }
 FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS | _PROJECT_GIT_TOOLS

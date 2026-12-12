@@ -34,9 +34,12 @@ class ProjectGitTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.catalog = self.root / "catalog"
+        self.catalog.mkdir()
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(self.root / "state"),
             "MCP_LAB_BROKER_SOCKET": str(self.root / "broker.sock"),
+            "MCP_LAB_PROJECTS_ROOT": str(self.catalog),
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -327,6 +330,75 @@ class ProjectGitTests(unittest.TestCase):
                 )
             ]
         self.assertTrue(operations)
+
+
+    # -- import and move -------------------------------------------------
+    def test_import_clones_history_branches_and_tags_and_is_idempotent(self):
+        source = self.root / "src-repo"
+        source.mkdir()
+        _git(source, "init", "-q", "-b", "main")
+        (source / "f.txt").write_text("a\n")
+        _commit(source, "base")
+        _git(source, "tag", "v1")
+        _git(source, "checkout", "-q", "-b", "feature")
+        (source / "g.txt").write_text("b\n")
+        _commit(source, "feature")
+        before = self.snapshot(source)
+        first = project_git.import_repository("imported", str(source), confirm=True)
+        self.assertEqual(first["status"], "imported")
+        target = Path(first["path"])
+        self.assertTrue((target / ".git").is_dir())
+        tags = _git(target, "tag", "-l")
+        self.assertIn("v1", tags)
+        branches = [b["name"] for b in project_git.list_branches(first["workspace_id"])["local"]]
+        self.assertIn("feature", branches)
+        second = project_git.import_repository("imported", str(source), confirm=True)
+        self.assertEqual(second["status"], "existing")
+        self.assertEqual(second["path"], first["path"])
+        from mcp_lab.state import list_workspaces
+
+        rows = [w for w in list_workspaces() if w.path == first["path"]]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.snapshot(source), before)
+
+    def test_import_refuses_a_different_repository_in_the_destination(self):
+        source = self.root / "src-a"
+        source.mkdir()
+        _git(source, "init", "-q", "-b", "main")
+        (source / "f.txt").write_text("a\n")
+        _commit(source, "base")
+        other = self.root / "src-b"
+        other.mkdir()
+        _git(other, "init", "-q", "-b", "main")
+        (other / "h.txt").write_text("h\n")
+        _commit(other, "other")
+        project_git.import_repository("taken", str(source), confirm=True)
+        with self.assertRaisesRegex(ProjectGitError, "different repository"):
+            project_git.import_repository("taken", str(other), confirm=True)
+
+    def test_import_requires_confirmation(self):
+        source = self.root / "src-c"
+        source.mkdir()
+        _git(source, "init", "-q", "-b", "main")
+        (source / "f.txt").write_text("a\n")
+        _commit(source, "base")
+        with self.assertRaises(ProjectGitError):
+            project_git.import_repository("c", str(source), confirm=False)
+
+    def test_move_relocates_and_reregisters_the_project(self):
+        workspace_id, root = self.repository("move-me", {"f.txt": "a\n"})
+        destination = self.catalog / "moved"
+        result = project_git.move_project(workspace_id, str(destination), confirm=True)
+        self.assertEqual(result["status"], "moved")
+        self.assertTrue((destination / ".git").is_dir())
+        self.assertFalse(root.exists())
+        inspected = project_git.inspect_source(result["workspace_id"])
+        self.assertEqual(inspected["path"], str(destination))
+
+    def test_move_requires_confirmation(self):
+        workspace_id, _ = self.repository("move-nc", {"f.txt": "a\n"})
+        with self.assertRaises(ProjectGitError):
+            project_git.move_project(workspace_id, str(self.catalog / "x"), confirm=False)
 
 
 if __name__ == "__main__":
