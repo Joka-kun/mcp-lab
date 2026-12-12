@@ -353,9 +353,10 @@ def uninstall(root: Path, *, purge: bool = False, confirmed: bool = False) -> No
             try:
                 shutil.rmtree(state_root)
             except PermissionError:
-                if sudo is None:
+                if sudo is None or not _sudo_usable(root, sudo):
                     raise DeployError(
-                        f"Cannot remove {state_root} without sudo; remove it manually after uninstall."
+                        f"Cannot remove {state_root}: parts are owned by the container "
+                        "identity and sudo is unavailable; remove it manually after uninstall."
                     ) from None
                 _run(root, [sudo, "rm", "-rf", str(state_root)], timeout=120)
         print(f"mcp-lab: removed state root {state_root}", flush=True)
