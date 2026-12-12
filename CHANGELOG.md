@@ -6,6 +6,20 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-12
+
+### Fixed
+- `beads._assert_private_directory`: a setgid state root (the installer
+  chmods the state root to 2710) propagates the setgid bit into newly created
+  Beads directories, so `registry/beads` and its per-workspace stores ended up
+  at mode 0o2700 and failed the owner-only 0o700 check — the first
+  `dev_task_create` on a fresh install raised "MCP Lab Beads state directories
+  must be owned, real and mode 0700". The directory is now forced back to 0o700
+  after creation (and a pre-existing 0o2700 store is repaired), matching the
+  setgid handling already used by the broker home and orchestrator run
+  directories. Two regression tests cover creation under a setgid parent and
+  repair of a pre-existing 0o2700 store. Surfaced by the clean-VM E2E of the
+  v0.2.2 release.
 ## [0.2.2] - 2026-12-12
 
 ### Fixed

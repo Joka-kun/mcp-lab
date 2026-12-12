@@ -44,12 +44,12 @@ def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
     elif not path.exists():
         return False
     info = path.lstat()
-    if (
-        not stat.S_ISDIR(info.st_mode)
-        or info.st_uid != os.getuid()
-        or stat.S_IMODE(info.st_mode) != 0o700
-    ):
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ValueError("MCP Lab Beads state directories must be owned, real and mode 0700")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        # A setgid state root propagates the setgid bit to new children; the
+        # Beads directory itself must stay owner-only (mode 0700).
+        os.chmod(path, 0o700)
     return True
 
 
