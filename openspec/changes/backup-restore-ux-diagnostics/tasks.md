@@ -26,8 +26,15 @@
   (evidence: 808 tests, OK skipped=2; +19 in test_backup/test_diagnostics)
 - [x] 10. Update BACKUP_RESTORE, QUICKSTART, TROUBLESHOOTING, README,
   docs/recovery, CHANGELOG, ROADMAP. (evidence: docs diff in PR #189)
-- [ ] 11. Clean-VM E2E from the published v0.2.4 release incl. one-command
-  backup/restore and update/rollback smoke. (evidence: verification.md)
+- [x] 11. Clean-VM E2E from the published release incl. one-command
+  backup/restore and update/rollback smoke. The v0.2.4 E2E surfaced two
+  post-release layered-status defects (container-scope `deployment_present`,
+  fixed in v0.2.5; Codebase Memory `PermissionError`, fixed in v0.2.6). The
+  final v0.2.6 E2E passed fully (GUEST_EXIT=0, `E2E PASS`): install → MCP
+  cycle (review approved, publish, complete) → backup create/list/verify/
+  restore (pre-restore save present) → fault-injected update with automatic
+  rollback (audit `rolled_back`) → re-run update → idempotent re-install →
+  uninstall keeping state. (evidence: ROADMAP §1 v0.2.6 entry, session report)
 - [x] 12. One PR, green CI + Gitleaks, tag v0.2.4, verified wheel +
   SHA256SUMS, clean install from the release. (evidence: ROADMAP §1, PR #189,
   release v0.2.4 wheel SHA-256 98faaa51…af459 verified locally)
