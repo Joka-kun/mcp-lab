@@ -54,3 +54,4 @@ Thumbs.db
 
 # Local rootless Docker Broker identity/ACL receipt
 .mcp-lab-rootless-broker.json
+.compose-update.lock
