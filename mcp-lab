@@ -16,6 +16,19 @@ if [ ! -x .venv/bin/mcp-lab ]; then
         echo "mcp-lab: then re-run ./mcp-lab install" >&2
         exit 1
     fi
+    # The lock is only reproducible with the pinned uv; a newer uv from the
+    # generic installer would refuse to sync. Pin it before the first sync.
+    uv_required=$(sed -n 's/^required-version = "==\([0-9.]*\)".*/\1/p' pyproject.toml | head -1)
+    if [ -n "$uv_required" ]; then
+        uv_current=$(uv --version 2>/dev/null | awk '{print $2}')
+        if [ "$uv_current" != "$uv_required" ]; then
+            echo "mcp-lab: pinning uv to $uv_required (found ${uv_current:-none})..." >&2
+            uv self update "$uv_required" 2>/dev/null || {
+                curl -LsSf https://astral.sh/uv/install.sh | UV_VERSION="$uv_required" sh >&2
+                export PATH="$HOME/.local/bin:$PATH"
+            }
+        fi
+    fi
     echo "mcp-lab: creating the pinned runtime (.venv) from uv.lock..." >&2
     uv sync --locked --no-dev
 fi
