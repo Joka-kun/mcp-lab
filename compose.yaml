@@ -28,6 +28,10 @@ services:
     depends_on:
       broker:
         condition: service_healthy
+    # Core runs as 65532 but the state root may be owned by the invoking
+    # user's group (no-root install); join it so Core can traverse and write.
+    group_add:
+      - "${MCP_LAB_STATE_GID:-65532}"
     environment:
       # Hardened execution: every container worker goes through the
       # Broker sidecar in the deployment Compose project. There is no
