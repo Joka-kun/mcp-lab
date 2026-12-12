@@ -31,6 +31,7 @@ from mcp_lab.artifacts import (
     linux_architecture,
 )
 from mcp_lab.components import load_manifest
+from tests import HermeticStateMixin
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_URL = "https://github.com/gastownhall/beads/releases/download/v1.3.4/beads_1.3.4_linux_amd64.tar.gz"
@@ -72,7 +73,7 @@ def beads_manifest(archive: bytes) -> dict:
     return manifest
 
 
-class ArtifactInstallerTests(unittest.TestCase):
+class ArtifactInstallerTests(HermeticStateMixin, unittest.TestCase):
     def test_artifact_module_keeps_installer_only_imports_lazy(self):
         script = """
 import sys

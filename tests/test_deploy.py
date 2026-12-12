@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mcp_lab import deploy
+from mcp_lab._process import ProcessResult
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def result(returncode: int = 0, stdout: str = "", stderr: str = "") -> ProcessResult:
+    return ProcessResult(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class DeployTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        (self.root / ".env.example").write_text(
+            "MCP_LAB_IMAGE=mcp-lab:local\nMCP_LAB_STATE_ROOT=/var/lib/mcp-lab/.state\nMCP_LAB_DOCKER_GID=0\n",
+            encoding="utf-8",
+        )
+
+    def test_read_env_parses_quotes_comments_and_blank_lines(self) -> None:
+        (self.root / ".env").write_text(
+            "# comment\n\nMCP_LAB_IMAGE='mcp-lab:local'\nMCP_LAB_DOCKER_GID=\"999\"\nBARE=value\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            deploy.read_env(self.root),
+            {"MCP_LAB_IMAGE": "mcp-lab:local", "MCP_LAB_DOCKER_GID": "999", "BARE": "value"},
+        )
+
+    def test_write_env_values_creates_from_example_and_upserts_idempotently(self) -> None:
+        deploy.write_env_values(self.root, {"MCP_LAB_DOCKER_GID": "999", "MCP_LAB_GIT_SHA": "abc123"})
+        first = (self.root / ".env").read_text(encoding="utf-8")
+        deploy.write_env_values(self.root, {"MCP_LAB_DOCKER_GID": "999", "MCP_LAB_GIT_SHA": "abc123"})
+        self.assertEqual(first, (self.root / ".env").read_text(encoding="utf-8"))
+        values = deploy.read_env(self.root)
+        self.assertEqual(values["MCP_LAB_DOCKER_GID"], "999")
+        self.assertEqual(values["MCP_LAB_GIT_SHA"], "abc123")
+        self.assertEqual(values["MCP_LAB_IMAGE"], "mcp-lab:local")
+
+    def test_detect_docker_identity_honours_docker_host(self) -> None:
+        with patch.dict(os.environ, {"DOCKER_HOST": "unix:///run/user/1000/docker.sock"}):
+            socket_path, _ = deploy.detect_docker_identity()
+        self.assertEqual(socket_path, "/run/user/1000/docker.sock")
+
+    def test_require_docker_reports_missing_cli(self) -> None:
+        with patch("mcp_lab.deploy.shutil.which", return_value=None):
+            with self.assertRaisesRegex(deploy.DeployError, "Docker Engine is not installed"):
+                deploy.require_docker(self.root)
+
+    def test_require_docker_reports_unreachable_daemon(self) -> None:
+        with patch("mcp_lab.deploy.shutil.which", return_value="/usr/bin/docker"), \
+             patch("mcp_lab.deploy._run", return_value=result(1, stderr="Cannot connect")):
+            with self.assertRaisesRegex(deploy.DeployError, "daemon is not reachable"):
+                deploy.require_docker(self.root)
+
+    def test_ensure_state_root_rejects_relative_path(self) -> None:
+        (self.root / ".env").write_text("MCP_LAB_STATE_ROOT=relative/path\n", encoding="utf-8")
+        with self.assertRaisesRegex(deploy.DeployError, "absolute path"):
+            deploy.ensure_state_root(self.root)
+
+    def test_ensure_state_root_creates_missing_root_with_sudo(self) -> None:
+        state = self.root / "state"
+        (self.root / ".env").write_text(f"MCP_LAB_STATE_ROOT={state}\n", encoding="utf-8")
+        calls: list[list[str]] = []
+
+        def fake_run(_root, argv, *, timeout, check=True):
+            calls.append(list(argv))
+            if "mkdir" in argv:
+                state.mkdir(parents=True)
+            return result()
+
+        with patch("mcp_lab.deploy.shutil.which", side_effect=lambda name: "/usr/bin/sudo" if name == "sudo" else None), \
+             patch("mcp_lab.deploy._run", side_effect=fake_run), \
+             patch("mcp_lab.deploy.os.chown", side_effect=PermissionError), \
+             patch("mcp_lab.deploy.os.chmod", side_effect=PermissionError):
+            state_root, gid = deploy.ensure_state_root(self.root)
+        self.assertEqual(state_root, state)
+        self.assertEqual(gid, "65532")
+        self.assertTrue(any("chown" in call for call in calls))
+        self.assertTrue(any("chmod" in call for call in calls))
+        self.assertEqual(deploy.read_env(self.root)["MCP_LAB_STATE_GID"], "65532")
+
+    def test_ensure_state_root_falls_back_to_invoking_group_without_sudo(self) -> None:
+        state = self.root / "state"
+        state.mkdir()
+        (self.root / ".env").write_text(f"MCP_LAB_STATE_ROOT={state}\n", encoding="utf-8")
+        with patch("mcp_lab.deploy.shutil.which", return_value=None), \
+             patch("mcp_lab.deploy.os.chown", side_effect=PermissionError), \
+             patch("mcp_lab.deploy.os.chmod") as chmod:
+            state_root, gid = deploy.ensure_state_root(self.root)
+        self.assertEqual(state_root, state)
+        self.assertEqual(gid, str(os.stat(state).st_gid))
+        chmod.assert_called_once_with(state, 0o2770)
+        self.assertEqual(deploy.read_env(self.root)["MCP_LAB_STATE_GID"], gid)
+
+    def test_install_runs_the_full_sequence_and_writes_env(self) -> None:
+        order: list[str] = []
+        with patch("mcp_lab.deploy.check_platform"), \
+             patch("mcp_lab.deploy.require_docker"), \
+             patch("mcp_lab.deploy.detect_docker_identity", return_value=("/var/run/docker.sock", "999")), \
+             patch("mcp_lab.deploy.git_sha", return_value="deadbeef"), \
+             patch("mcp_lab.deploy.ensure_state_root", side_effect=lambda _root: order.append("state") or (Path("/var/lib/mcp-lab/.state"), "65532")), \
+             patch("mcp_lab.deploy.build", side_effect=lambda _root: order.append("build")), \
+             patch("mcp_lab.deploy.up", side_effect=lambda _root: order.append("up")), \
+             patch("mcp_lab.deploy.wait_ready", side_effect=lambda _root: order.append("ready")), \
+             patch("mcp_lab.deploy.smoke", side_effect=lambda _root: order.append("smoke") or [
+                 {"id": "beads"}, {"id": "openspec"}, {"id": "codebase-memory"}, {"id": "superpowers"},
+             ]):
+            payload = deploy.install(self.root)
+        self.assertEqual(order, ["state", "build", "up", "ready", "smoke"])
+        self.assertEqual(payload["status"], "installed")
+        self.assertEqual(payload["docker_gid"], "999")
+        values = deploy.read_env(self.root)
+        self.assertEqual(values["MCP_LAB_GIT_SHA"], "deadbeef")
+        self.assertEqual(values["MCP_LAB_DOCKER_GID"], "999")
+
+    def test_install_skip_build_reuses_the_image(self) -> None:
+        with patch("mcp_lab.deploy.check_platform"), \
+             patch("mcp_lab.deploy.require_docker"), \
+             patch("mcp_lab.deploy.detect_docker_identity", return_value=("/var/run/docker.sock", "0")), \
+             patch("mcp_lab.deploy.git_sha", return_value="unknown"), \
+             patch("mcp_lab.deploy.ensure_state_root", return_value=(Path("/var/lib/mcp-lab/.state"), "65532")), \
+             patch("mcp_lab.deploy.build") as build, \
+             patch("mcp_lab.deploy.up"), \
+             patch("mcp_lab.deploy.wait_ready"), \
+             patch("mcp_lab.deploy.smoke", return_value=[{"id": x} for x in ("beads", "openspec", "codebase-memory", "superpowers")]):
+            deploy.install(self.root, skip_build=True)
+        build.assert_not_called()
+
+    def test_uninstall_purge_requires_confirmation(self) -> None:
+        with patch("mcp_lab.deploy.require_docker"), \
+             patch("mcp_lab.deploy.compose") as compose:
+            with self.assertRaisesRegex(deploy.DeployError, "--confirm"):
+                deploy.uninstall(self.root, purge=True)
+            compose.assert_not_called()
+
+    def test_update_requires_the_update_script(self) -> None:
+        with patch("mcp_lab.deploy.require_docker"):
+            with self.assertRaisesRegex(deploy.DeployError, "compose-update.sh is missing"):
+                deploy.update(self.root)
+
+    def test_logs_builds_fixed_argv_without_a_shell(self) -> None:
+        with patch("mcp_lab.deploy.require_docker"), \
+             patch("mcp_lab.deploy.subprocess.run", return_value=result()) as run:
+            deploy.logs(self.root, "broker", 50, follow=False)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:5], ["docker", "compose", "--project-directory", str(self.root), "logs"])
+        self.assertIn("--tail", argv)
+        self.assertIn("50", argv)
+        self.assertIn("broker", argv)
+
+
+if __name__ == "__main__":
+    unittest.main()
