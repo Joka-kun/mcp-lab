@@ -87,10 +87,11 @@ async def main() -> None:
             components = unwrap(components_result)
             if not isinstance(components, list) or len(components) != 4:
                 raise RuntimeError(f"unexpected Developer inventory: {components}")
-            # Installed binaries carry a verified receipt digest; the agent-side
-            # component has no binary and reports integrity_verified=False.
-            if any(item.get("integrity_verified") is not (item["id"] != "superpowers") for item in components):
-                raise RuntimeError("developer inventory integrity flags do not match the installation model")
+            # The MCP inventory is reduced-assurance by design: receipt and
+            # layout metadata are checked, binary hashing is skipped, so every
+            # component reports integrity_verified=False over MCP.
+            if any(item.get("integrity_verified") is not False for item in components):
+                raise RuntimeError("read-only MCP inventory must explicitly report reduced assurance")
 
             expected_installed = {"beads", "openspec", "codebase-memory"}
             installed = {item["id"] for item in components if item["installed"]}
