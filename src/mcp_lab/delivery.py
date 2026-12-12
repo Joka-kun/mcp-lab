@@ -130,6 +130,7 @@ def _parse_name_status_z(raw: str) -> list[dict[str, str]]:
 
 def _git_large(
     checkout: Path, home: Path, *arguments: str, max_output_bytes: int,
+    input: str | None = None,
 ) -> str:
     executable = shutil.which("git", path=os.defpath)
     if executable is None:
@@ -143,10 +144,48 @@ def _git_large(
         environment=git_environment(home),
         timeout_seconds=30,
         max_total_output_bytes=max_output_bytes,
+        input=input.encode("utf-8") if input is not None else None,
     )
     if result.returncode:
         raise ValueError(f"Git {arguments[0]} failed during candidate export: {result.stderr.strip()[:1000]}")
     return result.stdout
+
+
+_EXPORT_AGGREGATE_LIMIT = 2 * 1024 * 1024
+_EXPORT_FILE_LIMIT = 256 * 1024
+
+
+def _parse_cat_file_batch(batch: str, blob_shas: list[str]) -> dict[str, str]:
+    """Parse one `git cat-file --batch` reply into per-blob content.
+
+    The reply repeats `<sha> <type> <size>\\n<size bytes>\\n` per requested
+    blob. Cumulative sizes are bounded here so a pathological candidate
+    cannot make the batch exceed the export aggregate limit by much.
+    """
+    result: dict[str, str] = {}
+    position = 0
+    cumulative = 0
+    for sha in blob_shas:
+        header_end = batch.find("\n", position)
+        if header_end < 0:
+            raise ValueError("Git cat-file --batch output is truncated")
+        header = batch[position:header_end]
+        position = header_end + 1
+        parts = header.split(" ")
+        if len(parts) != 3 or parts[0] != sha:
+            raise ValueError("Git cat-file --batch returned an unexpected record")
+        if parts[1] == "missing":
+            raise ValueError(f"candidate blob is missing from the Git object store: {sha}")
+        size = int(parts[2])
+        if size > _EXPORT_FILE_LIMIT:
+            raise ValueError(f"candidate file exceeds the 256 KiB export limit: {sha}")
+        cumulative += size
+        if cumulative > _EXPORT_AGGREGATE_LIMIT + 64 * 1024:
+            raise ValueError("candidate export exceeds the 2 MiB aggregate limit")
+        content = batch[position:position + size]
+        position += size + 1
+        result[sha] = content
+    return result
 
 
 def preview_run(run_id: str) -> dict[str, Any]:
@@ -251,6 +290,7 @@ def export_run(
                 raise ValueError("the verified candidate contains no changed files")
             exported: list[dict[str, Any]] = []
             total_bytes = 0
+            write_paths: list[str] = []
             for change in changes:
                 status = change["status"]
                 if status[0] == "D":
@@ -258,33 +298,50 @@ def export_run(
                     continue
                 if status[0] == "R":
                     exported.append({"action": "delete", "path": change["old_path"]})
-                path = change["path"]
-                listing = _git(
+                write_paths.append(change["path"])
+            contents_by_sha: dict[str, str] = {}
+            if write_paths:
+                # One ls-files call for every write path and one cat-file
+                # --batch for every blob: export cost stays O(1) subprocesses
+                # instead of two per file.
+                staged = _git(
                     checkout, home, "--literal-pathspecs", "ls-files",
-                    "--stage", "-z", "--", path,
+                    "--stage", "-z", "--", *write_paths,
                 )
-                record = listing.split("\0", 1)[0]
-                try:
-                    metadata, listed_path = record.split("\t", 1)
-                    mode, blob_sha, stage_index = metadata.split(" ")
-                except ValueError as exc:
-                    raise ValueError("Git returned an invalid staged file record") from exc
+                records: dict[str, tuple[str, str, str]] = {}
+                for record in staged.split("\0"):
+                    if not record:
+                        continue
+                    try:
+                        metadata, listed_path = record.split("\t", 1)
+                        mode, blob_sha, stage_index = metadata.split(" ")
+                    except ValueError as exc:
+                        raise ValueError("Git returned an invalid staged file record") from exc
+                    records[listed_path] = (mode, blob_sha, stage_index)
+                missing = next((path for path in write_paths if path not in records), None)
+                if missing is not None:
+                    raise ValueError(f"candidate file is not staged: {missing}")
+                blob_shas = [records[path][1] for path in write_paths]
+                batch = _git_large(
+                    checkout, home, "cat-file", "--batch",
+                    max_output_bytes=_EXPORT_AGGREGATE_LIMIT + 128 * 1024,
+                    input="\n".join(blob_shas) + "\n",
+                )
+                contents_by_sha = _parse_cat_file_batch(batch, blob_shas)
+            for path in write_paths:
+                mode, blob_sha, stage_index = records[path]
                 if (
-                    listed_path != path
-                    or stage_index != "0"
+                    stage_index != "0"
                     or mode not in {"100644", "100755"}
                     or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", blob_sha)
                 ):
                     raise ValueError("only staged regular text files can be exported to GitHub")
-                content = _git_large(
-                    checkout, home, "cat-file", "blob", blob_sha,
-                    max_output_bytes=256 * 1024 + 1024,
-                )
+                content = contents_by_sha[blob_sha]
                 if "\x00" in content or "\ufffd" in content:
                     raise ValueError(f"candidate file is binary or not valid UTF-8: {path}")
                 payload = content.encode("utf-8")
                 payload_size = len(payload)
-                if payload_size > 256 * 1024:
+                if payload_size > _EXPORT_FILE_LIMIT:
                     raise ValueError(f"candidate file exceeds the 256 KiB export limit: {path}")
                 digest = hashlib.sha1 if len(blob_sha) == 40 else hashlib.sha256
                 computed_blob_sha = digest(
@@ -293,7 +350,7 @@ def export_run(
                 if computed_blob_sha != blob_sha:
                     raise ValueError(f"candidate file bytes do not match the Git index blob: {path}")
                 total_bytes += payload_size
-                if total_bytes > 2 * 1024 * 1024:
+                if total_bytes > _EXPORT_AGGREGATE_LIMIT:
                     raise ValueError("candidate export exceeds the 2 MiB aggregate limit")
                 exported.append({
                     "action": "write",

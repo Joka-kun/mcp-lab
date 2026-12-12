@@ -78,10 +78,19 @@ class DeployTests(unittest.TestCase):
                 state.mkdir(parents=True)
             return result()
 
+        real_chmod = os.chmod
+
+        def fake_chmod(path, mode, **kwargs):
+            # Only the state root chmod must fail (no root); the atomic .env
+            # write chmods its own temporary file and must succeed.
+            if Path(path) == state:
+                raise PermissionError
+            return real_chmod(path, mode, **kwargs)
+
         with patch("mcp_lab.deploy.shutil.which", side_effect=lambda name: "/usr/bin/sudo" if name == "sudo" else None), \
              patch("mcp_lab.deploy._run", side_effect=fake_run), \
              patch("mcp_lab.deploy.os.chown", side_effect=PermissionError), \
-             patch("mcp_lab.deploy.os.chmod", side_effect=PermissionError):
+             patch("mcp_lab.deploy.os.chmod", side_effect=fake_chmod):
             state_root, gid = deploy.ensure_state_root(self.root)
         self.assertEqual(state_root, state)
         self.assertEqual(gid, "65532")
@@ -109,10 +118,15 @@ class DeployTests(unittest.TestCase):
                 real_mkdir(state / "projects", 0o755)
             return result()
 
+        def fake_chmod(path, mode, **kwargs):
+            if Path(path) == state:
+                raise PermissionError
+            return real_chmod(path, mode, **kwargs)
+
         with patch("mcp_lab.deploy.shutil.which", side_effect=lambda name: "/usr/bin/sudo" if name == "sudo" else None), \
              patch("mcp_lab.deploy._run", side_effect=fake_run), \
              patch("mcp_lab.deploy.os.chown", side_effect=PermissionError), \
-             patch("mcp_lab.deploy.os.chmod", side_effect=PermissionError):
+             patch("mcp_lab.deploy.os.chmod", side_effect=fake_chmod):
             state_root, gid = deploy.ensure_state_root(self.root)
         self.assertEqual(state_root, state)
         self.assertEqual(gid, "65532")
@@ -131,7 +145,9 @@ class DeployTests(unittest.TestCase):
             state_root, gid = deploy.ensure_state_root(self.root)
         self.assertEqual(state_root, state)
         self.assertEqual(gid, str(os.stat(state).st_gid))
-        chmod.assert_called_once_with(state, 0o2770)
+        state_chmods = [c for c in chmod.call_args_list if c.args and c.args[0] == state]
+        self.assertEqual(len(state_chmods), 1)
+        self.assertEqual(state_chmods[0].args[1], 0o2770)
         self.assertEqual(deploy.read_env(self.root)["MCP_LAB_STATE_GID"], gid)
 
     def test_install_runs_the_full_sequence_and_writes_env(self) -> None:

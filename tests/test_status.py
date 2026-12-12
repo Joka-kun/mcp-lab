@@ -16,17 +16,23 @@ from mcp_lab.status import (
 )
 
 
-def component(*, installed: bool, qualification: str) -> dict[str, object]:
-    return {"installed": installed, "qualification": qualification}
+def component(*, installed: bool, qualification: str, model: str = "project-local") -> dict[str, object]:
+    return {"installed": installed, "qualification": qualification, "installation_model": model}
+
+
+def superpowers(*, qualification: str) -> dict[str, object]:
+    # The agent-side component never reports installed=True by design.
+    return {"installed": False, "qualification": qualification, "installation_model": "agent-side"}
 
 
 class DeveloperProfileStatusTests(unittest.TestCase):
     def test_profile_is_pending_without_component_evidence(self):
+        self.assertEqual(_developer_profile_status([], "verified"), "pending")
         self.assertEqual(
             _developer_profile_status([
                 component(installed=False, qualification="pending"),
-                component(installed=False, qualification="pending"),
-            ]),
+                superpowers(qualification="pending"),
+            ], "not_checked"),
             "pending",
         )
 
@@ -35,34 +41,54 @@ class DeveloperProfileStatusTests(unittest.TestCase):
             _developer_profile_status([
                 component(installed=False, qualification="partial"),
                 component(installed=False, qualification="pending"),
-            ]),
+            ], "not_checked"),
             "partial",
         )
 
     def test_unqualified_install_is_partial(self):
         self.assertEqual(
-            _developer_profile_status([
-                component(installed=True, qualification="pending"),
-            ]),
+            _developer_profile_status([component(installed=True, qualification="pending")], "verified"),
             "partial",
         )
 
-    def test_profile_is_qualified_only_when_every_component_is_installed_and_qualified(self):
+    def test_agent_side_component_qualifies_profile_without_a_binary(self):
         self.assertEqual(
             _developer_profile_status([
                 component(installed=True, qualification="qualified"),
                 component(installed=True, qualification="qualified"),
-            ]),
+                component(installed=True, qualification="qualified"),
+                superpowers(qualification="qualified"),
+            ], "verified"),
             "qualified",
         )
 
-    def test_uninstalled_qualified_component_does_not_qualify_profile(self):
+    def test_uninstalled_qualified_binary_component_does_not_qualify_profile(self):
         self.assertEqual(
             _developer_profile_status([
                 component(installed=False, qualification="qualified"),
-            ]),
+                superpowers(qualification="qualified"),
+            ], "verified"),
             "partial",
         )
+
+    def test_unqualified_agent_side_component_blocks_readiness(self):
+        self.assertEqual(
+            _developer_profile_status([
+                component(installed=True, qualification="qualified"),
+                superpowers(qualification="candidate"),
+            ], "verified"),
+            "partial",
+        )
+
+    def test_integrity_violation_or_unverified_state_blocks_readiness(self):
+        for integrity in ("failed", "partial", "not_checked", ""):
+            self.assertEqual(
+                _developer_profile_status([
+                    component(installed=True, qualification="qualified"),
+                    superpowers(qualification="qualified"),
+                ], integrity),
+                "partial",
+            )
 
 
 class StatusSnapshotTests(unittest.TestCase):

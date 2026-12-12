@@ -403,11 +403,20 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_version_option_reports_installed_version(self):
+        from mcp_lab import __version__
+
         output = StringIO()
         with redirect_stdout(output), self.assertRaises(SystemExit) as raised:
             main(["--version"])
         self.assertEqual(raised.exception.code, 0)
-        self.assertIn("0.1.0", output.getvalue())
+        self.assertIn(__version__, output.getvalue())
+
+    def test_package_version_matches_the_project_metadata(self):
+        import tomllib
+        from mcp_lab import __version__
+
+        metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, metadata["project"]["version"])
 
     def test_mutating_component_commands_require_a_project_root(self):
         with tempfile.TemporaryDirectory() as temporary:
