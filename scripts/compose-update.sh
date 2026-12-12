@@ -24,6 +24,13 @@ if [[ ! "$image_ref" =~ ^[A-Za-z0-9._/:@-]+$ || "$image_ref" == -* ]]; then
     echo "MCP_LAB_IMAGE must be a plain local image reference" >&2
     exit 2
 fi
+
+# The script's own contract is "compose.yaml plus the opt-in mini-PC override".
+# Without COMPOSE_FILE the base file alone resolves a different project name and
+# would update the wrong stack on a machine that runs the override.
+if [[ -z "${COMPOSE_FILE:-}" && -f "$root/deploy/compose.minipc.yaml" ]]; then
+    export COMPOSE_FILE="compose.yaml:deploy/compose.minipc.yaml"
+fi
 # Default compose file detection (compose.yaml plus the opt-in
 # deploy/compose.minipc.yaml override): the deployment's project name and
 # volume layout come from the compose files, so an explicit base-only -f would
