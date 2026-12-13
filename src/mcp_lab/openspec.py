@@ -26,6 +26,10 @@ _MAX_ARCHIVE_SCAN_DEPTH = 32
 class OpenSpecError(RuntimeError):
     """A bounded native OpenSpec operation could not be completed safely."""
 
+    def __init__(self, message: str, *, code: str = "operation_failed") -> None:
+        super().__init__(message)
+        self.code = code
+
 
 def _validate_item_name(value: str) -> str:
     if not isinstance(value, str) or not _ITEM_NAME.fullmatch(value):
@@ -37,7 +41,7 @@ def _workspace_root(workspace_id: str) -> Path:
     try:
         _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
-        raise OpenSpecError(str(exc)) from exc
+        raise OpenSpecError(str(exc), code="workspace_unavailable") from exc
     return root
 
 
@@ -89,23 +93,27 @@ def _run_native(
         )
     except ProcessRunnerError as exc:
         if exc.kind == "timeout":
-            raise OpenSpecError(f"OpenSpec command exceeded {timeout_seconds:g}s deadline") from exc
+            raise OpenSpecError(f"OpenSpec command exceeded {timeout_seconds:g}s deadline", code="timeout") from exc
         if exc.kind == "output_limit":
             raise OpenSpecError(
-                f"OpenSpec command exceeded the {max_output_bytes}-byte output limit"
+                f"OpenSpec command exceeded the {max_output_bytes}-byte output limit", code="output_limit",
             ) from exc
         if exc.kind == "start":
-            raise OpenSpecError(f"could not start the pinned OpenSpec executable: {exc}") from exc
+            raise OpenSpecError(f"could not start the pinned OpenSpec executable: {exc}", code="start_failed") from exc
         raise OpenSpecError(f"OpenSpec process failed: {exc}") from exc
 
 
 def _directory_identity(path: Path, label: str) -> tuple[str, int, int, int, int]:
     try:
         info = path.lstat()
+    except FileNotFoundError as exc:
+        raise OpenSpecError(f"{label} is missing or unsafe", code="metadata_missing") from exc
+    except PermissionError as exc:
+        raise OpenSpecError(f"{label} is missing or unsafe", code="metadata_inaccessible") from exc
     except OSError as exc:
-        raise OpenSpecError(f"{label} is missing or unsafe") from exc
+        raise OpenSpecError(f"{label} is missing or unsafe", code="metadata_unsafe") from exc
     if not stat.S_ISDIR(info.st_mode):
-        raise OpenSpecError(f"{label} is missing or unsafe")
+        raise OpenSpecError(f"{label} is missing or unsafe", code="metadata_unsafe")
     return str(path), info.st_dev, info.st_ino, info.st_nlink, 0
 
 
@@ -114,10 +122,12 @@ def _optional_directory_identity(path: Path, label: str) -> tuple[str, int, int,
         info = path.lstat()
     except FileNotFoundError:
         return str(path), 0, 0, 0, 0
+    except PermissionError as exc:
+        raise OpenSpecError(f"{label} is unsafe", code="metadata_inaccessible") from exc
     except OSError as exc:
-        raise OpenSpecError(f"{label} is unsafe") from exc
+        raise OpenSpecError(f"{label} is unsafe", code="metadata_unsafe") from exc
     if not stat.S_ISDIR(info.st_mode):
-        raise OpenSpecError(f"{label} is unsafe")
+        raise OpenSpecError(f"{label} is unsafe", code="metadata_unsafe")
     return str(path), info.st_dev, info.st_ino, info.st_nlink, 0
 
 
@@ -255,11 +265,12 @@ def _run(
     if executable is None:
         raise OpenSpecError(
             "pinned OpenSpec is not installed in this MCP Lab state; "
-            "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first"
+            "run 'mcp-lab --root <MCP-Lab-root> components install openspec' first",
+            code="component_missing",
         )
     current_identity = _workspace_identity(initial_root, required_change=required_change)
     if current_identity != initial_identity:
-        raise OpenSpecError("registered workspace or archive targets changed during binary lookup")
+        raise OpenSpecError("registered workspace or archive targets changed during binary lookup", code="workspace_changed")
     return _run_native(
         executable,
         arguments,
@@ -278,7 +289,7 @@ def list_items(
     manifest_path: Path | None = None,
 ) -> ProcessResult:
     if sort not in {"recent", "name"}:
-        raise OpenSpecError("OpenSpec sort must be recent or name")
+        raise OpenSpecError("OpenSpec sort must be recent or name", code="invalid_argument")
     arguments = ["list", "--json", "--sort", sort]
     if specs:
         arguments.append("--specs")

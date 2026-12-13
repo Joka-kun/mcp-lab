@@ -42,7 +42,7 @@ class WorkspaceFileTests(unittest.TestCase):
     def test_workspace_file_git_call_counts_are_bounded(self):
         (self.repo / "[new].txt").write_text("new\n", encoding="utf-8")
         cases = (
-            (git_status, (), 5),
+            (git_status, (), 3),
             (read_file, ("source.py",), 4),
             (read_file, ("source.py", "worktree"), 3),
             (read_file, ("[new].txt", "worktree"), 3),
@@ -58,6 +58,28 @@ class WorkspaceFileTests(unittest.TestCase):
                         sum(call.args[1] == "ls-files" for call in calls.call_args_list),
                         1,
                     )
+
+    def test_clean_git_status_skips_diff_stats(self):
+        with patch.object(wf, "_diff_stat", wraps=wf._diff_stat) as diff_stat:
+            result = git_status(self.workspace_id)
+
+        diff_stat.assert_not_called()
+        self.assertEqual(result["unstaged_diff_stat"], "")
+        self.assertEqual(result["staged_diff_stat"], "")
+        self.assertFalse(result["unstaged_diff_stat_truncated"])
+        self.assertFalse(result["staged_diff_stat_truncated"])
+
+    def test_git_status_preserves_diff_stats_when_listing_is_omitted(self):
+        with patch.object(wf, "_status_listing", return_value=("", "omitted")), patch.object(
+            wf, "_diff_stat", side_effect=[("unstaged stats", False), ("staged stats", True)],
+        ) as diff_stat:
+            result = git_status(self.workspace_id)
+
+        self.assertEqual(diff_stat.call_count, 2)
+        self.assertEqual(result["unstaged_diff_stat"], "unstaged stats")
+        self.assertEqual(result["staged_diff_stat"], "staged stats")
+        self.assertFalse(result["unstaged_diff_stat_truncated"])
+        self.assertTrue(result["staged_diff_stat_truncated"])
 
     def test_git_status_detects_head_change_during_collection(self):
         original_git = wf._git
@@ -153,6 +175,29 @@ class WorkspaceFileTests(unittest.TestCase):
         self.assertTrue(result["unstaged_diff_stat_truncated"])
         self.assertFalse(result["staged_diff_stat_truncated"])
         self.assertLessEqual(len(result["unstaged_diff_stat"].encode()), 16_384)
+
+    def test_git_listing_errors_are_not_retried(self):
+        denied = WorkspaceFileError("denied")
+        with patch.object(wf, "_git", side_effect=denied) as calls:
+            with self.assertRaisesRegex(WorkspaceFileError, "denied"):
+                wf._status_listing(self.repo)
+            calls.assert_called_once()
+
+        with patch.object(wf, "_git", side_effect=denied) as calls:
+            with self.assertRaisesRegex(WorkspaceFileError, "denied"):
+                wf._diff_stat(self.repo)
+            calls.assert_called_once()
+
+    def test_diff_stat_retries_output_limit_with_bounded_cached_stats(self):
+        with patch.object(
+            wf, "_git", side_effect=[wf._GitOutputLimit("limit"), "stats"],
+        ) as calls:
+            self.assertEqual(wf._diff_stat(self.repo, "--cached"), ("stats", True))
+
+        self.assertEqual(calls.call_count, 2)
+        self.assertIn("--cached", calls.call_args_list[0].args)
+        self.assertIn("--cached", calls.call_args_list[1].args)
+        self.assertIn("--stat-count=64", calls.call_args_list[1].args)
 
     def test_ignored_files_are_not_readable(self):
         (self.repo / "ignored.txt").write_text("secret\n", encoding="utf-8")

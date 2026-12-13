@@ -13,11 +13,19 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mcp_lab._process import run_bounded_process
+from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.state import default_state_dir, guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
 _TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
+
+
+class BeadsReadError(ValueError):
+    """A known bounded read failure; raw details must stay inside the server."""
+
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _beads_environment(store: Path, temporary: str) -> dict[str, str]:
@@ -304,9 +312,12 @@ def _reader(
             # A missing per-workspace lock is a no-op: read-only discovery
             # never creates workspace lock state for an uninitialized store.
             with _workspace_store_lock(workspace_id, exclusive=False, create=False) as locked:
-                store = workspace_store_path(workspace_id, root)
+                try:
+                    store = workspace_store_path(workspace_id, root)
+                except ValueError as exc:
+                    raise BeadsReadError(str(exc), code="metadata_unsafe") from exc
                 if store.is_symlink() or not store.is_dir():
-                    raise ValueError("the workspace has no initialized Beads store; the first task creation provisions one")
+                    raise BeadsReadError("the workspace has no initialized Beads store; the first task creation provisions one", code="metadata_missing")
                 lock_path = private_state_dir() / f"beads-{workspace_id}.lock"
                 if not locked and (lock_path.exists() or lock_path.is_symlink()):
                     # Provisioning may have created its lock just after our
@@ -314,23 +325,31 @@ def _reader(
                     continue
                 executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
                 if executable is None:
-                    raise ValueError("pinned Beads is not installed; run components install beads")
+                    raise BeadsReadError("pinned Beads is not installed; run components install beads", code="component_missing")
                 with tempfile.TemporaryDirectory(prefix="beads-view-", dir=private_state_dir()) as temporary:
                     environment = _beads_environment(store, temporary)
 
                     def read(*arguments: str) -> Any:
-                        result = run_bounded_process(
-                            [str(executable), "--readonly", "--sandbox", *arguments],
-                            cwd=root, environment=environment, timeout_seconds=30,
-                            max_total_output_bytes=1024 * 1024,
-                        )
+                        try:
+                            result = run_bounded_process(
+                                [str(executable), "--readonly", "--sandbox", *arguments],
+                                cwd=root, environment=environment, timeout_seconds=30,
+                                max_total_output_bytes=1024 * 1024,
+                            )
+                        except ProcessRunnerError as exc:
+                            code = {"timeout": "timeout", "output_limit": "output_limit", "start": "start_failed"}.get(exc.kind, "operation_failed")
+                            raise BeadsReadError(str(exc), code=code) from exc
                         if result.returncode:
                             detail = (getattr(result, "stderr", "") or result.stdout)[-500:]
-                            raise ValueError(
+                            raise BeadsReadError(
                                 f"Beads {arguments[0]} could not read tasks "
-                                f"(exit {result.returncode}): {detail or 'no diagnostic output'}"
+                                f"(exit {result.returncode}): {detail or 'no diagnostic output'}",
+                                code="native_read_failed",
                             )
-                        return json.loads(result.stdout)
+                        try:
+                            return json.loads(result.stdout)
+                        except (json.JSONDecodeError, RecursionError) as exc:
+                            raise BeadsReadError("Beads did not return valid task JSON", code="invalid_output") from exc
 
                     yield read
                     return
@@ -496,7 +515,7 @@ def _ready(read: Callable[..., Any]) -> list[dict[str, Any]]:
         isinstance(row, dict) and isinstance(row.get("id"), str) and TASK_ID.fullmatch(row["id"])
         for row in rows
     ):
-        raise ValueError("Beads did not return a valid ready task list")
+        raise BeadsReadError("Beads did not return a valid ready task list", code="invalid_output")
     return rows
 
 
@@ -864,7 +883,7 @@ def search_tasks(
                 or any(not isinstance(row, dict) for row in result)
                 for result in (title_rows, description_rows)
             ):
-                raise ValueError("Beads did not return valid task search results")
+                raise BeadsReadError("Beads did not return valid task search results", code="invalid_output")
             rows_by_id: dict[str, dict[str, Any]] = {}
             for row in [*title_rows, *description_rows]:
                 task_id = row.get("id")
@@ -874,7 +893,7 @@ def search_tasks(
         else:
             rows = read("list", "--all", "--json", "--flat", "--limit", str(limit))
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        raise ValueError("Beads did not return a valid task list")
+        raise BeadsReadError("Beads did not return a valid task list", code="invalid_output")
     needle = query.casefold().strip()
     selected = []
     for row in rows:

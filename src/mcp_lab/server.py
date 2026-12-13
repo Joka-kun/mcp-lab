@@ -234,6 +234,31 @@ def lab_status_snapshot() -> LabStatus:
     return LabStatus(**_lab_status_snapshot())
 
 
+# Keep public diagnostics independent of exception text: native stderr may
+# contain credentials, paths or arbitrary repository-controlled text.
+_READ_ERROR_HINTS = {
+    "workspace_unavailable": "Select an available registered workspace.",
+    "workspace_changed": "Refresh the workspace registration and retry.",
+    "metadata_missing": "Prepare the selected workspace metadata before retrying.",
+    "metadata_inaccessible": "Check the selected workspace metadata permissions.",
+    "metadata_unsafe": "Check metadata layout, symlinks and store integrity.",
+    "component_missing": "Install and qualify the pinned Developer component.",
+    "timeout": "The native read exceeded its deadline; inspect workspace size and load.",
+    "output_limit": "The native read exceeded its output budget; narrow the query.",
+    "start_failed": "The pinned component could not start; check component qualification.",
+    "native_read_failed": "The native task read failed; inspect store readiness and health.",
+    "invalid_output": "The native component returned invalid task data.",
+    "invalid_argument": "Use a supported query and sort option.",
+    "operation_failed": "The bounded native read failed; check workspace and component health.",
+}
+
+
+def _native_read_error(component: str, code: str) -> ToolError:
+    if code not in _READ_ERROR_HINTS:
+        code = "operation_failed"
+    return ToolError(f"{component}.{code}: {_READ_ERROR_HINTS[code]}")
+
+
 def create_server(*, read_only: bool = False, project_management: bool = False) -> MCPServer:
     def require_write(*, attachment: bool = False) -> None:
         # Keep one stable tool catalog; legacy launch flags enforce their
@@ -633,7 +658,17 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         """List the ready Beads engineering tasks of one registered workspace."""
         from mcp_lab import developer
 
-        return developer.list_ready_tasks(workspace_id)
+        from mcp_lab.beads import BeadsReadError
+        from mcp_lab.state import WorkspaceResolutionError
+
+        try:
+            return developer.list_ready_tasks(workspace_id)
+        except BeadsReadError as exc:
+            raise _native_read_error("beads", exc.code) from exc
+        except WorkspaceResolutionError as exc:
+            raise _native_read_error("beads", "workspace_unavailable") from exc
+        except PermissionError as exc:
+            raise _native_read_error("beads", "metadata_inaccessible") from exc
 
     @server.tool()
     def dev_git_status(workspace_id: str) -> dict[str, Any]:
@@ -683,7 +718,17 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         """Search a bounded projection of native Beads tasks so ChatGPT can reuse existing work."""
         from mcp_lab import developer
 
-        return developer.search_tasks(workspace_id, query, limit=limit)
+        from mcp_lab.beads import BeadsReadError
+        from mcp_lab.state import WorkspaceResolutionError
+
+        try:
+            return developer.search_tasks(workspace_id, query, limit=limit)
+        except BeadsReadError as exc:
+            raise _native_read_error("beads", exc.code) from exc
+        except WorkspaceResolutionError as exc:
+            raise _native_read_error("beads", "workspace_unavailable") from exc
+        except PermissionError as exc:
+            raise _native_read_error("beads", "metadata_inaccessible") from exc
 
     @server.tool()
     def openspec_list(workspace_id: str, item_type: str = "changes", sort: str = "recent") -> dict[str, Any]:
@@ -692,9 +737,14 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             raise ValueError("item_type must be changes or specs")
         from mcp_lab import openspec
 
-        result = openspec.list_items(
-            current_project_root(), workspace_id, specs=item_type == "specs", sort=sort,
-        )
+        try:
+            result = openspec.list_items(
+                current_project_root(), workspace_id, specs=item_type == "specs", sort=sort,
+            )
+        except openspec.OpenSpecError as exc:
+            raise _native_read_error("openspec", exc.code) from exc
+        except PermissionError as exc:
+            raise _native_read_error("openspec", "metadata_inaccessible") from exc
         return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
 
     @server.tool()
