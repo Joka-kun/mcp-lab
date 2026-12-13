@@ -22,6 +22,8 @@ from typing import Sequence
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+_REPEATED_CALLS = 5
+
 
 def summarize(samples: Sequence[float]) -> dict[str, float | int]:
     """Return stable descriptive latency statistics using nearest-rank p95."""
@@ -115,7 +117,19 @@ async def _mcp_sample(
                     if result.is_error:
                         raise RuntimeError(f"MCP {tool_name} tool returned an error")
 
+                # Keep the original short-session metric comparable to older reports.
                 timings["session_total"] = (time.perf_counter() - total_started) * 1000
+                # The same client/process now measures warm calls without a new handshake.
+                repeated = {"lab_status": [], "developer_components": []}
+                for _ in range(_REPEATED_CALLS):
+                    for tool_name, samples in repeated.items():
+                        started = time.perf_counter()
+                        result = await session.call_tool(tool_name, arguments={})
+                        samples.append((time.perf_counter() - started) * 1000)
+                        if result.is_error:
+                            raise RuntimeError(f"MCP {tool_name} repeated tool call returned an error")
+                for tool_name, samples in repeated.items():
+                    timings[f"{tool_name}_reused_call_median"] = statistics.median(samples)
     return timings
 
 
@@ -248,6 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "machine": platform.machine(),
             "iterations": args.iterations,
             "warmups": args.warmups,
+            "mcp_repeated_calls_per_tool": _REPEATED_CALLS,
             "filesystem_cache": "not flushed; process startup is measured with normal OS caching",
         },
         "cli": cli_measurements,

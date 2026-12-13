@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, call, patch
 
-from scripts.benchmarks.benchmark_core import _measure_command, summarize
+from scripts.benchmarks.benchmark_core import _measure_command, _mcp_sample, summarize
 
 
 class BenchmarkSummaryTests(unittest.TestCase):
@@ -43,6 +45,44 @@ class BenchmarkSummaryTests(unittest.TestCase):
             with self.subTest(samples=samples):
                 with self.assertRaisesRegex(ValueError, "finite and non-negative"):
                     summarize(samples)
+
+
+class SessionBenchmarkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_calls_reuse_session_and_preserve_short_session_metric(self):
+        names = ("lab_status", "developer_components")
+        client = SimpleNamespace(
+            initialize=AsyncMock(),
+            list_tools=AsyncMock(return_value=SimpleNamespace(
+                tools=[SimpleNamespace(name=name) for name in names],
+            )),
+            call_tool=AsyncMock(return_value=SimpleNamespace(is_error=False)),
+        )
+
+        @asynccontextmanager
+        async def streams(_parameters):
+            yield None, None
+
+        @asynccontextmanager
+        async def session(_read, _write):
+            yield client
+
+        with (
+            patch("scripts.benchmarks.benchmark_core.stdio_client", side_effect=streams) as transport,
+            patch("scripts.benchmarks.benchmark_core.ClientSession", side_effect=session) as connection,
+        ):
+            result = await _mcp_sample(None, timeout_seconds=5)
+        transport.assert_called_once()
+        connection.assert_called_once()
+        client.initialize.assert_awaited_once()
+        client.list_tools.assert_awaited_once()
+        self.assertEqual(client.call_tool.await_args_list, [
+            call(name, arguments={}) for _ in range(6) for name in names
+        ])
+        self.assertEqual(set(result), {
+            "initialize", "tools_list", "lab_status_call", "developer_components_call",
+            "session_total", "lab_status_reused_call_median", "developer_components_reused_call_median",
+        })
+        self.assertTrue(all(value >= 0 for value in result.values()))
 
 
 if __name__ == "__main__":
