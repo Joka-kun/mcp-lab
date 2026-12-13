@@ -13,7 +13,7 @@ services:
       # Worker images are independently constrained by the Broker's --image allowlist.
       # These fixed argv profiles are operator-owned; ChatGPT selects only a profile ID.
       MCP_LAB_TEST_PROFILES_JSON: >-
-        {"python-unit":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","memory_bytes":1610612736,"check":["/opt/mcp-lab/.venv/bin/python","-c","import sys,unittest; sys.path.insert(0,'src'); suite=unittest.defaultTestLoader.discover('tests'); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"]},"selfhost-proof":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","/source/scripts/selfhost/check.py"]}}
+        {"python-unit":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","memory_bytes":1610612736,"check":["/opt/mcp-lab/.venv/bin/python","-m","mcp_lab.unittest_check"]},"selfhost-proof":{"worker_image":"${MCP_LAB_IMAGE:-mcp-lab:local}","check":["/opt/mcp-lab/.venv/bin/python","/source/scripts/selfhost/check.py"]}}
       MCP_LAB_DEFAULT_TEST_PROFILE: python-unit
       MCP_LAB_WORKSPACE_TEST_PROFILES_JSON: ${MCP_LAB_WORKSPACE_TEST_PROFILES_JSON:-}
       # Independent reviewer for dev_review: runs inside the worker image and

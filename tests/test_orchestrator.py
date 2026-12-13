@@ -101,6 +101,7 @@ class LocalWorkflowTests(unittest.TestCase):
             "assert Path('value.txt').read_text().strip() == 'after'\n"
             "assert Path(os.environ['MCP_LAB_REQUEST_FILE']).read_text().strip() == 'Update the value'\n"
             "assert Path(os.environ['MCP_LAB_PATCH_FILE']).is_file()\n"
+            "assert json.loads(Path(os.environ['MCP_LAB_CHECK_FILE']).read_text())[-2:] == ['-c', \"print('checked')\"]\n"
             f"print(json.dumps({{'decision': {decision!r}, 'summary': 'Reviewed the tested change'}}))\n"
         )
         executable.chmod(0o700)

@@ -1,0 +1,51 @@
+"""Operator-selectable unittest runner: an empty or skipped suite is not proof."""
+from __future__ import annotations
+
+import argparse
+import sys
+import unittest
+
+
+class ExecutedTestResult(unittest.TextTestResult):
+    """Distinguish a real success (including a subtest) from skips only."""
+
+    executed = False
+
+    def addSuccess(self, test):
+        self.executed = True
+        super().addSuccess(test)
+
+    def addExpectedFailure(self, test, err):
+        self.executed = True
+        super().addExpectedFailure(test, err)
+
+    def addSubTest(self, test, subtest, err):
+        if err is None:
+            self.executed = True
+        super().addSubTest(test, subtest, err)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--start-directory", default="tests")
+    args = parser.parse_args(argv)
+    sys.path.insert(0, "src")
+    try:
+        suite = unittest.defaultTestLoader.discover(args.start_directory)
+    except (ImportError, OSError, ValueError):
+        print("MCP_LAB_CHECK_DISCOVERY_FAILED", file=sys.stderr)
+        return 1
+    if not suite.countTestCases():
+        print("MCP_LAB_CHECK_NO_TESTS", file=sys.stderr)
+        return 1
+    result = unittest.TextTestRunner(verbosity=2, resultclass=ExecutedTestResult).run(suite)
+    if not result.wasSuccessful():
+        return 1
+    if not result.executed:
+        print("MCP_LAB_CHECK_ALL_SKIPPED", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

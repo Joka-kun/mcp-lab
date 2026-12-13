@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class UnittestCheckTests(unittest.TestCase):
+    def run_check(self, contents=None, *, directory="tests", create=True):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            if create:
+                tests = root / directory
+                tests.mkdir()
+                if contents is not None:
+                    (tests / "test_fixture.py").write_text(contents)
+            environment = dict(os.environ)
+            environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+            environment["PYTHONDONTWRITEBYTECODE"] = "1"
+            return subprocess.run(
+                [sys.executable, "-m", "mcp_lab.unittest_check", "--start-directory", directory],
+                cwd=root, env=environment, capture_output=True, text=True, timeout=10,
+            )
+
+    def test_missing_directory_fails(self):
+        result = self.run_check(create=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MCP_LAB_CHECK_DISCOVERY_FAILED", result.stderr)
+
+    def test_empty_suite_fails(self):
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MCP_LAB_CHECK_NO_TESTS", result.stderr)
+
+    def test_all_skipped_fails(self):
+        result = self.run_check("import unittest\n@unittest.skip('missing dependency')\nclass Test(unittest.TestCase):\n    def test_skip(self): pass\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MCP_LAB_CHECK_ALL_SKIPPED", result.stderr)
+
+    def test_nonstandard_directory_and_real_test_pass(self):
+        result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n", directory="Test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_failure_fails(self):
+        result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_fail(self): self.fail('expected')\n")
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_partial_skip_remains_visible(self):
+        result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n    @unittest.skip('missing optional tool')\n    def test_skip(self): pass\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped=1", result.stderr)
+
+
+    def test_successful_subtest_with_partial_skip_is_not_all_skipped(self):
+        result = self.run_check(
+            "import unittest\nclass Test(unittest.TestCase):\n"
+            "    def test_subtests(self):\n"
+            "        with self.subTest(case=1): self.skipTest('optional')\n"
+            "        with self.subTest(case=2): self.assertTrue(True)\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped=1", result.stderr)
