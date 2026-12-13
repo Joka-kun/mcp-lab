@@ -17,7 +17,8 @@ reads it automatically.
 | `MCP_LAB_STATE_GID` | `65532` | GID owning the state root; the Broker joins it as its staging group. Installer writes the detected value. |
 | `MCP_LAB_WORKER_USER` | `65532:65532` | UID:GID for worker containers. |
 | `MCP_LAB_TEST_PROFILES_JSON` | empty | Operator-owned worker profile allowlist (JSON). Without it `dev_claim` fails closed. |
-| `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Default profile ID selected by the agent. |
+| `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Global operator-selected default profile ID. |
+| `MCP_LAB_WORKSPACE_TEST_PROFILES_JSON` | empty | Optional mapping of registered workspace IDs to configured profile IDs. |
 | `MCP_LAB_REVIEWER` | empty | Absolute path of the independent reviewer inside the worker image. |
 | `MCP_LAB_PROJECTS_ROOT` | empty | Registered-project catalog root for local Git publication. |
 | `MCP_LAB_DOCKER_CONTEXT` | empty | Docker context name (ssh:// endpoint) for the read-only `docker_inventory` integration. |
@@ -34,7 +35,22 @@ reads it automatically.
 ```
 
 The agent selects only a profile ID; the Broker independently enforces the
-image allowlist and fixed argv.
+image allowlist and resource limits. Profiles accept optional `memory_bytes`
+and `timeout_seconds` (1–3600 seconds, also subject to Broker limits), including
+during review. For example, an operator can map workspace IDs to separate
+prebuilt Rust, Node or Python profiles using
+`MCP_LAB_WORKSPACE_TEST_PROFILES_JSON={"workspace-id":"rust-tests"}`.
+`dev_test_profiles(workspace_id=...)` reports the effective default.
+An explicit profile takes precedence. Reclaims keep the original execution
+identity and reject profiles removed or changed by the operator.
+
+Worker images must be operator-allowlisted and already present in the Broker's
+Docker engine, include the existing Python/Git/timeout bootstrap and configured
+reviewer, and provide offline dependencies. No arbitrary repository-defined
+commands, automatic pulls, network or host Docker socket are granted. A longer
+worker budget does not guarantee a long synchronous MCP call survives; recovery
+continues using the existing run ID and status APIs. Failed check excerpts
+recognize bounded Rust, pytest and npm summaries without exposing raw logs.
 
 ## Compose overrides
 

@@ -349,7 +349,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                 async with Client(create_server()) as client:
                     with (
                         patch("mcp_lab.developer.list_ready_tasks", return_value=[{"id": "t"}]) as tasks,
-                        patch("mcp_lab.developer.resolve_test_profile", return_value={
+                        patch("mcp_lab.developer.resolve_claim_profile", return_value={
                             "id": "python-tests", "worker_image": "img", "check": ["pytest"],
                             "memory_bytes": 1024,
                         }) as resolved_profile,
@@ -374,11 +374,11 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                             "agent_id": "agent-a", "spec_change": "my-change", "project_id": "proj",
                         })
                         self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
-                        resolved_profile.assert_called_once_with("python-tests")
+                        resolved_profile.assert_called_once_with("t1", "w1", "python-tests")
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
                             agent_id="agent-a", spec_change="my-change", project_id="proj",
-                            memory_bytes=1024,
+                            memory_bytes=1024, timeout_seconds=None,
                         )
 
 

@@ -839,6 +839,8 @@ def review_run(
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),
                     memory_bytes=run.get("resource_memory_bytes"),
+                    cpus=run.get("resource_cpus"),
+                    timeout_seconds=run.get("resource_timeout_seconds"),
                     workspace_id=run["workspace_id"],
                     idempotency_key=f"{run['id']}:review:{run['attempts'][-1]['id']}",
                     expected_tree=tree,

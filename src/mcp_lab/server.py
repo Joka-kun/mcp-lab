@@ -620,11 +620,11 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return merge_apply(plan_id, confirmed=confirmed)
     @server.tool()
-    def dev_test_profiles() -> dict[str, Any]:
+    def dev_test_profiles(workspace_id: str | None = None) -> dict[str, Any]:
         """List safe profile IDs/default markers; never expose worker images or check argv."""
         from mcp_lab import developer
 
-        return developer.list_test_profiles()
+        return developer.list_test_profiles(workspace_id)
 
 
     @server.tool()
@@ -880,7 +880,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         from mcp_lab import developer
 
-        profile = developer.resolve_test_profile(profile_id)
+        profile = developer.resolve_claim_profile(task_id, workspace_id, profile_id)
         destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
         destination = destinations.get(workspace_id)
         extra = {"mcp_workflow": {"destination": destination}} if destination is not None else {}
@@ -888,7 +888,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             task_id, workspace_id, developer.server_principal(),
             profile["worker_image"], profile["check"],
             agent_id=agent_id, spec_change=spec_change, project_id=project_id,
-            memory_bytes=profile.get("memory_bytes"), **extra,
+            memory_bytes=profile.get("memory_bytes"), timeout_seconds=profile.get("timeout_seconds"), **extra,
         )
 
     @server.tool()

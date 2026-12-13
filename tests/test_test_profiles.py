@@ -76,6 +76,41 @@ class OperatorTestProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "trusted absolute executable"):
                 developer.list_test_profiles()
 
+    def test_workspace_default_and_timeout_are_operator_owned(self):
+        profiles = {
+            "python-tests": {"worker_image": "mcp-lab:python", "check": ["/usr/bin/python"]},
+            "rust-tests": {"worker_image": "mcp-lab:rust", "check": ["/usr/bin/cargo", "test", "--offline"], "timeout_seconds": 900},
+        }
+        with self.profile_environment(profiles), patch.dict(os.environ, {
+            "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON": '{"workspace-a":"rust-tests"}',
+        }):
+            self.assertEqual(developer.list_test_profiles("workspace-a")["default_profile_id"], "rust-tests")
+            self.assertEqual(developer.resolve_test_profile(workspace_id="workspace-a")["timeout_seconds"], 900)
+            self.assertEqual(developer.resolve_test_profile("python-tests", workspace_id="workspace-a")["id"], "python-tests")
+            self.assertEqual(developer.resolve_test_profile(workspace_id="other")["id"], "python-tests")
+            self.assertNotIn("timeout_seconds", json.dumps(developer.list_test_profiles("workspace-a")))
+            existing = {"worker_image": "mcp-lab:rust", "check": ["/usr/bin/cargo", "test", "--offline"], "resource_timeout_seconds": 900}
+            with patch("mcp_lab.run_store.find_submission", return_value=existing):
+                self.assertEqual(developer.resolve_claim_profile("task", "other")["id"], "rust-tests")
+                with self.assertRaisesRegex(ValueError, "explicit profile conflicts"):
+                    developer.resolve_claim_profile("task", "other", "python-tests")
+            with patch("mcp_lab.run_store.find_submission", return_value={**existing, "resource_timeout_seconds": 1200}):
+                with self.assertRaisesRegex(ValueError, "no longer authorized"):
+                    developer.resolve_claim_profile("task", "other")
+
+    def test_invalid_mapping_and_timeout_fail_closed(self):
+        with self.profile_environment(), patch.dict(os.environ, {
+            "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON": '{"workspace-a":"unknown"}',
+        }):
+            with self.assertRaisesRegex(ValueError, "mapping must name"):
+                developer.list_test_profiles()
+        for value in (0, -1, 3601, True, 1.5, None):
+            with self.subTest(value=value), self.profile_environment({
+                "python-tests": {"worker_image": "mcp-lab:test", "check": ["/usr/bin/python"], "timeout_seconds": value},
+            }):
+                with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+                    developer.resolve_test_profile()
+
     def test_empty_default_profile_is_treated_as_unset(self):
         with self.profile_environment(default=""):
             listed = developer.list_test_profiles()

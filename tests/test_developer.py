@@ -710,6 +710,23 @@ class CheckExcerptTests(unittest.TestCase):
         self.assertNotIn("/private/path", summary)
         self.assertNotIn("traceback", summary)
 
+    def test_portable_failure_summary_never_returns_raw_logs(self):
+        cases = [
+            (101, "error[E0308]: SECRET /private/path", "Rust compiler codes: E0308"),
+            (101, "test result: FAILED. 10 passed; 2 failed; 0 ignored", "10 passed, 2 failed"),
+            (1, "=== 2 failed, 8 passed in 1.23s ===", "pytest: 2 failed"),
+            (1, "npm error code ERESOLVE", "npm code ERESOLVE"),
+            (124, "SECRET", "execution timeout"),
+            (137, "SECRET", "process killed"),
+        ]
+        for code, line, expected in cases:
+            with self.subTest(code=code, line=line), tempfile.TemporaryDirectory() as temporary:
+                (Path(temporary) / "check.stderr.txt").write_text("SECRET /private/path\n" * 2000 + line + "\n")
+                summary = developer._check_excerpt("a" * 32, {"attempts": [{"directory": temporary, "check_exit_code": code}]})
+                self.assertIn(expected, summary)
+                self.assertNotIn("SECRET", summary)
+                self.assertNotIn("/private/path", summary)
+
     def test_failed_non_unittest_check_has_fixed_generic_summary(self):
         with tempfile.TemporaryDirectory() as temporary:
             (Path(temporary) / "check.stdout.txt").write_text(
