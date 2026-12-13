@@ -35,6 +35,7 @@ import struct
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,7 +49,7 @@ _MAX_ARGV = 64
 _MAX_ARG_LEN = 4096
 _MAX_INPUTS = 32
 _MAX_LINE = 4 << 20  # bounded 4 MiB request/response line for patch transfer
-_MAX_CONNECTIONS = 16  # one thread per connection; matches the listen backlog
+_CONTROL_CONNECTION_RESERVE = 16  # IPC management headroom, not a Worker limit
 _MAX_RESULT_BYTES = 2 * 1024 * 1024
 _OPERATIONS = frozenset({
     "worker.start", "worker.status", "worker.cancel", "worker.result", "health",
@@ -87,10 +88,12 @@ class BrokerConfig:
     max_pids_limit: int = 256
     # Independent aggregate admission: the broker protects its own total
     # resource budget even against an unbounded or misbehaving coordinator.
-    max_concurrent_workers: int = 8
+    max_concurrent_workers: int = 0  # legacy optional operator override; zero = resource-only
     max_total_cpus: float = 8.0
     max_total_memory_bytes: int = 8 * 1024 * 1024 * 1024
     max_total_pids: int = 256
+    max_connections: int | None = None
+    live_host_guard: bool = False
     allowed_peer_uids: tuple[int, ...] = ()  # empty = any peer that can reach the socket
     # Host adapter defaults to namespace root; the rootless sidecar uses
     # the same non-root UID/GID as Broker and adds only the Docker socket group.
@@ -101,6 +104,12 @@ class BrokerConfig:
     staging_gid: int | None = None
 
     def __post_init__(self) -> None:
+        if type(self.max_concurrent_workers) is not int or self.max_concurrent_workers < 0:
+            raise ValueError("broker max_concurrent_workers must be nonnegative")
+        if self.max_connections is not None and (
+            type(self.max_connections) is not int or self.max_connections < 1
+        ):
+            raise ValueError("broker max_connections must be positive")
         value = self.rootless_worker_user
         if (
             not isinstance(value, str)
@@ -472,11 +481,16 @@ class BrokerStore:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         connection = sqlite3.connect(self._path, timeout=30)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA journal_mode=WAL")
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def find_intent(self, idempotency_key: str, digest: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as connection:
@@ -540,7 +554,8 @@ class BrokerStore:
         self, worker_id: str, *, cpus: float, memory_bytes: int, pids: int,
         max_concurrent_workers: int, max_total_cpus: float,
         max_total_memory_bytes: int, max_total_pids: int,
-    ) -> str | None:
+        host_memory_headroom: int | None = None,
+    ) -> tuple[str | None, str | None]:
         """Atomically reserve one worker's share of the aggregate budgets.
 
         Returns (refusal_reason, refusal_type) where:
@@ -590,7 +605,7 @@ class BrokerStore:
                         " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
                     ).fetchone()
 
-                    if totals["workers"] >= max_concurrent_workers:
+                    if max_concurrent_workers and totals["workers"] >= max_concurrent_workers:
                         refusal = f"the broker already runs {totals['workers']} workers"
                         refusal_type = "temporary"
                     elif totals["cpus"] + cpus > max_total_cpus:
@@ -598,6 +613,9 @@ class BrokerStore:
                         refusal_type = "temporary"
                     elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
                         refusal = "the worker memory budget would exceed the broker total"
+                        refusal_type = "temporary"
+                    elif host_memory_headroom is not None and totals["memory_bytes"] + memory_bytes > host_memory_headroom:
+                        refusal = "current host memory headroom is insufficient"
                         refusal_type = "temporary"
                     elif totals["pids"] + pids > max_total_pids:
                         refusal = "the worker PIDs budget would exceed the broker total"
@@ -895,11 +913,23 @@ class BrokerService:
         totals = self._store.current_totals()
         config = self.config
         available = {
-            "workers": max(0, config.max_concurrent_workers - totals["workers"]),
+            "workers": max(0, config.max_concurrent_workers - totals["workers"]) if config.max_concurrent_workers else None,
             "cpus": max(0.0, config.max_total_cpus - totals["cpus"]),
             "memory_bytes": max(0, config.max_total_memory_bytes - totals["memory_bytes"]),
             "pids": max(0, config.max_total_pids - totals["pids"]),
         }
+        host_headroom = self._host_memory_headroom()
+        if host_headroom is not None:
+            available["memory_bytes"] = min(
+                available["memory_bytes"], max(0, host_headroom - totals["memory_bytes"])
+            )
+        standard_slots = min(
+            int(available["cpus"] // RUN_CPUS),
+            available["memory_bytes"] // RUN_MEMORY_BYTES,
+            available["pids"] // RUN_PIDS_LIMIT,
+        )
+        if available["workers"] is not None:
+            standard_slots = min(standard_slots, available["workers"])
         return {
             "status": "ok",
             "current": totals,
@@ -910,13 +940,15 @@ class BrokerService:
                 "max_total_pids": config.max_total_pids,
             },
             "available": available,
-            "effective_worker_slots": min(
-                available["workers"],
-                int(available["cpus"]),
-                int(available["memory_bytes"] // max(1, RUN_MEMORY_BYTES)),
-                int(available["pids"] // max(1, RUN_PIDS_LIMIT)),
-            ),
+            "effective_worker_slots": standard_slots,
         }
+
+    def _host_memory_headroom(self) -> int | None:
+        if not self.config.live_host_guard:
+            return None
+        from mcp_lab.resources import host_memory_headroom
+        # An unreadable host probe must not allow unbounded new allocations.
+        return host_memory_headroom()
 
     def _publish_workspace_branch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Create a verified local branch without touching the source worktree or index."""
@@ -1524,6 +1556,7 @@ class BrokerService:
                 max_total_cpus=self.config.max_total_cpus,
                 max_total_memory_bytes=self.config.max_total_memory_bytes,
                 max_total_pids=self.config.max_total_pids,
+                host_memory_headroom=self._host_memory_headroom(),
             )
             if refusal is not None:
                 # Distinguish between impossible requests (hard failure) and
@@ -1676,17 +1709,26 @@ class BrokerServer:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if path.exists() or path.is_symlink():
             path.unlink()
+        from mcp_lab.resources import controller_fd_slots
+        self._fd_slots = controller_fd_slots()
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(str(path))
         # Owner read/write only: access is gated at the OS level before any
         # request is read, and SO_PEERCRED identifies the client inside.
         os.chmod(path, 0o600)
-        listener.listen(16)
+        listener.listen(self._connection_capacity())
         self._socket = listener
         self._running.set()
         thread = threading.Thread(target=self._accept_loop, name="mcp-lab-broker", daemon=True)
         self._accept_thread = thread
         thread.start()
+
+    def _connection_capacity(self) -> int:
+        if self._config.max_connections is not None:
+            return min(self._config.max_connections, self._fd_slots + _CONTROL_CONNECTION_RESERVE)
+        # One handler per ordinary Worker plus a reserve for health/cancel.
+        # This follows the PID budget rather than a fixed Worker count.
+        return min(self._fd_slots, max(1, self._config.max_total_pids // RUN_PIDS_LIMIT)) + _CONTROL_CONNECTION_RESERVE
 
     def _accept_loop(self) -> None:
         while self._running.is_set():
@@ -1700,10 +1742,10 @@ class BrokerServer:
                 if not self._running.is_set():
                     connection.close()
                     break
-                if self._connections >= _MAX_CONNECTIONS:
+                if self._connections >= self._connection_capacity():
                     self._respond(
                         connection,
-                        {"ok": False, "error": {"code": "denied", "message": "broker is busy"}},
+                        {"ok": False, "error": {"code": "admission", "message": "broker is busy"}},
                     )
                     connection.close()
                     continue
@@ -1712,7 +1754,12 @@ class BrokerServer:
                     target=self._handle_connection, args=(connection,),
                     name="mcp-lab-broker-conn", daemon=True,
                 )
-                handler.start()
+                try:
+                    handler.start()
+                except RuntimeError:
+                    # Thread exhaustion must not leak a socket or stop admission.
+                    self._connections -= 1
+                    connection.close()
 
     def _peer_identity(self, connection: socket.socket) -> tuple[int | None, int | None]:
         try:

@@ -420,10 +420,11 @@ def _parser() -> argparse.ArgumentParser:
     broker_run.add_argument("--docker-endpoint", default="unix:///var/run/docker.sock", help="Docker endpoint the broker drives")
     broker_run.add_argument("--image", action="append", default=[], help="allowlisted worker image (repeatable)")
     broker_run.add_argument("--allow-peer-uid", action="append", default=[], type=int, help="allowed client uid (repeatable; default: any peer that can reach the socket)")
-    broker_run.add_argument("--max-concurrent-workers", default=8, type=int, help="aggregate limit on simultaneously running workers")
-    broker_run.add_argument("--max-total-cpus", default=8.0, type=float, help="aggregate CPU budget shared by all running workers")
-    broker_run.add_argument("--max-total-memory-mib", default=8192, type=int, help="aggregate memory budget shared by all running workers")
-    broker_run.add_argument("--max-total-pids", default=256, type=int, help="aggregate PIDs budget shared by all running workers")
+    broker_run.add_argument("--max-connections", type=int, default=0, help="optional IPC limit; 0 derives it from the PID budget")
+    broker_run.add_argument("--max-concurrent-workers", default=0, type=int, help="legacy optional Worker count limit; 0 = resource-only")
+    broker_run.add_argument("--max-total-cpus", default=0, type=float, help="aggregate CPU budget; 0 = auto")
+    broker_run.add_argument("--max-total-memory-mib", default=0, type=int, help="aggregate memory MiB budget; 0 = auto")
+    broker_run.add_argument("--max-total-pids", default=0, type=int, help="aggregate PIDs budget; 0 = auto")
     broker_run.add_argument(
         "--rootless-worker-user", default="0:0",
         help="UID:GID for workers under a rootless daemon (default 0:0 for the host Broker adapter)",
@@ -1016,8 +1017,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "max_total_memory_mib": args.max_total_memory_mib,
                 "max_total_pids": args.max_total_pids,
             }
-            if any(value < 1 for value in budgets.values()):
-                raise SystemExit("broker admission budgets must be positive")
+            import math
+            from mcp_lab.resources import automatic_worker_budgets
+            if any(not math.isfinite(value) or value < 0 for value in budgets.values()) or args.max_connections < 0:
+                raise SystemExit("broker admission budgets must be finite and nonnegative")
+            auto_cpu, auto_memory, auto_pids = automatic_worker_budgets()
+            budgets["max_total_cpus"] = budgets["max_total_cpus"] or auto_cpu
+            budgets["max_total_memory_mib"] = budgets["max_total_memory_mib"] or auto_memory // (1024**2)
+            budgets["max_total_pids"] = budgets["max_total_pids"] or auto_pids
             config = BrokerConfig(
                 socket_path=Path(args.socket),
                 execution_root=Path(args.execution_root),
@@ -1026,6 +1033,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 docker_endpoint=args.docker_endpoint,
                 image_allowlist=tuple(args.image),
                 allowed_peer_uids=tuple(args.allow_peer_uid),
+                max_connections=args.max_connections or None,
+                live_host_guard=True,
                 max_concurrent_workers=budgets["max_concurrent_workers"],
                 max_total_cpus=budgets["max_total_cpus"],
                 max_total_memory_bytes=budgets["max_total_memory_mib"] * 1024 * 1024,

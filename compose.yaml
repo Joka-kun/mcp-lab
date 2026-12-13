@@ -42,8 +42,11 @@ services:
       # Optional operator-owned JSON allowlist. Without it, dev_claim fails closed.
       MCP_LAB_TEST_PROFILES_JSON: ${MCP_LAB_TEST_PROFILES_JSON:-}
       MCP_LAB_DEFAULT_TEST_PROFILE: ${MCP_LAB_DEFAULT_TEST_PROFILE:-}
+      MCP_LAB_DEV_MAX_INFLIGHT: ${MCP_LAB_DEV_MAX_INFLIGHT:-0}
+      MCP_LAB_MAX_WORKER_PIDS: ${MCP_LAB_MAX_WORKER_PIDS:-0}
       # Optional absolute executable path inside the selected worker image; no default is supplied.
       MCP_LAB_REVIEWER: ${MCP_LAB_REVIEWER:-}
+      MCP_LAB_REVIEW_MEMORY_BYTES: ${MCP_LAB_REVIEW_MEMORY_BYTES:-}
       # The registered-project catalog path, identical to the bind source, so
       # catalog Git ownership exceptions resolve inside Core.
       MCP_LAB_PROJECTS_ROOT: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
@@ -82,8 +85,16 @@ services:
       - ${MCP_LAB_DOCKER_ENDPOINT:-unix:///var/run/docker.sock}
       - --image
       - ${MCP_LAB_IMAGE:-mcp-lab:local}
+      - --max-concurrent-workers
+      - "${MCP_LAB_MAX_WORKERS:-0}"
+      - --max-connections
+      - "${MCP_LAB_BROKER_MAX_CONNECTIONS:-0}"
+      - --max-total-cpus
+      - "${MCP_LAB_MAX_WORKER_CPUS:-0}"
+      - --max-total-memory-mib
+      - "${MCP_LAB_MAX_WORKER_MEMORY_MIB:-0}"
       - --max-total-pids
-      - "512"
+      - "${MCP_LAB_MAX_WORKER_PIDS:-0}"
       - --staging-gid
       - ${MCP_LAB_STATE_GID:-65532}
       - --rootless-worker-user

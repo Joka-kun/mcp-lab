@@ -24,6 +24,7 @@ from mcp_lab.resources import (
     RUN_CPUS,
     RUN_DISK_BYTES,
     RUN_MEMORY_BYTES,
+    RUN_PIDS_LIMIT,
     ResourceReport,
     report,
 )
@@ -42,10 +43,9 @@ _REPORT_LAG_SECONDS = 5.0
 # Broker admission refusal retry interval: defer the run and retry after this
 # bounded backoff instead of consuming an attempt on a refused admission.
 _ADMISSION_RETRY_SECONDS = 10
-# Maximum number of admission deferrals before a run is marked as failed.
-# Temporary resource shortages resolve within a few cycles; persistent refusal
-# indicates either a stuck broker or a permanently impossible resource request.
-_MAX_ADMISSION_RETRIES = 5
+# Resource shortages are not failed attempts. Retry at a bounded interval
+# until resources return or the operator cancels the queued task.
+_MAX_ADMISSION_BACKOFF_SECONDS = 60
 _SHELLS = {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 
 
@@ -458,6 +458,10 @@ def cancel_run(run_id: str) -> dict[str, Any]:
 
 
 def _saved_candidate(directory: Path, run: dict[str, Any]) -> Path | None:
+    # A deferred submission may be newer than the last completed attempt.
+    if (run.get("dispatch_wait") or {}).get("reason") == "broker_admission":
+        saved = directory / "candidate.patch"
+        return saved if not run.get("executor") and saved.exists() else None
     attempts = run["attempts"]
     if attempts and attempts[-1].get("input") in {"patch", "executor"}:
         saved = directory / f"attempt-{len(attempts)}" / "candidate.patch"
@@ -717,31 +721,22 @@ def resume_run(
                 _save(directory, run)
                 return run
             elif exc.code == "admission":
-                # The broker refused admission: this is a TEMPORARY resource
-                # shortage (other workers occupy the budget). Roll back the
-                # staged attempt and defer with a bounded retry counter.
-                # After _MAX_ADMISSION_RETRIES deferrals, the run is marked
-                # as failed to prevent infinite retry loops against a stuck
-                # broker or a permanently impossible resource request.
+                # Keep the exact pending patch (or recorded executor) before
+                # dropping the unadmitted attempt. No attempt is consumed.
+                if candidate is not None:
+                    _write(directory / "candidate.patch", candidate)
+                elif selected_executor is not None:
+                    (directory / "candidate.patch").unlink(missing_ok=True)
                 attempts.pop()
                 shutil.rmtree(attempt_dir, ignore_errors=True)
                 prior_wait = run.get("dispatch_wait") or {}
                 retry_count = prior_wait.get("retry_count", 0) + 1
-                if retry_count >= _MAX_ADMISSION_RETRIES:
-                    attempt.update(status="failed", error=(
-                        f"admission refused {_MAX_ADMISSION_RETRIES} consecutive times: "
-                        f"{exc}. The run's resource request may exceed the broker's "
-                        f"maximum budget or the broker is unresponsive."
-                    ))
-                    run["status"] = "failed"
-                    run["error"] = attempt["error"]
-                    run.pop("dispatch_wait", None)
-                    _save(directory, run)
-                    return run
+                delay = min(_MAX_ADMISSION_BACKOFF_SECONDS,
+                            _ADMISSION_RETRY_SECONDS * 2 ** min(retry_count - 1, 3))
                 run["status"] = "queued"
                 run["dispatch_wait"] = {
                     "reason": "broker_admission",
-                    "retry_after": int(time.time()) + _ADMISSION_RETRY_SECONDS,
+                    "retry_after": int(time.time()) + delay,
                     "retry_count": retry_count,
                     "detail": str(exc),
                 }
@@ -756,6 +751,7 @@ def resume_run(
                 error="the task ownership was transferred during verification",
             )
         run["status"] = attempt["status"]
+        run.pop("dispatch_wait", None)
         run_store.save(run, completing=attempt["id"])
         return run
 
@@ -819,6 +815,7 @@ def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, 
 
 def review_run(
     run_id: str, reviewer: str, *, require_beads_attempt: str | None = None,
+    memory_bytes: int | None = None,
 ) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
@@ -838,7 +835,7 @@ def review_run(
                 verified_patch = _read_patch(patch)
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),
-                    memory_bytes=run.get("resource_memory_bytes"),
+                    memory_bytes=memory_bytes if memory_bytes is not None else run.get("resource_memory_bytes"),
                     workspace_id=run["workspace_id"],
                     idempotency_key=f"{run['id']}:review:{run['attempts'][-1]['id']}",
                     expected_tree=tree,
@@ -975,6 +972,25 @@ def _budgets_for(run_id: str) -> tuple[int, float]:
 
 
 
+def _broker_dispatch_budget(snapshot: dict[str, Any]) -> tuple[int, float, int] | None:
+    """Use exact remaining aggregate budgets rather than standard-Worker equivalents."""
+    available = snapshot.get("available")
+    if not isinstance(available, dict):
+        return None
+    workers, cpus, memory, pids = (
+        available.get(key) for key in ("workers", "cpus", "memory_bytes", "pids")
+    )
+    if (
+        (workers is not None and (type(workers) is not int or workers < 0))
+        or any(type(value) is not int or value < 0 for value in (memory, pids))
+        or not isinstance(cpus, (int, float)) or isinstance(cpus, bool)
+        or not 0 <= cpus < float("inf")
+    ):
+        return None
+    pid_slots = pids // RUN_PIDS_LIMIT
+    return (pid_slots if workers is None else min(workers, pid_slots)), cpus, memory
+
+
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
     jobs: int = 0, capacity: Callable[[], ResourceReport] | None = None,
@@ -1005,6 +1021,8 @@ def work_queue(
     from itertools import chain
     from mcp_lab.broker import query_broker_capacity
 
+    from mcp_lab.resources import controller_fd_slots
+    fd_slots = controller_fd_slots()
     desired = _validate_slot_count(jobs)
     probe = capacity if capacity is not None else (lambda: report(private_state_dir()))
 
@@ -1117,14 +1135,20 @@ def work_queue(
                     # the broker will refuse. When the broker is unreachable or
                     # not configured, fall back to host-derived capacity alone.
                     broker_slots: int | None = None
+                    broker_cpu: float | None = None
+                    broker_memory: int | None = None
                     snapshot = query_broker_capacity()
                     # A pre-capacity broker returns health as {"status": "ok"}
                     # without effective_worker_slots; treat that as "no advisory"
                     # and preserve the host-derived fallback instead of zeroing out.
                     if snapshot is not None and snapshot.get("status") == "ok":
-                        slots = snapshot.get("effective_worker_slots")
-                        if isinstance(slots, int) and slots >= 0:
-                            broker_slots = slots
+                        exact = _broker_dispatch_budget(snapshot)
+                        if exact is not None:
+                            broker_slots, broker_cpu, broker_memory = exact
+                        else:
+                            slots = snapshot.get("effective_worker_slots")
+                            if isinstance(slots, int) and slots >= 0:
+                                broker_slots = slots
                     # Broker slots represent the number of NEW workers the broker
                     # can accept RIGHT NOW (already reduced by ALL current
                     # reservations, including this coordinator's own active
@@ -1140,7 +1164,7 @@ def work_queue(
                     # runs behind it within a cycle.
                     skipped: OrderedDict[str, None] = OrderedDict()
                     while not stopping:
-                        if desired and len(active) >= desired:
+                        if len(active) >= fd_slots or (desired and len(active) >= desired):
                             break
                         if broker_slots is not None and dispatched_this_cycle >= broker_slots:
                             break
@@ -1160,7 +1184,22 @@ def work_queue(
                         if run_id in skipped or run_id in active:
                             continue
                         budget, cpus = _budgets_for(run_id)
-                        if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES:
+                        fits_broker = (
+                            (broker_cpu is None or broker_cpu >= cpus)
+                            and (broker_memory is None or broker_memory >= budget)
+                        )
+                        # Let the authoritative Broker classify permanently
+                        # impossible requests rather than deferring them forever.
+                        limits = snapshot.get("limits", {}) if isinstance(snapshot, dict) else {}
+                        if not fits_broker and isinstance(limits, dict):
+                            cpu_limit = limits.get("max_total_cpus")
+                            memory_limit = limits.get("max_total_memory_bytes")
+                            if (
+                                (type(cpu_limit) in (int, float) and cpus > cpu_limit)
+                                or (type(memory_limit) is int and budget > memory_limit)
+                            ):
+                                fits_broker = True
+                        if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES and fits_broker:
                             active[run_id] = (
                                 budget, cpus, time.monotonic() + _REPORT_LAG_SECONDS,
                             )
@@ -1168,6 +1207,10 @@ def work_queue(
                             memory -= budget
                             disk -= RUN_DISK_BYTES
                             dispatched_this_cycle += 1
+                            if broker_cpu is not None:
+                                broker_cpu -= cpus
+                            if broker_memory is not None:
+                                broker_memory -= budget
                             thread = threading.Thread(
                                 target=worker, args=(run_id,),
                                 name=f"mcp-lab-run-{run_id[:8]}",

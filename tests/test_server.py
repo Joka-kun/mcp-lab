@@ -339,6 +339,32 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(unwrap_result(removed)["id"], workspace_id)
                     self.assertTrue(Path(workspace).is_dir())
 
+    async def test_parallel_developer_calls_share_configured_limit(self):
+        import threading
+
+        gate = threading.Barrier(2)
+        def verify(run_id, *_args):
+            gate.wait(timeout=5)
+            return {"status": "verified", "run_id": run_id}
+
+        with patch.dict(os.environ, {"MCP_LAB_DEV_MAX_INFLIGHT": "2"}):
+            async with Client(create_server()) as client:
+                with (
+                    patch("mcp_lab.developer.submit_patch", side_effect=verify),
+                    patch("mcp_lab.developer.review_work", side_effect=verify),
+                ):
+                    results = await asyncio.wait_for(asyncio.gather(
+                        client.call_tool("dev_submit_patch", {
+                            "run_id": "r1", "attempt_id": "tok", "patch": "diff --git a/x b/x",
+                        }),
+                        client.call_tool("dev_review", {
+                            "run_id": "r2", "attempt_id": "tok",
+                        }),
+                    ), timeout=10)
+                    self.assertEqual(
+                        {unwrap_result(result)["run_id"] for result in results}, {"r1", "r2"},
+                    )
+
     async def test_dev_tools_delegate_to_the_developer_services(self):
         with tempfile.TemporaryDirectory() as state_dir:
             with patch.dict(

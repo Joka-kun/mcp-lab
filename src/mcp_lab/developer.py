@@ -209,7 +209,7 @@ def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str
 
 _TEST_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 _TEST_PROFILE_KEYS = {"worker_image", "check"}
-_TEST_PROFILE_OPTIONAL_KEYS = {"memory_bytes"}
+_TEST_PROFILE_OPTIONAL_KEYS = {"memory_bytes", "cpus"}
 
 
 def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
@@ -234,13 +234,19 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
         ):
             raise ValueError(
                 f"test profile {profile_id} must contain only worker_image and check"
-                " plus optional memory_bytes"
+                " plus optional memory_bytes and cpus"
             )
         memory_bytes = item.get("memory_bytes")
         if "memory_bytes" in item and (
             not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
         ):
             raise ValueError(f"test profile {profile_id} memory_bytes must be a positive integer")
+        cpus = item.get("cpus")
+        if "cpus" in item and (
+            not isinstance(cpus, (int, float)) or isinstance(cpus, bool)
+            or not 0 < cpus < float("inf")
+        ):
+            raise ValueError(f"test profile {profile_id} cpus must be a positive finite number")
         worker_image = item.get("worker_image")
         check = item.get("check")
         if (
@@ -267,6 +273,8 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
         profiles[profile_id] = {"worker_image": worker_image, "check": list(check)}
         if "memory_bytes" in item:
             profiles[profile_id]["memory_bytes"] = memory_bytes
+        if "cpus" in item:
+            profiles[profile_id]["cpus"] = cpus
     default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE") or None
     if default_id is not None and (
         not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
@@ -305,6 +313,7 @@ def claim_task(
     executor: str | None = None, spec_change: str | None = None,
     project_id: str | None = None,
     memory_bytes: int | None = None,
+    cpus: float | None = None,
     mcp_workflow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Atomically claim a Beads task for one session principal.
@@ -339,6 +348,7 @@ def claim_task(
             raise ValueError("explicit project conflicts with the existing task submission")
         selected_project = previous_project
         memory_bytes = existing.get("resource_memory_bytes")
+        cpus = existing.get("resource_cpus")
         previous_spec = existing.get("spec_change")
         if spec_change is not None and spec_change != previous_spec:
             raise ValueError("explicit OpenSpec change conflicts with the existing task submission")
@@ -348,6 +358,11 @@ def claim_task(
             not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
         ):
             raise ValueError("memory_bytes must be a positive integer")
+        if cpus is not None and (
+            not isinstance(cpus, (int, float)) or isinstance(cpus, bool)
+            or not 0 < cpus < float("inf")
+        ):
+            raise ValueError("cpus must be a positive finite number")
         candidates = [
             project for project in projects_service.list_projects()
             if project.workspace_id == workspace_id
@@ -384,7 +399,7 @@ def claim_task(
     queued = patch_path is not None or executor is not None
     run = start_run(
         workspace_id, request, check, project_id=selected_project, worker_image=worker_image,
-        resource_memory_bytes=memory_bytes,
+        resource_memory_bytes=memory_bytes, resource_cpus=cpus,
         queue=queued, patch=Path(patch_path) if patch_path else None, executor=executor,
         beads_task=task_id, spec_change=spec_change,
         beads_root=project_root, beads_manifest=_manifest_path(),
@@ -698,7 +713,17 @@ def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
         raise ValueError("MCP_LAB_REVIEWER must name the operator-approved reviewer executable")
     from mcp_lab.orchestrator import review_run
 
-    reviewed = review_run(run_id, reviewer, require_beads_attempt=token)
+    review_memory = os.environ.get("MCP_LAB_REVIEW_MEMORY_BYTES")
+    extra: dict[str, Any] = {}
+    if review_memory:
+        try:
+            budget = int(review_memory)
+        except ValueError as exc:
+            raise ValueError("MCP_LAB_REVIEW_MEMORY_BYTES must be an integer of at least 1 MiB") from exc
+        if budget < 1024 * 1024:
+            raise ValueError("MCP_LAB_REVIEW_MEMORY_BYTES must be an integer of at least 1 MiB")
+        extra["memory_bytes"] = budget
+    reviewed = review_run(run_id, reviewer, require_beads_attempt=token, **extra)
     review = reviewed.get("review") or {}
     return {
         "run_id": run_id,

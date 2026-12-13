@@ -83,6 +83,7 @@ class _BrokerTestCase(unittest.TestCase):
             data_dir=self.root / "broker-data",
             workspace_root=self.execution_root,
             image_allowlist=("fixture:latest",),
+            max_concurrent_workers=8,
         )
         self.launches: list[dict] = []
 
@@ -487,12 +488,12 @@ class BrokerSocketTests(_BrokerTestCase):
         # instead of growing without bound.
         import socket as _socket
         import time
-        from mcp_lab import broker as broker_module
+        from dataclasses import replace
 
         held = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
         self.addCleanup(held.close)
         held.connect(str(self.config.socket_path))
-        with patch.object(broker_module, "_MAX_CONNECTIONS", 1):
+        with patch.object(self.server, "_config", replace(self.config, max_connections=1)):
             deadline = time.monotonic() + 5
             while self.server._connections < 1 and time.monotonic() < deadline:  # noqa: SLF001
                 time.sleep(0.01)
@@ -509,7 +510,7 @@ class BrokerSocketTests(_BrokerTestCase):
                 buffer += chunk
         payload = json.loads(buffer)
         self.assertFalse(payload["ok"])
-        self.assertEqual(payload["error"]["code"], "denied")
+        self.assertEqual(payload["error"]["code"], "admission")
         self.assertIn("broker is busy", payload["error"]["message"])
 
     def test_a_deadline_turns_a_stalled_broker_into_a_bounded_error(self):
@@ -1347,6 +1348,61 @@ class BrokerCapacityTests(_BrokerTestCase):
         self.assertEqual(capacity["current"]["pids"], 512)
         self.assertEqual(capacity["available"]["pids"], 0)
         self.assertEqual(capacity["effective_worker_slots"], 0)
+
+    def test_broker_sqlite_connections_close_after_transaction(self):
+        import sqlite3
+        with self.service._store._connect() as connection:
+            self.assertEqual(connection.execute("SELECT 1").fetchone()[0], 1)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
+
+    def test_auto_count_is_resource_only_beyond_64(self):
+        from dataclasses import replace
+        config = replace(self.config, max_concurrent_workers=0, max_total_cpus=16,
+                         max_total_memory_bytes=12 * 1024**3, max_total_pids=96 * 64)
+        service = BrokerService(config, home=self.root / "home-auto")
+        self.addCleanup(service.close)
+        for i in range(96):
+            refusal, reason = service._store.try_reserve(
+                f"auto-{i}", cpus=0.125, memory_bytes=128 * 1024**2, pids=64,
+                max_concurrent_workers=0, max_total_cpus=16,
+                max_total_memory_bytes=12 * 1024**3, max_total_pids=96 * 64,
+            )
+            self.assertIsNone(refusal)
+        capacity = service.capacity()
+        self.assertIsNone(capacity["available"]["workers"])
+        self.assertEqual(capacity["limits"]["max_concurrent_workers"], 0)
+        self.assertEqual(capacity["current"]["workers"], 96)
+        self.assertEqual(capacity["effective_worker_slots"], 0)
+        refusal, reason = service._store.try_reserve(
+            "overflow", cpus=0.125, memory_bytes=128 * 1024**2, pids=64,
+            max_concurrent_workers=0, max_total_cpus=16,
+            max_total_memory_bytes=12 * 1024**3, max_total_pids=96 * 64,
+        )
+        self.assertEqual(reason, "temporary")
+        service._store.release("auto-0")
+        refusal, _ = service._store.try_reserve(
+            "overflow", cpus=0.125, memory_bytes=128 * 1024**2, pids=64,
+            max_concurrent_workers=0, max_total_cpus=16,
+            max_total_memory_bytes=12 * 1024**3, max_total_pids=96 * 64,
+        )
+        self.assertIsNone(refusal)
+
+    def test_live_host_memory_pressure_defers_without_leaking(self):
+        from dataclasses import replace
+        config = replace(self.config, max_concurrent_workers=0, live_host_guard=True)
+        service = BrokerService(config, home=self.root / "home-pressure")
+        self.addCleanup(service.close)
+        with patch("mcp_lab.resources.host_memory_headroom", return_value=0):
+            self.assertEqual(service.capacity()["available"]["memory_bytes"], 0)
+            with self.assertRaises(BrokerError) as error:
+                _handle(service, self.start_request())
+            self.assertEqual(error.exception.code, "admission")
+            self.assertEqual(service._store.current_totals()["workers"], 0)
+        with patch("mcp_lab.resources.host_memory_headroom", return_value=1024**3):
+            result = _handle(service, self.start_request())
+            self.assertEqual(result["state"], "done")
+        self.assertEqual(service._store.current_totals()["workers"], 0)
 
     def test_capacity_recovers_when_a_reservation_is_released(self):
         refusal, _ = self.service._store.try_reserve(
