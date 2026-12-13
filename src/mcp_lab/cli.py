@@ -1008,7 +1008,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             import signal
             import threading
 
-            from mcp_lab.broker import BrokerConfig, BrokerServer, BrokerService
+            from mcp_lab.broker import BrokerConfig, BrokerServer, BrokerService, configured_worker_images
 
             budgets = {
                 "max_concurrent_workers": args.max_concurrent_workers,
@@ -1024,7 +1024,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 data_dir=Path(args.data_dir),
                 workspace_root=args.workspace_root,
                 docker_endpoint=args.docker_endpoint,
-                image_allowlist=tuple(args.image),
+                image_allowlist=configured_worker_images(args.image, os.environ.get("MCP_LAB_WORKER_IMAGES_JSON", "")),
                 allowed_peer_uids=tuple(args.allow_peer_uid),
                 max_concurrent_workers=budgets["max_concurrent_workers"],
                 max_total_cpus=budgets["max_total_cpus"],

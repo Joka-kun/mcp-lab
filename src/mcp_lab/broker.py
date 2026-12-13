@@ -185,6 +185,22 @@ def _validate_argv(argv: Any) -> list[str]:
     return list(argv)
 
 
+def configured_worker_images(cli_images: list[str], extra_json: str = "") -> tuple[str, ...]:
+    """Combine exact operator-owned image references without granting a wildcard."""
+    if len(extra_json) > 32768:
+        raise ValueError("MCP_LAB_WORKER_IMAGES_JSON exceeds the size limit")
+    try:
+        extra = json.loads(extra_json) if extra_json else []
+    except ValueError as exc:
+        raise ValueError("MCP_LAB_WORKER_IMAGES_JSON must be a JSON array") from exc
+    if not isinstance(extra, list) or len(extra) > 128:
+        raise ValueError("MCP_LAB_WORKER_IMAGES_JSON must be an array of at most 128 images")
+    images = [*cli_images, *extra]
+    if any(not isinstance(image, str) or not _IMAGE.fullmatch(image) for image in images):
+        raise ValueError("worker image allowlist contains an invalid exact image reference")
+    return tuple(dict.fromkeys(images))
+
+
 def _validate_image(image: Any, allowlist: tuple[str, ...]) -> str:
     if not isinstance(image, str) or not _IMAGE.fullmatch(image):
         raise BrokerError("invalid Docker worker image reference")

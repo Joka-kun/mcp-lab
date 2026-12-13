@@ -91,6 +91,8 @@ services:
     environment:
       # Optional targeted Git safe.directory exceptions for deployments whose
       # workspace repositories are owned by a different user than the Broker.
+      # Additional exact, locally prebuilt worker images approved by the operator.
+      MCP_LAB_WORKER_IMAGES_JSON: ${MCP_LAB_WORKER_IMAGES_JSON:-}
       # Share Core's run/workspace registry so broker workspace resolution
       # sees the same registrations as the Core service.
       MCP_LAB_STATE_DIR: ${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/registry
