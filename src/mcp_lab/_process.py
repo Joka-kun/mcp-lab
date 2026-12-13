@@ -21,6 +21,8 @@ class ProcessResult:
     returncode: int
     stdout: str
     stderr: str
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
 
 
 class ProcessRunnerError(RuntimeError):
@@ -337,4 +339,6 @@ def run_bounded_process(
         returncode=returncode,
         stdout=output["stdout"].decode("utf-8", errors=stdout_errors),
         stderr=output["stderr"].decode("utf-8", errors="replace"),
+        stdout_truncated=truncated["stdout"],
+        stderr_truncated=truncated["stderr"],
     )

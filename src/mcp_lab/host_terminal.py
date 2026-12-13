@@ -241,7 +241,9 @@ def execute(req: dict, *, cancel_fd: int | None = None) -> dict:
     except ProcessRunnerError as exc:
         return {"ok": False, "error": exc.kind}
     return {"ok": result.returncode == 0, "returncode": result.returncode,
-            "stdout": result.stdout, "stderr": result.stderr}
+            "stdout": result.stdout, "stderr": result.stderr,
+            "stdout_truncated": result.stdout_truncated,
+            "stderr_truncated": result.stderr_truncated}
 
 
 def main() -> None:
