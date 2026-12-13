@@ -339,6 +339,31 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(unwrap_result(removed)["id"], workspace_id)
                     self.assertTrue(Path(workspace).is_dir())
 
+    async def test_native_read_errors_are_safe_and_actionable_across_profiles(self):
+        from mcp_lab.beads import BeadsReadError
+        from mcp_lab.openspec import OpenSpecError
+        from mcp_lab.state import WorkspaceResolutionError
+
+        secret = "internal-token-and-private-path"
+        cases = (
+            ("dev_tasks", "mcp_lab.developer.list_ready_tasks", BeadsReadError(secret, code="native_read_failed"), "beads.native_read_failed"),
+            ("dev_task_search", "mcp_lab.developer.search_tasks", BeadsReadError(secret, code="metadata_missing"), "beads.metadata_missing"),
+            ("dev_tasks", "mcp_lab.developer.list_ready_tasks", WorkspaceResolutionError(secret), "beads.workspace_unavailable"),
+            ("dev_tasks", "mcp_lab.developer.list_ready_tasks", PermissionError(secret), "beads.metadata_inaccessible"),
+            ("openspec_list", "mcp_lab.openspec.list_items", OpenSpecError(secret, code="metadata_missing"), "openspec.metadata_missing"),
+            ("openspec_list", "mcp_lab.openspec.list_items", OpenSpecError(secret, code="timeout"), "openspec.timeout"),
+            ("openspec_list", "mcp_lab.openspec.list_items", OpenSpecError(secret, code="arbitrary"), "openspec.operation_failed"),
+        )
+        for profile in ({}, {"read_only": True}, {"project_management": True}):
+            async with Client(create_server(**profile)) as client:
+                for name, target, failure, code in cases:
+                    with self.subTest(profile=profile, tool=name, code=code), patch(target, side_effect=failure):
+                        result = await client.call_tool(name, {"workspace_id": "w1"})
+                        self.assertTrue(result.is_error)
+                        body = " ".join(getattr(item, "text", "") for item in result.content)
+                        self.assertIn(code, body)
+                        self.assertNotIn(secret, body)
+
     async def test_dev_tools_delegate_to_the_developer_services(self):
         with tempfile.TemporaryDirectory() as state_dir:
             with patch.dict(

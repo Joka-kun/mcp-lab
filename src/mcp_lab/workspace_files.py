@@ -219,8 +219,12 @@ def git_status(workspace_id: str) -> dict[str, Any]:
         if len(changes) >= _MAX_STATUS_ENTRIES:
             truncated = truncated or any(entries[index:])
             break
-    unstaged_stat, unstaged_truncated = _diff_stat(root)
-    staged_stat, staged_truncated = _diff_stat(root, "--cached")
+    if truncated or any(not change["untracked"] for change in changes):
+        unstaged_stat, unstaged_truncated = _diff_stat(root)
+        staged_stat, staged_truncated = _diff_stat(root, "--cached")
+    else:
+        unstaged_stat, staged_stat = "", ""
+        unstaged_truncated = staged_truncated = False
     if _git(root, "rev-parse", "HEAD").strip() != head:
         raise WorkspaceFileError("Git HEAD changed while status was being collected")
     return {
