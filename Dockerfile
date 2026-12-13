@@ -117,6 +117,9 @@ RUN apt-get update \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mcp-lab/.state \
     && install -m 0600 -o 65532 -g 65532 /dev/null /var/lib/mcp-lab/.state/.keep
 COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
+# Stdio clients share this read-only image. Compile the standard library
+# and locked environment once, before the per-revision identity stamp.
+RUN /opt/mcp-lab/.venv/bin/python -m compileall -q /usr/local/lib/python*/ /opt/mcp-lab/.venv/lib/
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
 COPY --from=docker-cli /docker-bin/docker /usr/bin/docker
 RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json

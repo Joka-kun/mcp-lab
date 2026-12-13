@@ -6,7 +6,6 @@ import os
 import selectors
 import signal
 import subprocess
-import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -135,12 +134,16 @@ def run_bounded_process(
     max_total_output_bytes: int | None = None,
     max_stream_output_bytes: int | None = None,
     input: bytes | None = None,
+    capture_tail: bool = False,
     stdout_errors: str = "replace",
+    cancel_fd: int | None = None,
 ) -> ProcessResult:
     """Run fixed argv without a shell, draining both pipes under strict bounds.
 
     The caller owns argument construction, workspace validation, environment
     policy, domain-specific error mapping and the chosen output limits.
+    With capture_tail the per-stream bound limits retention only. A total
+    output limit, if set, still terminates the process on overflow.
     """
     if isinstance(argv, (str, bytes)) or not isinstance(argv, Sequence):
         raise ProcessRunnerError("invalid process argument vector", kind="invalid")
@@ -176,6 +179,10 @@ def run_bounded_process(
         raise ProcessRunnerError("at least one output limit is required", kind="invalid")
     if input is not None and not isinstance(input, bytes):
         raise ProcessRunnerError("input must be bytes when provided", kind="invalid")
+    if not isinstance(capture_tail, bool):
+        raise ProcessRunnerError("capture_tail must be a boolean", kind="invalid")
+    if capture_tail and max_stream_output_bytes is None:
+        raise ProcessRunnerError("tail capture requires a per-stream output limit", kind="invalid")
 
     selector = selectors.DefaultSelector()
     try:
@@ -200,26 +207,9 @@ def run_bounded_process(
         selector.close()
         raise
 
-    if input is not None:
-        # Write stdin from a bounded thread: a child that never drains its
-        # input must not block the runner forever on a full pipe. The drain
-        # loop below still reaps the process and enforces the deadline.
-        def _write_input() -> None:
-            try:
-                assert process.stdin is not None
-                process.stdin.write(input)
-                process.stdin.close()
-            except (BrokenPipeError, OSError):
-                # The process may exit before reading all input; the drain loop
-                # below still reaps it and surfaces its exit status or output.
-                pass
-
-        writer = threading.Thread(target=_write_input, daemon=True)
-        writer.start()
-        writer.join(timeout_seconds)
-
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     output = {"stdout": bytearray(), "stderr": bytearray()}
+    truncated = {"stdout": False, "stderr": False}
     total_bytes = 0
     deadline = time.monotonic() + timeout_seconds
     group_terminated = False
@@ -231,7 +221,23 @@ def run_bounded_process(
             os.set_blocking(stream.fileno(), False)
             selector.register(stream, selectors.EVENT_READ, name)
 
+        input_offset = 0
+        if input is not None:
+            if process.stdin is None:
+                raise ProcessRunnerError("process input pipe was not created", kind="pipe")
+            os.set_blocking(process.stdin.fileno(), False)
+            if input:
+                selector.register(process.stdin, selectors.EVENT_WRITE, "stdin")
+            else:
+                process.stdin.close()
+
+        # A one-shot socket peer closes its write side to cancel, even
+        # while stdin is blocked or both output pipes are already closed.
+        if cancel_fd is not None:
+            selector.register(cancel_fd, selectors.EVENT_READ, "cancel")
         while selector.get_map():
+            if cancel_fd is not None and len(selector.get_map()) == 1 and process.poll() is not None:
+                break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ProcessRunnerError(
@@ -249,12 +255,27 @@ def run_bounded_process(
 
             for key, _ in selector.select(min(remaining, _LEADER_EXIT_POLL_SECONDS)):
                 name = key.data
+                if name == "cancel":
+                    raise ProcessRunnerError("peer disconnected", kind="cancelled")
+                if name == "stdin":
+                    assert input is not None
+                    try:
+                        written = os.write(key.fd, memoryview(input)[input_offset:input_offset + 65536])
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        written = 0
+                    input_offset += written
+                    if not written or input_offset >= len(input):
+                        selector.unregister(key.fileobj)
+                        key.fileobj.close()
+                    continue
                 remaining_limits = []
                 if max_total_output_bytes is not None:
                     remaining_limits.append(max_total_output_bytes - total_bytes)
-                if max_stream_output_bytes is not None:
+                if max_stream_output_bytes is not None and not capture_tail:
                     remaining_limits.append(max_stream_output_bytes - len(output[name]))
-                read_size = min(65536, min(remaining_limits) + 1)
+                read_size = min(65536, min(remaining_limits) + 1) if remaining_limits else 65536
 
                 try:
                     chunk = os.read(key.fd, read_size)
@@ -266,18 +287,15 @@ def run_bounded_process(
                     key.fileobj.close()
                     continue
 
-                output[name].extend(chunk)
                 total_bytes += len(chunk)
                 if max_total_output_bytes is not None and total_bytes > max_total_output_bytes:
                     raise ProcessRunnerError("total output limit exceeded", kind="output_limit")
-                if (
-                    max_stream_output_bytes is not None
-                    and len(output[name]) > max_stream_output_bytes
-                ):
-                    raise ProcessRunnerError(
-                        f"{name} output limit exceeded",
-                        kind="output_limit",
-                    )
+                output[name].extend(chunk)
+                if max_stream_output_bytes is not None and len(output[name]) > max_stream_output_bytes:
+                    if not capture_tail:
+                        raise ProcessRunnerError(f"{name} output limit exceeded", kind="output_limit")
+                    truncated[name] = True
+                    del output[name][:-max_stream_output_bytes]
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -293,12 +311,19 @@ def run_bounded_process(
                 kind="timeout",
             ) from exc
     finally:
-        for stream in streams.values():
+        for stream in (*streams.values(), process.stdin):
             if stream is not None and not stream.closed:
                 stream.close()
         selector.close()
         if not group_terminated:
             _terminate_process_group(process)
+
+    if capture_tail:
+        assert max_stream_output_bytes is not None
+        marker = b"[... output truncated ...]\n"[:max_stream_output_bytes]
+        for name, data in output.items():
+            if truncated[name]:
+                data[:len(marker)] = marker
 
     return ProcessResult(
         returncode=returncode,

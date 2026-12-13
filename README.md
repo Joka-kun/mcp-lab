@@ -42,30 +42,23 @@ MCP Lab includes:
 - Explicit workspace add on the CLI and catalog attachment in MCP, with workspace listing in both, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-Interface v9 serves one stable catalog of 53 tools across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
+Interface v9 serves one stable tool catalog across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then publish it either as a local Git branch or, with a GitHub binding, as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
-Container execution is governed by one unambiguous mode configuration.
-Hardened deployments run the Host Execution Broker as a deployment-host
-service ([deploy/mcp-lab-broker.service](deploy/mcp-lab-broker.service)) and
-the Core container with `MCP_LAB_EXECUTION_MODE=broker` plus the broker
-socket mount. The Broker unit is a temporary host-side exception, not strict
-Docker-only packaging; it is a template and is not installed by Compose. Do
-not deploy it until the rootless UID/ACL boundary and the Docker-only
-requirement are reconciled. Broker execution is fail-closed: a missing or
-unreachable broker fails the attempt explicitly, with no fallback to direct
-Docker. Direct Docker execution exists only in an explicitly selected local
-development mode (`MCP_LAB_EXECUTION_MODE=direct`). The broker enforces its
-own aggregate budgets (concurrent workers, CPU, memory, PIDs) independently
-of the coordinator and verifies that every worker checkout originates from
-the registered workspace's Git object store. See
-[docs/execution-broker.md](docs/execution-broker.md) and
-[ADR 0027](docs/adr/0027-hardened-execution-boundaries.md).
+### Optional Linux terminals
 
-Routine `mcp-lab status`, MCP `lab_status` and MCP `developer_components` use a reduced-assurance inventory: the installation receipt and binary metadata are checked, but the full installed-binary SHA-256 calculation is skipped. These responses explicitly report `component_integrity_status: "not_checked"` and `integrity_verified: false`; they do not prove the executable contents are intact. Use `mcp-lab components list` or the Codebase Memory verified-evidence path when full SHA-256 verification is required. A component candidate is not reported as installed or qualified merely because it has been downloaded.
+[Enroll Linux accounts](docs/host-terminal.md) on the deployment host or on LAN devices. Choose any device names locally. A trusted full connection can inspect a device with `host_targets`, run installed programs as that user through `host_terminal`, and request harness consent for one exact `host_sudo` invocation. Every full client receives the account's file and application access. The default installation exposes no devices. A missing target never falls back to Core.
 
-The CLI provides explicit Codebase Memory index/status commands. The Core exposes only read-only Scout graph search/trace tools: each call resolves an explicitly registered workspace and verifies the exact Git revision, clean working tree, installed binary identity and requested file coverage. Search is restricted to those verified files. Trace is navigation-only; resolve source citations through codebase_search. The Core never indexes automatically and never exposes upstream maintenance or mutation tools.
+Select site-specific Compose overlays explicitly through `COMPOSE_FILE` in the deployment environment or `.env`. Preserve the same list for updates and recovery.
+
+### Execution and verification
+
+Compose runs Core and the Host Execution Broker as separate services from the same image. Core sends Worker requests over a Unix socket. Broker checks the image, resource budget and checkout provenance. If Broker is unavailable, the request fails. The optional [host Broker service](deploy/mcp-lab-broker.service) remains a compatibility template. Only explicit local development uses `MCP_LAB_EXECUTION_MODE=direct`. See [execution boundaries](docs/execution-broker.md).
+
+`lab_status` combines installation metadata with the current integrity aggregate. Check `component_integrity_status` and the per-component results from `developer_components` before relying on a component. Qualification is tracked separately. A candidate download alone does not qualify a component.
+
+Use `codebase_status` to check the registered workspace's revision, clean tree, index identity and coverage. Full profiles can call `codebase_index` for an explicit clean HEAD. Scout search and trace require verified coverage. Trace is for navigation. Resolve source citations through search.
 
 The CLI also provides bounded OpenSpec list/show/strict-validate/archive operations. Every operation requires a registered workspace ID; archive additionally requires `--confirm`. OpenSpec remains the specification engine, while MCP Lab reuses its shared workspace resolver and bounded native-process runner.
 

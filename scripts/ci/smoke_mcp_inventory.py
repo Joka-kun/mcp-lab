@@ -51,6 +51,7 @@ async def main() -> None:
                 "infrastructure_targets", "infrastructure_policy",
             }
             expected_tools.update({
+                "host_targets", "host_terminal", "host_sudo",
                 "workspace_unregister", "workspace_rename", "project_attach",
                 "infrastructure_plan", "infrastructure_confirm",
                 "infrastructure_recovery", "infrastructure_execute",

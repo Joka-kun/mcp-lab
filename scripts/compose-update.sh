@@ -25,16 +25,9 @@ if [[ ! "$image_ref" =~ ^[A-Za-z0-9._/:@-]+$ || "$image_ref" == -* ]]; then
     exit 2
 fi
 
-# The script's own contract is "compose.yaml plus the opt-in mini-PC override".
-# Without COMPOSE_FILE the base file alone resolves a different project name and
-# would update the wrong stack on a machine that runs the override.
-if [[ -z "${COMPOSE_FILE:-}" && -f "$root/deploy/compose.minipc.yaml" ]]; then
-    export COMPOSE_FILE="compose.yaml:deploy/compose.minipc.yaml"
-fi
-# Default compose file detection (compose.yaml plus the opt-in
-# deploy/compose.minipc.yaml override): the deployment's project name and
-# volume layout come from the compose files, so an explicit base-only -f would
-# resolve a different project and operate on the wrong stack.
+# Let Docker Compose select files normally: COMPOSE_FILE from the shell or
+# the checkout's .env takes precedence, with Compose's standard default otherwise.
+# Do not source .env; Compose itself loads it for its own configuration.
 compose=(docker compose --project-directory "$root")
 # The state root comes from the deployment .env so backups and the update
 # history land beside the rest of the state, not at a hardcoded path.
@@ -52,7 +45,19 @@ fi
 
 "${compose[@]}" config --quiet
 
-container="$("${compose[@]}" ps -q mcp)"
+container="$("${compose[@]}" ps --all -q mcp)"
+if [[ -z "$container" ]]; then
+    filters=(
+        --filter "label=com.docker.compose.project.working_dir=$root"
+        --filter "label=com.docker.compose.service=mcp"
+    )
+    other_core="$(docker ps -aq "${filters[@]}")"
+    if [[ -n "$other_core" ]]; then
+        echo "Core containers exist for this checkout, but the selected Compose configuration has no Core service container." >&2
+        echo "Check COMPOSE_FILE in your shell or $root/.env; set it to the Compose file(s) used by this installation." >&2
+        exit 1
+    fi
+fi
 if [[ -n "$container" ]]; then
     baseline_id="$(docker inspect --format '{{.Image}}' "$container")"
 else
