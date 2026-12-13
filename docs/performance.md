@@ -16,9 +16,9 @@ The benchmark is read-only with respect to the checkout. It creates a temporary 
 
 ## Measurements
 
-- CLI status: fresh Python process, Core status and local-state readiness. The server's status path uses the fast receipt inventory and does not hash installed binaries.
+- CLI status: fresh Python process, Core status and local-state readiness. Status includes real component integrity verification, with a process-local digest cache for subsequent calls.
 - CLI components list: fresh Python process and full installed-binary SHA-256 verification. Its cost intentionally includes integrity hashing when binaries are present.
-- MCP stdio: a new server process per sample; records initialize, tools/list, lab_status call and session total separately.
+- MCP stdio: a new server process per sample; records initialize, tools/list, lab_status, then developer_components, and the original short-session total. The first lab_status can populate the digest cache before developer_components runs. After recording session_total, five additional alternating calls of each tool in the same session produce a per-session median for each reused-call metric. Reported p95 for those metrics is over session medians, not individual requests.
 - First run: the first fresh-process sample in the benchmark invocation.
 - Steady state: median, mean, nearest-rank p95, min/max and raw samples after the configured warm-up runs.
 
