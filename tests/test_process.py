@@ -110,6 +110,8 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertLessEqual(len(result.stdout.encode()), 40)
         self.assertTrue(result.stdout.startswith("[... output truncated ...]"))
         self.assertTrue(result.stdout.endswith("x" * (40 - len("[... output truncated ...]\\n"))))
+        self.assertTrue(result.stdout_truncated)
+        self.assertFalse(result.stderr_truncated)
 
     def test_timeout_is_enforced(self):
         with self.assertRaisesRegex(ProcessRunnerError, "timed out"):

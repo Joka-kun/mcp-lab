@@ -307,6 +307,48 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.workspace / ".state").exists())
 
+    def test_reuse_fresh_index_skips_native_reindex_and_preserves_receipt(self):
+        original = self.index_once()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._run") as run,
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            receipt = index_workspace(self.product, self.workspace_id,
+                coverage_paths=("src/mcp_lab/components.py",), reuse_fresh=True,
+                expected_head_sha=HEAD)
+        self.assertEqual(receipt, original)
+        run.assert_not_called()
+        self.assertEqual([c.args[3] for c in cbm.call_args_list], ["check_index_coverage"])
+
+    def test_reuse_fresh_refuses_git_change_during_verification(self):
+        self.index_once()
+        changed = dict(self.snapshot, head_sha="b" * 40)
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", side_effect=[self.snapshot, self.snapshot, changed]),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "Git changed during index reuse"):
+                index_workspace(self.product, self.workspace_id,
+                    coverage_paths=("src/mcp_lab/components.py",), reuse_fresh=True)
+
+    def test_reuse_fresh_missing_coverage_reindexes(self):
+        self.index_once()
+        second = self.workspace / "src/mcp_lab/server.py"
+        second.write_text("def create_server(): pass\n")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._run", return_value="0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call) as cbm,
+        ):
+            receipt = index_workspace(self.product, self.workspace_id,
+                coverage_paths=("src/mcp_lab/server.py",), reuse_fresh=True)
+        self.assertIn("index_repository", [c.args[3] for c in cbm.call_args_list])
+        self.assertIn("src/mcp_lab/server.py", receipt["coverage"])
+
     def test_graph_search_is_freshness_gated_and_scoped_to_verified_files(self):
         receipt = self.index_once()
         with (

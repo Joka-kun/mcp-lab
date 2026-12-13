@@ -718,6 +718,7 @@ def index_workspace(
     mode: str = "fast",
     coverage_paths: tuple[str, ...],
     expected_head_sha: str | None = None,
+    reuse_fresh: bool = False,
 ) -> dict[str, Any]:
     """Index one explicitly selected clean Git workspace and publish its receipt.
 
@@ -725,6 +726,8 @@ def index_workspace(
     optimistic concurrency precondition. A stale agent context never indexes
     a newer checkout silently.
     """
+    if type(reuse_fresh) is not bool:
+        raise CodebaseMemoryError("reuse_fresh must be a boolean")
     if not isinstance(mode, str) or mode not in _MODES:
         raise CodebaseMemoryError(f"unsupported index mode: {mode}")
     if expected_head_sha is not None and (
@@ -748,6 +751,16 @@ def index_workspace(
             raise CodebaseMemoryError("refusing to index a dirty Git working tree: " + before["status_preview"])
         if expected_head_sha is not None and before["head_sha"] != expected_head_sha:
             raise CodebaseMemoryError("Git HEAD differs from expected_head_sha; refresh the workspace context before indexing")
+        if reuse_fresh:
+            status, _, _ = _index_status_resolved(product, workspace, coverage_paths=paths)
+            receipt = status.get("receipt")
+            if status["fresh"] and receipt and receipt["index_mode"] == mode:
+                after = _git_snapshot(workspace)
+                if (after["head_sha"] != before["head_sha"] or not after["clean"]
+                        or after["status_sha256"] != before["status_sha256"]
+                        or receipt["git_head_sha"] != before["head_sha"]):
+                    raise CodebaseMemoryError("Git changed during index reuse; refresh workspace context")
+                return receipt
         binary, version, artifact_sha, binary_sha = _installed_binary(product)
         env = _env(product, workspace)
         for setting in ("watcher_enabled", "auto_watch", "auto_index"):

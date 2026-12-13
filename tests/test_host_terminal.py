@@ -53,6 +53,7 @@ class HostTerminalTests(HermeticStateMixin, unittest.TestCase):
             self.assertEqual(run.call_args.args[0][:3], ["/usr/bin/setpriv", "--no-new-privs", "--"])
             self.assertEqual(run.call_args.args[0][-1], "-u")
             self.assertEqual(set(run.call_args.kwargs["environment"]), {"PATH", "HOME", "LC_ALL", "TERM"})
+            self.assertEqual(run.call_args.kwargs["environment"]["PATH"].split(":"), [*host._PROGRAM_DIRS, str(Path.home() / ".local/bin")])
 
     def test_rejects_bad_requests_before_start(self):
         invalid = [
@@ -77,6 +78,8 @@ class HostTerminalTests(HermeticStateMixin, unittest.TestCase):
         result = host.execute({"program": "printf", "args": ["%s", "x" * 40000 + "done"], "cwd": "/"})
         self.assertTrue(result["ok"])
         self.assertTrue(result["stdout"].endswith("done"))
+        self.assertTrue(result["stdout_truncated"])
+        self.assertFalse(result["stderr_truncated"])
         self.assertLess(len(result["stdout"]), 33000)
         with self.assertRaisesRegex(host.HostError, "too large"):
             host._line({"stdin_text": "x" * host._REQUEST}, host._REQUEST)
@@ -102,6 +105,7 @@ class HostTerminalTests(HermeticStateMixin, unittest.TestCase):
             self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "--", "/usr/bin/id", "-u"])
             self.assertEqual(run.call_args.kwargs["cwd"], Path("/"))
             self.assertIsNone(run.call_args.kwargs["input"])
+            self.assertEqual(run.call_args.kwargs["environment"]["PATH"], ":".join(host._PROGRAM_DIRS))
             for changes in ({"cwd": "/tmp"}, {"args": ["-g"]}, {"stdin_text": "input"},
                             {"timeout_seconds": 60}, {"approved_command": {**command, "user": "other"}},
                             {"approved_command": {**command, "host": "other"}}):
@@ -174,6 +178,11 @@ class HostToolTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                 ):
                     self.assertTrue((await client.call_tool(op, args)).is_error, op)
                 send.assert_not_awaited()
+
+    async def test_transport_timeout_has_safe_error(self):
+        with patch("asyncio.open_unix_connection", side_effect=TimeoutError("secret detail")):
+            with self.assertRaisesRegex(host.HostError, "command outcome unknown, check state before retrying"):
+                await host._exchange("/tmp/test.sock", {"action": "list"}, 1)
 
     async def test_unavailable_gateway_never_reroutes_or_hides_local(self):
         env = {"MCP_LAB_HOST_SOCKETS": '{"local":"/tmp/local.sock"}'}
