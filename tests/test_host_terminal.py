@@ -41,6 +41,8 @@ class HostTerminalTests(HermeticStateMixin, unittest.TestCase):
             result = host.execute({"program": "printf", "args": ["%s", argument], "cwd": directory})
             self.assertEqual(result["stdout"], argument)
             self.assertTrue(result["ok"])
+            self.assertFalse(result["stdout_truncated"])
+            self.assertFalse(result["stderr_truncated"])
             result = host.execute({"program": "/usr/bin/cat", "stdin_text": argument, "cwd": directory})
             self.assertEqual(result["stdout"], argument)
             result = host.execute({"program": "false", "cwd": directory})
@@ -78,6 +80,13 @@ class HostTerminalTests(HermeticStateMixin, unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["stdout"].endswith("done"))
         self.assertLess(len(result["stdout"]), 33000)
+        self.assertTrue(result["stdout_truncated"])
+        self.assertFalse(result["stderr_truncated"])
+        result = host.execute({"program": sys.executable,
+                               "args": ["-c", "import sys; sys.stderr.write('x' * 40000)"], "cwd": "/"})
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["stdout_truncated"])
+        self.assertTrue(result["stderr_truncated"])
         with self.assertRaisesRegex(host.HostError, "too large"):
             host._line({"stdin_text": "x" * host._REQUEST}, host._REQUEST)
 

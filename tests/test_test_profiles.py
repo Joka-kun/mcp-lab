@@ -46,6 +46,27 @@ class OperatorTestProfileTests(unittest.TestCase):
             self.assertEqual(resolved["check"], ["/usr/local/bin/python", "-m", "pytest"])
             self.assertEqual(developer.resolve_test_profile("lint")["worker_image"], "mcp-lab:lint-worker")
 
+    def test_workspace_default_is_discoverable_and_explicit_selection_wins(self):
+        workspace = "12345678-1234-1234-1234-123456789abc"
+        other = "12345678-1234-1234-1234-123456789abd"
+        with self.profile_environment(), patch.dict(os.environ, {
+            "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON": json.dumps({workspace: "lint"}),
+        }):
+            self.assertEqual(developer.list_test_profiles(workspace)["default_profile_id"], "lint")
+            self.assertEqual(developer.resolve_test_profile(workspace_id=workspace)["id"], "lint")
+            self.assertEqual(developer.resolve_test_profile("python-tests", workspace_id=workspace)["id"], "python-tests")
+            self.assertEqual(developer.resolve_test_profile(workspace_id=other)["id"], "python-tests")
+            self.assertEqual(developer.list_test_profiles()["default_profile_id"], "python-tests")
+
+    def test_workspace_defaults_reject_unknown_profiles_or_invalid_config(self):
+        workspace = "12345678-1234-1234-1234-123456789abc"
+        for value in ("{", "[]", json.dumps({"bad": "lint"}),
+                      json.dumps({workspace: "unapproved"}), json.dumps({workspace: []})):
+            with self.subTest(value=value), self.profile_environment(), patch.dict(os.environ, {
+                "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON": value,
+            }), self.assertRaises(ValueError):
+                developer.resolve_test_profile(workspace_id=workspace)
+
     def test_missing_or_malformed_profile_configuration_fails_closed(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "MCP_LAB_TEST_PROFILES_JSON"):

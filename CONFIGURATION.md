@@ -17,7 +17,8 @@ reads it automatically.
 | `MCP_LAB_STATE_GID` | `65532` | GID owning the state root; the Broker joins it as its staging group. Installer writes the detected value. |
 | `MCP_LAB_WORKER_USER` | `65532:65532` | UID:GID for worker containers. |
 | `MCP_LAB_TEST_PROFILES_JSON` | empty | Operator-owned worker profile allowlist (JSON). Without it `dev_claim` fails closed. |
-| `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Default profile ID selected by the agent. |
+| `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Global default approved test profile. |
+| `MCP_LAB_WORKSPACE_TEST_PROFILES_JSON` | empty | Operator-owned JSON map from registered workspace UUID to approved default profile ID. Explicit approved selections still work; no repo-controlled argv is executed. |
 | `MCP_LAB_REVIEWER` | empty | Absolute path of the independent reviewer inside the worker image. |
 | `MCP_LAB_PROJECTS_ROOT` | empty | Registered-project catalog root for local Git publication. |
 | `MCP_LAB_DOCKER_CONTEXT` | empty | Docker context name (ssh:// endpoint) for the read-only `docker_inventory` integration. |
