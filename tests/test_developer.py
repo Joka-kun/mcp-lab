@@ -198,8 +198,9 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(stored["resource_memory_bytes"], 2048)
         context = developer.run_context(first["run_id"])
         self.assertEqual(context["project_id"], "project-1")
+        self.assertEqual(context["status"], "queued")
         self.assertEqual(context["handoff"], {
-            "tool": "dev_submit_patch", "run_id": first["run_id"],
+            "tool": "dev_results", "run_id": first["run_id"],
             "task_id": self.TASK, "workspace_id": self.workspace,
             "project_id": "project-1", "base_commit": stored["base_commit"],
             "spec_change": None,
@@ -405,6 +406,43 @@ class DeveloperServiceTests(unittest.TestCase):
             developer.resume_work(
                 run_id, principal="mcplab-session-b", attempt_id=token,
             )
+
+    def test_run_context_recommends_only_the_recorded_next_step(self):
+        run_id = "a" * 32
+        owner, other = "mcplab-session-a", "mcplab-session-b"
+        tree = "c" * 64
+        verified = {"status": "verified", "attempts": [{"verified_tree": tree}]}
+        approved = {**verified, "review": {"decision": "approved", "verified_tree": tree}}
+        published = {**approved, "delivery": {"tree": tree, "pull_request": {"number": 1}}}
+        completed = {**published, "beads_outcome": {"task_id": self.TASK}}
+        cases = [
+            ({"status": "awaiting_candidate"}, "dev_submit_patch", "dev_claim"),
+            ({"status": "queued"}, "dev_results", "dev_results"),
+            ({"status": "running"}, "dev_results", "dev_results"),
+            ({"status": "failed"}, "dev_resume", "dev_claim"),
+            ({"status": "interrupted"}, "dev_resume", "dev_claim"),
+            ({"status": "unknown"}, "dev_results", "dev_results"),
+            ({"status": "verified", "review": {"decision": "approved"}}, "dev_results", "dev_results"),
+            (verified, "dev_review", "dev_claim"),
+            ({**approved, "attempts": [{"verified_tree": "e" * 64}]}, "dev_review", "dev_claim"),
+            (approved, "dev_publish_preview", "dev_publish_preview"),
+            (published, "dev_complete", "dev_claim"),
+            ({**approved, "delivery": {"tree": "f" * 64, "pull_request": {"number": 2}}},
+             "dev_results", "dev_results"),
+            ({**approved, "local_publication": {"status": "published", "tree_sha": tree}}, "dev_complete", "dev_claim"),
+            (completed, "dev_results", "dev_results"),
+        ]
+        for fields, current, foreign in cases:
+            for principal, expected in ((owner, current), (other, foreign)):
+                run = {**fields, "beads_task": self.TASK, "workspace_id": self.workspace,
+                       "beads_principal": owner, "beads_attempt": "not-public"}
+                with self.subTest(state=fields, caller=principal), patch(
+                    "mcp_lab.developer.get_run", return_value=run,
+                ):
+                    context = developer.run_context(run_id, principal=principal)
+                    self.assertEqual(context["handoff"]["tool"], expected)
+                    self.assertEqual(context["handoff"]["run_id"], run_id)
+                    self.assertNotIn("not-public", repr(context))
 
     def test_submit_verifies_and_reports_bounded_results(self):
         verified = self.verified_run()

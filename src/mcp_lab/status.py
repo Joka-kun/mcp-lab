@@ -52,7 +52,7 @@ def _developer_profile_status(components: list[dict[str, Any]], integrity_status
 
 
 def lab_status_snapshot() -> dict[str, Any]:
-    """Build a lightweight status summary without claiming binary digest verification."""
+    """Build a lightweight status summary with real component digest verification."""
     import sqlite3
 
     from mcp_lab.artifacts import component_inventory, developer_components_integrity

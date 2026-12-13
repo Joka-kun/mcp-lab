@@ -15,3 +15,11 @@ Use a separate sudo operation. Bind MCP form elicitation to the target, account,
 ## Risks / Trade-offs
 
 Full account access can modify user data, scripts, credentials and user services. OS permissions, including existing groups and daemon access, determine the actual authority. An application can itself run other applications. A form on the named sudo tool is not a security sandbox for user-level programs. Restrict socket ACLs and expose only to trusted full clients. Tools must treat command output as untrusted. A timeout does not roll back earlier writes. Disable by removing mounts and stopping user units.
+
+## Follow-up after PR 197
+
+The owner verified ordinary access in ChatGPT and requested one-step SSH enrollment. The local user helper now also owns a small, private list of SSH destinations and names. Core sees only a designated user socket. Clients never supply credentials or transport options. The existing static socket map remains compatible. Adding a device requires a successful probe over a trusted, noninteractive OpenSSH login. Unknown hosts are refused. User commands never fall back to another device. Removing a dynamic name revokes its routing entry and leaves the remote account untouched.
+
+Use the same bounded host protocol for both paths. For new devices run the standard-library helper on demand through SSH. No service, agent installation, inbound port, sudo grant, or per-device Compose change on the destination. Restrict command transport to fixed executable vectors with a separate data stream. Keep all SSH material on the installation host. Linux with a working SSH login, Python 3 and setpriv is the initial scope.
+
+Codex 0.158.0 rejected the top-level title in a valid Pydantic elicitation schema. Limit the approval form to the common MCP fields. Preserve exact consent and test the real harness. Use absolute Compose paths outside the source directory. Verify the official tunnel's working directory before asking a user to refresh ChatGPT.

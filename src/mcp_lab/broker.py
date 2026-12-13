@@ -1663,7 +1663,7 @@ class BrokerServer:
         self._service = service
         self._config = config
         self._socket: socket.socket | None = None
-        self._threads: list[threading.Thread] = []
+        self._accept_thread: threading.Thread | None = None
         self._connections = 0
         self._connections_lock = threading.Lock()
         self._running = threading.Event()
@@ -1682,8 +1682,8 @@ class BrokerServer:
         self._socket = listener
         self._running.set()
         thread = threading.Thread(target=self._accept_loop, name="mcp-lab-broker", daemon=True)
+        self._accept_thread = thread
         thread.start()
-        self._threads.append(thread)
 
     def _accept_loop(self) -> None:
         while self._running.is_set():
@@ -1691,11 +1691,12 @@ class BrokerServer:
                 connection, _ = self._socket.accept()
             except OSError:
                 break
-            # Prune finished handler threads so the list reflects live peers.
-            self._threads = [thread for thread in self._threads if thread.is_alive()]
             # Bound concurrent peers: every connection holds a thread, so an
             # unbounded accept loop would grow the broker without limit.
             with self._connections_lock:
+                if not self._running.is_set():
+                    connection.close()
+                    break
                 if self._connections >= _MAX_CONNECTIONS:
                     self._respond(
                         connection,
@@ -1704,12 +1705,11 @@ class BrokerServer:
                     connection.close()
                     continue
                 self._connections += 1
-            handler = threading.Thread(
-                target=self._handle_connection, args=(connection,),
-                name="mcp-lab-broker-conn", daemon=True,
-            )
-            handler.start()
-            self._threads.append(handler)
+                handler = threading.Thread(
+                    target=self._handle_connection, args=(connection,),
+                    name="mcp-lab-broker-conn", daemon=True,
+                )
+                handler.start()
 
     def _peer_identity(self, connection: socket.socket) -> tuple[int | None, int | None]:
         try:
@@ -1767,16 +1767,25 @@ class BrokerServer:
             pass
 
     def stop(self) -> None:
-        self._running.clear()
-        if self._socket is not None:
+        with self._connections_lock:
+            self._running.clear()
+        listener = self._socket
+        if listener is not None:
             try:
-                self._socket.close()
+                listener.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                listener.close()
             except OSError:
                 pass
             try:
                 self._config.socket_path.unlink()
             except OSError:
                 pass
+        accept_thread = self._accept_thread
+        if accept_thread is not None and accept_thread is not threading.current_thread():
+            accept_thread.join(timeout=1.0)
 
 
 class BrokerClient:

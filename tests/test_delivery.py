@@ -291,6 +291,74 @@ class DeliveryReceiptStatusTests(unittest.TestCase):
 
 
 class RecordPrFormatTests(unittest.TestCase):
+    def _record_external(self, url, run):
+        with (
+            patch("mcp_lab.delivery._locked_run") as locked,
+            patch("mcp_lab.projects.get_project", return_value=SimpleNamespace(
+                repository="mixedcase/repo", workspace_id="workspace-1",
+            )),
+            patch("mcp_lab.delivery._save"),
+        ):
+            @contextmanager
+            def locked_run(_run_id):
+                yield Path("/tmp/mcp-lab-record-external"), run
+
+            locked.side_effect = locked_run
+            return delivery.record_external_publication(
+                "a" * 32,
+                repository="MixedCase/Repo",
+                base="main",
+                base_commit="b" * 40,
+                branch=f"mcp-lab/run-{'a' * 12}",
+                commit_sha="c" * 40,
+                tree_sha="d" * 40,
+                pull_request_url=url,
+                draft=True,
+                confirmed=True,
+            )
+
+    def test_record_external_accepts_mixed_case_repo_and_canonicalizes_retry_url(self):
+        tree = "d" * 40
+        run = {
+            "status": "verified", "workspace_id": "workspace-1", "project_id": "project-1",
+            "base_commit": "b" * 40,
+            "attempts": [{"verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree},
+        }
+        first = self._record_external("https://github.com/MixedCase/Repo/pull/42", run)
+        retry = self._record_external("https://github.com/mIxEdCaSe/rEpO/pull/42", run)
+        expected_url = "https://github.com/mixedcase/repo/pull/42"
+        self.assertTrue(first["changed"])
+        self.assertFalse(retry["changed"])
+        self.assertEqual(first["delivery"]["pull_request"]["url"], expected_url)
+        self.assertEqual(retry["delivery"], first["delivery"])
+
+    def test_record_external_rejects_wrong_repository_and_malformed_urls(self):
+        tree = "d" * 40
+        run = {
+            "status": "verified", "workspace_id": "workspace-1", "project_id": "project-1",
+            "base_commit": "b" * 40,
+            "attempts": [{"verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree},
+        }
+        invalid_urls = (
+            "https://github.com/other/repo/pull/42",
+            "https://github.com/MixedCase/Repo/pull/0",
+            "https://github.com/MixedCase/Repo/pull/42/extra",
+            "https://user@github.com/MixedCase/Repo/pull/42",
+            "https://github.com/MixedCase/Repo/pull/42?x=1",
+            "https://github.com/MixedCase/Repo/pull/42#fragment",
+            "https://github.com/MixedCase/Repo/pull/42;extra",
+            "https://github.com/MixedCase/Repo/PULL/42",
+            "https://github.com/MixedCase/Repo/pull/0042",
+            "https://github.com/MixedCase/Repo/pull/42\n",
+            "https://github.com/MixedCase/Repo/pull/4²",
+            "https://github.com/MixedCase/Repo/pull/4９",
+        )
+        for url in invalid_urls:
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self._record_external(url, run)
+
     def test_record_pr_persists_the_unified_object_receipt(self):
         run = {"delivery": {"repository": "Owner/Project", "pull_request": None}}
         pr = {"html_url": "https://github.com/Owner/Project/pull/42", "number": 42, "draft": True}

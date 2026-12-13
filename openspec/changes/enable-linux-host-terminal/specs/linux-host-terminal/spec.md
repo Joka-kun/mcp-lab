@@ -36,3 +36,22 @@ The public installation SHALL support operator-defined device names and separate
 #### Scenario: Existing deployment has a different name
 - **WHEN** a checkout already hosts a different Compose project and the selected project is missing
 - **THEN** the updater stops before modifying the running stack and identifies the need to select the correct configuration
+
+### Requirement: Add a device from chat with existing SSH access
+A full-profile user SHALL be able to enroll a Linux account by display name and SSH destination on the installation host without a per-device service, Compose edit or server restart.
+
+#### Scenario: An existing trusted SSH login works
+- **WHEN** a full client adds a new display name and a valid SSH alias or user and host
+- **THEN** the installation account verifies the pinned host and user, records the mapping privately and returns a usable target for the same terminal and sudo tools
+
+#### Scenario: Repeated enrollment or conflict
+- **WHEN** a client repeats an enrollment or reuses a name for another machine
+- **THEN** the identical enrollment is idempotent and a conflicting name cannot replace an existing target
+
+#### Scenario: Invalid or untrusted destination
+- **WHEN** a destination contains command options or credentials, has an unknown host key, fails the login probe or the client lacks permission
+- **THEN** MCP Lab does not record access and reports a bounded actionable failure without disclosing credentials
+
+#### Scenario: Revoke a device
+- **WHEN** the owner confirms the removal of a dynamically enrolled name
+- **THEN** the device is unavailable on subsequent calls without changing remote files, SSH credentials or other devices

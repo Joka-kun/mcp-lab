@@ -67,7 +67,16 @@ class FakeBeads:
         if args[0] == "dep":
             operation = args[1]
             if operation == "list":
-                return 0, json.dumps(self.tasks[args[2]]["dependencies"]), ""
+                rows = self.tasks[args[2]]["dependencies"]
+                return 0, json.dumps([
+                    {
+                        "id": row["depends_on_id"], "title": self.tasks[row["depends_on_id"]]["title"],
+                        "status": self.tasks[row["depends_on_id"]]["status"],
+                        "issue_type": self.tasks[row["depends_on_id"]]["issue_type"],
+                        "dependency_type": row["type"],
+                    }
+                    for row in rows
+                ]), ""
             task_id, depends_on = args[2:4]
             task = self.tasks[task_id]
             if operation == "add":
@@ -807,6 +816,47 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertFalse(repeated["changed"])
         self.assertTrue(removed["changed"])
         self.assertFalse(repeated_remove["changed"])
+
+    def test_dependency_preserves_non_blocks_type_on_retry_and_removal(self):
+        first = self.create(key="request-001")
+        second = self.create(key="request-002", title="Implement the follow-up")
+        left, right = first["task"]["id"], second["task"]["id"]
+        added = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="add", dependency_type="related",
+        )
+        repeated = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="add", dependency_type="related",
+        )
+        self.assertTrue(added["changed"])
+        self.assertFalse(repeated["changed"])
+        self.assertEqual(self.fake.tasks[left]["dependencies"][0]["type"], "related")
+
+        wrong = beads.set_dependency(
+            self.project_root, self.workspace_id, left, right,
+            "mcp-lab-test-agent", operation="remove", dependency_type="blocks",
+        )
+        self.assertFalse(wrong["changed"])
+        self.assertEqual(len(self.fake.tasks[left]["dependencies"]), 1)
+
+    def test_explicit_and_native_dependency_lists_must_agree(self):
+        def read(row):
+            return beads._dependency_rows(lambda *args: (0, json.dumps([row]), ""), "source")
+
+        edge = {"issue_id": "source", "depends_on_id": "target", "type": "related"}
+        self.assertEqual(read(edge), [("target", "related")])
+        with self.assertRaisesRegex(beads.OwnershipError, "different task"):
+            read({**edge, "issue_id": "target"})
+        with self.assertRaisesRegex(beads.OwnershipError, "conflicting"):
+            read({**edge, "id": "another", "dependency_type": "related"})
+
+    def test_dependency_rejects_missing_native_edge_identity_or_type(self):
+        for row in ({"title": "target", "dependency_type": "blocks"},
+                    {"id": "target", "title": "target"}):
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(beads.OwnershipError, "ambiguous"):
+                    beads._dependency_rows(lambda *args, row=row: (0, json.dumps([row]), ""), "source")
 
     def test_search_is_bounded_and_matches_title_or_description(self):
         self.create()

@@ -976,7 +976,7 @@ def update_task(
         return {"changed": True, "task": _task_projection(updated)}
 
 
-def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[dict[str, Any]]:
+def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[tuple[str, str]]:
     code, out, err = run("dep", "list", task_id, "--json")
     if code:
         raise OwnershipError(f"Beads dependency listing failed (exit {code}): {(err or out)[-1000:]}")
@@ -988,7 +988,23 @@ def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[dict[str, An
         rows = rows.get("dependencies", rows.get("items"))
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise OwnershipError("Beads returned an invalid dependency list")
-    return rows
+    # bd 1.3.4 lists the linked issues. The add receipt uses explicit
+    # edge fields instead. Never infer a blocking edge from missing data.
+    normalized = []
+    for row in rows:
+        issue = (row.get("id"), row.get("dependency_type"))
+        edge = (row.get("depends_on_id"), row.get("type"))
+        if "issue_id" in row and row["issue_id"] != task_id:
+            raise OwnershipError("Beads returned a dependency for a different task")
+        if "depends_on_id" in row or "type" in row:
+            if ("id" in row or "dependency_type" in row) and issue != edge:
+                raise OwnershipError("Beads returned conflicting dependency edge fields")
+            issue = edge
+        target, kind = issue
+        if not isinstance(target, str) or not TASK_ID.fullmatch(target) or not isinstance(kind, str) or not kind:
+            raise OwnershipError("Beads returned an ambiguous dependency edge")
+        normalized.append((target, kind))
+    return normalized
 
 
 def set_dependency(
@@ -1017,16 +1033,14 @@ def set_dependency(
         _owned_issue(run, task_id)
         _owned_issue(run, depends_on)
         rows = _dependency_rows(run, task_id)
-        matching = [
-            row for row in rows
-            if row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
-        ]
+        edge = (depends_on, dependency_type)
+        matching = edge in rows
         if operation == "add" and matching:
             return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
         if operation == "remove" and not matching:
             return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
         if operation == "remove":
-            pair = [row for row in rows if row.get("depends_on_id") == depends_on]
+            pair = [row for row in rows if row[0] == depends_on]
             if len(pair) != 1:
                 raise OwnershipError("dependency removal is ambiguous; inspect the native dependency graph first")
             code, out, err = run("--actor", principal, "dep", "remove", task_id, depends_on)
@@ -1035,21 +1049,12 @@ def set_dependency(
                 "--actor", principal, "dep", "add", task_id, depends_on,
                 "--type", dependency_type, "--json",
             )
+        exists = edge in _dependency_rows(run, task_id)
         if code:
             # A lost response on add is safe when the exact edge now exists.
-            refreshed = _dependency_rows(run, task_id)
-            exists = any(
-                row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
-                for row in refreshed
-            )
             if operation == "add" and exists:
                 return {"changed": False, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}
             raise OwnershipError(f"Beads dependency {operation} failed (exit {code}): {(err or out)[-1000:]}")
-        refreshed = _dependency_rows(run, task_id)
-        exists = any(
-            row.get("depends_on_id") == depends_on and row.get("type", "blocks") == dependency_type
-            for row in refreshed
-        )
         if exists != (operation == "add"):
             raise RuntimeError("Beads did not confirm the requested dependency change")
         return {"changed": True, "task_id": task_id, "depends_on": depends_on, "type": dependency_type}

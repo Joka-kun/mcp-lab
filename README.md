@@ -48,9 +48,9 @@ The [development workflow](docs/architecture.md#12-development-workflow) can ver
 
 ### Optional Linux terminals
 
-[Enroll Linux accounts](docs/host-terminal.md) on the deployment host or on LAN devices. Choose any device names locally. A trusted full connection can inspect a device with `host_targets`, run installed programs as that user through `host_terminal`, and request harness consent for one exact `host_sudo` invocation. Every full client receives the account's file and application access. The default installation exposes no devices. A missing target never falls back to Core.
+[Enroll Linux accounts](docs/host-terminal.md) on the deployment host or on LAN devices. After the [one-time setup](docs/host-terminal.md), ask the agent to add a machine by name and an existing SSH destination, for example `host_add(target="Desk", ssh="operator@desk")`. The host checks the login before saving it. Remove that name with `host_remove(target="Desk", confirmed=true)` after confirmation. A trusted full connection can inspect a device with `host_targets`, run installed programs as that user through `host_terminal`, and request harness consent for one exact `host_sudo` invocation. Every full client receives the account's file and application access. The default installation exposes no devices. A missing target never falls back to Core.
 
-Select site-specific Compose overlays explicitly through `COMPOSE_FILE` in the deployment environment or `.env`. Preserve the same list for updates and recovery.
+Select site-specific Compose overlays explicitly through `COMPOSE_FILE` in the deployment environment or `.env`. Use absolute file paths when launching a client or tunnel from outside the checkout. Preserve the same list for updates and recovery.
 
 ### Execution and verification
 
@@ -267,7 +267,7 @@ paths from another machine. On the prepared mini-PC, export this before running
 Compose commands or `scripts/compose-update.sh`:
 
 ```sh
-export COMPOSE_FILE=compose.yaml:deploy/compose.minipc.yaml
+export COMPOSE_FILE="$PWD/compose.yaml:$PWD/deploy/compose.minipc.yaml"
 ```
 
 The override retains the existing MCP Lab task store under

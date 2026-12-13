@@ -44,6 +44,15 @@ if ! flock -n 9; then
 fi
 
 "${compose[@]}" config --quiet
+# A tunnel or stdio launcher may run outside the checkout. Verify persistent
+# file selections from an unrelated directory before changing the deployment.
+if [[ ! -v COMPOSE_FILE ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*=' "$root/.env"; then
+    if ! (cd / && "${compose[@]}" config --quiet); then
+        echo "Compose preflight failed outside the checkout." >&2
+        echo "Use absolute paths for all COMPOSE_FILE entries in $root/.env and keep the same overlays." >&2
+        exit 1
+    fi
+fi
 
 container="$("${compose[@]}" ps --all -q mcp)"
 if [[ -z "$container" ]]; then

@@ -179,6 +179,26 @@ class AggregateIntegrityTests(_IsolatedStateTestCase):
             return developer_components_integrity(self.root, manifest_path=MANIFEST_PATH,
                                                   system="Linux", machine="x86_64")
 
+    def test_aggregate_loads_manifest_once_and_rechecks_same_size_tampering(self):
+        manifest = beads_manifest(make_archive())
+        binary = self.install_beads(manifest)
+        with patch("mcp_lab.artifacts.load_manifest", return_value=manifest) as load:
+            first = developer_components_integrity(
+                self.root, manifest_path=MANIFEST_PATH, system="Linux", machine="x86_64",
+            )
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(first["components"]["beads"]["state"], "verified")
+
+            data = bytearray(binary.read_bytes())
+            data[0] = (data[0] + 1) % 256
+            binary.write_bytes(data)
+            second = developer_components_integrity(
+                self.root, manifest_path=MANIFEST_PATH, system="Linux", machine="x86_64",
+            )
+            self.assertEqual(load.call_count, 2)
+            self.assertEqual(second["components"]["beads"]["state"], "mismatch")
+            self.assertEqual(first["components"]["beads"]["state"], "verified")
+
     def test_partial_when_some_components_unavailable(self):
         manifest = beads_manifest(make_archive())
         self.install_beads(manifest)

@@ -38,6 +38,8 @@ _BASE_TOOLS = {
     "workspace_unregister_preview",
     "host_diagnostics",
     "host_targets",
+    "host_add",
+    "host_remove",
     "host_terminal",
     "host_sudo",
     "docker_inventory",

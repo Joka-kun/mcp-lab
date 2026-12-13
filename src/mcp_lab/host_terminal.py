@@ -57,15 +57,21 @@ def _timeout(payload: dict) -> int:
     return seconds
 
 
-async def request(target: str, payload: dict) -> dict[str, Any]:
+def gateway_socket() -> str | None:
+    path = os.environ.get("MCP_LAB_HOST_GATEWAY")
+    if path is None or path == "":
+        return None
+    if not path.startswith("/") or "\0" in path:
+        raise HostError("invalid host gateway socket")
+    return path
+
+
+async def _exchange(path: str, payload: dict, timeout: int) -> dict[str, Any]:
     import asyncio
 
-    path = sockets().get(_name(target))
-    if not path:
-        raise HostError("unknown host target")
     raw = _line(payload, _REQUEST)
     try:
-        async with asyncio.timeout(_timeout(payload) + 3):
+        async with asyncio.timeout(timeout):
             reader, writer = await asyncio.open_unix_connection(path, limit=_REPLY)
             try:
                 writer.write(raw)
@@ -77,6 +83,10 @@ async def request(target: str, payload: dict) -> dict[str, Any]:
         raise HostError("invalid or oversized host response") from exc
     except OSError as exc:
         raise HostError("host unavailable or timed out, check state before retrying") from exc
+    return _parse_reply(response)
+
+
+def _parse_reply(response: bytes) -> dict[str, Any]:
     if not response.endswith(b"\n") or len(response) > _REPLY:
         raise HostError("incomplete or oversized host response")
     try:
@@ -86,6 +96,38 @@ async def request(target: str, payload: dict) -> dict[str, Any]:
     if not isinstance(result, dict) or type(result.get("ok")) is not bool:
         raise HostError("invalid host response")
     return result
+
+
+async def request(target: str | None, payload: dict) -> dict[str, Any]:
+    static = sockets()
+    gateway = gateway_socket()
+    action = payload.get("action")
+    if target is None and action == "devices":
+        names = set(static)
+        if gateway:
+            try:
+                reply = await _exchange(gateway, {"action": "devices"}, 5)
+                if not reply["ok"] or not isinstance(reply.get("targets"), list):
+                    raise HostError("invalid SSH device list")
+                names |= {_name(name) for name in reply["targets"]}
+            except HostError:
+                return {"targets": sorted(static), "warning": "SSH list unavailable, showing static hosts only"}
+        return {"targets": sorted(names)}
+    name = _name(target)
+    if action in ("add", "remove"):
+        if name in static:
+            raise HostError("a configured socket already owns this host name")
+        if not gateway:
+            raise HostError("SSH device enrollment is disabled on this installation")
+        if action == "remove" and payload.get("confirmed") is not True:
+            raise HostError("device removal requires confirmation")
+        return await _exchange(gateway, {**payload, "target": name}, 43)
+    timeout = _timeout(payload)
+    if name in static:
+        return await _exchange(static[name], payload, timeout + 3)
+    if not gateway:
+        raise HostError("unknown host target")
+    return await _exchange(gateway, {"action": "remote", "target": name, "request": payload}, timeout + 13)
 
 
 _PROGRAM_DIRS = ("/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/usr/sbin", "/bin", "/sbin")
@@ -210,7 +252,17 @@ def main() -> None:
         request_data = json.loads(raw)
         if not isinstance(request_data, dict):
             raise HostError("invalid request")
-        result = execute(request_data, cancel_fd=sys.stdin.fileno())
+        action = request_data.get("action")
+        if action in ("devices", "add", "remove", "remote"):
+            from mcp_lab import host_ssh
+
+            try:
+                result = host_ssh.dispatch(request_data, cancel_fd=sys.stdin.fileno())
+            except host_ssh.HostError as exc:
+                # The service can run as __main__ while host_ssh imports the package.
+                result = {"ok": False, "error": str(exc)}
+        else:
+            result = execute(request_data, cancel_fd=sys.stdin.fileno())
         reply = _line(result, _REPLY)
     except HostError as exc:
         reply = _line({"ok": False, "error": str(exc)}, _REPLY)

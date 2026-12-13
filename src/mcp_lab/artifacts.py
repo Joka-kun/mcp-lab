@@ -934,22 +934,15 @@ def _superpowers_integrity(component: dict[str, Any]) -> dict[str, Any]:
             "skills": len(skills)}
 
 
-def component_integrity(
+def _component_integrity_from_manifest(
     project_root: Path,
     component_id: str,
+    manifest: dict[str, Any],
     *,
-    manifest_path: Path | None = None,
     system: str | None = None,
     machine: str | None = None,
 ) -> dict[str, Any]:
-    """Return the real integrity state of one Developer component.
-
-    Binary components are verified by the SHA-256 of the installed executable
-    against its pinned receipt; Superpowers is verified by the Git blob SHA of
-    every pinned vendored skill. The result never depends on qualification or
-    runtime health, and fails closed on any access or digest error.
-    """
-    manifest = load_manifest(manifest_path)
+    """Return one component's real integrity state using a loaded manifest."""
     _safe_segment(component_id)
     if component_id == "superpowers":
         component = next(
@@ -997,6 +990,27 @@ def component_integrity(
             "reason": "no installed binary for the pinned version and architecture"}
 
 
+def component_integrity(
+    project_root: Path,
+    component_id: str,
+    *,
+    manifest_path: Path | None = None,
+    system: str | None = None,
+    machine: str | None = None,
+) -> dict[str, Any]:
+    """Return the real integrity state of one Developer component.
+
+    Binary components are verified by the SHA-256 of the installed executable
+    against its pinned receipt; Superpowers is verified by the Git blob SHA of
+    every pinned vendored skill. The result never depends on qualification or
+    runtime health, and fails closed on any access or digest error.
+    """
+    manifest = load_manifest(manifest_path)
+    return _component_integrity_from_manifest(
+        project_root, component_id, manifest, system=system, machine=machine,
+    )
+
+
 def developer_components_integrity(
     project_root: Path,
     *,
@@ -1010,9 +1024,8 @@ def developer_components_integrity(
     for component in manifest["components"]:
         component_id = component["id"]
         try:
-            states[component_id] = component_integrity(
-                project_root, component_id,
-                manifest_path=manifest_path, system=system, machine=machine,
+            states[component_id] = _component_integrity_from_manifest(
+                project_root, component_id, manifest, system=system, machine=machine,
             )
         except (ArtifactError, OSError, ValueError) as exc:
             states[component_id] = {

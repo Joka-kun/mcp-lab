@@ -414,6 +414,34 @@ class BrokerSocketTests(_BrokerTestCase):
         self.assertEqual(result["state"], "done")
         self.assertEqual(result["stdout"], "checked\n")
 
+    def test_stop_terminates_accept_thread_without_interrupting_active_work(self):
+        entered = threading.Event()
+        finish = threading.Event()
+        result = []
+        original_handle = self.service.handle
+
+        def blocked_handle(*args, **kwargs):
+            entered.set()
+            self.assertTrue(finish.wait(2.0))
+            return original_handle(*args, **kwargs)
+
+        listener_thread = self.server._accept_thread
+        self.assertIsNotNone(listener_thread)
+        with patch.object(self.service, "handle", side_effect=blocked_handle):
+            client_thread = threading.Thread(
+                target=lambda: result.append(BrokerClient(self.config.socket_path).call(
+                    {"operation": "health"})))
+            client_thread.start()
+            self.assertTrue(entered.wait(2.0))
+            self.server.stop()
+            self.assertFalse(listener_thread.is_alive())
+            self.assertTrue(client_thread.is_alive())
+            finish.set()
+            client_thread.join(timeout=2.0)
+
+        self.assertFalse(client_thread.is_alive())
+        self.assertEqual(result[0]["status"], "ok")
+
     def test_the_socket_is_owner_only(self):
         mode = self.config.socket_path.stat().st_mode & 0o777
         self.assertEqual(mode, 0o600)
