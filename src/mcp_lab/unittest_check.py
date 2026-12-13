@@ -48,4 +48,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Let the src-path candidate package replace any preloaded installed parent.
+    sys.modules.pop("mcp_lab", None)
     raise SystemExit(main())
