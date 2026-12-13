@@ -58,6 +58,7 @@ _BASE_TOOLS = {
 # are gated at invocation when they expose source files or publication handoff.
 _DEV_READ_TOOLS = {
     "dev_git_status",
+    "workspace_metadata_status",
     "dev_read_file",
     "dev_test_profiles",
     "dev_publish_preview",
@@ -268,6 +269,11 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         "dev_git_status", {"workspace_id": attached["workspace_id"]},
                     ))
                     self.assertTrue(status["clean"])
+                    metadata = unwrap_result(await client.call_tool(
+                        "workspace_metadata_status", {"workspace_id": attached["workspace_id"]},
+                    ))
+                    self.assertEqual(metadata["beads"]["status"], "missing")
+                    self.assertEqual(metadata["openspec"]["status"], "missing")
                     denied_source = await client.call_tool(
                         "dev_read_file", {
                             "workspace_id": attached["workspace_id"], "path": "README.md",
@@ -364,6 +370,32 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         self.assertIn(code, body)
                         self.assertNotIn(secret, body)
 
+    async def test_parallel_developer_calls_share_configured_limit(self):
+        import threading
+
+        gate = threading.Barrier(2)
+        def verify(run_id, *_args):
+            gate.wait(timeout=5)
+            return {"status": "verified", "run_id": run_id}
+
+        with patch.dict(os.environ, {"MCP_LAB_DEV_MAX_INFLIGHT": "2"}):
+            async with Client(create_server()) as client:
+                with (
+                    patch("mcp_lab.developer.submit_patch", side_effect=verify),
+                    patch("mcp_lab.developer.review_work", side_effect=verify),
+                ):
+                    results = await asyncio.wait_for(asyncio.gather(
+                        client.call_tool("dev_submit_patch", {
+                            "run_id": "r1", "attempt_id": "tok", "patch": "diff --git a/x b/x",
+                        }),
+                        client.call_tool("dev_review", {
+                            "run_id": "r2", "attempt_id": "tok",
+                        }),
+                    ), timeout=10)
+                    self.assertEqual(
+                        {unwrap_result(result)["run_id"] for result in results}, {"r1", "r2"},
+                    )
+
     async def test_dev_tools_delegate_to_the_developer_services(self):
         with tempfile.TemporaryDirectory() as state_dir:
             with patch.dict(
@@ -374,7 +406,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                 async with Client(create_server()) as client:
                     with (
                         patch("mcp_lab.developer.list_ready_tasks", return_value=[{"id": "t"}]) as tasks,
-                        patch("mcp_lab.developer.resolve_test_profile", return_value={
+                        patch("mcp_lab.developer.resolve_claim_profile", return_value={
                             "id": "python-tests", "worker_image": "img", "check": ["pytest"],
                             "memory_bytes": 1024,
                         }) as resolved_profile,
@@ -399,11 +431,11 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                             "agent_id": "agent-a", "spec_change": "my-change", "project_id": "proj",
                         })
                         self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
-                        resolved_profile.assert_called_once_with("python-tests", workspace_id="w1")
+                        resolved_profile.assert_called_once_with("t1", "w1", "python-tests")
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
                             agent_id="agent-a", spec_change="my-change", project_id="proj",
-                            memory_bytes=1024,
+                            memory_bytes=1024, timeout_seconds=None,
                         )
 
 

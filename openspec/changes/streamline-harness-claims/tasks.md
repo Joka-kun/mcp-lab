@@ -20,3 +20,5 @@ The project-selection and handoff slice passed Broker verification and independe
 - [x] Verify phase-aware handoff for fresh, busy, failed, reviewed, published and completed runs.
 - [ ] Measure first and subsequent status calls, retaining full integrity checks.
 - [ ] Validate the repaired proposal and requirements, run the Worker suite and inspect the reviewed preview.
+- [ ] Qualify exact Docker hard-memory accounting and 64-worker production deployment. Isolated host Broker qualification: 64/64 verified and 64 concurrent containers; production rootless rollout remains pending.
+- [ ] Qualify automatic resource-only admission above 64, SQLite connection closure, descriptor headroom and durable retry; isolated host test 96/96 PASS, production rootless and mixed load pending.

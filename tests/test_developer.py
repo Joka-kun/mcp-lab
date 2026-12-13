@@ -251,6 +251,42 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(self.beads.owner, "mcplab-session-a")
         self.assertEqual(get_run(first["run_id"])["beads_attempt"], first["attempt_id"])
 
+    def test_independent_review_has_operator_owned_memory_budget(self):
+        with (
+            patch.dict(os.environ, {"MCP_LAB_REVIEWER": "/opt/reviewer",
+                                    "MCP_LAB_REVIEW_MEMORY_BYTES": "3221225472"}),
+            patch("mcp_lab.developer.get_run", return_value={}),
+            patch("mcp_lab.developer._require_attempt", return_value="token"),
+            patch("mcp_lab.orchestrator.review_run", return_value={
+                "status": "verified", "review": {"decision": "approved"},
+            }) as review,
+        ):
+            result = developer.review_work("a" * 32, "token")
+            self.assertEqual(result["decision"], "approved")
+            review.assert_called_once_with("a" * 32, "/opt/reviewer",
+                                           require_beads_attempt="token", memory_bytes=3221225472)
+
+    def test_fractional_cpu_profile_and_reclaim(self):
+        profile = {"worker_image": "mcp-lab:test-worker",
+                   "check": ["/usr/local/bin/python"], "cpus": 0.25}
+        with patch.dict(os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps({"unit": profile})}):
+            self.assertEqual(developer.resolve_test_profile("unit")["cpus"], 0.25)
+        first = self.claim(cpus=0.25)
+        self.beads.lease_expired = True
+        second = self.claim("mcplab-session-b", cpus=1)
+        self.assertEqual(second["status"], "reclaimed")
+        self.assertEqual(get_run(first["run_id"])["resource_cpus"], 0.25)
+
+    def test_operator_test_profile_rejects_invalid_cpus(self):
+        for value in (None, True, 0, -1, "0.25", float("inf"), float("nan")):
+            profile = {"worker_image": "mcp-lab:test-worker",
+                       "check": ["/usr/local/bin/python"], "cpus": value}
+            with self.subTest(value=value), patch.dict(
+                os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps({"unit": profile})},
+            ):
+                with self.assertRaisesRegex(ValueError, "cpus must be a positive finite number"):
+                    developer.resolve_test_profile("unit")
+
     def test_operator_test_profile_rejects_invalid_memory(self):
         for value in (None, True, 0, -1, 1.5, "1024"):
             profile = {
@@ -719,6 +755,23 @@ class CheckExcerptTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 summary = developer._unittest_failure_summary(1, "SECRET /private/path\n" + marker + "\n")
                 self.assertIn(reason, summary)
+                self.assertNotIn("SECRET", summary)
+                self.assertNotIn("/private/path", summary)
+
+    def test_portable_failure_summary_never_returns_raw_logs(self):
+        cases = [
+            (101, "error[E0308]: SECRET /private/path", "Rust compiler codes: E0308"),
+            (101, "test result: FAILED. 10 passed; 2 failed; 0 ignored", "10 passed, 2 failed"),
+            (1, "=== 2 failed, 8 passed in 1.23s ===", "pytest: 2 failed"),
+            (1, "npm error code ERESOLVE", "npm code ERESOLVE"),
+            (124, "SECRET", "execution timeout"),
+            (137, "SECRET", "process killed"),
+        ]
+        for code, line, expected in cases:
+            with self.subTest(code=code, line=line), tempfile.TemporaryDirectory() as temporary:
+                (Path(temporary) / "check.stderr.txt").write_text("SECRET /private/path\n" * 2000 + line + "\n")
+                summary = developer._check_excerpt("a" * 32, {"attempts": [{"directory": temporary, "check_exit_code": code}]})
+                self.assertIn(expected, summary)
                 self.assertNotIn("SECRET", summary)
                 self.assertNotIn("/private/path", summary)
 

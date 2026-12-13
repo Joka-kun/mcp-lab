@@ -37,7 +37,7 @@ class DockerWorkerLaunchTests(unittest.TestCase):
     def test_default_memory_flag_comes_from_the_shared_budget(self):
         argv = self._launch()["argv"]
         self.assertIn(
-            f"--memory={(docker_worker.RUN_MEMORY_BYTES + docker_worker._WORKER_COORDINATOR_OVERHEAD_BYTES) // (1024 * 1024)}m",
+            f"--memory={docker_worker.RUN_MEMORY_BYTES}",
             argv,
         )
         self.assertIn("--cpus=1", argv)
@@ -46,9 +46,14 @@ class DockerWorkerLaunchTests(unittest.TestCase):
     def test_individual_memory_budget_reaches_the_container_flags(self):
         argv = self._launch(memory_bytes=1024 * 1024 * 1024)["argv"]
         self.assertIn(
-            f"--memory={(1024 * 1024 * 1024 + docker_worker._WORKER_COORDINATOR_OVERHEAD_BYTES) // (1024 * 1024)}m",
+            f"--memory={1024 * 1024 * 1024}",
             argv,
         )
+
+    def test_light_worker_has_no_hidden_memory_overhead(self):
+        argv = self._launch(memory_bytes=128 * 1024 * 1024, cpus=0.125)["argv"]
+        self.assertIn(f"--memory={128 * 1024 * 1024}", argv)
+        self.assertIn("--cpus=0.125", argv)
 
     def test_memory_below_one_mebibyte_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "at least 1 MiB"):
@@ -115,6 +120,25 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         self.assertIn('os.environ["MCP_LAB_ROOT"] = "/tmp/work"', docker_worker._BOOT)
         self.assertIn('os.environ["MCP_LAB_STATE_DIR"] = "/tmp/mcp-lab-state"', docker_worker._BOOT)
         self.assertIn('Path(os.environ["MCP_LAB_STATE_DIR"]).mkdir', docker_worker._BOOT)
+
+    def test_review_budget_and_check_file_are_forwarded_only_for_review_tasks(self):
+        check_file = self.home / "check.json"
+        check_file.write_text("[]", encoding="utf-8")
+        variables = {"MCP_LAB_CHECK_FILE": str(check_file)}
+
+        def options_for(captured):
+            argv = captured["argv"]
+            return argv[argv.index("run") + 1:argv.index("--entrypoint")]
+
+        for timeout, expected in ((900, "885"), (None, "165")):
+            with self.subTest(timeout=timeout):
+                captured = self._launch(variables=variables, timeout_seconds=timeout)
+                options = options_for(captured)
+                self.assertIn("MCP_LAB_CHECK_FILE=/inputs/MCP_LAB_CHECK_FILE", options)
+                self.assertIn(f"MCP_LAB_REVIEW_BUDGET_SECONDS={expected}", options)
+
+        ordinary = options_for(self._launch())
+        self.assertFalse(any(value.startswith("MCP_LAB_REVIEW_BUDGET_SECONDS=") for value in ordinary))
 
     def test_provided_inputs_dir_is_mounted_and_owned_by_the_caller(self):
         request = self.home / "request.txt"

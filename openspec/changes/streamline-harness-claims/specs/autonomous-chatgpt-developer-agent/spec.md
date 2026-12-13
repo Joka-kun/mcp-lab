@@ -44,7 +44,7 @@ MCP Lab SHALL process patches from its connected model and externally prepared S
 - **THEN** MCP Lab applies the same validation, Worker verification, and review requirements
 
 ### Requirement: Worker memory is operator-configured
-MCP Lab SHALL accept optional positive-integer `memory_bytes` only from operator-owned test profiles, pass the configured value to `start_run`, and SHALL NOT accept a model-supplied resource limit. The mini-PC `python-unit` profile SHALL request 1536 MiB. Broker resource caps SHALL remain independently enforced.
+MCP Lab SHALL accept optional positive-integer memory_bytes and positive finite cpus only from operator-owned test profiles, pass the configured values to start_run, and SHALL NOT accept a model-supplied resource limit. The Docker hard memory limit SHALL equal the reserved bytes. The mini-PC python-unit profile SHALL request 3072 MiB total; independent review may use its own operator-configured budget. Broker resource caps SHALL remain independently enforced.
 
 #### Scenario: Start with configured memory
 - **WHEN** an approved profile contains a valid positive integer `memory_bytes`
@@ -53,6 +53,24 @@ MCP Lab SHALL accept optional positive-integer `memory_bytes` only from operator
 #### Scenario: Reject invalid or model-provided memory
 - **WHEN** profile memory is non-positive or not an integer, or a model attempts to provide a limit
 - **THEN** MCP Lab rejects or ignores that input and uses only operator-approved configuration
+
+### Requirement: Resource-only Worker admission
+In automatic mode Broker SHALL NOT enforce a fixed Worker count and SHALL atomically reserve CPU, memory and PIDs. Controller IPC concurrency SHALL respect OS resource budgets.
+
+#### Scenario: Admit independent lightweight Workers
+- **WHEN** independent tasks fit the remaining CPU, memory, PID and controller budgets
+- **THEN** the Broker admits them without a fixed count ceiling
+
+#### Scenario: Release resources
+- **WHEN** a Worker completes or its launch fails
+- **THEN** the reservation is released exactly once
+
+### Requirement: Durable temporary admission deferral
+MCP Lab SHALL retain temporarily refused work in the queue without consuming a verification attempt or losing its candidate.
+
+#### Scenario: Recover after resource pressure
+- **WHEN** admission is temporarily refused and resources later return
+- **THEN** the same candidate is retried and its wait marker is cleared after completion
 
 ### Requirement: Failure summaries are bounded and non-sensitive
 MCP Lab SHALL provide a bounded useful failure summary beyond a first-512-characters-only excerpt without exposing newly collected raw logs.

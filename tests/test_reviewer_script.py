@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REVIEWER = REPO_ROOT / "scripts" / "review" / "mcp-lab-review"
@@ -39,6 +43,66 @@ new file mode 100644
 
 
 class ReviewerScriptTests(unittest.TestCase):
+    def test_review_budget_reads_bounded_environment_setting(self):
+        reviewer = runpy.run_path(str(REVIEWER))
+        for value in ("1", "885", "3600"):
+            with self.subTest(value=value), patch.dict(os.environ, {"MCP_LAB_REVIEW_BUDGET_SECONDS": value}):
+                self.assertEqual(reviewer["_review_budget"](), int(value))
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(reviewer["_review_budget"](), 180)
+        for value in ("0", "3601", "invalid"):
+            with self.subTest(value=value), patch.dict(os.environ, {"MCP_LAB_REVIEW_BUDGET_SECONDS": value}):
+                with self.assertRaises((ValueError, RuntimeError)):
+                    reviewer["_review_budget"]()
+
+    def test_suite_timeout_reserves_budget_and_clamps_at_zero(self):
+        reviewer = runpy.run_path(str(REVIEWER))
+        suite_timeout = reviewer["_suite_timeout"]
+        for budget in (885, 165, 5):
+            for elapsed in (0, 3):
+                expected = max(0, budget - min(10, budget / 5) - elapsed)
+                with self.subTest(budget=budget, elapsed=elapsed):
+                    self.assertEqual(suite_timeout(budget, elapsed), expected)
+        self.assertEqual(suite_timeout(5, 10), 0)
+
+    def _run_budgeted_reviewer(self, instants):
+        reviewer = runpy.run_path(str(REVIEWER))
+        with tempfile.TemporaryDirectory() as temporary:
+            patch_file = Path(temporary) / "candidate.patch"
+            patch_file.write_text("verified patch")
+            check_file = Path(temporary) / "check.json"
+            check_file.write_text(json.dumps([sys.executable, "-m", "unittest"]))
+            environment = {
+                "MCP_LAB_REVIEW_BUDGET_SECONDS": "885",
+                "MCP_LAB_PATCH_FILE": str(patch_file),
+                "MCP_LAB_CHECK_FILE": str(check_file),
+            }
+            git = subprocess.CompletedProcess(["git"], 0, "", "")
+            suite = subprocess.CompletedProcess([sys.executable], 0, "passed", "")
+            output, errors = StringIO(), StringIO()
+            with (
+                patch.dict(os.environ, environment),
+                patch("subprocess.run", side_effect=[git, suite]) as run,
+                patch("time.monotonic", side_effect=instants),
+                redirect_stdout(output), redirect_stderr(errors),
+            ):
+                result = reviewer["main"]()
+            return result, run, output.getvalue(), errors.getvalue()
+
+    def test_worker_budget_and_elapsed_time_reach_recorded_suite_timeout(self):
+        result, run, output, errors = self._run_budgeted_reviewer([100, 100, 107])
+        self.assertEqual(result, 0, errors)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 868)
+        self.assertEqual(json.loads(output)["decision"], "approved")
+
+    def test_expired_review_budget_prevents_recorded_suite_from_starting(self):
+        result, run, output, errors = self._run_budgeted_reviewer([100, 100, 1000])
+        self.assertNotEqual(result, 0)
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("budget exhausted before recorded check", errors)
+        self.assertEqual(output, "")
+
     def setUp(self):
         self.assertTrue(REVIEWER.is_file(), "reviewer script is missing")
         temporary = tempfile.TemporaryDirectory()
