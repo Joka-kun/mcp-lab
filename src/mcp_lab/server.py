@@ -802,7 +802,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             task_id, workspace_id, developer.server_principal(),
             profile["worker_image"], profile["check"],
             agent_id=agent_id, spec_change=spec_change, project_id=project_id,
-            **extra,
+            memory_bytes=profile.get("memory_bytes"), **extra,
         )
 
     @server.tool()

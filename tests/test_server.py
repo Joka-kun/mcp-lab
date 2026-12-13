@@ -346,6 +346,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         patch("mcp_lab.developer.list_ready_tasks", return_value=[{"id": "t"}]) as tasks,
                         patch("mcp_lab.developer.resolve_test_profile", return_value={
                             "id": "python-tests", "worker_image": "img", "check": ["pytest"],
+                            "memory_bytes": 1024,
                         }) as resolved_profile,
                         patch("mcp_lab.developer.claim_task", return_value={"status": "claimed"}) as claim,
                         patch("mcp_lab.developer.run_context", return_value={"kind": "run"}) as context,
@@ -372,6 +373,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
                             agent_id="agent-a", spec_change="my-change", project_id="proj",
+                            memory_bytes=1024,
                         )
 
 
@@ -545,6 +547,7 @@ if eager:
             "python-tests": {
                 "worker_image": "mcp-lab:test-worker",
                 "check": ["/usr/local/bin/python", "-m", "pytest"],
+                "memory_bytes": 1024,
             },
         }
         with patch.dict(os.environ, {
@@ -566,6 +569,7 @@ if eager:
                     self.assertNotIn('"check"', serialized)
                     self.assertNotIn("mcp-lab:test-worker", serialized)
                     self.assertNotIn("/usr/local/bin/python", serialized)
+                    self.assertNotIn("memory_bytes", serialized)
 
             async with Client(create_server()) as client:
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -586,6 +590,7 @@ if eager:
                 self.assertNotIn("check", properties)
                 self.assertNotIn("patch_path", properties)
                 self.assertNotIn("executor", properties)
+                self.assertNotIn("memory_bytes", properties)
 
     async def test_workspace_git_status_is_available_but_source_reads_require_full_profile(self):
         from mcp_lab.state import register_workspace

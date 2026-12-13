@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab import beads as beads_service
+from mcp_lab import projects as projects_service
 from mcp_lab import run_store
 from mcp_lab.orchestrator import (
     RunBusyError,
@@ -205,6 +206,7 @@ def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str
 
 _TEST_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 _TEST_PROFILE_KEYS = {"worker_image", "check"}
+_TEST_PROFILE_OPTIONAL_KEYS = {"memory_bytes"}
 
 
 def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
@@ -222,8 +224,20 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
     for profile_id, item in values.items():
         if not isinstance(profile_id, str) or not _TEST_PROFILE_ID.fullmatch(profile_id):
             raise ValueError("test profile IDs must be lowercase kebab-case")
-        if not isinstance(item, dict) or set(item) != _TEST_PROFILE_KEYS:
-            raise ValueError(f"test profile {profile_id} must contain only worker_image and check")
+        if (
+            not isinstance(item, dict)
+            or not _TEST_PROFILE_KEYS <= set(item)
+            or set(item) - _TEST_PROFILE_KEYS - _TEST_PROFILE_OPTIONAL_KEYS
+        ):
+            raise ValueError(
+                f"test profile {profile_id} must contain only worker_image and check"
+                " plus optional memory_bytes"
+            )
+        memory_bytes = item.get("memory_bytes")
+        if "memory_bytes" in item and (
+            not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
+        ):
+            raise ValueError(f"test profile {profile_id} memory_bytes must be a positive integer")
         worker_image = item.get("worker_image")
         check = item.get("check")
         if (
@@ -248,6 +262,8 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
             raise ValueError(f"test profile {profile_id} has an invalid check argv")
         _workflow_executable(check[0], worker_image)
         profiles[profile_id] = {"worker_image": worker_image, "check": list(check)}
+        if "memory_bytes" in item:
+            profiles[profile_id]["memory_bytes"] = memory_bytes
     default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE") or None
     if default_id is not None and (
         not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
@@ -285,6 +301,7 @@ def claim_task(
     check: list[str], *, agent_id: str | None = None, patch_path: str | None = None,
     executor: str | None = None, spec_change: str | None = None,
     project_id: str | None = None,
+    memory_bytes: int | None = None,
     mcp_workflow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Atomically claim a Beads task for one session principal.
@@ -309,6 +326,34 @@ def claim_task(
         not isinstance(argument, str) or "\0" in argument for argument in check
     ):
         raise ValueError("a verification executable and optional arguments are required")
+    # Resolve and validate the submission identity before claiming native
+    # Beads ownership. A reclaimed task must keep its original execution
+    # identity rather than inheriting changed operator configuration.
+    existing = run_store.find_submission(workspace_id, f"beads:{task_id}")
+    if existing is not None:
+        previous_project = existing.get("project_id")
+        if project_id is not None and project_id != previous_project:
+            raise ValueError("explicit project conflicts with the existing task submission")
+        selected_project = previous_project
+        memory_bytes = existing.get("resource_memory_bytes")
+    else:
+        if memory_bytes is not None and (
+            not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
+        ):
+            raise ValueError("memory_bytes must be a positive integer")
+        candidates = [
+            project for project in projects_service.list_projects()
+            if project.workspace_id == workspace_id
+        ]
+        if project_id is None:
+            if len(candidates) > 1:
+                raise ValueError("workspace has multiple registered projects; select project_id explicitly")
+            selected_project = candidates[0].id if candidates else None
+        else:
+            selected = projects_service.get_project(project_id)
+            if selected.workspace_id != workspace_id:
+                raise ValueError("project belongs to a different workspace")
+            selected_project = selected.id
     project_root = _project_root()
     ownership = beads_service.claim(
         project_root, workspace_id, task_id, principal, manifest_path=_manifest_path()
@@ -331,7 +376,8 @@ def claim_task(
     )
     queued = patch_path is not None or executor is not None
     run = start_run(
-        workspace_id, request, check, project_id=project_id, worker_image=worker_image,
+        workspace_id, request, check, project_id=selected_project, worker_image=worker_image,
+        resource_memory_bytes=memory_bytes,
         queue=queued, patch=Path(patch_path) if patch_path else None, executor=executor,
         beads_task=task_id, spec_change=spec_change,
         beads_root=project_root, beads_manifest=_manifest_path(),
@@ -426,6 +472,7 @@ def run_context(
             "status": run.get("status"),
             "task_id": run.get("beads_task"),
             "workspace_id": run.get("workspace_id"),
+            "project_id": run.get("project_id"),
             "workspace_path": run.get("workspace_path"),
             "base_commit": run.get("base_commit"),
             "spec_change": run.get("spec_change"),
@@ -438,6 +485,15 @@ def run_context(
             "beads_outcome": run.get("beads_outcome"),
             "ownership": _ownership_view(run, principal),
             "check_excerpt": _check_excerpt(run_id, run),
+            "handoff": {
+                "tool": "dev_submit_patch",
+                "run_id": run_id,
+                "task_id": run.get("beads_task"),
+                "workspace_id": run.get("workspace_id"),
+                "project_id": run.get("project_id"),
+                "base_commit": run.get("base_commit"),
+                "spec_change": run.get("spec_change"),
+            },
         }
     if isinstance(target, str) and TASK_ID.fullmatch(target):
         if not isinstance(workspace_id, str) or not workspace_id:
