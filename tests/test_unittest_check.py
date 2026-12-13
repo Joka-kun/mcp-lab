@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 class UnittestCheckTests(unittest.TestCase):
-    def run_check(self, contents=None, *, directory="tests", create=True):
+    def run_check(self, contents=None, *, directory="tests", create=True, candidate_package=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             if create:
@@ -17,6 +17,10 @@ class UnittestCheckTests(unittest.TestCase):
                 tests.mkdir()
                 if contents is not None:
                     (tests / "test_fixture.py").write_text(contents)
+            if candidate_package:
+                package = root / "src" / "mcp_lab"
+                package.mkdir(parents=True)
+                (package / "__init__.py").write_text("CANDIDATE_MARKER = 42\n")
             environment = dict(os.environ)
             environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
             environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -52,6 +56,20 @@ class UnittestCheckTests(unittest.TestCase):
         result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n    @unittest.skip('missing optional tool')\n    def test_skip(self): pass\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped=1", result.stderr)
+
+    def test_candidate_package_is_imported_from_temporary_root(self):
+        result = self.run_check(
+            """import unittest
+import mcp_lab
+
+class TestCandidatePackage(unittest.TestCase):
+    def test_candidate_marker(self):
+        self.assertEqual(mcp_lab.CANDIDATE_MARKER, 42)
+""",
+            candidate_package=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Ran 1 test", result.stderr)
 
 
     def test_successful_subtest_with_partial_skip_is_not_all_skipped(self):
