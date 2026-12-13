@@ -233,6 +233,24 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(stored["project_id"], "project-1")
         self.assertEqual(stored["resource_memory_bytes"], 4096)
 
+    def test_reclaim_reuses_original_spec_change_when_omitted(self):
+        first = self.claim(spec_change="original-change")
+        self.beads.lease_expired = True
+        second = self.claim("mcplab-session-b")
+        self.assertEqual(second["status"], "reclaimed")
+        self.assertEqual(second["run_id"], first["run_id"])
+        self.assertEqual(get_run(first["run_id"])["spec_change"], "original-change")
+
+    def test_conflicting_spec_change_is_rejected_before_native_claim(self):
+        first = self.claim(spec_change="original-change")
+        self.beads.lease_expired = True
+        before = len(self.beads.commands("--claim"))
+        with self.assertRaisesRegex(ValueError, "OpenSpec change conflicts"):
+            self.claim("mcplab-session-b", spec_change="different-change")
+        self.assertEqual(len(self.beads.commands("--claim")), before)
+        self.assertEqual(self.beads.owner, "mcplab-session-a")
+        self.assertEqual(get_run(first["run_id"])["beads_attempt"], first["attempt_id"])
+
     def test_operator_test_profile_rejects_invalid_memory(self):
         for value in (None, True, 0, -1, 1.5, "1024"):
             profile = {
