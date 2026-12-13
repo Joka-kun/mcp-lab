@@ -389,6 +389,16 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(unwrap_result(viewed), {"kind": "run"})
                         context.assert_called_once_with(
                             "t1", principal=principal, workspace_id="w1",
+                            text_field=None, text_offset=0, text_limit=2000,
+                        )
+                        context.reset_mock()
+                        await client.call_tool("dev_context", {
+                            "target": "t1", "workspace_id": "w1", "text_field": "notes",
+                            "text_offset": 50, "text_limit": 100,
+                        })
+                        context.assert_called_once_with(
+                            "t1", principal=principal, workspace_id="w1",
+                            text_field="notes", text_offset=50, text_limit=100,
                         )
 
                         patch_text = "diff --git a/example.py b/example.py\n"

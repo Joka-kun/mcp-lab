@@ -150,12 +150,17 @@ def update_task(
     priority: int | None = None,
     title: str | None = None,
     description: str | None = None,
+    expected_description_sha256: str | None = None,
+    append_notes: str | None = None,
+    expected_notes_sha256: str | None = None,
 ) -> dict[str, Any]:
     """CAS-update native Beads task fields without bypassing verified completion."""
     return beads_service.update_task(
         _project_root(), workspace_id, task_id, server_principal(),
         expected_status=expected_status, expected_assignee=expected_assignee,
         status=status, priority=priority, title=title, description=description,
+        expected_description_sha256=expected_description_sha256,
+        append_notes=append_notes, expected_notes_sha256=expected_notes_sha256,
         manifest_path=_manifest_path(),
     )
 
@@ -553,6 +558,7 @@ def _handoff_tool(run: dict[str, Any], principal: str | None) -> str:
 
 def run_context(
     target: str, *, principal: str | None = None, workspace_id: str | None = None,
+    text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
 ) -> dict[str, Any]:
     """Requirements and bounded context for a run or a Beads task.
 
@@ -560,6 +566,8 @@ def run_context(
     """
     _validate_principal(principal)
     if isinstance(target, str) and RUN_ID.fullmatch(target):
+        if text_field is not None or text_offset != 0 or text_limit != 2000:
+            raise ValueError("task text pagination requires a Beads task ID")
         run_id = _validate_run(target)
         run = get_run(run_id)
         request = str(run.get("request") or "")
@@ -596,10 +604,14 @@ def run_context(
         if not isinstance(workspace_id, str) or not workspace_id:
             raise ValueError("a Beads task context needs the workspace_id of its workspace")
         view = beads_service.inspect_task(
-            _project_root(), workspace_id, target, manifest_path=_manifest_path()
+            _project_root(), workspace_id, target, manifest_path=_manifest_path(),
+            text_field=text_field, text_offset=text_offset, text_limit=text_limit,
         )
         task = view.get("task") or {}
-        return {"kind": "task", "task": task, "run": view.get("run")}
+        result = {"kind": "task", "task": task, "run": view.get("run")}
+        if "text" in view:
+            result["text"] = view["text"]
+        return result
     raise ValueError("target must be a workflow run ID or a Beads task ID")
 
 

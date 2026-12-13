@@ -172,6 +172,20 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "expected_status": "open", "expected_assignee": "", "priority": 3,
             }))
             self.assertEqual(updated_task["task"]["priority"], 3)
+            context = unwrap(await client.call_tool("dev_context", {
+                "target": agent_task_id, "workspace_id": workspace_id,
+                "text_field": "description", "text_offset": 0, "text_limit": 10,
+            }))
+            self.assertEqual(context["text"]["content"], "Exercise d")
+            self.assertEqual(context["text"]["next_offset"], 10)
+            noted = unwrap(await client.call_tool("dev_task_update", {
+                "workspace_id": workspace_id, "task_id": agent_task_id,
+                "expected_status": "open", "expected_assignee": "",
+                "append_notes": "Native note receipt",
+                "expected_notes_sha256": context["task"]["notes_sha256"],
+            }))
+            self.assertEqual(noted["task"]["notes"], "Native note receipt")
+            self.assertEqual(noted["task"]["description_sha256"], context["text"]["sha256"])
 
             edge = unwrap(await client.call_tool("dev_task_dependency", {
                 "workspace_id": workspace_id, "task_id": agent_task_id,
