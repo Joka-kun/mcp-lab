@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from mcp_lab._process import ProcessRunnerError
 from mcp_lab.workspace_files import WorkspaceFileError, git_status, read_file
 from mcp_lab.state import register_workspace
 
@@ -84,6 +85,45 @@ class WorkspaceFileTests(unittest.TestCase):
         over_limit = git_status(self.workspace_id)
         self.assertEqual(len(over_limit["changed_files"]), 500)
         self.assertTrue(over_limit["truncated"])
+
+    def test_large_untracked_subtree_returns_explicit_collapsed_status(self):
+        nested = self.repo / "generated"
+        nested.mkdir()
+        for i in range(800):
+            (nested / (f"{i:04d}-" + "x" * 100)).touch()
+        (self.repo / "source.py").write_text("value = 2\n", encoding="utf-8")
+        result = git_status(self.workspace_id)
+        self.assertFalse(result["clean"])
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["status_detail"], "collapsed_untracked")
+        by_path = {item["path"]: item for item in result["changed_files"]}
+        self.assertTrue(by_path["source.py"]["unstaged"])
+        self.assertTrue(by_path["generated/"]["untracked"])
+
+    def test_large_flat_status_never_claims_clean(self):
+        for i in range(800):
+            (self.repo / (f"{i:04d}-" + "x" * 100)).touch()
+        result = git_status(self.workspace_id)
+        self.assertEqual(result["status_detail"], "summary_only")
+        self.assertTrue(result["truncated"])
+        self.assertFalse(result["clean"])
+        self.assertEqual(result["changed_files"], [])
+
+    def test_status_does_not_hide_unrelated_git_failures(self):
+        from mcp_lab.workspace_files import _status_output
+        with patch("mcp_lab.workspace_files._git", side_effect=WorkspaceFileError("denied")) as call:
+            with self.assertRaisesRegex(WorkspaceFileError, "denied"):
+                _status_output(self.repo)
+            self.assertEqual(call.call_count, 1)
+
+    def test_diffstat_only_falls_back_on_output_limit(self):
+        from mcp_lab.workspace_files import _diff_stat
+        error = WorkspaceFileError("limit")
+        error.__cause__ = ProcessRunnerError("total output limit exceeded", kind="output_limit")
+        with patch("mcp_lab.workspace_files._git", side_effect=[error, "1 file changed"]) as call:
+            self.assertEqual(_diff_stat(self.repo, staged=True), ("1 file changed", True))
+            self.assertIn("--cached", call.call_args.args)
+            self.assertIn("--shortstat", call.call_args.args)
 
     def test_ignored_files_are_not_readable(self):
         (self.repo / "ignored.txt").write_text("secret\n", encoding="utf-8")

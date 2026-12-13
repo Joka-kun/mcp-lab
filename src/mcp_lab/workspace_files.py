@@ -9,7 +9,7 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from mcp_lab._process import git_environment, run_bounded_process
+from mcp_lab._process import ProcessRunnerError, git_environment, run_bounded_process
 from mcp_lab.projects import catalog_git_paths
 from mcp_lab.state import private_state_dir, resolve_workspace
 
@@ -148,6 +148,36 @@ def _head_blob(root: Path, path: str, revision: str) -> bytes:
     return content.encode("utf-8")
 
 
+def _output_limited(error: WorkspaceFileError) -> bool:
+    cause = error.__cause__
+    return isinstance(cause, ProcessRunnerError) and cause.kind == "output_limit"
+
+
+def _status_output(root: Path) -> tuple[str, str]:
+    # Keep the byte budget. Git can collapse a large untracked subtree without
+    # changing the staged/unstaged state of tracked files.
+    for mode, detail in (("all", "full"), ("normal", "collapsed_untracked")):
+        try:
+            return _git(root, "status", "--porcelain=v1", "-z",
+                        f"--untracked-files={mode}", max_output=65_536), detail
+        except WorkspaceFileError as exc:
+            if not _output_limited(exc):
+                raise
+    # Both porcelain commands exceeded the output limit; never label this clean
+    # or pretend that an empty file list is complete.
+    return "", "summary_only"
+
+
+def _diff_stat(root: Path, *, staged: bool) -> tuple[str, bool]:
+    args = ("diff", "--no-ext-diff", "--no-textconv", *(("--cached",) if staged else ()))
+    try:
+        return _git(root, *args, "--stat", "--", max_output=16_384), False
+    except WorkspaceFileError as exc:
+        if not _output_limited(exc):
+            raise
+    return _git(root, *args, "--shortstat", "--", max_output=16_384), True
+
+
 def git_status(workspace_id: str) -> dict[str, Any]:
     """Return bounded tracked/staged/unstaged/untracked state without file contents."""
     workspace, root = _workspace(workspace_id)
@@ -158,11 +188,11 @@ def git_status(workspace_id: str) -> dict[str, Any]:
     if not _SHA.fullmatch(head):
         raise WorkspaceFileError("Git did not return a valid HEAD object ID")
     branch = None if branch_name == "HEAD" else branch_name
-    raw = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", max_output=65_536)
+    raw, status_detail = _status_output(root)
     entries = raw.split("\0")
     changes: list[dict[str, Any]] = []
     index = 0
-    truncated = False
+    truncated = status_detail != "full"
     while index < len(entries) and entries[index]:
         entry = entries[index]
         index += 1
@@ -182,19 +212,24 @@ def git_status(workspace_id: str) -> dict[str, Any]:
             "untracked": xy == "??",
         })
         if len(changes) >= _MAX_STATUS_ENTRIES:
-            truncated = any(entries[index:])
+            truncated = truncated or any(entries[index:])
             break
+    unstaged_stat, unstaged_summary = _diff_stat(root, staged=False)
+    staged_stat, staged_summary = _diff_stat(root, staged=True)
     if _git(root, "rev-parse", "HEAD").strip() != head:
         raise WorkspaceFileError("Git HEAD changed while status was being collected")
     return {
         "workspace_id": workspace.id,
         "head_sha": head,
         "branch": branch,
-        "clean": not changes,
+        "clean": not changes and status_detail == "full",
         "changed_files": changes,
         "truncated": truncated,
-        "unstaged_diff_stat": _git(root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
-        "staged_diff_stat": _git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
+        "status_detail": status_detail,
+        "unstaged_diff_stat": unstaged_stat,
+        "staged_diff_stat": staged_stat,
+        "unstaged_diff_stat_summary": unstaged_summary,
+        "staged_diff_stat_summary": staged_summary,
     }
 
 
