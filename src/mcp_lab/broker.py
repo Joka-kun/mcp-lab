@@ -1157,8 +1157,9 @@ class BrokerService:
             # Include every ancestor: an untracked file named "a" conflicts
             # with a candidate addition at "a/b", even though the exact
             # candidate pathspec would not report that file.
-            conflict_paths = set(candidate_paths)
-            for path in candidate_paths:
+            candidate_set = set(candidate_paths)
+            conflict_paths = set(candidate_set)
+            for path in candidate_set:
                 parts = path.split("/")
                 conflict_paths.update(
                     "/".join(parts[:index]) for index in range(1, len(parts))
@@ -1167,18 +1168,35 @@ class BrokerService:
             conflicts = git_run(
                 [
                     "status", "--porcelain=v1", "-z", "--untracked-files=all",
-                    "--ignored=matching", "--", *pathspecs,
+                    "--ignored=matching", "--no-renames", "--", *pathspecs,
                 ],
                 output_limit=256 * 1024,
             )
             if conflicts.returncode:
                 detail = (conflicts.stderr or conflicts.stdout).strip()[:1000]
                 raise BrokerError(f"could not check local file conflicts: {detail}", code="git_failed")
-            if conflicts.stdout:
-                raise BrokerError(
-                    "candidate paths overlap existing dirty, untracked or ignored user files; no local branch was created",
-                    code="conflict",
-                )
+            # Ancestor pathspecs also enumerate unrelated siblings. A sibling
+            # cannot be overwritten by checking out this candidate. Retain
+            # exact, ancestor and descendant conflicts, including ignored
+            # directory records. Disabling rename detection makes every
+            # porcelain -z record a single path (both rename ends are checked).
+            for record in conflicts.stdout.split("\0"):
+                if not record:
+                    continue
+                if len(record) < 4 or record[2] != " ":
+                    raise BrokerError("invalid Git status record", code="git_failed")
+                changed = record[3:].rstrip("/")
+                if not changed:
+                    raise BrokerError("invalid Git status path", code="git_failed")
+                parts = changed.split("/")
+                if changed in conflict_paths or any(
+                    "/".join(parts[:index]) in candidate_set
+                    for index in range(1, len(parts))
+                ):
+                    raise BrokerError(
+                        "candidate paths overlap existing dirty, untracked or ignored user files; no local branch was created",
+                        code="conflict",
+                    )
 
             tree = checked(["write-tree"], env=index_environment)
             if tree != verified_tree:
