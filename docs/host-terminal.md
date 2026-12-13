@@ -191,7 +191,12 @@ directory, a small write and read, disk information and a declined sudo
 request before making changes. No fallback device or automatic command
 retry is used. A JSON request is limited to 64 KiB including escaping.
 Each output stream keeps a marked tail of up to 32 KiB so a verbose
-operation can finish. On timeout or disconnect the helper requests process
+operation can finish. Responses include independent boolean `stdout_truncated` and
+`stderr_truncated` flags; do not treat a truncated diff or JSON document as complete.
+Unprivileged child commands receive the fixed system PATH followed by the
+selected user's `~/.local/bin`, matching the executable resolver. Elevated
+commands retain the system-only PATH. No ambient environment is inherited.
+On timeout or disconnect the helper requests process
 group termination. Earlier writes and external services may persist. Check
 effects before retrying.
 

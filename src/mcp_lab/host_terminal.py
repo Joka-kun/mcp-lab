@@ -81,8 +81,10 @@ async def _exchange(path: str, payload: dict, timeout: int) -> dict[str, Any]:
                 writer.close()
     except ValueError as exc:
         raise HostError("invalid or oversized host response") from exc
+    except TimeoutError as exc:
+        raise HostError("host transport timed out; command outcome unknown, check state before retrying") from exc
     except OSError as exc:
-        raise HostError("host unavailable or timed out, check state before retrying") from exc
+        raise HostError("host unavailable, check state before retrying") from exc
     return _parse_reply(response)
 
 
@@ -231,7 +233,10 @@ def execute(req: dict, *, cancel_fd: int | None = None) -> dict:
             raise HostError("stdin_text must be a string")
         stdin = text.encode("utf-8") or None
         argv = ["/usr/bin/setpriv", "--no-new-privs", "--", program, *args]
-    env = {"PATH": ":".join(_PROGRAM_DIRS), "HOME": str(Path.home()),
+    # Match the executable resolver for child processes (cargo, npm, etc.).
+    # Never inherit ambient PATH or add writable user paths to sudo.
+    program_dirs = _PROGRAM_DIRS if privileged else (*_PROGRAM_DIRS, str(Path.home() / ".local/bin"))
+    env = {"PATH": ":".join(program_dirs), "HOME": str(Path.home()),
            "LC_ALL": "C.UTF-8", "TERM": "dumb"}
     try:
         result = run_bounded_process(
@@ -241,7 +246,9 @@ def execute(req: dict, *, cancel_fd: int | None = None) -> dict:
     except ProcessRunnerError as exc:
         return {"ok": False, "error": exc.kind}
     return {"ok": result.returncode == 0, "returncode": result.returncode,
-            "stdout": result.stdout, "stderr": result.stderr}
+            "stdout": result.stdout, "stderr": result.stderr,
+            "stdout_truncated": result.stdout_truncated,
+            "stderr_truncated": result.stderr_truncated}
 
 
 def main() -> None:

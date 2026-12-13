@@ -852,8 +852,9 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         expected_head_sha: str,
         coverage_paths: list[str],
         mode: str = "fast",
+        reuse_fresh: StrictBool = False,
     ) -> dict[str, Any]:
-        """Index a clean registered workspace only when its Git HEAD matches the supplied revision."""
+        """Index a clean registered workspace; optionally reuse verified exact-revision coverage."""
         require_write()
         from mcp_lab.codebase import index_workspace
 
@@ -862,6 +863,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             expected_head_sha=expected_head_sha,
             coverage_paths=tuple(coverage_paths),
             mode=mode,
+            reuse_fresh=reuse_fresh,
         )
 
     @server.tool()

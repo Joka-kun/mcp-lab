@@ -157,3 +157,9 @@ ChatGPT должен самостоятельно вести обычную ин
 - **E2E полного цикла** на disposable workspace `1c87ac90…` выполнен после последнего деплоя: task → claim → patch → Worker (rootless, новый образ) → review `approved` → preview → публикация → receipt → Beads completion.
 - **Тесты.** Полный набор — 760 тестов, 12 окружных ошибок (та же базовая линия: `test_artifacts._active_version`, `test_server` stdio, `test_cli` JSON), 0 регрессий; релевантные наборы `test_delivery`/`test_ci`/`test_component_integrity` — зелёные.
 - **История.** Подробная диагностика сессии 2026-12-11 (Beads first-write race, раскрытие Worker profiles, локальная публикация и её receipt-binding, backup-координация, Compose sidecar Broker и его identity, digest-кэш целостности, изоляция регрессионного harness, приёмка A–H) сохранена в Git; этот roadmap, согласно принципу выше, содержит только текущее состояние, активные блокеры и следующий порядок работ.
+
+## 2026-12-13 — универсальный host и Codebase Memory
+
+- Кандидат: explicit reuse_fresh для exact-revision индекса с проверкой бинарника, режима, native coverage и повторного снимка Git под lock; default reindex без изменений.
+- Host execution: согласованный user-local PATH для дочерних инструментов, независимые flags усечения stdout/stderr, безопасная ошибка transport timeout; sudo и cancellation сохранены.
+- Не дублирует PR #203 и параллельный resource admission. Durable jobs, автоматический индекс lifecycle и реальные worker images остаются отдельными этапами. Production не изменять.

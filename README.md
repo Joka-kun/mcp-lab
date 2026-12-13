@@ -58,7 +58,7 @@ Compose runs Core and the Host Execution Broker as separate services from the sa
 
 `lab_status` combines installation metadata with the current integrity aggregate. Check `component_integrity_status` and the per-component results from `developer_components` before relying on a component. Qualification is tracked separately. A candidate download alone does not qualify a component.
 
-Use `codebase_status` to check the registered workspace's revision, clean tree, index identity and coverage. Full profiles can call `codebase_index` for an explicit clean HEAD. Scout search and trace require verified coverage. Trace is for navigation. Resolve source citations through search.
+Use `codebase_status` to check the registered workspace's revision, clean tree, index identity and coverage. Full profiles can call `codebase_index` for an explicit clean HEAD. Pass `reuse_fresh=true` to reuse an exact-revision receipt after verifying the installed binary, requested mode and native coverage; otherwise a full reindex is performed. The default remains a forced reindex. Scout search and trace require verified coverage. Trace is for navigation. Resolve source citations through search.
 
 The CLI also provides bounded OpenSpec list/show/strict-validate/archive operations. Every operation requires a registered workspace ID; archive additionally requires `--confirm`. OpenSpec remains the specification engine, while MCP Lab reuses its shared workspace resolver and bounded native-process runner.
 
