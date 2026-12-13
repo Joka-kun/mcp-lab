@@ -275,9 +275,34 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
     return default_id, profiles
 
 
-def list_test_profiles() -> dict[str, Any]:
+def _workspace_profile_default(workspace_id: str | None, default_id: str | None,
+                               profiles: dict[str, dict[str, Any]]) -> str | None:
+    """Optional operator-owned workspace defaults; never infer commands from a repo."""
+    raw = os.environ.get("MCP_LAB_WORKSPACE_TEST_PROFILES_JSON", "")
+    if not raw:
+        return default_id
+    if len(raw) > 32768:
+        raise ValueError("workspace test profile map exceeds its configuration limit")
+    try:
+        values = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError("workspace test profile map must be valid JSON") from exc
+    if not isinstance(values, dict):
+        raise ValueError("workspace test profile map must be an object")
+    for key, selected in values.items():
+        try:
+            canonical = str(uuid.UUID(key))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError("workspace test profile map requires canonical workspace IDs") from exc
+        if key != canonical or not isinstance(selected, str) or selected not in profiles:
+            raise ValueError("workspace test profile map must name approved profiles by canonical workspace ID")
+    return values.get(workspace_id, default_id)
+
+
+def list_test_profiles(workspace_id: str | None = None) -> dict[str, Any]:
     """List safe profile identifiers without disclosing operator execution configuration."""
     default_id, profiles = _load_test_profiles()
+    default_id = _workspace_profile_default(workspace_id, default_id, profiles)
     return {
         "default_profile_id": default_id,
         "profiles": [
@@ -287,9 +312,10 @@ def list_test_profiles() -> dict[str, Any]:
     }
 
 
-def resolve_test_profile(profile_id: str | None = None) -> dict[str, Any]:
+def resolve_test_profile(profile_id: str | None = None, *, workspace_id: str | None = None) -> dict[str, Any]:
     """Resolve one named operator profile; no worker image or command comes from model input."""
     default_id, profiles = _load_test_profiles()
+    default_id = _workspace_profile_default(workspace_id, default_id, profiles)
     selected = profile_id if profile_id is not None else default_id
     if not isinstance(selected, str) or not _TEST_PROFILE_ID.fullmatch(selected):
         raise ValueError("select a configured test profile or set MCP_LAB_DEFAULT_TEST_PROFILE")

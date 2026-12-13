@@ -374,7 +374,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                             "agent_id": "agent-a", "spec_change": "my-change", "project_id": "proj",
                         })
                         self.assertEqual(unwrap_result(claimed), {"status": "claimed"})
-                        resolved_profile.assert_called_once_with("python-tests")
+                        resolved_profile.assert_called_once_with("python-tests", workspace_id="w1")
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
                             agent_id="agent-a", spec_change="my-change", project_id="proj",
