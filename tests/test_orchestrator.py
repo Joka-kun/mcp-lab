@@ -1448,6 +1448,45 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         self.assertEqual(len(result2["attempts"]), 0)
         self.assertEqual(result2["dispatch_wait"]["reason"], "broker_admission")
 
+    def test_dispatch_fractional_workers_beyond_standard_slot_count(self):
+        import threading
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        gate = threading.Barrier(8, timeout=5)
+        completed = []
+        def resume(run_id, *_args, **_kwargs):
+            gate.wait()
+            completed.append(run_id)
+            return {"status": "verified"}
+
+        snapshot = {"status": "ok", "effective_worker_slots": 2, "available": {
+            "workers": 8, "cpus": 2, "memory_bytes": 1024**3, "pids": 512,
+        }}
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(8)]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._budgets_for", return_value=(128 * 1024**2, 0.25)),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=snapshot),
+        ):
+            self.assertEqual(work_queue(once=True, jobs=8,
+                             capacity=lambda: ResourceReport(8, 8 * 1024**3, 8 * 1024**3)), 0)
+        self.assertEqual(len(set(completed)), 8)
+
+    def test_fractional_workers_use_exact_broker_budgets(self):
+        from mcp_lab.orchestrator import _broker_dispatch_budget
+        snapshot = {"status": "ok", "effective_worker_slots": 16, "available": {
+            "workers": 64, "cpus": 16, "memory_bytes": 8 * 1024**3, "pids": 4096,
+        }}
+        self.assertEqual(_broker_dispatch_budget(snapshot), (64, 16, 8 * 1024**3))
+        snapshot["available"]["workers"] = None
+        self.assertEqual(_broker_dispatch_budget(snapshot), (64, 16, 8 * 1024**3))
+        snapshot["available"]["pids"] = 1024
+        self.assertEqual(_broker_dispatch_budget(snapshot)[0], 16)
+        snapshot["available"]["cpus"] = float("nan")
+        self.assertIsNone(_broker_dispatch_budget(snapshot))
+        self.assertIsNone(_broker_dispatch_budget({"effective_worker_slots": 16}))
+
     def test_work_queue_uses_broker_capacity_per_cycle(self):
         """Verify the coordinator dispatches up to broker_slots NEW workers per
         cycle, not limited by total active count. The broker's effective_worker_slots
@@ -1681,40 +1720,25 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         # The attempt was rolled back
         self.assertEqual(len(result["attempts"]), 0)
 
-    def test_temporary_admission_refusal_still_retries(self):
-        """A temporary admission refusal must still use the existing retry logic."""
+    def test_temporary_admission_refusal_preserves_candidate_and_stays_queued(self):
         from mcp_lab.broker import BrokerError
-        from mcp_lab.orchestrator import resume_run, _MAX_ADMISSION_RETRIES
+        from mcp_lab.orchestrator import resume_run
 
         run_id = self.start("print('checked')")
-        # First refusal: should defer with retry
         with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
-            "the worker PIDs budget would exceed the broker total", code="admission"
+            "temporary resource pressure", code="admission"
         )):
             result = resume_run(run_id, self.patch, None)
-        self.assertEqual(result["status"], "queued")
-        self.assertIn("dispatch_wait", result)
-        self.assertEqual(result["dispatch_wait"]["reason"], "broker_admission")
-        self.assertEqual(result["dispatch_wait"]["retry_count"], 1)
-
-        # Second refusal: should defer again with incremented retry count
-        with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
-            "refused again", code="admission"
-        )):
-            result2 = resume_run(run_id, self.patch, None)
-        self.assertEqual(result2["status"], "queued")
-        self.assertEqual(result2["dispatch_wait"]["retry_count"], 2)
-
-        # Exhaust the retry limit: should fail after _MAX_ADMISSION_RETRIES
-        for i in range(2, _MAX_ADMISSION_RETRIES):
-            with patch("mcp_lab.orchestrator._verify", side_effect=BrokerError(
-                f"refused {i+1}", code="admission"
-            )):
-                result = resume_run(run_id, self.patch, None)
-            if i < _MAX_ADMISSION_RETRIES - 1:
+            self.assertEqual(result["status"], "queued")
+            for _ in range(10):
+                # Recovery uses the exact saved patch without resubmitting it.
+                result = resume_run(run_id, None, None, recover=True)
                 self.assertEqual(result["status"], "queued")
-            else:
-                # Final refusal should fail the run
-                self.assertEqual(result["status"], "failed")
-                self.assertIn("admission refused", result["error"])
-                self.assertNotIn("dispatch_wait", result)
+                self.assertEqual(result["attempts"], [])
+            self.assertEqual(result["dispatch_wait"]["retry_count"], 11)
+            self.assertEqual(result["dispatch_wait"]["reason"], "broker_admission")
+        # A later admitted attempt can actually apply and verify the same patch.
+        result = resume_run(run_id, None, None, recover=True)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(len(result["attempts"]), 1)
+        self.assertNotIn("dispatch_wait", result)

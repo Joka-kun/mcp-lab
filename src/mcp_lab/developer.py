@@ -214,7 +214,7 @@ def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str
 
 _TEST_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 _TEST_PROFILE_KEYS = {"worker_image", "check"}
-_TEST_PROFILE_OPTIONAL_KEYS = {"memory_bytes"}
+_TEST_PROFILE_OPTIONAL_KEYS = {"memory_bytes", "cpus", "timeout_seconds"}
 
 
 def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
@@ -239,13 +239,24 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
         ):
             raise ValueError(
                 f"test profile {profile_id} must contain only worker_image and check"
-                " plus optional memory_bytes"
+                " plus optional memory_bytes, cpus and timeout_seconds"
             )
         memory_bytes = item.get("memory_bytes")
         if "memory_bytes" in item and (
             not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
         ):
             raise ValueError(f"test profile {profile_id} memory_bytes must be a positive integer")
+        cpus = item.get("cpus")
+        if "cpus" in item and (
+            not isinstance(cpus, (int, float)) or isinstance(cpus, bool)
+            or not 0 < cpus < float("inf")
+        ):
+            raise ValueError(f"test profile {profile_id} cpus must be a positive finite number")
+        timeout = item.get("timeout_seconds")
+        if "timeout_seconds" in item and (
+            type(timeout) is not int or not 1 <= timeout <= 3600
+        ):
+            raise ValueError(f"test profile {profile_id} timeout_seconds must be an integer in 1..3600")
         worker_image = item.get("worker_image")
         check = item.get("check")
         if (
@@ -272,6 +283,10 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
         profiles[profile_id] = {"worker_image": worker_image, "check": list(check)}
         if "memory_bytes" in item:
             profiles[profile_id]["memory_bytes"] = memory_bytes
+        if "cpus" in item:
+            profiles[profile_id]["cpus"] = cpus
+        if "timeout_seconds" in item:
+            profiles[profile_id]["timeout_seconds"] = timeout
     default_id = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE") or None
     if default_id is not None and (
         not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
@@ -330,12 +345,48 @@ def resolve_test_profile(profile_id: str | None = None, *, workspace_id: str | N
     return {"id": selected, **profile}
 
 
+def resolve_claim_profile(task_id: str, workspace_id: str,
+                          profile_id: str | None = None) -> dict[str, Any]:
+    """Reclaim only an execution identity still authorized by operator configuration."""
+    existing = run_store.find_submission(workspace_id, f"beads:{task_id}")
+    if existing is None:
+        return resolve_test_profile(profile_id, workspace_id=workspace_id)
+    _, profiles = _load_test_profiles()
+    _workspace_profile_default(workspace_id, None, profiles)
+
+    def matches(profile: dict[str, Any]) -> bool:
+        return (
+            profile["worker_image"] == existing.get("worker_image")
+            and profile["check"] == existing.get("check")
+            and profile.get("memory_bytes") == existing.get("resource_memory_bytes")
+            and profile.get("cpus") == existing.get("resource_cpus")
+            and profile.get("timeout_seconds") == existing.get("resource_timeout_seconds")
+        )
+
+    if profile_id is not None:
+        if not isinstance(profile_id, str) or not _TEST_PROFILE_ID.fullmatch(profile_id):
+            raise ValueError("select a configured test profile or set MCP_LAB_DEFAULT_TEST_PROFILE")
+        profile = profiles.get(profile_id)
+        if profile is None:
+            raise ValueError("test profile is not in the operator-approved allowlist")
+        profile = {"id": profile_id, **profile}
+        if matches(profile):
+            return profile
+    else:
+        for name, profile in sorted(profiles.items()):
+            if matches(profile):
+                return {"id": name, **profile}
+    raise ValueError("original run profile is no longer authorized or explicit profile conflicts")
+
+
 def claim_task(
     task_id: str, workspace_id: str, principal: str, worker_image: str,
     check: list[str], *, agent_id: str | None = None, patch_path: str | None = None,
     executor: str | None = None, spec_change: str | None = None,
     project_id: str | None = None,
     memory_bytes: int | None = None,
+    cpus: float | None = None,
+    timeout_seconds: int | None = None,
     mcp_workflow: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Atomically claim a Beads task for one session principal.
@@ -370,6 +421,8 @@ def claim_task(
             raise ValueError("explicit project conflicts with the existing task submission")
         selected_project = previous_project
         memory_bytes = existing.get("resource_memory_bytes")
+        cpus = existing.get("resource_cpus")
+        timeout_seconds = existing.get("resource_timeout_seconds")
         previous_spec = existing.get("spec_change")
         if spec_change is not None and spec_change != previous_spec:
             raise ValueError("explicit OpenSpec change conflicts with the existing task submission")
@@ -379,6 +432,11 @@ def claim_task(
             not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
         ):
             raise ValueError("memory_bytes must be a positive integer")
+        if cpus is not None and (
+            not isinstance(cpus, (int, float)) or isinstance(cpus, bool)
+            or not 0 < cpus < float("inf")
+        ):
+            raise ValueError("cpus must be a positive finite number")
         candidates = [
             project for project in projects_service.list_projects()
             if project.workspace_id == workspace_id
@@ -392,6 +450,8 @@ def claim_task(
             if selected.workspace_id != workspace_id:
                 raise ValueError("project belongs to a different workspace")
             selected_project = selected.id
+    if timeout_seconds is not None and (type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 3600):
+        raise ValueError("timeout_seconds must be an integer in 1..3600")
     project_root = _project_root()
     ownership = beads_service.claim(
         project_root, workspace_id, task_id, principal, manifest_path=_manifest_path()
@@ -415,7 +475,8 @@ def claim_task(
     queued = patch_path is not None or executor is not None
     run = start_run(
         workspace_id, request, check, project_id=selected_project, worker_image=worker_image,
-        resource_memory_bytes=memory_bytes,
+        resource_memory_bytes=memory_bytes, resource_cpus=cpus,
+        resource_timeout_seconds=timeout_seconds,
         queue=queued, patch=Path(patch_path) if patch_path else None, executor=executor,
         beads_task=task_id, spec_change=spec_change,
         beads_root=project_root, beads_manifest=_manifest_path(),
@@ -514,6 +575,34 @@ def _unittest_failure_summary(code: int, tail: str) -> str | None:
     return result
 
 
+# Only bounded numeric summaries and compiler error codes cross this boundary;
+# raw test output can contain credentials, paths and untrusted instructions.
+_RUST_COUNTS = re.compile(r"^test result: FAILED\. ([0-9]{1,6}) passed; ([0-9]{1,6}) failed;", re.MULTILINE)
+_RUST_CODE = re.compile(r"^error\[(E[0-9]{4})\]:", re.MULTILINE)
+_PYTEST_COUNTS = re.compile(r"^=+ ([0-9]{1,6}) failed(?:, [0-9]{1,6} passed)?(?:, [0-9]{1,6} skipped)? in [0-9.]+s =+$", re.MULTILINE)
+_NPM_CODE = re.compile(r"^npm (?:ERR!|error) code (E[A-Z0-9]{1,24})$", re.MULTILINE)
+
+
+def _portable_failure_summary(code: int, tail: str) -> str | None:
+    if code == 124:
+        return "Check failed (exit code 124): execution timeout."
+    if code == 137:
+        return "Check failed (exit code 137): process killed (resource limit or signal)."
+    rust = _RUST_COUNTS.search(tail)
+    if rust:
+        return f"Check failed (exit code {code}): Rust tests: {rust[1]} passed, {rust[2]} failed."
+    codes = list(dict.fromkeys(_RUST_CODE.findall(tail)))[:3]
+    if codes:
+        return f"Check failed (exit code {code}): Rust compiler codes: {', '.join(codes)}."
+    pytest = _PYTEST_COUNTS.search(tail)
+    if pytest:
+        return f"Check failed (exit code {code}): pytest: {pytest[1]} failed."
+    npm = _NPM_CODE.search(tail)
+    if npm and npm[1] in {"ERESOLVE", "ENOENT", "EACCES", "ENOSPC", "ETIMEDOUT", "ECONNRESET", "EINTEGRITY", "ELIFECYCLE"}:
+        return f"Check failed (exit code {code}): npm code {npm[1]}."
+    return None
+
+
 def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     attempts = run.get("attempts") or []
     if not attempts:
@@ -522,7 +611,7 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     directory = attempt.get("directory")
     code = attempt.get("check_exit_code")
     failed = type(code) is int and code != 0
-    fallback = f"Check failed (exit code {code})." if failed else ""
+    fallback = (_portable_failure_summary(code, "") or f"Check failed (exit code {code}).") if failed else ""
     if not isinstance(directory, str):
         return fallback
     if failed:
@@ -535,7 +624,7 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
                         size = stream.tell()
                         stream.seek(max(0, size - _CHECK_TAIL_BYTES))
                         tail = stream.read(_CHECK_TAIL_BYTES).decode("utf-8", errors="replace")
-                    summary = _unittest_failure_summary(code, tail)
+                    summary = _unittest_failure_summary(code, tail) or _portable_failure_summary(code, tail)
                     if summary:
                         return summary
             except OSError:
@@ -744,7 +833,17 @@ def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
         raise ValueError("MCP_LAB_REVIEWER must name the operator-approved reviewer executable")
     from mcp_lab.orchestrator import review_run
 
-    reviewed = review_run(run_id, reviewer, require_beads_attempt=token)
+    review_memory = os.environ.get("MCP_LAB_REVIEW_MEMORY_BYTES")
+    extra: dict[str, Any] = {}
+    if review_memory:
+        try:
+            budget = int(review_memory)
+        except ValueError as exc:
+            raise ValueError("MCP_LAB_REVIEW_MEMORY_BYTES must be an integer of at least 1 MiB") from exc
+        if budget < 1024 * 1024:
+            raise ValueError("MCP_LAB_REVIEW_MEMORY_BYTES must be an integer of at least 1 MiB")
+        extra["memory_bytes"] = budget
+    reviewed = review_run(run_id, reviewer, require_beads_attempt=token, **extra)
     review = reviewed.get("review") or {}
     return {
         "run_id": run_id,
@@ -765,6 +864,7 @@ def publish_preview(run_id: str) -> dict[str, Any]:
 
 def publish_export(
     run_id: str, attempt_id: str, *, confirmed: bool,
+    page_offset: int | None = None, expected_payload_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Export a reviewed candidate for ChatGPT's connected GitHub integration after confirmation."""
     _validate_run(run_id)
@@ -774,7 +874,10 @@ def publish_export(
     token = _require_attempt(run, attempt_id, server_principal())
     from mcp_lab import delivery
 
-    return delivery.export_run(run_id, require_beads_attempt=token)
+    return delivery.export_run(
+        run_id, require_beads_attempt=token, page_offset=page_offset,
+        expected_payload_sha256=expected_payload_sha256,
+    )
 
 
 def publish_local(

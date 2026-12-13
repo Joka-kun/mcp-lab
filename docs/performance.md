@@ -573,3 +573,101 @@ did not reproduce here. These are isolated setup comparisons, with different
 cache locations. The Dockerfile prepares both libraries during build, so
 clients can reuse bytecode on the read-only filesystem. Recheck the built
 image separately before attributing the same speedup to a deployment.
+
+## Host Docker capacity smoke (2026-12-13)
+
+On the mini-PC (Ryzen AI 9 HX 470, 24 logical CPUs, 30 GiB visible RAM),
+the already installed MCP Lab image was used in 64 disposable containers.
+Each was limited to 0.125 CPU, 128 MiB RAM and 64 PIDs; network disabled,
+root filesystem read-only, no capabilities, non-root, no Docker socket.
+A shared read-only gate held the Python processes until the complete burst
+was observed. Eight Docker launches were issued concurrently at a time.
+
+| Simultaneously running | Elapsed launch time (s) | Host MemAvailable (MiB) |
+|---:|---:|---:|
+| 0 | 0 | 17018 |
+| 8 | 0.82 | 16831 |
+| 16 | 1.64 | 16722 |
+| 32 | 3.19 | 16586 |
+| 64 | 6.20 | 16352 |
+
+64/64 exit codes were zero after release, no launch errors and zero
+remaining test containers; entire test 9.87 s. Docker stats for all 64
+reported 5.137–5.645 MiB memory and 0.03–0.13% CPU while waiting.
+The script in scripts/benchmarks/benchmark_worker_capacity.py reproduces
+the test method (not a byte-identical historical command). Run with
+--workers 64 only when the host has sufficient free capacity. This is
+a host/container overhead smoke, NOT 64 Broker-admitted workflows,
+64 builds or 64 AI agents. Full same-project Broker/queue qualification,
+mixed workload throughput and resource pressure testing remain pending.
+
+### Candidate configuration for qualification (not deployed)
+
+Set operator-owned Compose budgets together:
+MCP_LAB_MAX_WORKERS=0, MCP_LAB_BROKER_MAX_CONNECTIONS=0,
+MCP_LAB_MAX_WORKER_CPUS=16, MCP_LAB_MAX_WORKER_MEMORY_MIB=12288,
+MCP_LAB_MAX_WORKER_PIDS=0, MCP_LAB_DEV_MAX_INFLIGHT=0.
+Use a separately qualified lightweight profile with 128 MiB and 0.125–0.25
+CPU for the 64-way test. A code audit found the previous Docker launch
+added 1536 MiB to every reservation, including lightweight ones. The
+candidate removes that blanket addition: the Docker hard limit equals
+the reserved bytes. The mini-PC python-unit profile explicitly reserves
+3072 MiB (its former effective Docker limit); the independent full review
+has its own operator-owned 3072 MiB budget. Existing external full-test
+profiles must explicitly include any nested-test headroom before upgrade.
+Do not lower full-test or review budgets to make the count fit.
+Capacity must also respect current host headroom.
+
+Integrated scratch validation on the mini-PC: the corrected reproducible
+script ran 64/64 containers, all exit 0, zero leaks, 6.273 s to reach 64,
+9.896 s total, MemAvailable 16531 MiB at peak. Separately, a 64-thread
+scheduler barrier passed in 0.024 s using simulated worker execution and
+an exact Broker budget snapshot (standard equivalent slots = 16); one
+in-memory MCP SDK session reached a 64-call barrier in 0.294 s with a
+mocked developer handler. Neither simulated result measures real workflow
+throughput. Production has not been changed.
+
+### Real same-project Broker qualification (isolated host adapter)
+
+The corrected integrated candidate ran the actual queue, Git staging,
+Broker socket, Docker Worker bootstrap, patch verification and SQLite
+result accounting against one disposable Git repository. The test image
+was mcp-lab:local on the mini-PC local rootful Docker engine; production
+rootless Compose is a separate rollout qualification. Each Worker had
+an exact 128 MiB memory reservation and 0.125 CPU. The verification read
+the changed file and held the process for the indicated interval.
+
+| Hold (s) | Verified | Peak Broker reservations | Peak running containers | Wall (s) | Min host MemAvailable (MiB) |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 64/64 | 56 | 52 | 20.881 | 15617 |
+| 18 | 64/64 | 64 | 64 | 30.776 | 15371 |
+
+Both runs ended with zero reservations, zero failures, no leftover test
+containers, and an unchanged source worktree. Reproduce the 64-way test:
+python3 scripts/benchmarks/benchmark_worker_capacity.py --broker --workers 64 --hold-seconds 18
+Use only on a local Docker host with sufficient memory; the harness
+rejects rootless or remote engines rather than weakening their policy.
+These results verify lightweight workload concurrency, not parallel LLM
+generation or heavy-build throughput. Production limits were not changed.
+
+### Resource-only admission above 64 (2026-12-13, rebased on 72476fd0)
+
+The first 96-task attempt exposed controller SQLite/file descriptor pressure.
+Broker transactions now close connections deterministically; the controller
+reserves descriptors per active task and raises only its own soft FD limit
+within the inherited hard limit if needed. No host-wide limit is changed.
+Automatic Worker count is zero (no count cap); CPU, memory, PID and
+controller resource budgets remain authoritative. The live memory guard
+conservatively subtracts outstanding reservations from MemAvailable less
+host reserve; this may temporarily underutilize memory but never treats
+reserved memory as free. Transient admission refusal is queued with capped
+backoff and preserves the exact pending patch, without consuming an attempt.
+
+Actual repeat on a disposable local Broker and rootful Docker engine:
+96/96 verified, 96 simultaneous reservations and 96 running containers,
+41.749 s wall, 14359 MiB minimum host MemAvailable, 678 peak controller FDs
+(soft limit 8000), zero leaked reservations and containers, source clean.
+Each verification used 128 MiB / 0.125 CPU / 64 PIDs and 24 s hold.
+Reproduce: python3 scripts/benchmarks/benchmark_worker_capacity.py --broker --workers 96 --hold-seconds 24.
+This measures lightweight fixture throughput; mixed production workloads
+and production rootless deployment remain separate qualification items.

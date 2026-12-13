@@ -26,7 +26,7 @@ from pathlib import Path
 # Per-run execution budget. These numbers are the single source for the
 # Docker worker container flags and for capacity detection; changing one
 # without the other is a bug.
-RUN_MEMORY_BYTES = 512 * 1024 * 1024   # docker run --memory=512m
+RUN_MEMORY_BYTES = 512 * 1024 * 1024   # exact Docker hard memory limit
 RUN_TMPFS_BYTES = 1024 * 1024 * 1024  # tmpfs /tmp size=1g (charged to the container memory limit)
 RUN_CPUS = 1                           # docker run --cpus=1
 RUN_PIDS_LIMIT = 64                    # docker run --pids-limit=64
@@ -192,15 +192,81 @@ def memory_current_bytes() -> int | None:
     )
 
 
-def memory_available_bytes() -> int | None:
-    """Host available memory from /proc/meminfo, or None when unreadable."""
+def _host_memory_field(field: str) -> int | None:
     try:
         for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-            if line.startswith("MemAvailable:"):
+            if line.startswith(field + ":"):
                 return int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
         pass
     return None
+
+
+def memory_available_bytes() -> int | None:
+    """Host available memory from /proc/meminfo, or None when unreadable."""
+    return _host_memory_field("MemAvailable")
+
+
+def _memory_reserve(total: int) -> int:
+    return max(HOST_RESERVE_BYTES, min(2 * 1024**3, total // 8))
+
+
+def host_memory_headroom() -> int:
+    """Conservative host memory envelope; leave room for unrelated services."""
+    available = memory_available_bytes()
+    if available is None:
+        return 0
+    total = _host_memory_field("MemTotal") or available
+    return max(0, available - _memory_reserve(total))
+
+
+def host_pid_budget() -> int:
+    """Budget from the kernel task limit, current task count and memory headroom."""
+    try:
+        maximum = int(Path("/proc/sys/kernel/threads-max").read_text())
+        used = int(Path("/proc/loadavg").read_text().split()[3].split("/")[1])
+    except (OSError, ValueError, IndexError):
+        return RUN_PIDS_LIMIT
+    # Reserve half the free kernel tasks for the host, plus a memory-derived
+    # envelope so small hosts do not advertise enormous thread budgets.
+    total = _host_memory_field("MemTotal")
+    memory_budget = RUN_MEMORY_BYTES if total is None else max(0, total - _memory_reserve(total))
+    return max(0, min((maximum - used) // 2, memory_budget // (1024**2)))
+
+
+def controller_fd_slots() -> int:
+    """Conservative concurrency envelope for controller sockets, pipes and SQLite.
+
+    Preserve the hard limit; on Linux a process may raise its own soft limit
+    without privilege. Reserve descriptors for management and transient Git
+    subprocesses. Unknown resource information degrades to a single slot.
+    """
+    import resource
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard != resource.RLIM_INFINITY and soft < hard:
+            target = min(hard, max(soft, 128 + (host_pid_budget() // RUN_PIDS_LIMIT + 16) * 32))
+            if target > soft:
+                try:
+                    resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+                    soft = target
+                except (OSError, ValueError):
+                    pass
+        if soft == resource.RLIM_INFINITY:
+            return max(1, host_pid_budget() // RUN_PIDS_LIMIT)
+        return max(0, (soft - 128) // 32)
+    except (OSError, ValueError):
+        return 1
+
+
+def automatic_worker_budgets() -> tuple[float, int, int]:
+    """Detect conservative deployment budgets from the local host."""
+    counts = [v for v in (cpu_quota_cpus(), cpuset_count(), effective_cpu_count()) if v is not None]
+    cpu = float(min(counts)) if counts else 1.0
+    # Leave CPU for the host, while retaining a viable single-core fallback.
+    total = _host_memory_field("MemTotal")
+    memory = RUN_MEMORY_BYTES if total is None else max(0, total - _memory_reserve(total))
+    return max(0.125, cpu * 0.75), memory, host_pid_budget()
 
 
 def disk_free_bytes(path: Path) -> int | None:

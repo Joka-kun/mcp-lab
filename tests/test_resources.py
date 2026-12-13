@@ -80,6 +80,27 @@ class CgroupParsingTests(unittest.TestCase):
         with _fake_path({"/proc/meminfo": "MemTotal:  16384 kB\nMemAvailable: 1048576 kB\n"}):
             self.assertEqual(resources.memory_available_bytes(), 1048576 * 1024)
 
+    def test_host_pressure_is_not_a_permanent_resource_ceiling(self):
+        with (
+            _fake_path({"/proc/meminfo": "MemTotal: 33554432 kB\nMemAvailable: 524288 kB\n"}),
+            patch.object(resources, "cpu_quota_cpus", return_value=None),
+            patch.object(resources, "cpuset_count", return_value=None),
+            patch.object(resources, "effective_cpu_count", return_value=24),
+            patch.object(resources, "host_pid_budget", return_value=8192),
+        ):
+            self.assertEqual(resources.host_memory_headroom(), 0)
+            self.assertEqual(resources.automatic_worker_budgets(), (18.0, 30 * GIB, 8192))
+
+    def test_controller_fd_budget_respects_hard_limit(self):
+        import resource
+        with (
+            patch("resource.getrlimit", return_value=(1024, 4096)),
+            patch("resource.setrlimit") as setrlimit,
+            patch.object(resources, "host_pid_budget", return_value=8192),
+        ):
+            self.assertEqual(resources.controller_fd_slots(), (4096 - 128) // 32)
+            setrlimit.assert_called_once_with(resource.RLIMIT_NOFILE, (4096, 4096))
+
     def test_memory_available_unreadable_is_none(self):
         with _fake_path({}):
             self.assertIsNone(resources.memory_available_bytes())

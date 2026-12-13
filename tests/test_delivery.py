@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import tempfile
 import unittest
@@ -390,7 +391,7 @@ class RecordPrFormatTests(unittest.TestCase):
         record.assert_not_called()
 
 class DeliveryExportTests(unittest.TestCase):
-    def _export(self, name_status, ls_files, batch):
+    def _export(self, name_status, ls_files, batch, **kwargs):
         run_id = "a" * 32
         tree = "b" * 40
         run = {
@@ -435,7 +436,7 @@ class DeliveryExportTests(unittest.TestCase):
             patch("mcp_lab.delivery._read_patch", return_value=b"patch"),
             patch("mcp_lab.projects.get_project", return_value=project),
         ):
-            result = delivery.export_run(run_id)
+            result = delivery.export_run(run_id, **kwargs)
         return result, git_calls, large_calls
 
     def test_parse_cat_file_batch_handles_utf8_empty_and_repeated_blobs(self):
@@ -524,6 +525,59 @@ class DeliveryExportTests(unittest.TestCase):
         for batch in malformed:
             with self.subTest(batch=batch), self.assertRaises(ValueError):
                 delivery._parse_cat_file_batch(batch, [sha])
+
+    def _large_export(self, **kwargs):
+        content = "Русский текст 😀\n" * 2500
+        data = content.encode("utf-8")
+        sha = hashlib.sha256(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        result, _, _ = self._export(
+            "M\0value.txt\0", f"100644 {sha} 0\tvalue.txt\0",
+            f"{sha} blob {len(data)}\n{content}\n", **kwargs,
+        )
+        return result
+
+    def test_paged_export_reconstructs_exact_legacy_payload(self):
+        full = self._large_export()
+        first = self._large_export(page_offset=0)
+        self.assertEqual(first["format"], "json-utf8-base64-v1")
+        self.assertEqual(first["offset"], 0)
+        self.assertEqual(first["verified_tree"], full["verified_tree"])
+        digest = first["payload_sha256"]
+        chunks = []
+        page = first
+        while True:
+            data = base64.b64decode(page["data"], validate=True)
+            self.assertLessEqual(len(data), 8192)
+            self.assertLess(len(json.dumps(page).encode()), 16384)
+            self.assertEqual(page["offset"], sum(map(len, chunks)))
+            self.assertEqual(page["payload_sha256"], digest)
+            chunks.append(data)
+            if page["next_offset"] is None:
+                break
+            page = self._large_export(
+                page_offset=page["next_offset"], expected_payload_sha256=digest,
+            )
+        payload = b"".join(chunks)
+        self.assertEqual(len(payload), first["total_bytes"])
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), digest)
+        self.assertEqual(json.loads(payload), full)
+
+    def test_paged_export_rejects_bad_continuations(self):
+        for kwargs in (
+            {"page_offset": -1}, {"page_offset": True},
+            {"page_offset": 1}, {"page_offset": 8192},
+            {"page_offset": 0, "expected_payload_sha256": "wrong"},
+            {"expected_payload_sha256": "a" * 64},
+            {"page_offset": 8192, "expected_payload_sha256": "a" * 64},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self._large_export(**kwargs)
+        page = self._large_export(page_offset=0)
+        with self.assertRaises(ValueError):
+            self._large_export(
+                page_offset=8192 * 100,
+                expected_payload_sha256=page["payload_sha256"],
+            )
 
     def test_export_delete_needs_no_content_lookup(self):
         result, git_calls, large_calls = self._export("D\0gone.txt\0", "", "")

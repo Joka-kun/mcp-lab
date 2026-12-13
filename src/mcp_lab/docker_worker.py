@@ -20,12 +20,6 @@ from mcp_lab.resources import (
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
 _ROOTLESS_USER = re.compile(r"[0-9]{1,5}:[0-9]{1,5}")
 
-# A worker that runs the verification suite also hosts an in-process queue
-# coordinator whose capacity probe reads this container's cgroup. The suite
-# peaks near 0.9 GiB, so the container must carry the run budget plus the
-# reserve and that peak, otherwise the coordinator sees zero free slots and
-# never dispatches a queued run.
-_WORKER_COORDINATOR_OVERHEAD_BYTES = 1536 * 1024 * 1024
 _BOOT = """
 import os
 import shutil
@@ -150,7 +144,7 @@ def launch(
         options = [
             "--name", container, "--rm", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
-            f"--memory={(memory + _WORKER_COORDINATOR_OVERHEAD_BYTES) // (1024 * 1024)}m",
+            f"--memory={memory}",
             f"--cpus={cpu_budget:g}",
             f"--pids-limit={pids}",
             *user_flag, *group_flags,
