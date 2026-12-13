@@ -51,6 +51,9 @@ _PROCESS_PRINCIPAL = f"mcplab-{uuid.uuid4().hex[:16]}"
 
 MAX_CONTEXT_CHARS = 4000
 MAX_EXCERPT_CHARS = 512
+_CHECK_TAIL_BYTES = 16_384
+_MAX_FAILURE_IDENTIFIERS = 3
+_MAX_IDENTIFIER_CHARS = 128
 RECENT_RUN_LIMIT = 10
 
 
@@ -433,14 +436,68 @@ def _bounded_attempt(attempt: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_UNITTEST_COUNTS = re.compile(
+    r"^FAILED \((([a-z ]+=[0-9]{1,6})(?:, [a-z ]+=[0-9]{1,6})*)\)$",
+    re.MULTILINE,
+)
+_UNITTEST_FAILURE = re.compile(
+    r"^(?:FAIL|ERROR):\s+[^\n]*?\(([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\)\s*$",
+    re.ASCII | re.MULTILINE,
+)
+
+
+def _unittest_failure_summary(code: int, tail: str) -> str | None:
+    counts = _UNITTEST_COUNTS.search(tail)
+    if counts is None:
+        return None
+    fields = dict(field.split("=", 1) for field in counts[1].split(", "))
+    failures, errors = (int(fields.get(name, "0")) for name in ("failures", "errors"))
+    if not failures and not errors:
+        return None
+    result = f"Check failed (exit code {code}): {failures} failures, {errors} errors."
+    identifiers: list[str] = []
+    for match in _UNITTEST_FAILURE.finditer(tail):
+        identifier = match.group(1)
+        if (
+            len(identifier) <= _MAX_IDENTIFIER_CHARS
+            and identifier.rsplit(".", 1)[-1].startswith("test")
+            and identifier not in identifiers
+        ):
+            identifiers.append(identifier)
+            if len(identifiers) == _MAX_FAILURE_IDENTIFIERS:
+                break
+    if identifiers:
+        result += " Tests: " + ", ".join(identifiers) + "."
+    return result
+
+
 def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     attempts = run.get("attempts") or []
     if not attempts:
         return ""
     attempt = attempts[-1]
     directory = attempt.get("directory")
+    code = attempt.get("check_exit_code")
+    failed = type(code) is int and code != 0
+    fallback = f"Check failed (exit code {code})." if failed else ""
     if not isinstance(directory, str):
-        return ""
+        return fallback
+    if failed:
+        for name in ("check.stderr.txt", "check.stdout.txt"):
+            path = Path(directory) / name
+            try:
+                if path.is_file() and not path.is_symlink():
+                    with path.open("rb") as stream:
+                        stream.seek(0, os.SEEK_END)
+                        size = stream.tell()
+                        stream.seek(max(0, size - _CHECK_TAIL_BYTES))
+                        tail = stream.read(_CHECK_TAIL_BYTES).decode("utf-8", errors="replace")
+                    summary = _unittest_failure_summary(code, tail)
+                    if summary:
+                        return summary
+            except OSError:
+                continue
+        return fallback
     for name in ("check.stderr.txt", "check.stdout.txt"):
         path = Path(directory) / name
         try:
