@@ -796,6 +796,25 @@ class BrokerBindingTests(_BrokerTestCase):
         result = _handle(self.service, self.start_request())
         self.assertEqual(result["state"], "done")
 
+    def test_registered_workspace_object_probe_has_exact_scoped_git_trust(self):
+        from mcp_lab import broker as broker_module
+
+        runner = broker_module.run_bounded_process
+        probes = []
+
+        def simulate_foreign_owner(argv, **kwargs):
+            if argv[:3] == ["git", "-C", str(self.repo)] and "cat-file" in argv:
+                probes.append(argv)
+                if argv[3:5] != ["-c", f"safe.directory={self.repo}"]:
+                    return ProcessResult(128, "", "fatal: detected dubious ownership")
+            return runner(argv, **kwargs)
+
+        with patch("mcp_lab.broker.run_bounded_process", side_effect=simulate_foreign_owner):
+            result = _handle(self.service, self.start_request())
+        self.assertEqual(result["state"], "done")
+        self.assertTrue(probes)
+        self.assertTrue(all(p[3:5] == ["-c", f"safe.directory={self.repo}"] for p in probes))
+
     def test_a_checkout_from_another_repository_is_refused(self):
         other = self.root / "other"
         other.mkdir()

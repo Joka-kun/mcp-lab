@@ -341,7 +341,10 @@ def _verify_checkout_binding(
             max_total_output_bytes=4096,
         ).returncode == 0
         workspace_object = run_bounded_process(
-            ["git", "-C", str(workspace_root), "cat-file", "-e", f"{head}^{{commit}}"],
+            # The root is resolved from the registered workspace, not request argv.
+            # Trust only that exact root for this read-only object probe.
+            ["git", "-C", str(workspace_root), "-c", f"safe.directory={workspace_root}",
+             "cat-file", "-e", f"{head}^{{commit}}"],
             cwd=workspace_root, environment=environment, timeout_seconds=30,
             max_total_output_bytes=4096,
         ).returncode == 0
