@@ -632,5 +632,42 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(developer.server_principal(), principal)
 
 
+class CheckExcerptTests(unittest.TestCase):
+    def test_failed_unittest_summary_uses_bounded_tail_and_safe_identifiers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "check.stderr.txt"
+            output.write_text(
+                "RAW_SECRET_TOKEN /private/path/traceback.py\n" * 4000
+                + "FAIL: test_late_case (tests.test_late.TestSuite.test_late_case)\n"
+                + "ERROR: test_other (tests.test_late.OtherSuite.test_other)\n"
+                + "FAILED (failures=1, errors=1, skipped=12)\n"
+            )
+            (Path(temporary) / "check.stdout.txt").write_text("unrelated stdout\n" * 4000)
+            summary = developer._check_excerpt("a" * 32, {
+                "attempts": [{"directory": temporary, "check_exit_code": 1}],
+            })
+        self.assertIn("exit code 1", summary)
+        self.assertIn("1 failures, 1 errors", summary)
+        self.assertIn("tests.test_late.TestSuite.test_late_case", summary)
+        self.assertIn("tests.test_late.OtherSuite.test_other", summary)
+        self.assertNotIn("RAW_SECRET_TOKEN", summary)
+        self.assertNotIn("/private/path", summary)
+        self.assertNotIn("traceback", summary)
+
+    def test_failed_non_unittest_check_has_fixed_generic_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            (Path(temporary) / "check.stdout.txt").write_text(
+                "tool exploded with TOKEN_SECRET at /private/file\n"
+            )
+            summary = developer._check_excerpt("b" * 32, {
+                "attempts": [{"directory": temporary, "check_exit_code": 7}],
+            })
+            missing = developer._check_excerpt("b" * 32, {
+                "attempts": [{"directory": str(Path(temporary) / "missing"), "check_exit_code": 7}],
+            })
+        self.assertEqual(summary, "Check failed (exit code 7).")
+        self.assertEqual(missing, "Check failed (exit code 7).")
+
+
 if __name__ == "__main__":
     unittest.main()
