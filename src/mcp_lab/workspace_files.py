@@ -9,7 +9,7 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from mcp_lab._process import git_environment, run_bounded_process
+from mcp_lab._process import ProcessRunnerError, git_environment, run_bounded_process
 from mcp_lab.projects import catalog_git_paths
 from mcp_lab.state import private_state_dir, resolve_workspace
 
@@ -28,6 +28,10 @@ class WorkspaceFileError(RuntimeError):
     """A bounded workspace read/status operation was refused or failed."""
 
 
+class _GitOutputLimit(WorkspaceFileError):
+    """The command exceeded its bounded capture; only callers with safe fallback handle it."""
+
+
 def _git(root: Path, *arguments: str, max_output: int = 65_536) -> str:
     executable = shutil.which("git", path=os.defpath)
     if executable is None:
@@ -35,12 +39,16 @@ def _git(root: Path, *arguments: str, max_output: int = 65_536) -> str:
     trusted = ("-c", f"safe.directory={root}") if catalog_git_paths(root) else ()
     try:
         result = run_bounded_process(
-            [executable, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *trusted, *arguments],
+            [executable, "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *trusted, *arguments],
             cwd=root,
             environment=git_environment(private_state_dir()),
             timeout_seconds=30,
             max_total_output_bytes=max_output,
         )
+    except ProcessRunnerError as exc:
+        if exc.kind == "output_limit":
+            raise _GitOutputLimit("Git inspection exceeded its output limit") from exc
+        raise WorkspaceFileError(f"Git inspection failed: {exc}") from exc
     except (OSError, RuntimeError) as exc:
         raise WorkspaceFileError(f"Git inspection failed: {exc}") from exc
     if result.returncode:
@@ -148,6 +156,31 @@ def _head_blob(root: Path, path: str, revision: str) -> bytes:
     return content.encode("utf-8")
 
 
+def _status_listing(root: Path) -> tuple[str, str]:
+    # Only output overflow justifies reduced detail. Do not mask Git errors,
+    # missing repositories, timeouts, or permission failures.
+    for mode, detail in (("all", "all"), ("normal", "collapsed-untracked"),
+                         ("no", "tracked-only")):
+        try:
+            return _git(root, "status", "--porcelain=v1", "-z",
+                        f"--untracked-files={mode}", max_output=65_536), detail
+        except _GitOutputLimit:
+            continue
+    return "", "omitted"
+
+
+def _diff_stat(root: Path, *flags: str) -> tuple[str, bool]:
+    args = ("diff", *flags, "--no-ext-diff", "--no-textconv")
+    try:
+        return _git(root, *args, "--stat", "--", max_output=16_384), False
+    except _GitOutputLimit:
+        try:
+            return _git(root, *args, "--stat-width=100", "--stat-count=64",
+                        "--", max_output=16_384), True
+        except _GitOutputLimit:
+            return "[diff stat omitted: output limit exceeded]", True
+
+
 def git_status(workspace_id: str) -> dict[str, Any]:
     """Return bounded tracked/staged/unstaged/untracked state without file contents."""
     workspace, root = _workspace(workspace_id)
@@ -158,11 +191,11 @@ def git_status(workspace_id: str) -> dict[str, Any]:
     if not _SHA.fullmatch(head):
         raise WorkspaceFileError("Git did not return a valid HEAD object ID")
     branch = None if branch_name == "HEAD" else branch_name
-    raw = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", max_output=65_536)
+    raw, detail = _status_listing(root)
     entries = raw.split("\0")
     changes: list[dict[str, Any]] = []
     index = 0
-    truncated = False
+    truncated = detail != "all"
     while index < len(entries) and entries[index]:
         entry = entries[index]
         index += 1
@@ -182,19 +215,24 @@ def git_status(workspace_id: str) -> dict[str, Any]:
             "untracked": xy == "??",
         })
         if len(changes) >= _MAX_STATUS_ENTRIES:
-            truncated = any(entries[index:])
+            truncated = truncated or any(entries[index:])
             break
+    unstaged_stat, unstaged_truncated = _diff_stat(root)
+    staged_stat, staged_truncated = _diff_stat(root, "--cached")
     if _git(root, "rev-parse", "HEAD").strip() != head:
         raise WorkspaceFileError("Git HEAD changed while status was being collected")
     return {
         "workspace_id": workspace.id,
         "head_sha": head,
         "branch": branch,
-        "clean": not changes,
+        "clean": not changes and not truncated,
         "changed_files": changes,
         "truncated": truncated,
-        "unstaged_diff_stat": _git(root, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
-        "staged_diff_stat": _git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--", max_output=16_384),
+        "status_detail": detail,
+        "unstaged_diff_stat": unstaged_stat,
+        "staged_diff_stat": staged_stat,
+        "unstaged_diff_stat_truncated": unstaged_truncated,
+        "staged_diff_stat_truncated": staged_truncated,
     }
 
 
