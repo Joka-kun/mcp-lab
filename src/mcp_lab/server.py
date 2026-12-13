@@ -660,12 +660,16 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_publish_export(
         run_id: str, attempt_id: str, confirmed: bool = False,
+        page_offset: int | None = None, expected_payload_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Export the exact reviewed candidate for ChatGPT's GitHub connector after confirmation."""
         require_write()
         from mcp_lab import developer
 
-        return developer.publish_export(run_id, attempt_id, confirmed=confirmed)
+        return developer.publish_export(
+            run_id, attempt_id, confirmed=confirmed, page_offset=page_offset,
+            expected_payload_sha256=expected_payload_sha256,
+        )
 
     @server.tool()
     def dev_publish_local(

@@ -719,6 +719,7 @@ def publish_preview(run_id: str) -> dict[str, Any]:
 
 def publish_export(
     run_id: str, attempt_id: str, *, confirmed: bool,
+    page_offset: int | None = None, expected_payload_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Export a reviewed candidate for ChatGPT's connected GitHub integration after confirmation."""
     _validate_run(run_id)
@@ -728,7 +729,10 @@ def publish_export(
     token = _require_attempt(run, attempt_id, server_principal())
     from mcp_lab import delivery
 
-    return delivery.export_run(run_id, require_beads_attempt=token)
+    return delivery.export_run(
+        run_id, require_beads_attempt=token, page_offset=page_offset,
+        expected_payload_sha256=expected_payload_sha256,
+    )
 
 
 def publish_local(
