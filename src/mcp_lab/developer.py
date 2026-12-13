@@ -339,6 +339,10 @@ def claim_task(
             raise ValueError("explicit project conflicts with the existing task submission")
         selected_project = previous_project
         memory_bytes = existing.get("resource_memory_bytes")
+        previous_spec = existing.get("spec_change")
+        if spec_change is not None and spec_change != previous_spec:
+            raise ValueError("explicit OpenSpec change conflicts with the existing task submission")
+        spec_change = previous_spec
     else:
         if memory_bytes is not None and (
             not isinstance(memory_bytes, int) or isinstance(memory_bytes, bool) or memory_bytes <= 0
