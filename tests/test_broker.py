@@ -1624,6 +1624,77 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(first["commit_sha"], second["commit_sha"])
         self.assertEqual(second["status"], "existing")
 
+    def test_local_publication_preserves_unrelated_nested_ignored_and_untracked_files(self):
+        candidate, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
+        parent = self.publish_repo / "parent"
+        cache = parent / "__pycache__"
+        cache.mkdir(parents=True)
+        ignored = cache / "generated.pyc"
+        ignored.write_bytes(b"cache bytes")
+        sibling = parent / "user-notes.txt"
+        sibling.write_text("keep these notes\n")
+        exclude = self.publish_repo / ".git" / "info" / "exclude"
+        with exclude.open("a") as stream:
+            stream.write("\n__pycache__/\n")
+        index_before = (self.publish_repo / ".git" / "index").read_bytes()
+        result = _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(result["tree_sha"], tree)
+        self.assertEqual(ignored.read_bytes(), b"cache bytes")
+        self.assertEqual(sibling.read_text(), "keep these notes\n")
+        self.assertFalse((parent / "child.txt").exists())
+        self.assertEqual((self.publish_repo / ".git" / "index").read_bytes(), index_before)
+
+    def test_local_publication_refuses_ignored_exact_path(self):
+        candidate, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
+        target = self.publish_repo / "parent" / "child.txt"
+        target.parent.mkdir()
+        target.write_text("private ignored data\n")
+        with (self.publish_repo / ".git" / "info" / "exclude").open("a") as stream:
+            stream.write("\nparent/child.txt\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(target.read_text(), "private ignored data\n")
+
+    def test_local_publication_refuses_ignored_ancestor_file(self):
+        candidate, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
+        target = self.publish_repo / "parent"
+        target.write_text("private ancestor\n")
+        with (self.publish_repo / ".git" / "info" / "exclude").open("a") as stream:
+            stream.write("\nparent\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(target.read_text(), "private ancestor\n")
+
+    def test_local_publication_refuses_candidate_file_over_untracked_descendant(self):
+        candidate, tree = self._candidate(changed=None, add="parent", delete=None)
+        target = self.publish_repo / "parent" / "notes.txt"
+        target.parent.mkdir()
+        target.write_text("private descendant\n")
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(target.read_text(), "private descendant\n")
+
+    def test_local_publication_preserves_unrelated_staged_rename(self):
+        candidate, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
+        parent = self.publish_repo / "parent"
+        parent.mkdir()
+        subprocess.run(["git", "mv", "value.txt", "parent/sibling.txt"],
+                       cwd=self.publish_repo, check=True, timeout=30)
+        index_before = (self.publish_repo / ".git" / "index").read_bytes()
+        result = _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(result["tree_sha"], tree)
+        self.assertEqual((parent / "sibling.txt").read_text(), "before\n")
+        self.assertEqual((self.publish_repo / ".git" / "index").read_bytes(), index_before)
+
+    def test_local_publication_refuses_candidate_over_staged_rename_source(self):
+        candidate, tree = self._candidate(changed="value.txt", add=None, delete=None)
+        subprocess.run(["git", "mv", "value.txt", "renamed.txt"],
+                       cwd=self.publish_repo, check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "overlap existing dirty, untracked or ignored"):
+            _handle(self.service, self._request(candidate, tree))
+        self.assertEqual((self.publish_repo / "renamed.txt").read_text(), "before\n")
+
     def test_local_publication_refuses_an_untracked_parent_file_for_nested_candidate(self):
         patch, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
         (self.publish_repo / "parent").write_text("user data\n")
