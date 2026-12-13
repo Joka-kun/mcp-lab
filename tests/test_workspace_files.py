@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import mcp_lab.workspace_files as wf
 from mcp_lab.workspace_files import WorkspaceFileError, git_status, read_file
 from mcp_lab.state import register_workspace
 
@@ -37,6 +38,38 @@ class WorkspaceFileTests(unittest.TestCase):
             ["git", *args], cwd=self.repo, check=True, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
         ).stdout.strip()
+
+    def test_workspace_file_git_call_counts_are_bounded(self):
+        (self.repo / "[new].txt").write_text("new\n", encoding="utf-8")
+        cases = (
+            (git_status, (), 5),
+            (read_file, ("source.py",), 4),
+            (read_file, ("source.py", "worktree"), 3),
+            (read_file, ("[new].txt", "worktree"), 3),
+        )
+        for fn, args, limit in cases:
+            with self.subTest(fn=fn.__name__, args=args), patch.object(
+                wf, "_git", wraps=wf._git,
+            ) as calls:
+                fn(self.workspace_id, *args)
+                self.assertLessEqual(calls.call_count, limit)
+                if args and args[-1] == "worktree":
+                    self.assertEqual(
+                        sum(call.args[1] == "ls-files" for call in calls.call_args_list),
+                        1,
+                    )
+
+    def test_git_status_detects_head_change_during_collection(self):
+        original_git = wf._git
+
+        def changed_head(root, *args, **kwargs):
+            if args == ("rev-parse", "HEAD"):
+                return "0" * 40
+            return original_git(root, *args, **kwargs)
+
+        with patch.object(wf, "_git", side_effect=changed_head):
+            with self.assertRaisesRegex(WorkspaceFileError, "HEAD changed"):
+                git_status(self.workspace_id)
 
     def test_reads_committed_file_by_default_and_returns_hash(self):
         result = read_file(self.workspace_id, "source.py")

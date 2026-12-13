@@ -56,15 +56,24 @@ def _git(root: Path, *arguments: str, max_output: int = 65_536) -> str:
     return result.stdout
 
 
-def _workspace(workspace_id: str) -> tuple[Any, Path]:
+def _workspace(workspace_id: str, include_branch: bool = False) -> tuple[Any, Path, str, str | None]:
     try:
         workspace, root = resolve_workspace(workspace_id, allow_name=True)
     except (OSError, ValueError) as exc:
         raise WorkspaceFileError("unknown or unavailable registered workspace") from exc
-    top = Path(_git(root, "rev-parse", "--show-toplevel").strip())
-    if top != root:
+    arguments = ("rev-parse", "--show-toplevel", "HEAD")
+    if include_branch:
+        arguments += ("--abbrev-ref", "HEAD")
+    fields = _git(root, *arguments).removesuffix(chr(10)).rsplit(chr(10), 2 if include_branch else 1)
+    if len(fields) != (3 if include_branch else 2):
+        raise WorkspaceFileError("Git did not return a valid workspace and HEAD identity")
+    top, head = fields[:2]
+    if Path(top) != root:
         raise WorkspaceFileError("registered workspace is not the Git repository root")
-    return workspace, root
+    if not _SHA.fullmatch(head):
+        raise WorkspaceFileError("Git did not return a valid HEAD object ID")
+    branch = fields[2] if include_branch and fields[2] != "HEAD" else None
+    return workspace, root, head, branch
 
 
 def _safe_relative_path(value: str) -> tuple[str, ...]:
@@ -183,14 +192,7 @@ def _diff_stat(root: Path, *flags: str) -> tuple[str, bool]:
 
 def git_status(workspace_id: str) -> dict[str, Any]:
     """Return bounded tracked/staged/unstaged/untracked state without file contents."""
-    workspace, root = _workspace(workspace_id)
-    identity = _git(root, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").splitlines()
-    if len(identity) != 2:
-        raise WorkspaceFileError("Git did not return a valid HEAD and branch identity")
-    head, branch_name = identity
-    if not _SHA.fullmatch(head):
-        raise WorkspaceFileError("Git did not return a valid HEAD object ID")
-    branch = None if branch_name == "HEAD" else branch_name
+    workspace, root, head, branch = _workspace(workspace_id, include_branch=True)
     raw, detail = _status_listing(root)
     entries = raw.split("\0")
     changes: list[dict[str, Any]] = []
@@ -241,20 +243,15 @@ def read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str,
     parts = _safe_relative_path(path)
     if revision not in {"head", "worktree"}:
         raise WorkspaceFileError("revision must be head or worktree")
-    workspace, root = _workspace(workspace_id)
-    head = _git(root, "rev-parse", "HEAD").strip()
-    if not _SHA.fullmatch(head):
-        raise WorkspaceFileError("Git did not return a valid HEAD object ID")
+    workspace, root, head, _ = _workspace(workspace_id)
     if revision == "head":
         data = _head_blob(root, path, head)
         source = "head"
     else:
         pathspec = f":(literal){path}"
-        tracked = _git(root, "ls-files", "--stage", "--", pathspec, max_output=16_384)
-        if not tracked:
-            untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", pathspec, max_output=16_384)
-            if not untracked:
-                raise WorkspaceFileError("file is not tracked or visible as a non-ignored untracked file")
+        listing = _git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", pathspec, max_output=16_384)
+        if path not in listing.split(chr(0)):
+            raise WorkspaceFileError("file is not tracked or visible as a non-ignored untracked file")
         data = _read_worktree(root, parts)
         source = "worktree"
     if _git(root, "rev-parse", "HEAD").strip() != head:
