@@ -80,6 +80,27 @@ class CgroupParsingTests(unittest.TestCase):
         with _fake_path({"/proc/meminfo": "MemTotal:  16384 kB\nMemAvailable: 1048576 kB\n"}):
             self.assertEqual(resources.memory_available_bytes(), 1048576 * 1024)
 
+    def test_host_pressure_is_not_a_permanent_resource_ceiling(self):
+        with (
+            _fake_path({"/proc/meminfo": "MemTotal: 33554432 kB\nMemAvailable: 524288 kB\n"}),
+            patch.object(resources, "cpu_quota_cpus", return_value=None),
+            patch.object(resources, "cpuset_count", return_value=None),
+            patch.object(resources, "effective_cpu_count", return_value=24),
+            patch.object(resources, "host_pid_budget", return_value=8192),
+        ):
+            self.assertEqual(resources.host_memory_headroom(), 0)
+            self.assertEqual(resources.automatic_worker_budgets(), (18.0, 30 * GIB, 8192))
+
+    def test_controller_fd_budget_respects_hard_limit(self):
+        import resource
+        with (
+            patch("resource.getrlimit", return_value=(1024, 4096)),
+            patch("resource.setrlimit") as setrlimit,
+            patch.object(resources, "host_pid_budget", return_value=8192),
+        ):
+            self.assertEqual(resources.controller_fd_slots(), (4096 - 128) // 32)
+            setrlimit.assert_called_once_with(resource.RLIMIT_NOFILE, (4096, 4096))
+
     def test_memory_available_unreadable_is_none(self):
         with _fake_path({}):
             self.assertIsNone(resources.memory_available_bytes())
@@ -134,6 +155,34 @@ class ReportTests(unittest.TestCase):
     def test_fractional_cpu_quota_slots_floor(self):
         result = self._report(quota=2.5, cores=None, limit=None, current=None, available=8 * GIB, free=8 * GIB)
         self.assertEqual(result.cpu_slots, 2)
+
+    def test_each_report_resolves_v2_group_paths_once_without_stale_cache(self):
+        files = {
+            "/proc/self/cgroup": "0::/tenant/job\n",
+            "/sys/fs/cgroup/tenant/job/cpu.max": "200000 100000\n",
+            "/sys/fs/cgroup/tenant/job/cpuset.cpus.effective": "0-3\n",
+            "/sys/fs/cgroup/tenant/job/memory.max": str(4 * GIB),
+            "/sys/fs/cgroup/tenant/job/memory.current": str(GIB),
+        }
+        with (
+            _fake_path(files),
+            patch.object(resources, "effective_cpu_count", return_value=8),
+            patch.object(resources, "memory_available_bytes", return_value=8 * GIB),
+            patch.object(resources, "disk_free_bytes", return_value=8 * GIB),
+            patch.object(resources, "_group_paths", wraps=resources._group_paths) as group_paths,
+        ):
+            first = report(Path("/tmp/state"))
+            self.assertEqual(group_paths.call_count, 1)
+            files["/proc/self/cgroup"] = "0::/other/job\n"
+            files["/sys/fs/cgroup/other/job/cpu.max"] = "100000 100000\n"
+            files["/sys/fs/cgroup/other/job/cpuset.cpus.effective"] = "0-1\n"
+            files["/sys/fs/cgroup/other/job/memory.max"] = str(2 * GIB)
+            files["/sys/fs/cgroup/other/job/memory.current"] = str(GIB)
+            second = report(Path("/tmp/state"))
+            self.assertEqual(group_paths.call_count, 2)
+        self.assertEqual((first.cpu_slots, second.cpu_slots), (2, 1))
+        self.assertEqual((first.memory_bytes, second.memory_bytes), (3 * GIB - HOST_RESERVE_BYTES, GIB - HOST_RESERVE_BYTES))
+
 
 class BudgetSlotsTests(unittest.TestCase):
     def test_unknown_sources_admit_exactly_one_run(self):

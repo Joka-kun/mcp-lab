@@ -266,6 +266,26 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         if read_only or (project_management and not attachment):
             raise ValueError("this connection does not authorize the requested operation")
 
+    import os
+    from anyio import CapacityLimiter, to_thread
+
+    # Bound long-running developer calls independently of status/lease tools.
+    # The Broker remains the final resource authority.
+    configured = os.environ.get("MCP_LAB_DEV_MAX_INFLIGHT", "0")
+    try:
+        max_inflight = int(configured)
+    except ValueError as exc:
+        raise ValueError("MCP_LAB_DEV_MAX_INFLIGHT must be a nonnegative integer") from exc
+    if max_inflight < 0:
+        raise ValueError("MCP_LAB_DEV_MAX_INFLIGHT must be a nonnegative integer")
+    from mcp_lab.resources import RUN_PIDS_LIMIT, host_pid_budget, controller_fd_slots
+    if not max_inflight:
+        configured_pids = int(os.environ.get("MCP_LAB_MAX_WORKER_PIDS", "0"))
+        if configured_pids < 0:
+            raise ValueError("MCP_LAB_MAX_WORKER_PIDS must be nonnegative")
+        max_inflight = (configured_pids or host_pid_budget()) // RUN_PIDS_LIMIT
+    development_limiter = CapacityLimiter(max(1, min(controller_fd_slots(), max_inflight)))
+
     server = MCPServer(
         "MCP Lab",
         instructions=(
@@ -671,6 +691,13 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             raise _native_read_error("beads", "metadata_inaccessible") from exc
 
     @server.tool()
+    def workspace_metadata_status(workspace_id: str) -> dict[str, Any]:
+        """Inspect Beads/OpenSpec access without initializing or writing metadata."""
+        from mcp_lab.workspace_metadata import status
+
+        return status(workspace_id)
+
+    @server.tool()
     def dev_git_status(workspace_id: str) -> dict[str, Any]:
         """Inspect Git HEAD and bounded changes. Check truncated and status_detail before treating the listing as complete."""
         from mcp_lab import developer
@@ -696,12 +723,16 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_publish_export(
         run_id: str, attempt_id: str, confirmed: bool = False,
+        page_offset: int | None = None, expected_payload_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Export the exact reviewed candidate for ChatGPT's GitHub connector after confirmation."""
         require_write()
         from mcp_lab import developer
 
-        return developer.publish_export(run_id, attempt_id, confirmed=confirmed)
+        return developer.publish_export(
+            run_id, attempt_id, confirmed=confirmed, page_offset=page_offset,
+            expected_payload_sha256=expected_payload_sha256,
+        )
 
     @server.tool()
     def dev_publish_local(
@@ -938,32 +969,40 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         from mcp_lab import developer
 
-        profile = developer.resolve_test_profile(profile_id, workspace_id=workspace_id)
+        profile = developer.resolve_claim_profile(task_id, workspace_id, profile_id)
         destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
         destination = destinations.get(workspace_id)
         extra = {"mcp_workflow": {"destination": destination}} if destination is not None else {}
+        if "cpus" in profile:
+            extra["cpus"] = profile["cpus"]
         return developer.claim_task(
             task_id, workspace_id, developer.server_principal(),
             profile["worker_image"], profile["check"],
             agent_id=agent_id, spec_change=spec_change, project_id=project_id,
-            memory_bytes=profile.get("memory_bytes"), **extra,
+            memory_bytes=profile.get("memory_bytes"), timeout_seconds=profile.get("timeout_seconds"), **extra,
         )
 
     @server.tool()
-    def dev_submit_patch(run_id: str, attempt_id: str, patch: str) -> dict[str, Any]:
+    async def dev_submit_patch(run_id: str, attempt_id: str, patch: str) -> dict[str, Any]:
         """Submit a UTF-8 unified diff directly from ChatGPT; no Core-local path is required."""
         require_write()
         from mcp_lab import developer
 
-        return developer.submit_patch(run_id, attempt_id, patch)
+        return await to_thread.run_sync(
+            developer.submit_patch, run_id, attempt_id, patch,
+            limiter=development_limiter,
+        )
 
     @server.tool()
-    def dev_review(run_id: str, attempt_id: str) -> dict[str, Any]:
+    async def dev_review(run_id: str, attempt_id: str) -> dict[str, Any]:
         """Run the operator-configured independent reviewer against the exact verified tree."""
         require_write()
         from mcp_lab import developer
 
-        return developer.review_work(run_id, attempt_id)
+        return await to_thread.run_sync(
+            developer.review_work, run_id, attempt_id,
+            limiter=development_limiter,
+        )
 
     @server.tool()
     def dev_record_publication(

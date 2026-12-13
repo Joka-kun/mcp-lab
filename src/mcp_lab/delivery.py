@@ -254,10 +254,51 @@ def preview_run(run_id: str) -> dict[str, Any]:
             }
 
 
+_EXPORT_PAGE_BYTES = 8192
+
+
+def _validate_export_page(offset: int | None, expected: str | None) -> None:
+    if offset is None:
+        if expected is not None:
+            raise ValueError("expected_payload_sha256 requires page_offset")
+        return
+    if type(offset) is not int or offset < 0 or offset % _EXPORT_PAGE_BYTES:
+        raise ValueError("page_offset must be a nonnegative multiple of 8192")
+    if expected is not None and (
+        not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)
+    ):
+        raise ValueError("expected_payload_sha256 must be a lowercase SHA-256 digest")
+    if offset and expected is None:
+        raise ValueError("continuation requires expected_payload_sha256")
+
+
+def _export_page(payload: dict[str, Any], offset: int, expected: str | None) -> dict[str, Any]:
+    # Revalidate the complete export on each call; no mutable cache.
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected is not None and expected != digest:
+        raise ValueError("export payload changed; restart from page_offset=0")
+    if offset >= len(raw):
+        raise ValueError("page_offset is beyond the export payload")
+    end = min(offset + _EXPORT_PAGE_BYTES, len(raw))
+    return {
+        "format": "json-utf8-base64-v1",
+        "run_id": payload["run_id"],
+        "verified_tree": payload["verified_tree"],
+        "payload_sha256": digest,
+        "total_bytes": len(raw),
+        "offset": offset,
+        "next_offset": end if end < len(raw) else None,
+        "data": base64.b64encode(raw[offset:end]).decode("ascii"),
+    }
+
+
 def export_run(
     run_id: str, *, require_beads_attempt: str | None = None,
+    page_offset: int | None = None, expected_payload_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Export bounded text-file operations for ChatGPT's connected GitHub API."""
+    """Export verified text-file operations, optionally in bounded transport pages."""
+    _validate_export_page(page_offset, expected_payload_sha256)
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
@@ -368,7 +409,7 @@ def export_run(
                     "blob_sha": blob_sha,
                     "size_bytes": payload_size,
                 })
-            return {
+            payload = {
                 "run_id": run_id,
                 "workspace_id": run["workspace_id"],
                 "project_id": project.id,
@@ -385,6 +426,9 @@ def export_run(
                     "summary": review.get("summary"),
                 },
             }
+            if page_offset is not None:
+                return _export_page(payload, page_offset, expected_payload_sha256)
+            return payload
 
 
 def publish_local_run(

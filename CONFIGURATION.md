@@ -9,6 +9,7 @@ reads it automatically.
 | Variable | Default | Purpose |
 |---|---|---|
 | `MCP_LAB_IMAGE` | `mcp-lab:local` | Image reference for Core, Broker and Workers. Never a floating `latest`. |
+| `MCP_LAB_WORKER_IMAGES_JSON` | empty | Optional Broker-only JSON array of additional exact prebuilt worker images. |
 | `MCP_LAB_GIT_SHA` | checkout HEAD | Build identity stamp reported by `lab_status.build_git_sha`. |
 | `MCP_LAB_STATE_ROOT` | `/var/lib/mcp-lab/.state` | Host state root (registry, Broker data, worker staging, sockets). Bind-mounted at the identical path in Core and Broker — do not change after first install without migrating. |
 | `MCP_LAB_DOCKER_SOCKET` | `/var/run/docker.sock` | Host Docker socket the Broker drives. |
@@ -35,7 +36,38 @@ reads it automatically.
 ```
 
 The agent selects only a profile ID; the Broker independently enforces the
-image allowlist and fixed argv.
+image allowlist and resource limits. Profiles accept optional `memory_bytes`
+and `timeout_seconds` (1–3600 seconds, also subject to Broker limits), including
+during review. For example, an operator can map workspace IDs to separate
+prebuilt Rust, Node or Python profiles using
+`MCP_LAB_WORKSPACE_TEST_PROFILES_JSON={"workspace-id":"rust-tests"}`.
+`dev_test_profiles(workspace_id=...)` reports the effective default.
+An explicit profile takes precedence. Reclaims keep the original execution
+identity and reject profiles removed or changed by the operator.
+
+Worker images must be operator-allowlisted and already present in the Broker's
+Docker engine, include the existing Python/Git/timeout bootstrap and configured
+reviewer, and provide offline dependencies. No arbitrary repository-defined
+commands, automatic pulls, network or host Docker socket are granted. A longer
+worker budget does not guarantee a long synchronous MCP call survives; recovery
+continues using the existing run ID and status APIs. Failed check excerpts
+recognize bounded Rust, pytest and npm summaries without exposing raw logs.
+
+## Additional worker images
+
+The Compose Broker always receives the existing `--image MCP_LAB_IMAGE`.
+Set `MCP_LAB_WORKER_IMAGES_JSON` to an optional JSON array of exact additional
+image references, for example `["workers/rust:1","workers/node:22"]`. The
+operator must build or load the images beforehand and separately define
+matching approved test profiles. Both the generic Compose deployment and its
+mini-PC override inherit this Broker-only environment setting. Repeated CLI
+`--image` flags still work; duplicates are removed. A missing or empty array
+adds nothing; invalid configuration stops startup instead of broadening access.
+There are no wildcard grants or automatic pulls. Prefer digest-pinned images.
+Each image must satisfy the existing isolated worker bootstrap (Python, Git,
+timeout) and contain its test dependencies and trusted reviewer. This setting
+does not install dependencies or change resource limits, worker isolation,
+or the requirement for independent review.
 
 ## Compose overrides
 

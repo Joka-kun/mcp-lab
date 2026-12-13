@@ -26,7 +26,7 @@ from pathlib import Path
 # Per-run execution budget. These numbers are the single source for the
 # Docker worker container flags and for capacity detection; changing one
 # without the other is a bug.
-RUN_MEMORY_BYTES = 512 * 1024 * 1024   # docker run --memory=512m
+RUN_MEMORY_BYTES = 512 * 1024 * 1024   # exact Docker hard memory limit
 RUN_TMPFS_BYTES = 1024 * 1024 * 1024  # tmpfs /tmp size=1g (charged to the container memory limit)
 RUN_CPUS = 1                           # docker run --cpus=1
 RUN_PIDS_LIMIT = 64                    # docker run --pids-limit=64
@@ -115,9 +115,10 @@ def _read_cpu_list(text: str | None) -> int | None:
     return total
 
 
-def cpuset_count() -> int | None:
+def cpuset_count(group: dict[str, str] | None = None) -> int | None:
     """The CPU count pinned by the cpuset controller; None when unrestricted."""
-    group = _group_paths()
+    if group is None:
+        group = _group_paths()
     if "v2" in group:
         candidates = [
             _cgroup_path(group["v2"], "cpuset.cpus.effective"),
@@ -138,9 +139,10 @@ def cpuset_count() -> int | None:
     return None
 
 
-def cpu_quota_cpus() -> float | None:
+def cpu_quota_cpus(group: dict[str, str] | None = None) -> float | None:
     """CPU quota in whole CPUs from this process's cgroup (v2 or v1)."""
-    group = _group_paths()
+    if group is None:
+        group = _group_paths()
     try:
         fields = _cgroup_path(group.get("v2", ""), "cpu.max").read_text(encoding="ascii").split()
         if len(fields) == 2 and fields[0] != "max":
@@ -167,9 +169,10 @@ def effective_cpu_count() -> int | None:
     return os.cpu_count()
 
 
-def memory_limit_bytes() -> int | None:
+def memory_limit_bytes(group: dict[str, str] | None = None) -> int | None:
     """The effective cgroup memory limit of this process, or None if unlimited."""
-    group = _group_paths()
+    if group is None:
+        group = _group_paths()
     limit = _read_int(_cgroup_path(group.get("v2", ""), "memory.max"))
     if limit is not None:
         return None if limit >= _V1_NO_LIMIT else limit
@@ -181,9 +184,10 @@ def memory_limit_bytes() -> int | None:
     return None
 
 
-def memory_current_bytes() -> int | None:
+def memory_current_bytes(group: dict[str, str] | None = None) -> int | None:
     """Current cgroup memory usage of this process's group, or None."""
-    group = _group_paths()
+    if group is None:
+        group = _group_paths()
     current = _read_int(_cgroup_path(group.get("v2", ""), "memory.current"))
     if current is not None:
         return current
@@ -192,15 +196,90 @@ def memory_current_bytes() -> int | None:
     )
 
 
-def memory_available_bytes() -> int | None:
-    """Host available memory from /proc/meminfo, or None when unreadable."""
+def _host_memory_field(field: str) -> int | None:
     try:
         for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-            if line.startswith("MemAvailable:"):
+            if line.startswith(field + ":"):
                 return int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
         pass
     return None
+
+
+def memory_available_bytes() -> int | None:
+    """Host available memory from /proc/meminfo, or None when unreadable."""
+    return _host_memory_field("MemAvailable")
+
+
+def _memory_reserve(total: int) -> int:
+    return max(HOST_RESERVE_BYTES, min(2 * 1024**3, total // 8))
+
+
+def host_memory_headroom() -> int:
+    """Conservative host memory envelope; leave room for unrelated services."""
+    available = memory_available_bytes()
+    if available is None:
+        return 0
+    total = _host_memory_field("MemTotal") or available
+    return max(0, available - _memory_reserve(total))
+
+
+def host_pid_budget() -> int:
+    """Budget from the kernel task limit, current task count and memory headroom."""
+    try:
+        maximum = int(Path("/proc/sys/kernel/threads-max").read_text())
+        used = int(Path("/proc/loadavg").read_text().split()[3].split("/")[1])
+    except (OSError, ValueError, IndexError):
+        return RUN_PIDS_LIMIT
+    # Reserve half the free kernel tasks for the host, plus a memory-derived
+    # envelope so small hosts do not advertise enormous thread budgets.
+    total = _host_memory_field("MemTotal")
+    memory_budget = RUN_MEMORY_BYTES if total is None else max(0, total - _memory_reserve(total))
+    return max(0, min((maximum - used) // 2, memory_budget // (1024**2)))
+
+
+def controller_fd_slots() -> int:
+    """Conservative concurrency envelope for controller sockets, pipes and SQLite.
+
+    Preserve the hard limit; on Linux a process may raise its own soft limit
+    without privilege. Reserve descriptors for management and transient Git
+    subprocesses. Unknown resource information degrades to a single slot.
+    """
+    import resource
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard != resource.RLIM_INFINITY and soft < hard:
+            target = min(hard, max(soft, 128 + (host_pid_budget() // RUN_PIDS_LIMIT + 16) * 32))
+            if target > soft:
+                try:
+                    resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+                    soft = target
+                except (OSError, ValueError):
+                    pass
+        if soft == resource.RLIM_INFINITY:
+            return max(1, host_pid_budget() // RUN_PIDS_LIMIT)
+        return max(0, (soft - 128) // 32)
+    except (OSError, ValueError):
+        return 1
+
+
+def _minimum_cpu_count(group: dict[str, str]) -> float | None:
+    counts = [
+        value for value in (cpu_quota_cpus(group), cpuset_count(group), effective_cpu_count())
+        if value is not None
+    ]
+    return min(counts) if counts else None
+
+
+def automatic_worker_budgets() -> tuple[float, int, int]:
+    """Detect conservative deployment budgets from the local host."""
+    group = _group_paths()
+    count = _minimum_cpu_count(group)
+    cpu = float(count) if count is not None else 1.0
+    # Leave CPU for the host, while retaining a viable single-core fallback.
+    total = _host_memory_field("MemTotal")
+    memory = RUN_MEMORY_BYTES if total is None else max(0, total - _memory_reserve(total))
+    return max(0.125, cpu * 0.75), memory, host_pid_budget()
 
 
 def disk_free_bytes(path: Path) -> int | None:
@@ -214,12 +293,9 @@ def report(state_dir: Path) -> ResourceReport:
     """Available resources for new runs, after the host headroom reserve."""
     # One effective CPU count: the minimum of the known cgroup quota,
     # cpuset and affinity constraints; all unknown degrades to None.
-    counts = [
-        value
-        for value in (cpu_quota_cpus(), cpuset_count(), effective_cpu_count())
-        if value is not None
-    ]
-    cpu_slots = int(min(counts) // RUN_CPUS) if counts else None
+    group = _group_paths()
+    count = _minimum_cpu_count(group)
+    cpu_slots = int(count // RUN_CPUS) if count is not None else None
 
     # Memory combines the cgroup headroom with Docker-host availability (the
     # minimum of the known values), so a container coordinator is bounded by
@@ -227,9 +303,9 @@ def report(state_dir: Path) -> ResourceReport:
     # subtracted exactly once and current usage is never re-subtracted from
     # what MemAvailable already nets out.
     headroom: int | None = None
-    limit = memory_limit_bytes()
+    limit = memory_limit_bytes(group)
     if limit is not None:
-        current = memory_current_bytes()
+        current = memory_current_bytes(group)
         if current is not None:
             headroom = limit - current
     available = memory_available_bytes()
