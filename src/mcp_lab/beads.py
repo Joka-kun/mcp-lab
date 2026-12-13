@@ -53,15 +53,36 @@ def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
     return True
 
 
+def _existing_directory(path: Path, label: str) -> bool:
+    """Distinguish absent metadata from unsafe or inaccessible metadata."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"{label} is not a real directory or is a symbolic link")
+    return True
+
+
+def _reject_competing_external_store(workspace_id: str) -> None:
+    # Inspect only the registered workspace's known external location. Do not
+    # initialize state, change modes or follow a link when a local store exists.
+    state = default_state_dir()
+    for path in (state, state / "beads", state / "beads" / workspace_id):
+        if not _existing_directory(path, "MCP Lab external Beads path"):
+            return
+    raise ValueError(
+        "both workspace-local and external Beads stores exist; "
+        "reconcile the original history before using either store"
+    )
+
+
 def _workspace_store_details(workspace_id: str, root: Path) -> tuple[Path, bool]:
     if not isinstance(workspace_id, str) or not _WORKSPACE_ID.fullmatch(workspace_id):
         raise ValueError("a canonical registered workspace ID is required for Beads storage")
     local = root / ".beads"
-    if local.is_symlink():
-        raise ValueError("the workspace .beads path must not be a symbolic link")
-    if local.exists():
-        if not local.is_dir():
-            raise ValueError("the workspace .beads path is not a directory")
+    if _existing_directory(local, "the workspace .beads path"):
+        _reject_competing_external_store(workspace_id)
         return local, False
 
     configured_state = default_state_dir().resolve(strict=False)

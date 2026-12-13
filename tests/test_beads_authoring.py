@@ -222,6 +222,46 @@ class BeadsAuthoringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symbolic link"):
                 beads.workspace_store_path(workspace_id.id)
 
+    def test_local_store_rejects_competing_external_store_before_native_io(self):
+        state = Path(os.environ["MCP_LAB_STATE_DIR"])
+        store = state / "beads" / self.workspace_id
+        (store / "embeddeddolt").mkdir(parents=True, mode=0o700)
+        (store / "config.yaml").write_text("issue-prefix: original\n", encoding="utf-8")
+        local = self.workspace / ".beads" / "config.yaml"
+        before = (local.read_bytes(), (store / "config.yaml").read_bytes())
+        with (
+            patch("mcp_lab.beads.run_bounded_process") as native,
+            self.assertRaisesRegex(ValueError, "both workspace-local and external"),
+        ):
+            beads.workspace_store_path(self.workspace_id)
+        with self.assertRaisesRegex(ValueError, "both workspace-local and external"):
+            beads.ensure_workspace_store(self.project_root, self.workspace_id)
+        native.assert_not_called()
+        self.assertEqual(before, (local.read_bytes(), (store / "config.yaml").read_bytes()))
+
+    def test_local_store_does_not_create_external_metadata(self):
+        state = Path(os.environ["MCP_LAB_STATE_DIR"])
+        self.assertEqual(beads.workspace_store_path(self.workspace_id), self.workspace / ".beads")
+        self.assertFalse((state / "beads").exists())
+
+    def test_local_store_ignores_external_store_of_other_workspace(self):
+        state = Path(os.environ["MCP_LAB_STATE_DIR"])
+        other = Path(self.temporary.name) / "other"
+        other.mkdir()
+        key = register_workspace("other fixture", other).id
+        (state / "beads" / key).mkdir(parents=True, mode=0o700)
+        self.assertEqual(beads.workspace_store_path(self.workspace_id), self.workspace / ".beads")
+
+    def test_local_store_rejects_unsafe_external_metadata_entry(self):
+        state = Path(os.environ["MCP_LAB_STATE_DIR"])
+        parent = state / "beads"
+        parent.mkdir(mode=0o700)
+        target = Path(self.temporary.name) / "missing"
+        (parent / self.workspace_id).symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            beads.workspace_store_path(self.workspace_id)
+        self.assertFalse(target.exists())
+
     def test_backup_runner_uses_the_resolved_external_beads_store(self):
         root = Path(self.temporary.name)
         store = root / "state" / "beads" / self.workspace_id
