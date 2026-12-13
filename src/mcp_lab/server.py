@@ -635,6 +635,13 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.list_ready_tasks(workspace_id)
 
     @server.tool()
+    def workspace_metadata_status(workspace_id: str) -> dict[str, Any]:
+        """Inspect Beads/OpenSpec access without initializing or writing metadata."""
+        from mcp_lab.workspace_metadata import status
+
+        return status(workspace_id)
+
+    @server.tool()
     def dev_git_status(workspace_id: str) -> dict[str, Any]:
         """Inspect the selected workspace Git HEAD and tracked/staged/unstaged/untracked paths."""
         from mcp_lab import developer

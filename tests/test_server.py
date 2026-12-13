@@ -58,6 +58,7 @@ _BASE_TOOLS = {
 # are gated at invocation when they expose source files or publication handoff.
 _DEV_READ_TOOLS = {
     "dev_git_status",
+    "workspace_metadata_status",
     "dev_read_file",
     "dev_test_profiles",
     "dev_publish_preview",
@@ -268,6 +269,11 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         "dev_git_status", {"workspace_id": attached["workspace_id"]},
                     ))
                     self.assertTrue(status["clean"])
+                    metadata = unwrap_result(await client.call_tool(
+                        "workspace_metadata_status", {"workspace_id": attached["workspace_id"]},
+                    ))
+                    self.assertEqual(metadata["beads"]["status"], "missing")
+                    self.assertEqual(metadata["openspec"]["status"], "missing")
                     denied_source = await client.call_tool(
                         "dev_read_file", {
                             "workspace_id": attached["workspace_id"], "path": "README.md",

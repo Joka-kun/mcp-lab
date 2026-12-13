@@ -45,7 +45,7 @@ async def main() -> None:
                 "openspec_list", "openspec_show", "openspec_instructions",
                 "openspec_read_artifact", "openspec_validate",
                 "developer_skills_list", "developer_skill_read",
-                "dev_git_status", "dev_read_file", "dev_test_profiles",
+                "workspace_metadata_status", "dev_git_status", "dev_read_file", "dev_test_profiles",
                 "dev_publish_preview", "dev_publish_export", "dev_tasks", "dev_task_search",
                 "dev_context", "dev_results", "dev_queue",
                 "infrastructure_targets", "infrastructure_policy",
