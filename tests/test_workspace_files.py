@@ -85,6 +85,42 @@ class WorkspaceFileTests(unittest.TestCase):
         self.assertEqual(len(over_limit["changed_files"]), 500)
         self.assertTrue(over_limit["truncated"])
 
+    def test_large_untracked_directory_collapses_without_losing_tracked_changes(self):
+        bulk = self.repo / "bulk"
+        bulk.mkdir()
+        for index in range(600):
+            (bulk / (f"{index:04}-" + "x" * 115 + ".txt")).write_text("new", encoding="utf-8")
+        (self.repo / "source.py").write_text("changed", encoding="utf-8")
+        result = git_status(self.workspace_id)
+        self.assertFalse(result["clean"])
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["status_detail"], "collapsed-untracked")
+        states = {item["path"]: item for item in result["changed_files"]}
+        self.assertTrue(states["source.py"]["unstaged"])
+        self.assertTrue(states["bulk/"]["untracked"])
+
+    def test_flat_overflow_cannot_report_clean_when_only_untracked_changes_exist(self):
+        for index in range(600):
+            (self.repo / (f"{index:04}-" + "x" * 115 + ".txt")).write_text("new", encoding="utf-8")
+        result = git_status(self.workspace_id)
+        self.assertFalse(result["clean"])
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["status_detail"], "tracked-only")
+        self.assertEqual(result["changed_files"], [])
+
+    def test_large_diff_stat_is_bounded_and_flagged(self):
+        for index in range(300):
+            (self.repo / (f"{index:04}-" + "x" * 100 + ".txt")).write_text("old", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "large tracked fixture")
+        for path in self.repo.glob("*.txt"):
+            path.write_text("changed", encoding="utf-8")
+        result = git_status(self.workspace_id)
+        self.assertFalse(result["clean"])
+        self.assertTrue(result["unstaged_diff_stat_truncated"])
+        self.assertFalse(result["staged_diff_stat_truncated"])
+        self.assertLessEqual(len(result["unstaged_diff_stat"].encode()), 16_384)
+
     def test_ignored_files_are_not_readable(self):
         (self.repo / "ignored.txt").write_text("secret\n", encoding="utf-8")
         with self.assertRaisesRegex(WorkspaceFileError, "not tracked or visible"):

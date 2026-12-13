@@ -636,7 +636,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     @server.tool()
     def dev_git_status(workspace_id: str) -> dict[str, Any]:
-        """Inspect the selected workspace Git HEAD and tracked/staged/unstaged/untracked paths."""
+        """Inspect Git HEAD and bounded changes. Check truncated and status_detail before treating the listing as complete."""
         from mcp_lab import developer
 
         return developer.workspace_git_status(workspace_id)
