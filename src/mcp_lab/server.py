@@ -781,8 +781,11 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         priority: int | None = None,
         title: str | None = None,
         description: str | None = None,
+        expected_description_sha256: str | None = None,
+        append_notes: str | None = None,
+        expected_notes_sha256: str | None = None,
     ) -> dict[str, Any]:
-        """CAS-update native Beads task fields; closing remains dev_complete-only."""
+        """CAS-update task text with full SHA-256; append progress to native notes. Closing remains dev_complete-only."""
         require_write()
         from mcp_lab import developer
 
@@ -790,6 +793,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             workspace_id, task_id,
             expected_status=expected_status, expected_assignee=expected_assignee,
             status=status, priority=priority, title=title, description=description,
+            expected_description_sha256=expected_description_sha256,
+            append_notes=append_notes, expected_notes_sha256=expected_notes_sha256,
         )
 
     @server.tool()
@@ -968,12 +973,14 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def dev_context(
         target: str, workspace_id: str | None = None,
+        text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
     ) -> dict[str, Any]:
-        """Requirements and bounded context for a run ID or a Beads task ID; a pure read that never refreshes the lease."""
+        """Read run/task context; page exact Beads description or notes without renewing the lease."""
         from mcp_lab import developer
 
         return developer.run_context(
             target, principal=developer.server_principal(), workspace_id=workspace_id,
+            text_field=text_field, text_offset=text_offset, text_limit=text_limit,
         )
 
     @server.tool()

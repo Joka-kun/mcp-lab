@@ -574,6 +574,7 @@ def ready_request(
 
 def inspect_task(
     project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
+    text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
 ) -> dict[str, Any]:
     from mcp_lab.run_store import find_submission
 
@@ -581,7 +582,12 @@ def inspect_task(
         raise ValueError("use a valid Beads task ID")
     with _reader(project_root, workspace_id, manifest_path) as read:
         entry = _exact_task(read, task_id)
-    task = {field: entry[field] for field in _TASK_FIELDS if field in entry}
+    task = _task_projection(entry, detailed=True)
+    text = None
+    if text_field is not None:
+        text = _task_text(entry, text_field, text_offset, text_limit)
+    elif text_offset != 0 or text_limit != 2000:
+        raise ValueError("select description or notes before setting text pagination")
     record = find_submission(workspace_id, f"beads:{task_id}")
     run = None
     if record is not None and record.get("beads_task") == task_id:
@@ -593,20 +599,24 @@ def inspect_task(
         }
         if record.get("dispatch_wait"):
             run["dispatch_wait"] = record["dispatch_wait"]
-    return {"task": task, "run": run}
+    result = {"task": task, "run": run}
+    if text is not None:
+        result["text"] = text
+    return result
 
 
 @contextmanager
 def _writer(
     project_root: Path, workspace_id: str, manifest_path: Path | None,
+    *, exclusive: bool = False,
 ) -> Iterator[Callable[..., Any]]:
-    """Run a bounded Beads mutation under backup and per-workspace shared locks."""
+    """Use a shared workspace lock, or exclusive for text read-modify-write."""
     from mcp_lab.artifacts import component_install_status
 
     with maintenance_lock():
         ensure_workspace_store(project_root, workspace_id, manifest_path=manifest_path)
         _, root = resolve_workspace(workspace_id)
-        with _workspace_store_lock(workspace_id, exclusive=False):
+        with _workspace_store_lock(workspace_id, exclusive=exclusive):
             store = workspace_store_path(workspace_id, root)
             executable = component_install_status(project_root, "beads", manifest_path=manifest_path)
             if executable is None:
@@ -785,12 +795,47 @@ def _persist_issue_prefix(store: Path, prefix: str) -> None:
         os.close(descriptor)
 
 
-def _task_projection(task: dict[str, Any]) -> dict[str, Any]:
-    fields = ("id", "title", "description", "status", "priority", "issue_type",
-              "assignee", "dependency_count", "dependencies")
+_TASK_PREVIEW_CHARS = 1000
+
+
+def _text_value(task: dict[str, Any], field: str) -> str:
+    value = task.get(field)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Beads returned invalid task text")
+    return value
+
+
+def _text_digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _task_text(task: dict[str, Any], field: str, offset: int, limit: int) -> dict[str, Any]:
+    if field not in ("description", "notes"):
+        raise ValueError("text_field must be description or notes")
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 3000:
+        raise ValueError("text offset must be non-negative and limit from 1 to 3000")
+    value = _text_value(task, field)
+    if offset > len(value):
+        raise ValueError("text offset exceeds task text length")
+    end = min(offset + limit, len(value))
+    return {"field": field, "content": value[offset:end], "offset": offset,
+            "next_offset": end if end < len(value) else None,
+            "length": len(value), "sha256": _text_digest(value)}
+
+
+def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
+    fields = (*_TASK_FIELDS, "dependencies")
     result = {field: task[field] for field in fields if field in task}
-    if isinstance(result.get("description"), str):
-        result["description"] = result["description"][:1000]
+    for field in ("description", "notes") if detailed else ("description",):
+        if not detailed and field not in task:
+            continue
+        value = _text_value(task, field)
+        result[field] = value[:_TASK_PREVIEW_CHARS]
+        result[field + "_truncated"] = len(value) > _TASK_PREVIEW_CHARS
+        result[field + "_sha256"] = _text_digest(value)
+        result[field + "_length"] = len(value)
     return result
 
 
@@ -888,7 +933,7 @@ def create_task(
             )
             if not matches:
                 raise OwnershipError("idempotency key already belongs to a different Beads task")
-            return {"created": False, "task": _task_projection(existing)}
+            return {"created": False, "task": _task_projection(existing, detailed=True)}
         code, out, err = run(
             "--actor", principal, "create", title,
             "--id", task_id, "--type", issue_type, "--priority", str(priority),
@@ -909,7 +954,7 @@ def create_task(
                     and existing.get("issue_type") == issue_type
                 )
                 if matches:
-                    return {"created": False, "task": _task_projection(existing)}
+                    return {"created": False, "task": _task_projection(existing, detailed=True)}
             detail = (err or out)[-1000:]
             raise OwnershipError(f"Beads create failed (exit {code}): {detail}")
         created = _owned_issue(run, task_id)
@@ -920,7 +965,7 @@ def create_task(
             or created.get("issue_type") != issue_type
         ):
             raise RuntimeError("Beads did not confirm the requested task content")
-        return {"created": True, "task": _task_projection(created)}
+        return {"created": True, "task": _task_projection(created, detailed=True)}
 
 
 def update_task(
@@ -935,9 +980,12 @@ def update_task(
     priority: int | None = None,
     title: str | None = None,
     description: str | None = None,
+    expected_description_sha256: str | None = None,
+    append_notes: str | None = None,
+    expected_notes_sha256: str | None = None,
     manifest_path: Path | None = None,
 ) -> dict[str, Any]:
-    """CAS-update native Beads task fields; closure remains dev_complete-only."""
+    """CAS-update task fields, using native append-notes for progress."""
     if not TASK_ID.fullmatch(task_id):
         raise ValueError("use a valid Beads task ID")
     if not isinstance(principal, str) or not principal:
@@ -953,21 +1001,45 @@ def update_task(
     if title is not None:
         title = _bounded_text(title, "task title", 256)
     if description is not None:
-        description = _bounded_text(description, "task description", 20_000)
-    if all(value is None for value in (status, priority, title, description)):
+        description = _bounded_text(description, "task description", _MAX_TASK_TEXT)
+    if append_notes is not None:
+        append_notes = _bounded_text(append_notes, "task note", 4000)
+    for value, digest, label in (
+        (description, expected_description_sha256, "description"),
+        (append_notes, expected_notes_sha256, "notes"),
+    ):
+        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError(f"expected_{label}_sha256 must be a SHA-256 digest")
+        if value is None and digest is not None:
+            raise ValueError(f"expected_{label}_sha256 requires a text update")
+        if value is not None and digest is None:
+            raise ValueError(f"text update requires expected_{label}_sha256; read dev_context first")
+    if all(value is None for value in (status, priority, title, description, append_notes)):
         raise ValueError("at least one task field must be updated")
-    with _writer(project_root, workspace_id, manifest_path) as run:
+    text_update = description is not None or append_notes is not None
+    # Serialize read/compare/native write among MCP Lab operations in this
+    # workspace, without globally serializing unrelated projects.
+    with _writer(project_root, workspace_id, manifest_path, exclusive=text_update) as run:
         current = _owned_issue(run, task_id)
         current_assignee = current.get("assignee") or ""
         if current.get("status") != expected_status or current_assignee != expected_assignee:
             raise OwnershipError("Beads task changed; refresh it and retry with the current status and assignee")
+        current_description = _text_value(current, "description")
+        current_notes = _text_value(current, "notes")
+        if description is not None and _text_digest(current_description) != expected_description_sha256:
+            raise OwnershipError("Beads description changed; refresh the exact task text")
+        if append_notes is not None and _text_digest(current_notes) != expected_notes_sha256:
+            raise OwnershipError("Beads notes changed; refresh before retrying the append")
+        if append_notes is not None and len(current_notes) + len(append_notes) + bool(current_notes) > _MAX_TASK_TEXT:
+            raise ValueError("task notes exceed the bounded text limit; archive or consolidate them explicitly")
         if (
             (status is None or current.get("status") == status)
             and (priority is None or current.get("priority") == priority)
             and (title is None or current.get("title") == title)
-            and (description is None or current.get("description", "") == description)
+            and (description is None or current_description == description)
+            and append_notes is None
         ):
-            return {"changed": False, "task": _task_projection(current)}
+            return {"changed": False, "task": _task_projection(current, detailed=True)}
         arguments = [
             "--actor", principal, "update", task_id,
             "--if-status", expected_status, "--if-assignee", expected_assignee,
@@ -980,6 +1052,8 @@ def update_task(
             arguments.extend(["--title", title])
         if description is not None:
             arguments.extend(["--description", description])
+        if append_notes is not None:
+            arguments.extend(["--append-notes", append_notes])
         arguments.append("--json")
         code, out, err = run(*arguments)
         if code == 13:
@@ -991,10 +1065,14 @@ def update_task(
             (status is not None and updated.get("status") != status)
             or (priority is not None and updated.get("priority") != priority)
             or (title is not None and updated.get("title") != title)
-            or (description is not None and updated.get("description", "") != description)
+            or (description is not None and _text_value(updated, "description") != description)
+            or (append_notes is not None and description is None
+                and _text_value(updated, "description") != current_description)
+            or (append_notes is not None and _text_value(updated, "notes") !=
+                (current_notes + "\n" if current_notes else "") + append_notes)
         ):
             raise RuntimeError("Beads did not confirm the requested task update")
-        return {"changed": True, "task": _task_projection(updated)}
+        return {"changed": True, "task": _task_projection(updated, detailed=True)}
 
 
 def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[tuple[str, str]]:

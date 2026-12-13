@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import multiprocessing
 import os
@@ -63,6 +64,9 @@ class FakeBeads:
                 task["title"] = values["--title"]
             if "--description" in values:
                 task["description"] = values["--description"]
+            if "--append-notes" in values:
+                old = task.get("notes") or ""
+                task["notes"] = (old + "\n" if old else "") + values["--append-notes"]
             return 0, "{}", ""
         if args[0] == "dep":
             operation = args[1]
@@ -805,6 +809,7 @@ class BeadsAuthoringTests(unittest.TestCase):
             expected_assignee="",
             title="Revised task title",
             description="Revised task description.",
+            expected_description_sha256=result["task"]["description_sha256"],
         )
         self.assertEqual(revised["task"]["title"], "Revised task title")
         self.assertEqual(revised["task"]["description"], "Revised task description.")
@@ -818,6 +823,47 @@ class BeadsAuthoringTests(unittest.TestCase):
                 expected_assignee="",
                 status="blocked",
             )
+
+    def test_long_task_text_pages_and_notes_preserve_requirements(self):
+        created = self.create()
+        task_id = created["task"]["id"]
+        task = self.fake.tasks[task_id]
+        original = "Ж" * 1500 + "original tail"
+        task["description"] = original
+        view = beads._task_projection(task)
+        self.assertTrue(view["description_truncated"])
+        self.assertEqual(len(view["description"]), 1000)
+        self.assertEqual(view["description_sha256"], hashlib.sha256(original.encode()).hexdigest())
+        first = beads._task_text(task, "description", 0, 1000)
+        last = beads._task_text(task, "description", first["next_offset"], 1000)
+        self.assertEqual(first["content"] + last["content"], original)
+        self.assertEqual(first["sha256"], last["sha256"])
+        self.assertIsNone(last["next_offset"])
+        args = (self.project_root, self.workspace_id, task_id, "mcp-lab-test-agent")
+        guard = {"expected_status": "open", "expected_assignee": ""}
+        with self.assertRaisesRegex(ValueError, "expected_description_sha256"):
+            beads.update_task(*args, **guard, description=view["description"])
+        with self.assertRaisesRegex(beads.OwnershipError, "description changed"):
+            beads.update_task(*args, **guard, description="replacement", expected_description_sha256="a"*64)
+        self.assertEqual(task["description"], original)
+        result = beads.update_task(*args, **guard, append_notes="first progress",
+                                   expected_notes_sha256=created["task"]["notes_sha256"])
+        self.assertEqual(task["description"], original)
+        self.assertEqual(result["task"]["notes"], "first progress")
+        with self.assertRaisesRegex(beads.OwnershipError, "notes changed"):
+            beads.update_task(*args, **guard, append_notes="first progress",
+                              expected_notes_sha256=created["task"]["notes_sha256"])
+        result = beads.update_task(*args, **guard, append_notes="second progress",
+                                   expected_notes_sha256=result["task"]["notes_sha256"])
+        self.assertEqual(result["task"]["notes"], "first progress\nsecond progress")
+        self.assertEqual(task["description"], original)
+
+    def test_task_text_rejects_bad_pagination(self):
+        task = {"description": "abcdef"}
+        for field, offset, limit in (("title",0,10), ("description",-1,10),
+                                     ("description",7,10), ("description",0,3001)):
+            with self.subTest(field=field, offset=offset, limit=limit), self.assertRaises(ValueError):
+                beads._task_text(task, field, offset, limit)
 
     def test_update_cannot_close_a_task_around_verified_completion(self):
         created = self.create()
