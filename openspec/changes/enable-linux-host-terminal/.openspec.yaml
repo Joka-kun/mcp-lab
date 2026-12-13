@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-13
+goal: Run scoped terminal commands on the deployment and LAN Linux hosts as the
+  operator via harness-approved tools.

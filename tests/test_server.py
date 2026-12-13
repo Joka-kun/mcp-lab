@@ -37,6 +37,9 @@ _BASE_TOOLS = {
 
     "workspace_unregister_preview",
     "host_diagnostics",
+    "host_targets",
+    "host_terminal",
+    "host_sudo",
     "docker_inventory",
     "codebase_search",
     "codebase_trace",

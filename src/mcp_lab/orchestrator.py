@@ -1001,6 +1001,7 @@ def work_queue(
     import signal
     import sys
     import threading
+    from collections import OrderedDict
     from itertools import chain
     from mcp_lab.broker import query_broker_capacity
 
@@ -1049,7 +1050,7 @@ def work_queue(
     failed = 0
     scan: Iterator[str] | None = None
     scan_done = False
-    deferred: list[str] = []  # skipped runs regain priority next cycle
+    deferred: OrderedDict[str, None] = OrderedDict()  # skipped runs regain priority next cycle
     next_admission = 0.0
     try:
         with _exclusive_operation(
@@ -1063,9 +1064,7 @@ def work_queue(
                     except _queue.Empty:
                         break
                     active.pop(run_id, None)
-                    if run_id in deferred:
-                        # A completed run must not re-enter from the deferred list.
-                        deferred.remove(run_id)
+                    deferred.pop(run_id, None)
                     if isinstance(outcome, BaseException):
                         raise outcome
                     failed |= outcome
@@ -1139,7 +1138,7 @@ def work_queue(
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
-                    skipped: list[str] = []
+                    skipped: OrderedDict[str, None] = OrderedDict()
                     while not stopping:
                         if desired and len(active) >= desired:
                             break
@@ -1148,7 +1147,7 @@ def work_queue(
                         if deferred:
                             # Skipped runs regain priority before new ones,
                             # so large runs are not starved by small ones.
-                            run_id = deferred.pop(0)
+                            run_id, _ = deferred.popitem(last=False)
                         elif scan is not None:
                             try:
                                 run_id = next(scan)
@@ -1158,6 +1157,8 @@ def work_queue(
                                 break
                         else:
                             break
+                        if run_id in skipped or run_id in active:
+                            continue
                         budget, cpus = _budgets_for(run_id)
                         if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES:
                             active[run_id] = (
@@ -1175,8 +1176,11 @@ def work_queue(
                             thread.start()
                         else:
                             # Skip without blocking the queue behind it.
-                            skipped.append(run_id)
-                    deferred = deferred + skipped
+                            skipped[run_id] = None
+                    if not deferred:
+                        deferred = skipped
+                    else:
+                        deferred.update(skipped)
 
                 # Exit decisions.
                 if once and not active and (scan is None or deferred):
@@ -1189,9 +1193,7 @@ def work_queue(
                     except _queue.Empty:
                         continue
                     active.pop(run_id, None)
-                    if run_id in deferred:
-                        # A completed run must not re-enter from the deferred list.
-                        deferred.remove(run_id)
+                    deferred.pop(run_id, None)
                     if isinstance(outcome, BaseException):
                         raise outcome
                     failed |= outcome

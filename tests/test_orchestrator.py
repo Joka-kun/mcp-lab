@@ -644,6 +644,55 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             self.assertEqual(work_queue(once=True), 0)
         self.assertEqual(work_queue(once=True), 0)
 
+    def test_queue_skips_duplicate_blocked_ids_and_dispatches_fitting_run(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        executed = []
+        budget_calls = []
+
+        def budgets(run_id):
+            budget_calls.append(run_id)
+            return (2 * 1024**3, 1.0) if run_id == "blocked" else (512 * 1024**2, 1.0)
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["blocked"] * 2048 + ["fits"]),
+            patch("mcp_lab.orchestrator._budgets_for", side_effect=budgets),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=lambda run_id, *_a, **_k: (
+                executed.append(run_id) or {"status": "verified"}
+            )),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+        ):
+            capacity = ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
+            self.assertEqual(work_queue(once=True, jobs=1, capacity=lambda: capacity), 0)
+
+        self.assertEqual(executed, ["fits"])
+        # One probe per cycle. The completed job frees a slot for a retry.
+        self.assertEqual(budget_calls, ["blocked", "fits", "blocked"])
+
+    def test_queue_can_retry_runs_on_a_fresh_scan(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        class EndOfScans(Exception):
+            pass
+
+        capacity = ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", side_effect=[
+                ["retry-me"], ["retry-me"], EndOfScans,
+            ]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=[
+                {"status": "queued"}, {"status": "verified"},
+            ]) as resume,
+            patch("mcp_lab.orchestrator._budgets_for", return_value=(1024, 1.0)),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+            patch("mcp_lab.orchestrator.time.sleep"),
+            self.assertRaises(EndOfScans),
+        ):
+            work_queue(jobs=1, capacity=lambda: capacity)
+        self.assertEqual([call.args[0] for call in resume.call_args_list], ["retry-me", "retry-me"])
+
     def test_dispatcher_limits_concurrency_to_capacity_and_refills(self):
         # One thread per actively running run; queued runs get none. The
         # capacity bounds concurrency and every run still completes.

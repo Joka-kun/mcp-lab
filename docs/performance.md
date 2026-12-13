@@ -533,3 +533,43 @@ A synthetic 50 MiB executable fixture was measured after warming the file in the
 | Cached identity verification | 400 | 0.0062 ms | 0.0095 ms |
 
 The helper-level p50 is approximately 6,207× lower on an unchanged file. This does not include the full component manifest/receipt/status path, is not a mini-PC measurement, and does not qualify the cache for deployment. Regression coverage verifies a same-size rewrite with restored mtime is re-hashed and rejected against the pinned digest. The cache is process-local and bounded; a process restart causes a fresh full hash.
+
+## Deferred queue measurement
+
+On 2026-12-13 the terminal candidate and base `60edd118` ran under Python
+3.12.16 on the same Linux workstation. Each sample called `work_queue` for
+three scans of the same distinct IDs with zero capacity. A fixed in-memory
+budget lookup and no-op idle delay isolate dispatch bookkeeping. No Docker,
+database or real job time is included. Seven samples gave these medians.
+
+| Queued IDs | Base (ms) | Candidate (ms) |
+| ---: | ---: | ---: |
+| 2,048 | 1.50 | 1.34 |
+| 8,192 | 15.68 | 5.34 |
+| 16,384 | 36.36 | 11.07 |
+
+The scheduler now removes the first deferred ID in constant time and avoids
+repeating budget lookups when the same ID occurs in one cycle. A new scan
+can admit a previously deferred job. Use the queue tests to verify ordering
+and retries. Do not treat these microbenchmarks as Worker throughput.
+
+## Sixteen cold stdio clients
+
+The same candidate ran the existing sixteen-process initialize, list-tools
+and status test twice per setup on 2026-12-13. Each setup used a separate
+disposable Python 3.12 container with one CPU, 2 GiB of memory, a 64-task
+limit, no network and a new state directory for each run. Times include
+the unittest process. Preparation time is excluded.
+
+| Bytecode prepared before launch | Run 1 (s) | Run 2 (s) |
+| --- | ---: | ---: |
+| Existing read-only image | 54.01 | 53.84 |
+| Copied virtual environment only | 41.88 | 41.58 |
+| Virtual environment and standard library, temporary cache prefix | 31.49 | 31.46 |
+
+All six runs passed. The container counters recorded no OOM kills or
+process-limit failures. The earlier review disconnect during initialization
+did not reproduce here. These are isolated setup comparisons, with different
+cache locations. The Dockerfile prepares both libraries during build, so
+clients can reuse bytecode on the read-only filesystem. Recheck the built
+image separately before attributing the same speedup to a deployment.

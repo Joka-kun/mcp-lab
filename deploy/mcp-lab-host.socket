@@ -1,0 +1,13 @@
+[Unit]
+Description=MCP Lab host terminal Unix socket
+
+[Socket]
+ListenStream=%h/.local/state/mcp-lab/hosts/local.sock
+Accept=yes
+MaxConnections=8
+DirectoryMode=0700
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

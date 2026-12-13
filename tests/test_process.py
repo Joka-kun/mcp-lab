@@ -59,6 +59,45 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                 max_stream_output_bytes=100,
             )
 
+    def test_large_stdin_and_simultaneous_output_are_drained_without_deadlock(self):
+        size = 200_000
+        source = (
+            "import sys; sys.stdout.buffer.write(b'o' * 200000); "
+            "sys.stderr.buffer.write(b'e' * 200000); "
+            "data = sys.stdin.buffer.read(); "
+            "sys.stdout.buffer.write(str(len(data)).encode())"
+        )
+        result = self.run_python(
+            source,
+            input=b"i" * size,
+            max_total_output_bytes=400_010,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(len(result.stdout), size + len(str(size)))
+        self.assertEqual(len(result.stderr), size)
+
+    def test_blocked_stdin_writer_obeys_process_deadline(self):
+        with self.assertRaisesRegex(ProcessRunnerError, "timed out"):
+            run_bounded_process(
+                [sys.executable, "-I", "-S", "-c", "import time; time.sleep(5)"],
+                cwd=self.root,
+                environment=self.environment,
+                timeout_seconds=0.1,
+                input=b"x" * 2_000_000,
+                max_total_output_bytes=1024,
+            )
+
+    def test_tail_capture_keeps_bounded_marked_tail(self):
+        result = self.run_python(
+            "import sys; sys.stdout.write('x' * 1000)",
+            max_stream_output_bytes=40,
+            capture_tail=True,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertLessEqual(len(result.stdout.encode()), 40)
+        self.assertTrue(result.stdout.startswith("[... output truncated ...]"))
+        self.assertTrue(result.stdout.endswith("x" * (40 - len("[... output truncated ...]\\n"))))
+
     def test_timeout_is_enforced(self):
         with self.assertRaisesRegex(ProcessRunnerError, "timed out"):
             run_bounded_process(
