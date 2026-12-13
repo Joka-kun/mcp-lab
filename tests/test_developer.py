@@ -186,6 +186,65 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified", result)
         return {"run_id": result["run_id"], "attempt_id": first["attempt_id"]}
 
+    def test_claim_infers_unique_project_and_passes_profile_memory(self):
+        project = SimpleNamespace(id="project-1", workspace_id=self.workspace)
+        with patch("mcp_lab.projects.list_projects", return_value=[project]):
+            first = developer.claim_task(
+                self.TASK, self.workspace, "mcplab-session-a", "fixture",
+                ["/usr/local/bin/python"], executor="/opt/fixture", memory_bytes=2048,
+            )
+        stored = get_run(first["run_id"])
+        self.assertEqual(stored["project_id"], "project-1")
+        self.assertEqual(stored["resource_memory_bytes"], 2048)
+        context = developer.run_context(first["run_id"])
+        self.assertEqual(context["project_id"], "project-1")
+        self.assertEqual(context["handoff"], {
+            "tool": "dev_submit_patch", "run_id": first["run_id"],
+            "task_id": self.TASK, "workspace_id": self.workspace,
+            "project_id": "project-1", "base_commit": stored["base_commit"],
+            "spec_change": None,
+        })
+
+    def test_project_mismatch_and_ambiguity_fail_before_beads_claim(self):
+        other = SimpleNamespace(id="other-project", workspace_id="another-workspace")
+        with patch("mcp_lab.projects.get_project", return_value=other):
+            with self.assertRaisesRegex(ValueError, "different workspace"):
+                self.claim(project_id="other-project")
+        self.assertFalse(self.beads.commands("--claim"))
+        projects = [
+            SimpleNamespace(id="project-a", workspace_id=self.workspace),
+            SimpleNamespace(id="project-b", workspace_id=self.workspace),
+        ]
+        with patch("mcp_lab.projects.list_projects", return_value=projects):
+            with self.assertRaisesRegex(ValueError, "multiple registered projects"):
+                self.claim()
+        self.assertFalse(self.beads.commands("--claim"))
+
+    def test_reclaim_preserves_submission_project_and_memory(self):
+        project = SimpleNamespace(id="project-1", workspace_id=self.workspace)
+        with patch("mcp_lab.projects.list_projects", return_value=[project]):
+            first = self.claim(memory_bytes=4096)
+        self.beads.lease_expired = True
+        with patch("mcp_lab.projects.list_projects", return_value=[]):
+            second = self.claim("mcplab-session-b", memory_bytes=8192)
+        self.assertEqual(second["status"], "reclaimed")
+        stored = get_run(first["run_id"])
+        self.assertEqual(stored["project_id"], "project-1")
+        self.assertEqual(stored["resource_memory_bytes"], 4096)
+
+    def test_operator_test_profile_rejects_invalid_memory(self):
+        for value in (None, True, 0, -1, 1.5, "1024"):
+            profile = {
+                "worker_image": "mcp-lab:test-worker",
+                "check": ["/usr/local/bin/python"],
+                "memory_bytes": value,
+            }
+            with self.subTest(value=value), patch.dict(
+                os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps({"unit": profile})},
+            ):
+                with self.assertRaisesRegex(ValueError, "memory_bytes must be a positive integer"):
+                    developer.resolve_test_profile("unit")
+
     def test_claim_records_native_ownership_on_the_run(self):
         first = self.claim(agent_id="helper-label")
         self.assertEqual(first["status"], "claimed")
