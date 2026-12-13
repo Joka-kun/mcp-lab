@@ -836,6 +836,9 @@ def review_run(
             with _workflow_scratch(directory) as scratch:
                 checkout, home, patch, tree = _snapshot(directory, scratch, run)
                 verified_patch = _read_patch(patch)
+                # Reuse the check bound to the run, not the current default.
+                check_file = scratch / "review-check.json"
+                _write(check_file, json.dumps(run["check"]).encode("utf-8"))
                 result = _launch(
                     [reviewer], checkout, home, image=run.get("worker_image"),
                     memory_bytes=run.get("resource_memory_bytes"),
@@ -844,6 +847,7 @@ def review_run(
                     expected_tree=tree,
                     MCP_LAB_REQUEST_FILE=str(directory / "request.txt"),
                     MCP_LAB_PATCH_FILE=str(patch),
+                    MCP_LAB_CHECK_FILE=str(check_file),
                 )
                 _write(stage / "review.stdout.txt", result.stdout.encode())
                 _write(stage / "review.stderr.txt", result.stderr.encode())

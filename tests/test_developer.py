@@ -710,6 +710,18 @@ class CheckExcerptTests(unittest.TestCase):
         self.assertNotIn("/private/path", summary)
         self.assertNotIn("traceback", summary)
 
+    def test_known_discovery_diagnostics_are_safe_and_actionable(self):
+        for marker, reason in (
+            ("MCP_LAB_CHECK_DISCOVERY_FAILED", "test discovery failed"),
+            ("MCP_LAB_CHECK_NO_TESTS", "no tests discovered"),
+            ("MCP_LAB_CHECK_ALL_SKIPPED", "all tests skipped"),
+        ):
+            with self.subTest(marker=marker):
+                summary = developer._unittest_failure_summary(1, "SECRET /private/path\n" + marker + "\n")
+                self.assertIn(reason, summary)
+                self.assertNotIn("SECRET", summary)
+                self.assertNotIn("/private/path", summary)
+
     def test_failed_non_unittest_check_has_fixed_generic_summary(self):
         with tempfile.TemporaryDirectory() as temporary:
             (Path(temporary) / "check.stdout.txt").write_text(

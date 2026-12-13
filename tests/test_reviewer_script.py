@@ -65,11 +65,18 @@ class ReviewerScriptTests(unittest.TestCase):
             ["git", *args], cwd=self.repo, capture_output=True, text=True, timeout=30,
         )
 
-    def run_reviewer(self, patch_applied: bool, patch: str | None = _FAILING_PATCH):
+    def run_reviewer(self, patch_applied: bool, patch: str | None = _FAILING_PATCH, *, check=None, include_check=True):
         if patch is not None:
             self.patch.write_text(patch)
         environment = dict(os.environ)
         environment.pop("MCP_LAB_PATCH_FILE", None)
+        environment.pop("MCP_LAB_CHECK_FILE", None)
+        if include_check:
+            recorded = self.repo / "check.json"
+            recorded.write_text(json.dumps(check if check is not None else [
+                sys.executable, "-m", "unittest", "discover", "-s", "tests",
+            ]))
+            environment["MCP_LAB_CHECK_FILE"] = str(recorded)
         if patch_applied:
             applied = self.git("apply", "--", str(self.patch))
             self.assertEqual(applied.returncode, 0, applied.stderr)
@@ -94,6 +101,31 @@ class ReviewerScriptTests(unittest.TestCase):
         verdict = json.loads(result.stdout)
         self.assertEqual(verdict["decision"], "changes_requested")
         self.assertTrue(verdict["summary"].strip())
+
+    def test_replays_selected_check_instead_of_python_default(self):
+        result = self.run_reviewer(patch_applied=True, patch=_FAILING_PATCH,
+                                   check=[sys.executable, "-c", "print('custom check ran')"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["decision"], "approved")
+        self.assertIn("custom check ran", verdict["summary"])
+
+    def test_selected_check_failure_is_not_masked_by_passing_python_suite(self):
+        result = self.run_reviewer(patch_applied=True, patch=_PASSING_PATCH,
+                                   check=[sys.executable, "-c", "raise SystemExit(7)"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["decision"], "changes_requested")
+
+    def test_missing_check_fails_closed(self):
+        result = self.run_reviewer(patch_applied=True, patch=_PASSING_PATCH, include_check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "")
+
+    def test_shell_check_is_refused(self):
+        result = self.run_reviewer(patch_applied=True, patch=_PASSING_PATCH,
+                                   check=["/bin/sh", "-c", "exit 0"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "")
 
     def test_fails_closed_when_patch_is_not_applied(self):
         result = self.run_reviewer(patch_applied=False)

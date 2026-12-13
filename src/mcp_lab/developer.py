@@ -451,6 +451,14 @@ _UNITTEST_FAILURE = re.compile(
 
 
 def _unittest_failure_summary(code: int, tail: str) -> str | None:
+    reasons = {
+        "MCP_LAB_CHECK_DISCOVERY_FAILED": "test discovery failed; select a matching operator-approved profile",
+        "MCP_LAB_CHECK_NO_TESTS": "no tests discovered",
+        "MCP_LAB_CHECK_ALL_SKIPPED": "all tests skipped",
+    }
+    for line in tail.splitlines():
+        if line in reasons:
+            return f"Check failed (exit code {code}): {reasons[line]}."
     counts = _UNITTEST_COUNTS.search(tail)
     if counts is None:
         return None
