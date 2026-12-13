@@ -111,11 +111,17 @@ class HostTerminalTests(HermeticStateMixin, unittest.TestCase):
 
 
 class HostToolTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, {"MCP_LAB_HOST_GATEWAY": "", "MCP_LAB_HOST_SOCKETS": "{}"}))
+
     async def test_only_full_connections_can_reach_hosts(self):
         calls = [
             ("host_targets", {"target": "one"}),
             ("host_terminal", {"target": "one", "program": "pwd", "args": []}),
             ("host_sudo", SUDO_TOOL_ARGS),
+            ("host_add", {"target": "desk", "ssh": "user@desk"}),
+            ("host_remove", {"target": "desk", "confirmed": True}),
         ]
         with patch.object(host, "request") as send:
             for flags in ({"read_only": True}, {"project_management": True}):
@@ -136,11 +142,61 @@ class HostToolTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(host.HostError):
                     host.sockets()
 
+    async def test_enrollment_helpers_use_one_configured_socket(self):
+        env = {"MCP_LAB_HOST_SOCKETS": '{"local":"/tmp/local.sock"}', "MCP_LAB_HOST_GATEWAY": "/tmp/local.sock"}
+        with patch.dict(os.environ, env), patch.object(host, "_exchange") as send:
+            async with Client(create_server()) as client:
+                send.return_value = {"ok": True, "targets": ["Мой ПК"]}
+                result = await client.call_tool("host_targets", {})
+                self.assertEqual(result.structured_content["targets"], ["local", "Мой ПК"])
+                send.assert_awaited_once_with("/tmp/local.sock", {"action": "devices"}, 5)
+                send.reset_mock()
+                send.return_value = {"ok": True, "target": "desk"}
+                result = await client.call_tool("host_add", {"target": "desk", "ssh": "me@desk"})
+                self.assertFalse(result.is_error)
+                self.assertEqual(send.await_args.args[:2], ("/tmp/local.sock", {
+                    "action": "add", "target": "desk", "ssh": "me@desk",
+                }))
+                await client.call_tool("host_terminal", {"target": "desk", "program": "id", "args": []})
+                entry = send.await_args.args[1]
+                self.assertEqual((entry["target"], entry["action"], entry["request"]["program"]),
+                                 ("desk", "remote", "id"))
+                await client.call_tool("host_targets", {"target": "local"})
+                self.assertEqual(send.await_args.args[1], {"action": "list"})
+                await client.call_tool("host_remove", {"target": "desk", "confirmed": True})
+                self.assertEqual(send.await_args.args[1], {"action": "remove", "target": "desk", "confirmed": True})
+                send.reset_mock()
+                for op, args in (
+                    ("host_add", {"target": "local", "ssh": "desk"}),
+                    ("host_remove", {"target": "local", "confirmed": True}),
+                    ("host_remove", {"target": "desk"}),
+                    ("host_remove", {"target": "desk", "confirmed": "true"}),
+                ):
+                    self.assertTrue((await client.call_tool(op, args)).is_error, op)
+                send.assert_not_awaited()
+
+    async def test_unavailable_gateway_never_reroutes_or_hides_local(self):
+        env = {"MCP_LAB_HOST_SOCKETS": '{"local":"/tmp/local.sock"}'}
+        with patch.dict(os.environ, env), patch.object(host, "_exchange") as send:
+            with self.assertRaises(host.HostError):
+                await host.request("new", {"action": "add", "ssh": "new"})
+            send.assert_not_awaited()
+            os.environ["MCP_LAB_HOST_GATEWAY"] = "/tmp/gateway.sock"
+            send.side_effect = host.HostError("offline")
+            reply = await host.request(None, {"action": "devices"})
+            self.assertEqual(reply["targets"], ["local"])
+            self.assertIn("warning", reply)
+            with self.assertRaises(host.HostError):
+                await host.request("desk", {"action": "list"})
+            self.assertTrue(all(call.args[0] == "/tmp/gateway.sock" for call in send.await_args_list))
+
     async def test_harness_approval_is_not_a_tool_argument(self):
         messages = []
+        elicitation_schemas = []
 
         async def answer(_context, params):
             messages.append(params.message)
+            elicitation_schemas.append(params.model_dump(by_alias=True)["requestedSchema"])
             return ElicitResult(action="accept", content={"approved": True})
 
         preview = host.execute({"action": "preview", **PRIVILEGED})
@@ -152,12 +208,19 @@ class HostToolTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
         for mode in ("auto", "legacy"):
             with self.subTest(mode=mode), patch.object(host, "request", side_effect=send) as sent:
                 messages.clear()
+                elicitation_schemas.clear()
                 async with Client(create_server(), mode=mode, elicitation_callback=answer) as client:
                     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                     self.assertEqual(set(tools["host_sudo"].input_schema["properties"]), {"program", "target", "args"})
                     result = await client.call_tool("host_sudo", SUDO_TOOL_ARGS)
                     self.assertFalse(result.is_error, result.content)
                 self.assertEqual(len(messages), 1)
+                self.assertEqual(len(elicitation_schemas), 1)
+                schema = elicitation_schemas[0]
+                self.assertEqual(set(schema), {"type", "properties", "required"})
+                self.assertNotIn("title", schema)
+                self.assertEqual(schema["required"], ["approved"])
+                self.assertEqual(schema["properties"]["approved"]["type"], "boolean")
                 for text in ("one", "id", "/usr/bin/id", "-u"):
                     self.assertIn(text, messages[0])
                 calls = [c.args for c in sent.await_args_list if c.args[1].get("action") == "sudo"]
@@ -178,6 +241,10 @@ class HostToolTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     else:
                         result = await client.call_tool("host_sudo", SUDO_TOOL_ARGS)
                         self.assertTrue(result.is_error)
+                        injected = await client.call_tool(
+                            "host_sudo", {**SUDO_TOOL_ARGS, "consent": {"approved": True}},
+                        )
+                        self.assertTrue(injected.is_error)
                 self.assertFalse(any(c.args[1].get("action") == "sudo" for c in send.await_args_list))
 
     async def test_unknown_hosts_and_malformed_replies_do_not_fall_back(self):

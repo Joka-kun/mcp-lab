@@ -511,6 +511,42 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     return ""
 
 
+def _handoff_tool(run: dict[str, Any], principal: str | None) -> str:
+    """Choose the next safe operation without renewing ownership or exposing tokens."""
+    if run.get("beads_outcome"):
+        return "dev_results"
+
+    status = run.get("status")
+    if status == "awaiting_candidate":
+        mutation = "dev_submit_patch"
+    elif status in {"failed", "interrupted"}:
+        mutation = "dev_resume"
+    elif status == "verified":
+        attempts = run.get("attempts") or []
+        tree = attempts[-1].get("verified_tree") if attempts else None
+        if not tree:
+            return "dev_results"
+        review = run.get("review") or {}
+        delivery = run.get("delivery") or {}
+        local = run.get("local_publication") or {}
+        if review.get("decision") != "approved" or review.get("verified_tree") != tree:
+            mutation = "dev_review"
+        elif delivery.get("pull_request") or local:
+            if (delivery and delivery.get("tree") != tree) or (
+                local and (local.get("status") != "published" or local.get("tree_sha") != tree)
+            ):
+                return "dev_results"
+            mutation = "dev_complete"
+        else:
+            return "dev_publish_preview"
+    else:
+        return "dev_results"
+
+    if principal is not None and principal != run.get("beads_principal"):
+        return "dev_claim"
+    return mutation
+
+
 def run_context(
     target: str, *, principal: str | None = None, workspace_id: str | None = None,
 ) -> dict[str, Any]:
@@ -543,7 +579,7 @@ def run_context(
             "ownership": _ownership_view(run, principal),
             "check_excerpt": _check_excerpt(run_id, run),
             "handoff": {
-                "tool": "dev_submit_patch",
+                "tool": _handoff_tool(run, principal),
                 "run_id": run_id,
                 "task_id": run.get("beads_task"),
                 "workspace_id": run.get("workspace_id"),

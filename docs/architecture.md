@@ -1,6 +1,6 @@
 # MCP Lab — Target Architecture
 
-**Status:** Standalone greenfield product in active implementation.  
+**Status** Standalone product with a deployed Compose runtime.
 **Decision records:** ADR 0008, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0013, ADR 0014, ADR 0016, ADR 0018, ADR 0021, ADR 0022, ADR 0023, ADR 0024, ADR 0026, ADR 0027 and proposed ADR 0028.
 
 ## 1. Objective
@@ -25,11 +25,11 @@ Build the smallest self-hosted platform that provides one coherent MCP product s
                                      Superpowers (agent-side)
 ~~~
 
-This diagram includes planned connectivity. The shipped Core runs as one stdio process, with a standalone Compose package. Tunnel and remote-client acceptance are tracked in the roadmap. Split a process or container only for a real dependency, state or privilege boundary.
+Core serves stdio sessions. The official tunnel and direct Codex connection were verified against the deployed Compose runtime. See the [roadmap](../ROADMAP.md). Split a process or container only for a real dependency, state or privilege boundary.
 
 The hardened execution path is a privilege chain, not a convenience hop:
 MCP clients → Core (MCP tools, coordinator, queues, SQLite journal; no Docker
-socket) → Broker sidecar (target: separate non-root Compose service, UDS 0600
+socket) → Broker sidecar (separate non-root Compose service, UDS 0600
 + SO_PEERCRED, rootless Docker socket, image allowlist, aggregate resource
 admission, checkout provenance binding, audit) → isolated Docker Workers.
 Core and Broker must use the same immutable image revision and identical
@@ -49,7 +49,7 @@ and [execution-broker.md](execution-broker.md).
 MCP Lab is its own self-hosted control plane and the complete replacement for the previous Home Lab product. It must install, configure, diagnose, update, back up and recover itself without a preinstalled Home Lab or another host-management product.
 
 Its authorities are explicit:
-- Git owns source history. The roadmap and OpenSpec track development of the MCP Lab repository itself. In projects managed by MCP Lab, the task provider is selected per project and defaults to local records.
+- Git owns source history. The roadmap and OpenSpec track development of the MCP Lab repository itself. In projects managed by MCP Lab, Beads owns tasks and dependencies. SQLite stores execution history and workspace metadata.
 - MCP Lab owns installation state, workspace metadata, configuration, profiles, component lifecycle, policy, health, audit, backup and recovery.
 - OpenSpec owns change specifications and lifecycle.
 - Codebase Memory owns its derived code graph; MCP Lab owns freshness receipts and access gating.
@@ -128,7 +128,7 @@ Local agents connect over stdio. For a first ChatGPT connection, bind the pinned
 
 Core diagnostics describe the process namespace. The typed [infrastructure operations](infrastructure.md) use registered targets, grants and a SQLite action journal. Privileged and destructive actions require confirmation. [ADR 0026](adr/0026-unified-infrastructure-control-plane.md) describes the control plane.
 
-The optional [Linux terminal](host-terminal.md) grants every trusted full client the selected user's operating-system authority. See [ADR 0029](adr/0029-linux-host-access.md). A full MCP connection addresses a configured Unix socket. For LAN devices, the operator forwards that socket over host-key-checked OpenSSH. The selected user service resolves the program and runs it through the same bounded supervisor as other native commands. It creates no Worker and consumes no Docker or project credentials. No host filesystems, SSH keys, network or Docker socket are added to Core. Terminal grants live in host configuration, independent of the infrastructure journal. A target granted for one interface does not acquire access through the other.
+The optional [Linux terminal](host-terminal.md) grants every trusted full client the selected user's operating-system authority. See [ADR 0029](adr/0029-linux-host-access.md). A full MCP connection addresses a configured Unix socket. The installation account can add a named SSH destination through the optional gateway. It verifies the login, stores the mapping privately and sends the same short-lived helper over pinned OpenSSH when needed. Existing forwarded sockets still work. The selected user service resolves the program and runs it through the same bounded supervisor as other native commands. It creates no Worker and consumes no Docker or project credentials. No host filesystems, SSH keys, network or Docker socket are added to Core. Terminal grants live in host configuration, independent of the infrastructure journal. A target granted for one interface does not acquire access through the other.
 
 ## 10. Performance and reliability
 
@@ -141,6 +141,15 @@ The workspace registry uses the Python standard-library SQLite driver, indexed u
 ## 11. Current implementation boundary
 
 The Core, CLI, wheel and standalone Compose runtime ship on `main`. The workspace registry, bounded OpenSpec lifecycle and freshness-gated Codebase Memory Scout integration have native smoke coverage. See the roadmap for verification and remaining production acceptance.
+
+## Simplifying the client workflow
+
+Start with `project_list` to identify a saved project and its workspace. Use `workspace_list` for unattached directories. Use `dev_queue` to locate a recent run, then `dev_context` with its ID to continue from recorded state. The handoff suggests inspection for running or closed work, review for a verified change and preview for a reviewed tree. A read never acquires the task, approves a command or publishes code. Use the existing claim operation to recover ownership when appropriate. Keep one MCP catalog across profiles and enforce permissions on every call.
+
+- Core handles MCP sessions and state. Broker alone controls Worker execution. Both use the same release. A separate Docker daemon may need its own copy of the Worker image.
+- Git owns source, Beads owns task dependencies and SQLite records attempts. OpenSpec is for significant requirements and decisions. Codebase Memory is a derived index. Superpowers runs in the harness. A small isolated fix can use a short plan and the same verification path.
+- Keep remote collaboration in the connected GitHub integration. [GitHub MCP](https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md) illustrates grouping tools by capability. [Coder](https://coder.com/docs/coder-agents) provisions managed agent workspaces and [Dagger](https://docs.dagger.io/getting-started/introduction/) provides a container execution engine. Neither is required to continue a task from a chat using the existing isolated Worker.
+- Prefer reusing an initialized MCP session. On revision `df95eb4a`, three local Compose launches using the tunnel command gave median initialization of 535 ms and `tools/list` of 5.3 ms for 66 tools (44,189 compact JSON bytes). First `lab_status` was 331 ms. In a separate profile, binary hashing took 282 of 326 ms. Eight subsequent calls in one process had a median of 16.8 ms. These measurements exclude the ChatGPT network round trip. Keep full digest checks and the process-local file identity cache. Five paired trials of a three-thread integrity scan increased warm median time from 3.3 to 6.8 ms, so the scan stays serial.
 
 ## 12. Development workflow
 

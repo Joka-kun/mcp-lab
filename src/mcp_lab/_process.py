@@ -137,6 +137,7 @@ def run_bounded_process(
     capture_tail: bool = False,
     stdout_errors: str = "replace",
     cancel_fd: int | None = None,
+    keep_stdin_open: bool = False,
 ) -> ProcessResult:
     """Run fixed argv without a shell, draining both pipes under strict bounds.
 
@@ -144,6 +145,8 @@ def run_bounded_process(
     policy, domain-specific error mapping and the chosen output limits.
     With capture_tail the per-stream bound limits retention only. A total
     output limit, if set, still terminates the process on overflow.
+    A framed protocol can keep stdin open after input to signal cancellation
+    through EOF when this runner closes the pipe.
     """
     if isinstance(argv, (str, bytes)) or not isinstance(argv, Sequence):
         raise ProcessRunnerError("invalid process argument vector", kind="invalid")
@@ -179,6 +182,10 @@ def run_bounded_process(
         raise ProcessRunnerError("at least one output limit is required", kind="invalid")
     if input is not None and not isinstance(input, bytes):
         raise ProcessRunnerError("input must be bytes when provided", kind="invalid")
+    if not isinstance(keep_stdin_open, bool):
+        raise ProcessRunnerError("keep_stdin_open must be a boolean", kind="invalid")
+    if keep_stdin_open and input is None:
+        raise ProcessRunnerError("keep_stdin_open requires input", kind="invalid")
     if not isinstance(capture_tail, bool):
         raise ProcessRunnerError("capture_tail must be a boolean", kind="invalid")
     if capture_tail and max_stream_output_bytes is None:
@@ -228,7 +235,7 @@ def run_bounded_process(
             os.set_blocking(process.stdin.fileno(), False)
             if input:
                 selector.register(process.stdin, selectors.EVENT_WRITE, "stdin")
-            else:
+            elif not keep_stdin_open:
                 process.stdin.close()
 
         # A one-shot socket peer closes its write side to cancel, even
@@ -268,7 +275,8 @@ def run_bounded_process(
                     input_offset += written
                     if not written or input_offset >= len(input):
                         selector.unregister(key.fileobj)
-                        key.fileobj.close()
+                        if not keep_stdin_open or not written:
+                            key.fileobj.close()
                     continue
                 remaining_limits = []
                 if max_total_output_bytes is not None:

@@ -76,6 +76,19 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertEqual(len(result.stdout), size + len(str(size)))
         self.assertEqual(len(result.stderr), size)
 
+    def test_stdin_can_remain_open_for_remote_cancellation(self):
+        for data in (b"", b"x"):
+            for keep in (False, True):
+                with self.subTest(data=data, keep=keep):
+                    result = self.run_python(
+                        "import sys, select; "
+                        f"sys.stdin.buffer.read({len(data)}); "
+                        "print(bool(select.select([sys.stdin], [], [], 0.1)[0]))",
+                        input=data, keep_stdin_open=keep, max_total_output_bytes=32,
+                    )
+                    self.assertEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout.strip(), str(not keep))
+
     def test_blocked_stdin_writer_obeys_process_deadline(self):
         with self.assertRaisesRegex(ProcessRunnerError, "timed out"):
             run_bounded_process(

@@ -22,6 +22,17 @@ git pull            # or check out the target tag
 Add `--include-broker` to also refresh the host Broker source on deployments
 that run one (requires passwordless sudo).
 
+## Compose clients and managed devices
+
+Keep the installation's overlay list. Use absolute paths in `COMPOSE_FILE` inside the deployment `.env`. An external client can launch Compose from a different directory. To reproduce that launch from the checkout, run the following check before updating.
+
+```sh
+root="$(pwd -P)"
+(cd / && docker compose --project-directory "$root" config --quiet)
+```
+
+Refresh any separately installed [user socket helper](docs/host-terminal.md) from the reviewed revision, including `host_ssh.py` if you enable SSH enrollment. Leave the existing static socket mappings in place. Check the image used by the Compose Broker and any separate Worker daemon. The legacy `--include-broker` option applies only to the standalone systemd broker.
+
 ## Version control
 
 - The image is stamped with the checkout Git SHA (`MCP_LAB_GIT_SHA`);
@@ -49,3 +60,5 @@ docker tag mcp-lab:rollback mcp-lab:local
 ./mcp-lab status      # build_git_sha must equal the checkout HEAD
 ./mcp-lab doctor      # no git_sha_drift
 ```
+
+For a custom ChatGPT app, verify the tunnel's exact launch command from its working directory before [refreshing tool metadata](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata). Reconnect other clients after a server restart. Adding or removing a device changes the response of `host_targets` and needs no catalog refresh.

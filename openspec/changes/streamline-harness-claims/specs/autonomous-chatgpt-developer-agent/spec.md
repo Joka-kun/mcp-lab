@@ -27,6 +27,15 @@ MCP Lab SHALL provide read-only `dev_context` handoff data including `project_id
 - **THEN** it receives safe bounded handoff fields and project identity without secrets or file paths
 - **AND** the request does not mutate run state
 
+#### Scenario: Another chat inspects a completed change
+- **WHEN** a caller reads the context of a run with a recorded Beads completion
+- **THEN** the handoff points to read-only results and never suggests another submission or publication
+
+#### Scenario: A harness continues unfinished work
+- **WHEN** a caller reads a run awaiting work, verification, review or delivery
+- **THEN** the handoff recommends an existing tool appropriate to the recorded phase
+- **AND** reading it neither acquires ownership nor implicitly approves a publication
+
 ### Requirement: Patches use one MCP Lab verification flow
 MCP Lab SHALL process patches from its connected model and externally prepared Sky agents through the same patch-submission, isolated Worker verification, and review flow.
 

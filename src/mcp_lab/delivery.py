@@ -10,7 +10,6 @@ import shlex
 import shutil
 import time
 from pathlib import Path
-from urllib.parse import urlparse
 from typing import Any
 
 from mcp_lab.github import _github, _github_environment, repository_name
@@ -564,22 +563,17 @@ def record_external_publication(
         raise ValueError("the connected GitHub publication must be a Draft PR")
     if not isinstance(pull_request_url, str) or len(pull_request_url) > 1024:
         raise ValueError("publication pull request URL is invalid")
-    parsed = urlparse(pull_request_url)
-    expected_prefix = f"/{repository}/pull/"
-    if (
-        parsed.scheme != "https"
-        or parsed.netloc.casefold() != "github.com"
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or not parsed.path.startswith(expected_prefix)
-    ):
+    # GitHub preserves owner/repository display case in URLs. Bind the
+    # whole URL to this repository and retain one canonical retry receipt.
+    match = re.fullmatch(
+        rf"(?ai:https://github\.com/{re.escape(repository)})/pull/([1-9][0-9]{{0,11}})",
+        pull_request_url,
+    )
+    if not match:
         raise ValueError("publication URL must point to a pull request in the bound GitHub repository")
-    number_text = parsed.path[len(expected_prefix):]
-    if not re.fullmatch(r"[1-9][0-9]{0,11}", number_text):
-        raise ValueError("publication URL must contain a valid pull request number")
+    number_text = match.group(1)
     pull_request_number = int(number_text)
+    canonical_pull_request_url = f"https://github.com/{repository}/pull/{number_text}"
     with _locked_run(run_id) as (directory, run):
         if require_beads_attempt is not None and run.get("beads_attempt") != require_beads_attempt:
             raise ValueError("the attempt is no longer current; re-claim the task")
@@ -616,7 +610,7 @@ def record_external_publication(
             "commit": commit_sha,
             "tree": tree_sha,
             "pull_request": {
-                "url": pull_request_url,
+                "url": canonical_pull_request_url,
                 "number": pull_request_number,
                 "draft": True,
             },

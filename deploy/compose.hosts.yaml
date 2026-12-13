@@ -6,6 +6,8 @@ services:
       # JSON object: display name -> absolute path INSIDE the mounted directory.
       # Supply this in the deployment .env; no device entries are shipped here.
       MCP_LAB_HOST_SOCKETS: ${MCP_LAB_HOST_SOCKETS:?Set MCP_LAB_HOST_SOCKETS in .env}
+      # Optional operator-supplied absolute path inside the container; unset disables gateway access.
+      MCP_LAB_HOST_GATEWAY: ${MCP_LAB_HOST_GATEWAY:-}
     volumes:
       # The directory must contain the selected Unix sockets, named to match
       # the JSON paths. It is exposed to Core only and is never writable there.

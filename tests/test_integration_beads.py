@@ -46,9 +46,13 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        catalog = root / "projects"
+        catalog.mkdir()
+        repository = "example-org/integration-fixture"
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(root / "state"),
             "MCP_LAB_ROOT": str(root),
+            "MCP_LAB_PROJECTS_ROOT": str(catalog),
             "MCP_LAB_REVIEWER": "/usr/local/bin/mcp-lab-reviewer",
             "MCP_LAB_TEST_PROFILES_JSON": json.dumps({
                 "python-tests": {
@@ -63,7 +67,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(environment.stop)
         home = root / "home"
         home.mkdir()
-        repo = root / "repo"
+        repo = catalog / "integration-fixture"
         repo.mkdir()
         git_env = {
             "HOME": str(home),
@@ -103,11 +107,11 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             env=git_env, timeout=30,
         )
         subprocess.run(
-            ["git", "remote", "add", "origin", "https://github.com/Joka-kun/mcp-lab.git"],
+            ["git", "remote", "add", "origin", f"https://github.com/{repository}.git"],
             cwd=str(repo), check=True, env=git_env, timeout=30,
         )
         project = attach_project(
-            "local", repo, repository="Joka-kun/mcp-lab", remote="origin",
+            "integration-fixture", path=repo, repository=repository, remote="origin",
         )
         workspace_id = project.workspace_id
         beads_dir = root / "state" / "beads" / workspace_id
@@ -128,14 +132,14 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             uninitialized = await client.call_tool("dev_tasks", {
                 "workspace_id": workspace_id,
             })
-            self.assertTrue(uninitialized.isError)
+            self.assertTrue(uninitialized.is_error)
             self.assertFalse(beads_dir.exists())
 
             agent_task = unwrap(await client.call_tool("dev_task_create", {
                 "workspace_id": workspace_id,
-                "title": "ChatGPT autonomous task creation fixture",
+                "title": "Autonomous task creation fixture",
                 "description": "Exercise deterministic Beads task creation through MCP.",
-                "idempotency_key": "chatgpt-autonomy-001",
+                "idempotency_key": "integration-autonomy-001",
                 "priority": 2,
                 "issue_type": "task",
             }))
@@ -147,9 +151,9 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             retried_task = unwrap(await client.call_tool("dev_task_create", {
                 "workspace_id": workspace_id,
-                "title": "ChatGPT autonomous task creation fixture",
+                "title": "Autonomous task creation fixture",
                 "description": "Exercise deterministic Beads task creation through MCP.",
-                "idempotency_key": "chatgpt-autonomy-001",
+                "idempotency_key": "integration-autonomy-001",
                 "priority": 2,
                 "issue_type": "task",
             }))
@@ -238,12 +242,12 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             denied_export = await client.call_tool("dev_publish_export", {
                 "run_id": run_id, "attempt_id": token,
             })
-            self.assertTrue(denied_export.isError)
+            self.assertTrue(denied_export.is_error)
             exported = unwrap(await client.call_tool("dev_publish_export", {
                 "run_id": run_id, "attempt_id": token, "confirmed": True,
             }))
             self.assertEqual(exported["verified_tree"], tree)
-            self.assertEqual(exported["repository"], "Joka-kun/mcp-lab")
+            self.assertEqual(exported["repository"], repository)
             self.assertEqual(
                 next(item["content"] for item in exported["files"] if item["path"] == "value.txt"),
                 "after\n",
@@ -257,7 +261,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "branch": exported["branch_hint"],
                 "commit_sha": "a" * 64,
                 "tree_sha": exported["verified_tree"],
-                "pull_request_url": "https://github.com/Joka-kun/mcp-lab/pull/999",
+                "pull_request_url": f"https://github.com/{repository}/pull/999",
                 "draft": True,
                 "confirmed": True,
             }))
