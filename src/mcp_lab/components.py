@@ -81,6 +81,14 @@ def validate_manifest(data: Any) -> None:
     by_id = {item["id"]: item for item in components}
 
     for component_id, component in by_id.items():
+        # component_summaries reads these keys; validate them at the boundary
+        # so a passing manifest can never produce a KeyError downstream.
+        name = component.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{component_id}: component must have a non-empty string name")
+        integration = component.get("integration")
+        if not isinstance(integration, str) or not integration.strip():
+            raise ValueError(f"{component_id}: component must declare a non-empty integration")
         version = component.get("version")
         if not isinstance(version, str) or not _VERSION.fullmatch(version):
             raise ValueError(f"{component_id}: component version must be a safe non-empty string")

@@ -452,8 +452,8 @@ def cancel_run(run_id: str) -> dict[str, Any]:
     with _locked_run(run_id) as (directory, run):
         if run["status"] == "cancelled":
             return run
-        if run["status"] not in {"queued", "awaiting_candidate"}:
-            raise ValueError("only a waiting workflow run can be cancelled")
+        if run["status"] not in {"queued", "awaiting_candidate", "interrupted"}:
+            raise ValueError("only a waiting or interrupted workflow run can be cancelled")
         run["status"] = "cancelled"
         run.pop("dispatch_wait", None)
         _save(directory, run)
@@ -637,8 +637,13 @@ def resume_run(
             current = run.get("beads_attempt")
             if not isinstance(current, str) or current != require_beads_attempt:
                 raise ValueError("the attempt is no longer current; re-claim the task")
-        if recover and run["status"] not in {"queued", "running"}:
+        if recover and run["status"] not in {"queued", "running", "interrupted"}:
             return run
+        # An interrupted run (ownership transferred during verification) is
+        # resumable through an explicit resume; its last attempt is already
+        # marked interrupted and a fresh attempt starts below. It is not
+        # auto-recovered by work_queue, which selects only queued/running.
+        resumable = run["status"] in {"running", "interrupted"}
         if run["status"] == "cancelled":
             raise ValueError("cancelled workflow runs cannot be resumed")
         if run["status"] == "verified":
@@ -646,10 +651,10 @@ def resume_run(
             if not revising or (patch is None and executor is None and patch_content is None):
                 return run
         attempts = run["attempts"]
-        if run["status"] == "running" and attempts:
+        if resumable and attempts:
             _remove_interrupted_checkout(directory, len(attempts))
         if len(attempts) >= _MAX_ATTEMPTS:
-            if recover and run["status"] == "running":
+            if recover and resumable:
                 attempts[-1]["status"] = "interrupted"
                 run["status"] = "failed"
                 run["error"] = "attempt limit reached after interruption"
@@ -675,12 +680,12 @@ def resume_run(
             raise ValueError("registered workspace path changed after the run started")
         if run.get("beads_admission"):
             defer = (
-                run["status"] in {"queued", "running"}
+                run["status"] in {"queued", "running", "interrupted"}
                 and patch is None and executor is None and patch_content is None
             )
             if _wait_for_beads(directory, run, defer=defer):
                 return run
-        if run["status"] == "running":
+        if resumable:
             attempts[-1]["status"] = "interrupted"
         attempt_dir = directory / f"attempt-{len(attempts) + 1}"
         # A previous process may have staged this number without committing it.

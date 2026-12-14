@@ -25,7 +25,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from mcp_lab.state import register_workspace
-from mcp_lab.orchestrator import start_run, work_queue, get_run
+from mcp_lab.orchestrator import start_run, work_queue
 
 
 def _log(msg: str) -> None:

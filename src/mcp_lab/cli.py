@@ -480,9 +480,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     configured_root = args.root or (
         Path(os.environ["MCP_LAB_ROOT"]) if os.environ.get("MCP_LAB_ROOT") else None
     )
-    project_root = configured_root.expanduser() if configured_root else Path.cwd()
+    project_root = (configured_root.expanduser() if configured_root else Path.cwd()).resolve()
     if configured_root:
-        os.environ["MCP_LAB_ROOT"] = str(project_root.resolve())
+        os.environ["MCP_LAB_ROOT"] = str(project_root)
 
     manifest_path = None
     uses_beads = args.handler == "workflow_task" or any(
@@ -675,7 +675,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     beads_task=args.beads_task, spec_change=args.spec_change,
                     beads_root=project_root if args.from_beads else None,
                     beads_manifest=manifest_path,
-                    resource_memory_bytes=args.resource_memory_mb * 1024 * 1024 if args.resource_memory_mb else None,
+                    resource_memory_bytes=(
+                        args.resource_memory_mb * 1024 * 1024
+                        if args.resource_memory_mb is not None else None
+                    ),
                     resource_cpus=args.resource_cpus,
                     resource_timeout_seconds=args.resource_timeout_seconds,
                 )

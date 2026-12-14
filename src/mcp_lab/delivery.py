@@ -23,7 +23,13 @@ def _remote_heads(checkout: Path, home: Path, environment: dict[str, str], url: 
         checkout, home, "ls-remote", "--refs", url, f"refs/heads/{base}", f"refs/heads/{branch}",
         environment=environment,
     )
-    return {ref: sha for sha, ref in (line.split("\t") for line in output.splitlines())}
+    heads: dict[str, str] = {}
+    for line in output.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 2:
+            raise ValueError(f"git ls-remote returned an unexpected line: {line[:128]!r}")
+        heads[parts[1]] = parts[0]
+    return heads
 
 
 def _matching_pr(rows: Any, repository: str, base: str, branch: str, commit: str) -> dict[str, Any] | None:

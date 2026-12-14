@@ -174,6 +174,7 @@ def _parse_logs(stdout: str) -> dict[str, Any]:
         # The source string is valid UTF-8; only an incomplete final code point
         # can be discarded. A replacement character could exceed the byte cap.
         stdout = encoded[:_MAX_LOG_BYTES].decode("utf-8", errors="ignore")
+    # The control plane budgets the whole JSON-wrapped result against the same
     return {"logs": stdout}
 
 

@@ -305,6 +305,10 @@ def confirm_operation_plan(
 
 _ADAPTERS: dict[str, InfrastructureAdapter] = {}
 _RECOVERY_LIMIT_BYTES = 8 * 1024
+# The adapter bounds its own stdout at the operation's max_output_bytes; the
+# JSON envelope (keys, quotes and escaping) legitimately adds to the stored
+# result, so the budget check allows a fixed envelope on top of the raw bound.
+_RESULT_ENVELOPE_ALLOWANCE_BYTES = 8 * 1024
 
 
 def register_provider_adapter(adapter: InfrastructureAdapter) -> InfrastructureAdapter | None:
@@ -325,9 +329,12 @@ def _build_default_adapter(
     Local targets execute through the shared bounded process runner; SSH
     targets execute through the OpenSSH transport using the target's pinned
     identity and known-hosts files under the private state credentials
-    directory. Compose projects run on the local Docker engine, Linux hosts
-    run bounded observations and allowlisted service changes, and network
-    targets run bounded diagnostics and critical route changes.
+    targets execute through the OpenSSH transport using the target's pinned
+    identity and known-hosts files under the private state credentials
+    directory. Compose projects run on the local Docker engine only (a remote
+    compose target is refused), Linux hosts run bounded observations and
+    allowlisted service changes, and network targets run bounded diagnostics
+    and critical route changes.
     """
     from mcp_lab.infrastructure_compose import ComposeAdapter
     from mcp_lab.infrastructure_docker import DockerAdapter
@@ -641,7 +648,7 @@ def execute_operation_plan(plan_id: str, *, channel: str = "mcp") -> ExecutionRe
         if not isinstance(outcome, dict):
             raise InfrastructureOperationError("adapter returned an invalid result")
         result_json = json.dumps(outcome, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        if len(result_json.encode("utf-8")) > definition.max_output_bytes:
+        if len(result_json.encode("utf-8")) > definition.max_output_bytes + _RESULT_ENVELOPE_ALLOWANCE_BYTES:
             raise InfrastructureOperationError("adapter result exceeds the output budget")
     except Exception as exc:
         error_code = exc.__class__.__name__

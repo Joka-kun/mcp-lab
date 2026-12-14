@@ -344,6 +344,8 @@ def logs(root: Path, service: str | None, tail: int, follow: bool) -> None:
     if service:
         argv.append(service)
     if follow:
+        # follow streams until interrupted; the bounded runner collects output
+        # instead of streaming, so this one interactive path keeps Popen.
         process = subprocess.Popen(argv, cwd=root)
         try:
             process.wait()
@@ -351,7 +353,10 @@ def logs(root: Path, service: str | None, tail: int, follow: bool) -> None:
             process.terminate()
             process.wait()
         return
-    completed = subprocess.run(argv, cwd=root, check=False)
+    completed = _run(root, argv, timeout=120, check=False)
+    sys.stdout.write(completed.stdout)
+    if completed.stderr:
+        sys.stderr.write(completed.stderr)
     if completed.returncode != 0:
         raise DeployError(f"`docker compose logs` failed ({completed.returncode})")
 

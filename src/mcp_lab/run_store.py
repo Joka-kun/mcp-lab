@@ -21,11 +21,13 @@ _SAVE_BEGIN_TIMEOUT = 30.0
 @contextmanager
 def _save_transaction(db) -> Iterator[None]:
     """Serialize local writers after maintenance admission; never replay a write."""
-    deadline = time.monotonic() + _SAVE_BEGIN_TIMEOUT
     if not _SAVE_LOCK.acquire(timeout=_SAVE_BEGIN_TIMEOUT):
         raise TimeoutError("timed out waiting for workflow writer")
     try:
-        # A separate MCP process can still own the SQLite write lock.
+        # A separate MCP process can still own the SQLite write lock. The
+        # budget starts after serialization so a slow lock wait cannot shrink
+        # it to nothing and make BEGIN IMMEDIATE fail spuriously.
+        deadline = time.monotonic() + _SAVE_BEGIN_TIMEOUT
         remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
         db.execute(f"PRAGMA busy_timeout = {remaining_ms}")
         db.execute("BEGIN IMMEDIATE")
