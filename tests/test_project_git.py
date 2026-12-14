@@ -532,5 +532,43 @@ class ProjectGitTests(unittest.TestCase):
             project_git.move_project(workspace_id, str(self.catalog / "x"), confirm=False)
 
 
+    def test_move_rolls_back_registration_when_move_fails(self):
+        workspace_id, root = self.repository("move-fail", {"f.txt": "a\n"})
+        destination = self.catalog / "moved"
+        with patch("mcp_lab.project_git.shutil.move", side_effect=OSError("disk gone")):
+            with self.assertRaisesRegex(ProjectGitError, "project move failed"):
+                project_git.move_project(workspace_id, str(destination), confirm=True)
+        from mcp_lab.state import get_workspace
+
+        workspace = get_workspace(workspace_id)
+        self.assertIsNotNone(workspace)
+        self.assertEqual(workspace.path, str(root))
+        self.assertTrue(root.is_dir())
+
+    def test_import_url_source_accepts_matching_origin(self):
+        target = self.catalog / "url-import"
+        target.mkdir()
+        _git(target, "init", "-q", "-b", "main")
+        (target / "f.txt").write_text("a\n")
+        _commit(target, "base")
+        url = "https://example.test/repo.git"
+        _git(target, "remote", "add", "origin", url)
+        result = project_git.import_repository("url-import", url, destination=str(target), confirm=True)
+        self.assertEqual(result["status"], "existing")
+
+    def test_import_url_source_refuses_foreign_repository(self):
+        target = self.catalog / "url-foreign"
+        target.mkdir()
+        _git(target, "init", "-q", "-b", "main")
+        (target / "f.txt").write_text("a\n")
+        _commit(target, "base")
+        _git(target, "remote", "add", "origin", "https://example.test/other.git")
+        with self.assertRaisesRegex(ProjectGitError, "different repository"):
+            project_git.import_repository(
+                "url-foreign", "https://example.test/repo.git",
+                destination=str(target), confirm=True,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
