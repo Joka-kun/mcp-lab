@@ -101,34 +101,64 @@ def _reap_leader(process: subprocess.Popen[bytes]) -> None:
     process.wait()
 
 
+def _reap_process_group_children(process_group_id: int) -> None:
+    """Reap adopted descendants from one isolated process group, when possible."""
+    while True:
+        try:
+            child_pid, _ = os.waitpid(-process_group_id, os.WNOHANG)
+        except InterruptedError:
+            continue
+        except ChildProcessError:
+            return
+        if child_pid == 0:
+            return
+
+
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     """Allow the complete group a bounded SIGTERM grace period, then reap it."""
+    process_group_id = process.pid
     try:
-        os.killpg(process.pid, signal.SIGTERM)
+        os.killpg(process_group_id, signal.SIGTERM)
     except ProcessLookupError:
         _reap_leader(process)
+        _reap_process_group_children(process_group_id)
         return
 
     deadline = time.monotonic() + 1.0
     while True:
-        # Reap an exited leader so its zombie does not keep the group alive.
-        # Surviving descendants remain in the group and receive the full grace.
-        process.poll()
+        # Reap the leader and any descendants adopted by this process (for
+        # example, when the runner is PID 1 in a container).
+        if process.poll() is not None:
+            _reap_process_group_children(process_group_id)
         try:
-            os.killpg(process.pid, 0)
+            os.killpg(process_group_id, 0)
         except ProcessLookupError:
             break
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                os.killpg(process_group_id, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             break
         time.sleep(min(0.01, remaining))
 
     _reap_leader(process)
+    # Reap descendants that became children only after the group leader exited.
+    # This second window is bounded so a stuck process cannot hang shutdown.
+    reap_deadline = time.monotonic() + 1.0
+    while True:
+        _reap_process_group_children(process_group_id)
+        try:
+            os.killpg(process_group_id, 0)
+        except ProcessLookupError:
+            break
+        remaining = reap_deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.01, remaining))
+
 
 
 def run_bounded_process(

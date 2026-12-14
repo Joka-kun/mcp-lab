@@ -250,6 +250,119 @@ class BoundedProcessRunnerTests(unittest.TestCase):
         self.assertEqual(result.stdout, "leader-output\n")
         self.assertFalse(marker.exists(), "descendant kept inherited output pipes open after leader exit")
 
+    def test_group_reaping_preserves_leader_exit_status_during_poll_race(self):
+        import subprocess
+        from mcp_lab._process import _terminate_process_group
+
+        if not hasattr(os, "waitid"):
+            self.skipTest("waitid is required for deterministic race reproduction")
+        source = (
+            "import signal,sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('ready', flush=True); sys.stdin.buffer.read(1); sys.exit(37)"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", source],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            start_new_session=True,
+        ) as process:
+            try:
+                self.assertEqual(process.stdout.readline(), b"ready\n")
+                original_poll = process.poll
+                race_exercised = False
+
+                def poll_before_exit():
+                    nonlocal race_exercised
+                    value = original_poll()
+                    if not race_exercised and value is None:
+                        race_exercised = True
+                        process.stdin.write(b"x")
+                        process.stdin.flush()
+                        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+                    return value
+
+                with patch.object(process, "poll", side_effect=poll_before_exit):
+                    _terminate_process_group(process)
+                self.assertTrue(race_exercised)
+                self.assertEqual(process.returncode, 37)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+    def _assert_subreaper_reaps_descendant(self, child_source: str):
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        prctl = getattr(libc, "prctl", None)
+        if prctl is None:
+            self.skipTest("PR_SET_CHILD_SUBREAPER is Linux-specific")
+        prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+        prctl.restype = ctypes.c_int
+        previous = ctypes.c_int()
+        if prctl(37, ctypes.addressof(previous), 0, 0, 0) != 0:
+            self.skipTest("could not read child-subreaper state")
+        if prctl(36, 1, 0, 0, 0) != 0:
+            self.skipTest("could not enable child-subreaper state")
+
+        identity = self.root / "orphan-identity"
+        child = (
+            "import os,pathlib,signal,sys,time; "
+            + (child_source + "; " if child_source else "")
+            + "pathlib.Path(sys.argv[1]).write_text(f'{os.getpid()} {os.getpgrp()}', encoding='ascii'); "
+            "time.sleep(30)"
+        )
+        parent = "\n".join((
+            "import os,subprocess,sys,time",
+            "subprocess.Popen([sys.executable, '-I', '-S', '-c', sys.argv[1], sys.argv[2]],",
+            "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
+            "deadline = time.monotonic() + 2",
+            "while not os.path.exists(sys.argv[2]) and time.monotonic() < deadline:",
+            "    time.sleep(0.01)",
+            "if not os.path.exists(sys.argv[2]):",
+            "    raise SystemExit('descendant did not start')",
+        ))
+        child_pid = 0
+        try:
+            result = run_bounded_process(
+                [sys.executable, "-I", "-S", "-c", parent, child, str(identity)],
+                cwd=self.root,
+                environment=self.environment,
+                timeout_seconds=3,
+                max_total_output_bytes=1024,
+            )
+            self.assertEqual(result.returncode, 0)
+            child_pid, group_id = map(int, identity.read_text(encoding="ascii").split())
+            try:
+                remaining, _ = os.waitpid(-group_id, os.WNOHANG)
+            except ChildProcessError:
+                remaining = -1
+            self.assertEqual(remaining, -1, "terminated process group left an adopted child unreaped")
+        finally:
+            if identity.exists():
+                try:
+                    child_pid = int(identity.read_text(encoding="ascii").split()[0])
+                except (ValueError, OSError):
+                    child_pid = 0
+            if child_pid:
+                try:
+                    still_running, _ = os.waitpid(child_pid, os.WNOHANG)
+                except ChildProcessError:
+                    pass
+                else:
+                    if still_running == 0:
+                        try:
+                            os.kill(child_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        os.waitpid(child_pid, 0)
+            prctl(36, previous.value, 0, 0, 0)
+
+    def test_leader_exit_reaps_adopted_descendants_when_caller_is_subreaper(self):
+        self._assert_subreaper_reaps_descendant("")
+
+    def test_sigkill_fallback_reaps_adopted_descendants_when_caller_is_subreaper(self):
+        self._assert_subreaper_reaps_descendant("signal.signal(signal.SIGTERM, signal.SIG_IGN)")
+
     def test_descendants_receive_graceful_shutdown_after_leader_exits(self):
         marker = self.root / "descendant-shutdown"
         ready = self.root / "descendant-ready"

@@ -2,11 +2,11 @@
 
 ## Repository and deployment
 
-- **Source checkout:** `/home/admin/project/MCP_Lab` (Git remote `origin` → `Joka-kun/mcp-lab`, default branch `main`). Work directly in this checkout; do not create parallel clones for routine work.
+- Work directly in the registered source checkout. Resolve its root, configured remote and default branch from the workspace binding and Git. Keep machine-specific paths and accounts in operator settings.
 - **Runtime entry point:** the root `./mcp-lab` wrapper (pinned uv runtime, `uv sync --locked --no-dev`, then `.venv/bin/mcp-lab`). CLI entry point is `mcp_lab.cli:main`.
 - **Tests:** `python -m unittest discover -s tests` from the checkout root. There is no pytest config, no conftest and no markers; tests are `unittest` and must stay hermetic via `HermeticStateMixin` / `MCP_LAB_STATE_DIR`.
-- **Deployment target:** the production stack runs on the **mini-PC at `192.168.2.100`, reached over SSH**. Deployment is Compose-based: generic `compose.yaml` plus the opt-in machine override `deploy/compose.minipc.yaml` (Compose project `mcp-lab-live`). Update it with `scripts/compose-update.sh --confirm`, which keeps a rollback image and a state snapshot.
-- **Do not disturb production:** the mini-PC stack and its override are live. Never rebuild, restart or reconfigure `192.168.2.100` as a side effect of development work; treat deployment as an explicit, confirmed action.
+- Use compose.yaml and only the overrides selected by the operator on the registered target. Resolve the host, Compose project and state root from deployment configuration.
+- Require separate confirmation before a production rollout. Never restart, rebuild or reconfigure a live stack as a side effect of development.
 - **State:** operator state lives under the state root (`MCP_LAB_STATE_DIR`), not in the checkout. Never write runtime state into the source tree.
 ## Source-of-truth ownership
 
@@ -70,13 +70,13 @@ Update root ROADMAP.md after every project work session. Keep it focused on mile
 
 ### Rollout of verified changes
 
-Once a change is verified (tests green, OpenSpec validated, review approved), roll it out to **all three surfaces**, never just one:
+Ask which CI environment to use when the request leaves it open. Local checks can qualify a trusted checkout. A GitHub release also requires successful CI and secret scanning on the exact PR head and merged default branch. Track each configured surface separately.
 
-1. **Local** — the change is committed on `main` in `/home/admin/project/MCP_Lab`.
-2. **GitHub** — the change is merged into `origin/main` (PR merged, branch deleted); CI green on `main`.
-3. **Production** — the mini-PC stack at `192.168.2.100` (SSH, Compose project `mcp-lab-live`) is rebuilt and recreated from the merged revision via `scripts/compose-update.sh --confirm`, keeping the rollback image and a state snapshot; verify `lab_status.build_git_sha`, Core readiness, broker health and the exposed tool catalog afterwards.
+1. **Local** — verify the committed revision in the registered checkout.
+2. **GitHub** — confirm the PR was merged and the required checks passed on the resulting default branch revision.
+3. **Production** — from a separate operator process on the deployment host, run the confirmed, revision-bound Compose update. Retain the rollback image and snapshot. Verify the running build SHA, Core readiness, Broker health and exposed tool catalog.
 
-Do not declare a change shipped while any of the three surfaces still runs the previous revision. Record the rollout evidence (image id, `build_git_sha`, backup path) in ROADMAP.md.
+Report the last evidenced stage for each run. Keep an unknown merge or deployment explicitly unknown. Record the image ID, build SHA and backup receipt in the private operator log and reference the receipt in ROADMAP.md.
 
 ## Qualification evidence
 

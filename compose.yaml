@@ -8,6 +8,7 @@ name: mcp-lab
 # into .env; deploy/compose.minipc.yaml remains the opt-in mini-PC override.
 services:
   mcp:
+    init: true
     logging:
       driver: json-file
       options:
@@ -73,6 +74,7 @@ services:
         target: ${MCP_LAB_PROJECTS_ROOT:-${MCP_LAB_STATE_ROOT:-/var/lib/mcp-lab/.state}/projects}
 
   broker:
+    init: true
     # Same immutable image tag as Core; Compose builds mcp once and both
     # services run that exact image revision.
     image: ${MCP_LAB_IMAGE:-mcp-lab:local}

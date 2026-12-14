@@ -69,6 +69,24 @@ class WorkspaceFileTests(unittest.TestCase):
         self.assertFalse(result["unstaged_diff_stat_truncated"])
         self.assertFalse(result["staged_diff_stat_truncated"])
 
+    def test_complete_status_only_calculates_nonempty_diff_stats(self):
+        for staged, unstaged in ((True, False), (False, True), (True, True)):
+            with self.subTest(staged=staged, unstaged=unstaged):
+                self.git("reset", "--hard", "HEAD")
+                path = self.repo / "source.py"
+                if staged:
+                    path.write_text("staged\n", encoding="utf-8")
+                    self.git("add", "source.py")
+                if unstaged:
+                    path.write_text("unstaged\n", encoding="utf-8")
+                with patch.object(wf, "_diff_stat", wraps=wf._diff_stat) as calls:
+                    result = git_status(self.workspace_id)
+                self.assertEqual(bool(result["staged_diff_stat"]), staged)
+                self.assertEqual(bool(result["unstaged_diff_stat"]), unstaged)
+                self.assertEqual(calls.call_count, int(staged) + int(unstaged))
+                self.assertFalse(result["staged_diff_stat_truncated"])
+                self.assertFalse(result["unstaged_diff_stat_truncated"])
+
     def test_git_status_preserves_diff_stats_when_listing_is_omitted(self):
         with patch.object(wf, "_status_listing", return_value=("", "omitted")), patch.object(
             wf, "_diff_stat", side_effect=[("unstaged stats", False), ("staged stats", True)],

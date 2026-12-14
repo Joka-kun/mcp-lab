@@ -5,7 +5,7 @@ MCP Lab is a standalone self-hosted AI developer and infrastructure platform. It
 ## Quick Start
 
 ```bash
-git clone https://github.com/Joka-kun/mcp-lab.git
+git clone "https://github.com/${GITHUB_OWNER:?set GITHUB_OWNER}/mcp-lab.git"
 cd mcp-lab
 ./mcp-lab install
 ```
@@ -107,12 +107,29 @@ For an authenticated client that only needs catalog-scoped project attachment, s
 
 The local path may be the root of any Git repository. The GitHub connection uses an explicit owner and repository, with no checkout required to inspect it. Hybrid checks the selected local remote's fetch and push URLs before running work. A local or GitHub attachment can be promoted to hybrid by supplying the missing identity under the same name.
 
-### Connect GitHub from the operator host
+### Qualifying a reviewed release
+
+Ask the operator to choose local or GitHub CI when the request is ambiguous. Use the reviewed run ID, its base commit, the published head and the approved tree. Supply full object IDs from the same Git object format.
+
+```sh
+python scripts/release-reviewed.py --ci local --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
+python scripts/release-reviewed.py --ci github --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
+```
+
+Local mode runs unittest discovery with temporary state in a trusted, clean checkout at the supplied head and tree. It runs project code with the current user's permissions. Use an isolated Worker for untrusted candidates. Local success covers the test suite only. Packaging, Docker acceptance and secret scanning remain separate checks.
+
+GitHub mode defaults to inspection of the PR for this run against main on the validated origin. Request confirmation for each action. Append `--confirm-merge` to advance a green PR, then rerun inspection until both push workflows are green on the merge. Use `--confirm-sync` to fast-forward a clean checkout. On the operator host run the GitHub command again with `--confirm-deploy` only after a separate rollout confirmation. Run it outside Core so replacing Core cannot terminate the controller. Configure the Compose selection in the deployment checkout's private .env. Save its JSON receipt with the run. If a rollout is interrupted, check running image and update history before retrying.
+
+For concurrent chats use a separate logical session per chat, combine approved trees on the same base and submit the result for a new check and review. If main moves, pause delivery and requalify the new tree.
+
+A budget of four CPUs permits up to sixteen 0.25 CPU reservations when the approved profiles, memory, disk, descriptors and PID limits allow it. Set `MCP_LAB_MAX_WORKER_CPUS=4` for that aggregate budget. Leave the automatic defaults to use host-based admission. The value in `effective_worker_slots` describes standard workers, not throughput.
+
+### Attaching a GitHub workspace
 
 Use the GitHub CLI on the same host as the MCP Lab operator CLI. Log in with `gh auth login --hostname github.com --web` if you do not already have an authenticated session. To inspect the MCP Lab repository:
 
 ~~~sh
-mcp-lab project attach mcp-lab-github --repo Joka-kun/mcp-lab
+mcp-lab project attach mcp-lab-github --repo "${GITHUB_OWNER:?set GITHUB_OWNER}/mcp-lab"
 mcp-lab project github PROJECT_ID --section repository
 mcp-lab project github PROJECT_ID --section pulls --limit 5
 ~~~
@@ -273,7 +290,7 @@ export COMPOSE_FILE="$PWD/compose.yaml:$PWD/deploy/compose.minipc.yaml"
 ```
 
 The override retains the existing MCP Lab task store under
-`/olympus/hermes-data/projects/MCP_Lab/.beads`. Install and enable
+`<registered-checkout>/.beads`. Install and enable
 `deploy/mcp-lab-beads-access.service` after initializing Beads and its gate
 files as the checkout owner. The unit requires Linux ID-mapped bind support and
 maps the designated host owner (1000) to the Core's UID/GID (65532). Verify the

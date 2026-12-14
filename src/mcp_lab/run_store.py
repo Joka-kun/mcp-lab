@@ -231,7 +231,10 @@ def candidate_page(
         sequence = db.execute(
             """SELECT COALESCE(MAX(e.sequence), 0) FROM workflow_events e
                JOIN workflow_runs r ON r.id=e.run_id
-               WHERE json_extract(r.payload, '$.workspace_id')=?""", (workspace_id,),
+               WHERE json_extract(r.payload, '$.workspace_id')=?
+                 AND (r.status='verified' OR e.run_id IN (
+                     SELECT run_id FROM workflow_events WHERE status='verified'
+                 ))""", (workspace_id,),
         ).fetchone()[0]
         if expected_sequence is not None and sequence != expected_sequence:
             raise ValueError("queue changed since the cursor was issued; restart paging")

@@ -350,10 +350,7 @@ class ComposeAdapter:
         project = get_compose_project(project_id)
         if project is None:
             raise ComposeProjectError("compose project is not registered")
-        argv = ["compose", "-f"]
-        for file in project.files:
-            argv += [file, "-f"]
-        argv = argv[:-1] + ["config"]
+        argv = self._argv(project, "compose.config", {"project": project_id})
         result = self._run(project, argv, "compose.config")
         if result.returncode != 0:
             raise ComposeProjectError(f"compose config snapshot failed: {result.stderr.strip()[:256]}")

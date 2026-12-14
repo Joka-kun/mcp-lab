@@ -46,7 +46,7 @@ _V1_NO_LIMIT = 1 << 50
 class ResourceReport:
     """Available resources for new runs; ``None`` means unknown, 0 exhausted."""
 
-    cpu_slots: int | None
+    cpu_slots: float | None
     memory_bytes: int | None
     disk_bytes: int | None
 
@@ -311,7 +311,9 @@ def report(state_dir: Path) -> ResourceReport:
     # cpuset and affinity constraints; all unknown degrades to None.
     group = _group_paths()
     count = _minimum_cpu_count(group)
-    cpu_slots = int(count // RUN_CPUS) if count is not None else None
+    # Dispatch uses exact CPU budgets, including fractional worker profiles.
+    # Round down only when calculating the number of standard-size workers.
+    cpu_slots = count
 
     # Memory combines the cgroup headroom with Docker-host availability (the
     # minimum of the known values), so a container coordinator is bounded by
@@ -341,7 +343,7 @@ def budget_slots(resource_report: ResourceReport, memory_bytes: int) -> int:
     An unknown source degrades conservatively to one run rather than
     guessing a large capacity; known exhaustion is never masked.
     """
-    cpu = 1 if resource_report.cpu_slots is None else max(0, resource_report.cpu_slots // RUN_CPUS)
+    cpu = 1 if resource_report.cpu_slots is None else max(0, int(resource_report.cpu_slots // RUN_CPUS))
     memory = (
         1
         if resource_report.memory_bytes is None

@@ -11,6 +11,9 @@ class ComposeSelectionTests(unittest.TestCase):
     def test_core_starts_queue_worker_with_exec_argv_and_automatic_capacity(self):
         compose = (Path(__file__).resolve().parents[1] / "compose.yaml").read_text()
         core = compose.split("  broker:\n", 1)[0]
+        broker = compose.split("  broker:\n", 1)[1]
+        self.assertIn("    init: true\n", core)
+        self.assertIn("    init: true\n", broker)
 
         self.assertIn('command: ["workflow", "worker", "--jobs", "0"]', core)
         self.assertNotIn("--pull-beads", core)
