@@ -562,9 +562,24 @@ def import_repository(
     if not _catalog_contains(target, catalog):
         raise ProjectGitError("import destination must be inside the project catalog")
     if _is_git_root(target):
-        if _root_commit(target) and _root_commit(target) == _root_commit(Path(source)):
-            workspace = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
-            return {"status": "existing", "workspace_id": workspace.id, "path": str(target)}
+        source_path = Path(source)
+        target_root = _root_commit(target)
+        if source_path.is_dir():
+            if target_root and target_root == _root_commit(source_path):
+                workspace = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
+                return {"status": "existing", "workspace_id": workspace.id, "path": str(target)}
+        elif target_root:
+            # A URL source has no local directory to compare; verify the
+            # destination's origin remote corresponds to the source URL so a
+            # foreign repository is never accepted as "existing".
+            try:
+                origin = _git(target, "remote", "get-url", "origin").stdout.strip()
+            except ProjectGitError:
+                origin = ""
+            if origin and origin.rstrip("/") == source.rstrip("/"):
+                workspace = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
+                return {"status": "existing", "workspace_id": workspace.id, "path": str(target)}
+            raise ProjectGitError("import destination already holds a different repository")
         raise ProjectGitError("import destination already holds a different repository")
     if target.exists():
         raise ProjectGitError("import destination exists and is not a Git repository")
@@ -575,10 +590,13 @@ def import_repository(
     arguments += [source, str(target)]
     _checked(target.parent, *arguments)
     target = _canonical_workspace_path(target)
-    source_root = _root_commit(Path(source))
     imported_root = _root_commit(target)
-    if source_root != imported_root:
-        raise ProjectGitError("imported history does not match the source repository")
+    source_path = Path(source)
+    if source_path.is_dir():
+        # A local source is compared by root commit; a URL source has no local
+        # directory to compare against, so the clone itself is the evidence.
+        if _root_commit(source_path) != imported_root:
+            raise ProjectGitError("imported history does not match the source repository")
     attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
     return {
         "status": "imported", "workspace_id": _workspace_id_for(target), "path": str(target),
@@ -589,10 +607,15 @@ def import_repository(
 def move_project(workspace_id: str, destination: str, *, confirm: bool = False) -> dict[str, Any]:
     """Move a registered project to a new catalog path and re-register it."""
     from mcp_lab.projects import _catalog_contains, _catalog_root
-    from mcp_lab.state import _canonical_workspace_path, register_workspace, unregister_workspace
+    from mcp_lab.state import (
+        _canonical_workspace_path, get_workspace, register_workspace, unregister_workspace,
+    )
 
     if confirm is not True:
         raise ProjectGitError("project move requires explicit confirmation")
+    workspace = get_workspace(workspace_id)
+    if workspace is None:
+        raise ProjectGitError("project move requires a registered workspace")
     _, root = _repository(workspace_id)
     catalog = _catalog_root()
     target = Path(destination)
@@ -603,13 +626,40 @@ def move_project(workspace_id: str, destination: str, *, confirm: bool = False) 
     if target.exists():
         raise ProjectGitError("move destination already exists")
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(root), str(target))
+    # Move first: if the move fails the files stay at the original path and
+    # the registration is untouched, so no rollback is needed.
+    try:
+        shutil.move(str(root), str(target))
+    except (OSError, shutil.Error) as exc:
+        raise ProjectGitError(f"project move failed: {exc}") from exc
     target = _canonical_workspace_path(target)
-    unregister_workspace(workspace_id, root.name)
-    moved = register_workspace(root.name, target)
     moved_root = _root_commit(target)
     if moved_root is None:
+        # The moved repository has no history; undo the move completely.
+        try:
+            shutil.move(str(target), str(root))
+        except (OSError, shutil.Error) as exc:
+            raise ProjectGitError(
+                f"moved repository lost its history and the undo failed: {exc}"
+            ) from exc
         raise ProjectGitError("moved repository lost its history")
+    unregistered = False
+    try:
+        unregister_workspace(workspace_id, workspace.name)
+        unregistered = True
+        moved = register_workspace(workspace.name, target)
+    except Exception as exc:  # noqa: BLE001
+        # Registration failed after the move; put the files back and restore
+        # the registration so the workspace is not left broken.
+        try:
+            shutil.move(str(target), str(root))
+            if unregistered:
+                register_workspace(workspace.name, root)
+        except Exception as rollback_exc:  # noqa: BLE001
+            raise ProjectGitError(
+                f"project move registration failed and the rollback failed: {exc}; {rollback_exc}"
+            ) from exc
+        raise ProjectGitError(f"project move registration failed: {exc}") from exc
     return {
         "status": "moved", "workspace_id": moved.id, "path": str(target),
         "root_commit": moved_root,
