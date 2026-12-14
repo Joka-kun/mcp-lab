@@ -1,5 +1,7 @@
 """Canonical MCP Lab server. Keep the public tool surface intentionally small."""
 
+import inspect
+from functools import wraps
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -14,6 +16,26 @@ from mcp_lab.status import current_project_root, lab_status_snapshot as _lab_sta
 if TYPE_CHECKING:
     from mcp_lab.state import Workspace
 
+def _structured_errors(fn):
+    """Convert domain ValueErrors (OwnershipError, WorkspaceResolutionError,
+    InfrastructureOperationError, ...) raised by a dev_* tool into a
+    structured MCP ToolError instead of an unexpected-exception result."""
+    if inspect.iscoroutinefunction(fn):
+        @wraps(fn)
+        async def async_wrapper(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+        return async_wrapper
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+    return wrapper
 
 class LabStatus(BaseModel):
     access_profile: Literal["full", "read_only", "project_management"]
@@ -713,6 +735,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         return merge_apply(plan_id, confirmed=confirmed)
     @server.tool()
+    @_structured_errors
     def dev_test_profiles(workspace_id: str | None = None) -> dict[str, Any]:
         """List safe profile IDs and the default for an optional workspace; never expose images or argv."""
         from mcp_lab import developer
@@ -721,6 +744,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
 
     @server.tool()
+    @_structured_errors
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:
         """List the ready Beads engineering tasks of one registered workspace."""
         from mcp_lab import developer
@@ -745,6 +769,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return status(workspace_id)
 
     @server.tool()
+    @_structured_errors
     def dev_git_status(workspace_id: str) -> dict[str, Any]:
         """Inspect Git HEAD and bounded changes. Check truncated and status_detail before treating the listing as complete."""
         from mcp_lab import developer
@@ -752,6 +777,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.workspace_git_status(workspace_id)
 
     @server.tool()
+    @_structured_errors
     def dev_read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str, Any]:
         """Read one bounded UTF-8 file from HEAD or the explicitly selected safe worktree."""
         require_write()
@@ -760,6 +786,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.read_workspace_file(workspace_id, path, revision)
 
     @server.tool()
+    @_structured_errors
     def dev_publish_preview(
         run_id: str, page_offset: int | None = None,
         expected_payload_sha256: str | None = None, combine_with: list[str] | None = None,
@@ -775,6 +802,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         )
 
     @server.tool()
+    @_structured_errors
     def dev_publish_export(
         run_id: str, attempt_id: str, confirmed: bool = False,
         page_offset: int | None = None, expected_payload_sha256: str | None = None,
@@ -791,6 +819,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_publish_local(
         run_id: str, attempt_id: str, confirmed: bool = False,
         session_token: str | None = None,
@@ -803,6 +832,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             return developer.publish_local(run_id, attempt_id, confirmed=confirmed)
 
     @server.tool()
+    @_structured_errors
     def dev_task_search(workspace_id: str, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
         """Search a bounded projection of native Beads tasks so ChatGPT can reuse existing work."""
         from mcp_lab import developer
@@ -894,6 +924,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         )
 
     @server.tool()
+    @_structured_errors
     def dev_task_create(
         workspace_id: str,
         title: str,
@@ -914,6 +945,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_task_update(
         workspace_id: str,
         task_id: str,
@@ -941,7 +973,33 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
                 append_notes=append_notes, expected_notes_sha256=expected_notes_sha256,
             )
 
+
     @server.tool()
+    @_structured_errors
+    def dev_task_complete(
+        workspace_id: str,
+        task_id: str,
+        reason: str,
+        expected_status: str,
+        expected_assignee: str,
+        session_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Close an ordinary (run-less) Beads task with bounded evidence.
+
+        Tasks bound to a workflow run are closed by dev_complete, which also
+        records the verified run receipt. This path is for directly created
+        tasks; the CAS is guarded by the expected status and assignee.
+        """
+        require_write()
+        from mcp_lab import developer
+
+        with developer.session_scope(session_token):
+            return developer.close_task(
+                workspace_id, task_id, reason=reason,
+                expected_status=expected_status, expected_assignee=expected_assignee,
+            )
+    @server.tool()
+    @_structured_errors
     def dev_task_dependency(
         workspace_id: str,
         task_id: str,
@@ -1018,6 +1076,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         )
 
     @server.tool()
+    @_structured_errors
     def dev_session_open() -> dict[str, Any]:
         """Open an independent logical agent session. Keep the returned bearer token private."""
         require_write()
@@ -1026,6 +1085,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.open_agent_session()
 
     @server.tool()
+    @_structured_errors
     def dev_claim(
         task_id: str,
         workspace_id: str,
@@ -1065,6 +1125,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     async def dev_submit_patch(run_id: str, attempt_id: str, patch: str, session_token: str | None = None) -> dict[str, Any]:
         """Submit a UTF-8 unified diff using the ownership attempt_id from dev_claim. Keep it when verification returns attempt.id."""
         require_write()
@@ -1077,6 +1138,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     async def dev_review(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Review the verified tree using the ownership attempt_id from dev_claim. The verification attempt.id identifies evidence only."""
         require_write()
@@ -1089,6 +1151,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_record_publication(
         run_id: str,
         attempt_id: str,
@@ -1116,6 +1179,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_heartbeat(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Explicitly renew the native ownership lease for long agent work; the authorized owner only."""
         require_write()
@@ -1127,6 +1191,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_resume(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
         require_write()
@@ -1138,6 +1203,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_complete(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership."""
         require_write()
@@ -1149,6 +1215,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_context(
         target: str, workspace_id: str | None = None,
         text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
@@ -1164,6 +1231,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             )
 
     @server.tool()
+    @_structured_errors
     def dev_results(run_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Execution and review results for one run; a pure read that never discloses the attempt token."""
         from mcp_lab import developer
@@ -1172,6 +1240,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             return developer.run_results(run_id, principal=developer.server_principal())
 
     @server.tool()
+    @_structured_errors
     def dev_queue(
         workspace_id: str | None = None, cursor: str | None = None, limit: int = 20,
     ) -> dict[str, Any]:

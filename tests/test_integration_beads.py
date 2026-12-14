@@ -162,6 +162,24 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             agent_task_id = agent_task["task"]["id"]
             self.assertEqual(agent_task_id, retried_task["task"]["id"])
 
+            # An ordinary (run-less) task closes through dev_task_complete.
+            throwaway = bd("create", "Throwaway close fixture", "-p", "2", "--silent")
+            closed = unwrap(await client.call_tool("dev_task_complete", {
+                "workspace_id": workspace_id, "task_id": throwaway,
+                "reason": "integration close evidence",
+                "expected_status": "open", "expected_assignee": "",
+            }))
+            self.assertTrue(closed["changed"], closed)
+            shown_throwaway = json.loads(bd("show", throwaway, "--json", "--brief-deps"))[0]
+            self.assertEqual(shown_throwaway["status"], "closed")
+            self.assertIn("integration close evidence", shown_throwaway.get("notes", ""))
+            # CAS guard: a second close with stale expectations is refused.
+            again = await client.call_tool("dev_task_complete", {
+                "workspace_id": workspace_id, "task_id": throwaway,
+                "reason": "second", "expected_status": "open", "expected_assignee": "",
+            })
+            self.assertTrue(again.is_error)
+
             matches = unwrap(await client.call_tool("dev_task_search", {
                 "workspace_id": workspace_id, "query": "autonomous task creation", "limit": 10,
             }))

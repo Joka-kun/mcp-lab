@@ -81,6 +81,7 @@ _DEV_WRITE_TOOLS = {
     "dev_publish_local",
     "dev_task_create",
     "dev_task_update",
+    "dev_task_complete",
     "dev_task_dependency",
     "openspec_create_change",
     "openspec_write_artifact",

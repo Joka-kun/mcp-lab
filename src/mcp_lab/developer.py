@@ -199,6 +199,22 @@ def update_task(
     )
 
 
+def close_task(
+    workspace_id: str,
+    task_id: str,
+    *,
+    reason: str,
+    expected_status: str,
+    expected_assignee: str,
+) -> dict[str, Any]:
+    """CAS-close an ordinary (run-less) Beads task with bounded evidence."""
+    return beads_service.close_task(
+        _project_root(), workspace_id, task_id, server_principal(),
+        reason=reason, expected_status=expected_status,
+        expected_assignee=expected_assignee, manifest_path=_manifest_path(),
+    )
+
+
 def set_task_dependency(
     workspace_id: str,
     task_id: str,
