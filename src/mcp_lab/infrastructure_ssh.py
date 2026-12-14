@@ -8,6 +8,7 @@ becomes a remote shell command; the helper selects fixed argv on the host.
 """
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -110,7 +111,52 @@ class SshTransport:
         argv.extend(["--", destination])
         return argv
 
+    def _verify_pinned_host_key(self, target: InfrastructureTarget) -> str | None:
+        """Verify the known-hosts entry for the target carries its pinned key.
+
+        ``StrictHostKeyChecking=yes`` only trusts whatever the known-hosts file
+        says; a replaced or recreated file would silently change the trusted
+        key. This selects the target's own known-hosts entry (by host and port)
+        and compares its fingerprint against the pinned SHA-256 recorded at
+        registration, so a matching key under another host's entry does not
+        pass. A missing file is left to ssh itself, which fails closed under
+        strict checking.
+        """
+        if not target.host_key_sha256:
+            return None
+        if not self._known_hosts:
+            return "the target pins a host key but no known-hosts file is configured"
+        if not Path(self._known_hosts).exists():
+            return None
+        _user, host, port = parse_endpoint(target.endpoint)
+        pattern = f"[{host}]:{port}" if port is not None else host
+        try:
+            result = run_bounded_process(
+                ["ssh-keygen", "-F", pattern, "-f", self._known_hosts, "-E", "sha256"],
+                cwd=Path.cwd(),
+                environment=self._environment if self._environment is not None else _ssh_environment(),
+                timeout_seconds=10,
+                max_total_output_bytes=16 * 1024,
+            )
+        except ProcessRunnerError as exc:
+            return f"pinned host key could not be verified: {exc}"[:512]
+        if result.returncode != 0:
+            return f"the known-hosts file has no entry for the target host {pattern!r}"
+        expected = "SHA256:" + base64.b64encode(
+            bytes.fromhex(target.host_key_sha256)
+        ).decode("ascii").rstrip("=")
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[1] == expected:
+                return None
+        return "the target host key does not match the pinned SHA-256"
+
     def run(self, target: InfrastructureTarget, request: ExecutorRequest) -> ExecutorResponse:
+        mismatch = self._verify_pinned_host_key(target)
+        if mismatch is not None:
+            return ExecutorResponse(
+                ok=False, result=None, error_code=_HOST_IDENTITY_ERROR, error=mismatch
+            )
         payload = encode_request(request).encode("utf-8")
         try:
             result = run_bounded_process(
@@ -169,9 +215,15 @@ class RemoteProcessAdapter:
             known_hosts = str(self._credentials_dir / f"{credential_ref}.known_hosts")
         return SshTransport(identity_path=identity, known_hosts_path=known_hosts)
 
-    def execute(
+    def run_operation(
         self, target: InfrastructureTarget, operation_id: str, arguments: dict
-    ) -> dict:
+    ) -> ExecutorResponse:
+        """Run one operation and return the raw transport response.
+
+        Unlike :meth:`execute` this never raises for a failed operation, so
+        observation operations (for example a connectivity ping whose nonzero
+        exit is the answer) can inspect the typed error code themselves.
+        """
         definition, normalized, _scope = normalize_operation(operation_id, self.provider, arguments)
         request = ExecutorRequest(
             operation=definition.id,
@@ -179,7 +231,12 @@ class RemoteProcessAdapter:
             timeout_seconds=definition.timeout_seconds,
             max_output_bytes=definition.max_output_bytes,
         )
-        response = self._transport_for(target).run(target, request)
+        return self._transport_for(target).run(target, request)
+
+    def execute(
+        self, target: InfrastructureTarget, operation_id: str, arguments: dict
+    ) -> dict:
+        response = self.run_operation(target, operation_id, arguments)
         if not response.ok:
             raise InfrastructureOperationError(
                 f"{operation_id} failed ({response.error_code}): {response.error}"

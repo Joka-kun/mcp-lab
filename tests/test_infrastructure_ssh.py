@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import stat
@@ -335,6 +336,84 @@ class RemoteAdapterTests(unittest.TestCase):
     def test_invalid_provider_is_rejected(self):
         with self.assertRaises(InfrastructureOperationError):
             RemoteProcessAdapter("quantum")
+
+
+
+_FAKE_SSH_KEYGEN = """#!/bin/sh
+# Usage: ssh-keygen -F <pattern> -f <file> -E sha256
+pattern="$2"
+if [ "$pattern" = "$FAKE_KH_PATTERN" ]; then
+  echo "256 $FAKE_KH_FINGERPRINT fake-key (ED25519)"
+  exit 0
+fi
+exit 1
+"""
+
+
+class PinnedHostKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.state = self.root / "state"
+        self.environment = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(self.state)})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.pin = "ab" * 32
+        self.expected = "SHA256:" + base64.b64encode(bytes.fromhex(self.pin)).decode().rstrip("=")
+        self.target = register_target(
+            "pinned host", "docker", "ssh://operator@mini-pc:2222",
+            host_key_sha256=self.pin, credential_ref="k",
+        )
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        script = self.bin / "ssh-keygen"
+        script.write_text(_FAKE_SSH_KEYGEN)
+        script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    def _transport(self, *, pattern, fingerprint, known_hosts):
+        environment = {
+            "PATH": str(self.bin), "HOME": str(self.root), "LC_ALL": "C.UTF-8",
+            "FAKE_KH_PATTERN": pattern, "FAKE_KH_FINGERPRINT": fingerprint,
+        }
+        return SshTransport(known_hosts_path=known_hosts, environment=environment)
+
+    def test_matching_entry_for_target_host_passes(self):
+        known = self.root / "known_hosts"
+        known.write_text("[mini-pc]:2222 ssh-ed25519 AAAA\n")
+        transport = self._transport(pattern="[mini-pc]:2222", fingerprint=self.expected, known_hosts=str(known))
+        self.assertIsNone(transport._verify_pinned_host_key(self.target))
+
+    def test_mismatched_fingerprint_fails(self):
+        known = self.root / "known_hosts"
+        known.write_text("[mini-pc]:2222 ssh-ed25519 AAAA\n")
+        transport = self._transport(pattern="[mini-pc]:2222", fingerprint="SHA256:wrong", known_hosts=str(known))
+        result = transport._verify_pinned_host_key(self.target)
+        self.assertIsNotNone(result)
+        self.assertIn("does not match", result)
+
+    def test_entry_for_another_host_does_not_satisfy_the_pin(self):
+        known = self.root / "known_hosts"
+        known.write_text("[other]:22 ssh-ed25519 AAAA\n")
+        transport = self._transport(pattern="[other]:22", fingerprint=self.expected, known_hosts=str(known))
+        # The fake only answers for [other]:22; the target pattern has no entry.
+        transport._environment["FAKE_KH_PATTERN"] = "[nomatch]"
+        result = transport._verify_pinned_host_key(self.target)
+        self.assertIsNotNone(result)
+        self.assertIn("no entry", result)
+
+    def test_missing_known_hosts_file_is_left_to_ssh(self):
+        transport = self._transport(
+            pattern="[mini-pc]:2222", fingerprint=self.expected,
+            known_hosts=str(self.root / "absent"),
+        )
+        self.assertIsNone(transport._verify_pinned_host_key(self.target))
+
+    def test_pin_without_known_hosts_file_fails_loudly(self):
+        transport = self._transport(pattern="[mini-pc]:2222", fingerprint=self.expected, known_hosts=None)
+        result = transport._verify_pinned_host_key(self.target)
+        self.assertIsNotNone(result)
+        self.assertIn("no known-hosts file", result)
 
 
 if __name__ == "__main__":
