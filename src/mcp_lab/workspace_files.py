@@ -44,7 +44,10 @@ def _git(root: Path, *arguments: str, max_output: int = 65_536) -> str:
             environment=git_environment(private_state_dir()),
             timeout_seconds=30,
             max_total_output_bytes=max_output,
+            stdout_errors="strict",
         )
+    except UnicodeDecodeError as exc:
+        raise WorkspaceFileError("Git output is not valid UTF-8 text") from exc
     except ProcessRunnerError as exc:
         if exc.kind == "output_limit":
             raise _GitOutputLimit("Git inspection exceeded its output limit") from exc
@@ -160,8 +163,6 @@ def _head_blob(root: Path, path: str, revision: str) -> bytes:
     if listed_path != path or kind != "blob" or mode not in {"100644", "100755"} or not _SHA.fullmatch(object_id):
         raise WorkspaceFileError("only committed regular text files can be read from HEAD")
     content = _git(root, "cat-file", "blob", object_id, max_output=_MAX_FILE_BYTES + 1024)
-    if "\ufffd" in content:
-        raise WorkspaceFileError("file is not valid UTF-8 text")
     return content.encode("utf-8")
 
 

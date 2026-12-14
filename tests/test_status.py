@@ -173,6 +173,40 @@ class BuildStampTests(unittest.TestCase):
         self.assertEqual(identity["schema_version"], _SCHEMA_VERSION)
         self.assertEqual(identity["mcp_interface_version"], MCP_INTERFACE_VERSION)
 
+    def test_fifo_stamp_is_rejected_without_waiting_for_a_writer(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "build.json"
+            os.mkfifo(path)
+            source = Path(__file__).resolve().parents[1] / "src"
+            result = subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; sys.path.insert(0, sys.argv[1]); "
+                 "from mcp_lab.build import stamp; print(stamp()['git_sha'])",
+                 str(source)],
+                env={**os.environ, "MCP_LAB_BUILD_STAMP": str(path)},
+                capture_output=True, text=True, timeout=15, check=True,
+            )
+        self.assertEqual(result.stdout.strip(), "unknown")
+
+    def test_stamp_read_is_bounded_and_invalid_json_is_ignored(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "build.json"
+            valid = json.dumps({"git_sha": "a" * 64}).encode()
+            with patch.dict(os.environ, {"MCP_LAB_BUILD_STAMP": str(path)}):
+                for invalid in (
+                    valid + b" " * 4096,
+                    b'{"git_sha":"' + bytes([255]) + b'"}',
+                    b"[" * 1500 + b"]" * 1500,
+                ):
+                    with self.subTest(length=len(invalid)):
+                        path.write_bytes(invalid)
+                        self.assertEqual(stamp()["git_sha"], "unknown")
+                path.write_bytes(valid + b" " * (4096 - len(valid)))
+                self.assertEqual(stamp()["git_sha"], "a" * 64)
+
 
 class DeploymentPresentTests(unittest.TestCase):
     """The layered host view applies on the host, never inside the Core container."""
@@ -206,15 +240,44 @@ class DeploymentPresentTests(unittest.TestCase):
 class CodebaseMemorySummaryTests(unittest.TestCase):
     """The host status degrades gracefully on a container-owned state root."""
 
-    def test_unreadable_state_root_reports_absent_without_raising(self):
+    def test_unreadable_state_root_reports_unknown_without_raising(self):
         from mcp_lab.status import _codebase_memory_summary
         with tempfile.TemporaryDirectory() as temporary:
-            # Path.is_dir re-raises PermissionError (it only swallows
-            # not-found errors), which is what a container-owned state root
-            # (65532, mode 2710) triggers for the host user.
             with patch.object(Path, "is_dir", side_effect=PermissionError(13, "Permission denied")):
                 summary = _codebase_memory_summary(Path(temporary))
-        self.assertEqual(summary, {"state_present": False, "receipt_count": 0})
+        self.assertEqual(summary, {"state_present": None, "receipt_count": None})
+
+    def test_missing_state_reports_absent(self):
+        from mcp_lab.status import _codebase_memory_summary
+        with tempfile.TemporaryDirectory() as temporary:
+            self.assertEqual(
+                _codebase_memory_summary(Path(temporary)),
+                {"state_present": False, "receipt_count": 0},
+            )
+
+    def test_present_state_counts_only_files(self):
+        from mcp_lab.status import _codebase_memory_summary
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipts = root / "codebase-memory" / "receipts"
+            receipts.mkdir(parents=True)
+            (receipts / "receipt.json").write_text("{}")
+            (receipts / "directory").mkdir()
+            self.assertEqual(
+                _codebase_memory_summary(root),
+                {"state_present": True, "receipt_count": 1},
+            )
+
+    def test_unreadable_receipts_preserve_known_presence(self):
+        from mcp_lab.status import _codebase_memory_summary
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "codebase-memory" / "receipts").mkdir(parents=True)
+            with patch.object(Path, "iterdir", side_effect=PermissionError(13, "Permission denied")):
+                self.assertEqual(
+                    _codebase_memory_summary(root),
+                    {"state_present": True, "receipt_count": None},
+                )
 
 if __name__ == "__main__":
     unittest.main()

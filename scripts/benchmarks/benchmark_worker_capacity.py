@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -20,11 +21,35 @@ WORKER_CODE = (
 )
 
 
-def docker(*args: str, timeout: int = 25) -> str:
-    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+def docker(*args: str, timeout: int = 25, endpoint: str | None = None) -> str:
+    command = ["docker"]
+    env = None
+    if endpoint is not None:
+        command.extend(["--host", endpoint])
+        env = os.environ.copy()
+        env.pop("DOCKER_CONTEXT", None)
+        env.pop("DOCKER_HOST", None)
+    result = subprocess.run([*command, *args], capture_output=True, text=True,
+                            timeout=timeout, env=env)
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[:500])
     return result.stdout.strip()
+
+
+def local_docker_endpoint() -> str:
+    """Resolve the CLI-selected daemon once and refuse nonlocal fixtures."""
+    context = os.environ.get("DOCKER_CONTEXT")
+    host = os.environ.get("DOCKER_HOST")
+    if context or not host:
+        args = ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
+        if context:
+            args.append(context)
+        endpoint = docker(*args)
+    else:
+        endpoint = host
+    if not endpoint.startswith("unix:///"):
+        raise RuntimeError("the fixture requires a local Docker daemon")
+    return endpoint
 
 
 def available_mib() -> int:
@@ -33,6 +58,7 @@ def available_mib() -> int:
 
 
 def benchmark(image: str, maximum: int) -> dict:
+    run_docker = partial(docker, endpoint=local_docker_endpoint())
     if available_mib() < 8192 + maximum * 128:
         raise RuntimeError("insufficient host headroom for selected capacity")
     label = "mcp-lab-scale-smoke=" + uuid.uuid4().hex
@@ -44,7 +70,7 @@ def benchmark(image: str, maximum: int) -> dict:
     with tempfile.TemporaryDirectory(prefix="mcplab-capacity-") as directory:
         os.chmod(directory, 0o755)
         def launch(_index):
-            return docker(
+            return run_docker(
                 "run", "-d", "--pull", "never", "--label", label,
                 "--network", "none", "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges",
@@ -64,7 +90,7 @@ def benchmark(image: str, maximum: int) -> dict:
                             ids.append(future.result())
                         except (RuntimeError, subprocess.TimeoutExpired) as exc:
                             errors.append(str(exc))
-                active = docker("ps", "-q", "--filter", "label=" + label).splitlines()
+                active = run_docker("ps", "-q", "--filter", "label=" + label).splitlines()
                 steps.append({"target": target, "running": len(active),
                               "elapsed_s": round(time.monotonic() - start, 3),
                               "available_mib": available_mib()})
@@ -72,11 +98,11 @@ def benchmark(image: str, maximum: int) -> dict:
                     break
             stats = []
             if ids:
-                raw = docker("stats", "--no-stream", "--format", "{{json .}}", *ids)
+                raw = run_docker("stats", "--no-stream", "--format", "{{json .}}", *ids)
                 stats = [json.loads(line) for line in raw.splitlines() if line.startswith("{")]
             Path(directory, "release").touch()
             with ThreadPoolExecutor(max_workers=8) as pool:
-                exits = list(pool.map(lambda i: docker("wait", i, timeout=20), ids))
+                exits = list(pool.map(lambda i: run_docker("wait", i, timeout=20), ids))
             result = {
                 "image": image, "profile": "0.125 CPU / 128 MiB / 64 PIDs",
                 "steps": steps, "created": len(ids),
@@ -88,11 +114,11 @@ def benchmark(image: str, maximum: int) -> dict:
             }
         finally:
             # Only remove containers with this invocation's unguessable label.
-            owned = docker("ps", "-aq", "--filter", "label=" + label).splitlines()
+            owned = run_docker("ps", "-aq", "--filter", "label=" + label).splitlines()
             if owned:
-                docker("rm", "-f", *owned, timeout=30)
+                run_docker("rm", "-f", *owned, timeout=30)
         result["remaining_test_containers"] = len(
-            docker("ps", "-aq", "--filter", "label=" + label).splitlines()
+            run_docker("ps", "-aq", "--filter", "label=" + label).splitlines()
         )
     return result
 
@@ -111,11 +137,10 @@ def broker_benchmark(image: str, maximum: int, hold_seconds: int) -> dict:
 
     if available_mib() < 4096 + maximum * 128:
         raise RuntimeError("insufficient host headroom")
-    if "rootless" in docker("info", "--format", "{{json .SecurityOptions}}"):
+    endpoint = local_docker_endpoint()
+    run_docker = partial(docker, endpoint=endpoint)
+    if "rootless" in run_docker("info", "--format", "{{json .SecurityOptions}}"):
         raise RuntimeError("use the separately qualified local rootful fixture; do not change daemon permissions")
-    endpoint = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-    if not endpoint.startswith("unix://"):
-        raise RuntimeError("the fixture requires a local Docker daemon")
     with tempfile.TemporaryDirectory(prefix="mcplab-broker-capacity-") as directory:
         root = Path(directory)
         projects = root / "projects"
@@ -162,7 +187,7 @@ def broker_benchmark(image: str, maximum: int, hold_seconds: int) -> dict:
                     totals = service._store.current_totals()
                     observed["reservations"] = max(observed["reservations"], totals["workers"])
                     observed["min_available_mib"] = min(observed["min_available_mib"], available_mib())
-                    names = set(docker("ps", "--format", "{{.Names}}").splitlines())
+                    names = set(run_docker("ps", "--format", "{{.Names}}").splitlines())
                     observed["containers"] = max(observed["containers"], len(names & owned_containers()))
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:
                     observed["monitor_error"] = str(exc)
@@ -203,9 +228,9 @@ def broker_benchmark(image: str, maximum: int, hold_seconds: int) -> dict:
             if observer.is_alive():
                 observer.join(timeout=30)
             server.stop()
-            leftover = set(docker("ps", "-a", "--format", "{{.Names}}").splitlines()) & owned_containers()
+            leftover = set(run_docker("ps", "-a", "--format", "{{.Names}}").splitlines()) & owned_containers()
             if leftover:
-                docker("rm", "-f", *sorted(leftover), timeout=30)
+                run_docker("rm", "-f", *sorted(leftover), timeout=30)
             service.close()
         result["cleanup_removed"] = len(leftover)
     return result

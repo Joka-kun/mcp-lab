@@ -99,10 +99,14 @@ def reconcile_run(run_id: str) -> dict[str, Any]:
 
 def _parse_name_status_z(raw: str) -> list[dict[str, str]]:
     """Parse Git's NUL-delimited --name-status output without path quoting ambiguity."""
-    fields = raw.split("\0")
+    if not raw:
+        return []
+    if not raw.endswith("\0"):
+        raise ValueError("Git returned an incomplete file-change list")
+    fields = raw[:-1].split("\0")
     result: list[dict[str, str]] = []
     index = 0
-    while index < len(fields) and fields[index]:
+    while index < len(fields):
         status = fields[index]
         index += 1
         if not re.fullmatch(r"(?:[MADT]|R[0-9]{1,3}|C[0-9]{1,3})", status):
@@ -144,9 +148,12 @@ def _git_large(
         timeout_seconds=30,
         max_total_output_bytes=max_output_bytes,
         input=input.encode("utf-8") if input is not None else None,
+        stdout_errors="strict",
     )
     if result.returncode:
         raise ValueError(f"Git {arguments[0]} failed during candidate export: {result.stderr.strip()[:1000]}")
+    if result.stdout_truncated or result.stderr_truncated:
+        raise ValueError("Git returned incomplete candidate export output")
     return result.stdout
 
 
@@ -227,12 +234,12 @@ def preview_run(
                         "base_commit": run["base_commit"],
                     },
                 )
-            names = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--")
+            names = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--", exact_text=True)
             diff_stat = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--")
             try:
                 raw_diff = _git(
                     checkout, home, "diff", "--cached", "--no-color",
-                    "--no-ext-diff", "--no-textconv", "--unified=3", "--",
+                    "--no-ext-diff", "--no-textconv", "--unified=3", "--", exact_text=True,
                 )
                 diff_preview = raw_diff[:32 * 1024]
                 diff_truncated = len(raw_diff) > 32 * 1024
@@ -364,6 +371,7 @@ def export_run(
             names = _git(
                 checkout, home, "diff", "--cached", "--no-ext-diff",
                 "--no-textconv", "--name-status", "-z", "--",
+                exact_text=True,
             )
             if len(names) > 60_000:
                 raise ValueError("candidate file list exceeds the export limit")
@@ -388,8 +396,10 @@ def export_run(
                 # instead of two per file.
                 staged = _git(
                     checkout, home, "--literal-pathspecs", "ls-files",
-                    "--stage", "-z", "--", *write_paths,
+                    "--stage", "-z", "--", *write_paths, exact_text=True,
                 )
+                if staged and (not staged.endswith("\0") or "\0\0" in staged):
+                    raise ValueError("Git returned an incomplete staged file list")
                 records: dict[str, tuple[str, str, str]] = {}
                 for record in staged.split("\0"):
                     if not record:

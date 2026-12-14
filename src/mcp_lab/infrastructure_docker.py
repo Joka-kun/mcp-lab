@@ -9,6 +9,7 @@ instead of a parsed inventory.
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Callable
 
 from mcp_lab.infrastructure_operations import (
@@ -168,18 +169,27 @@ def _parse_stats(stdout: str) -> dict[str, Any]:
 
 
 def _parse_logs(stdout: str) -> dict[str, Any]:
-    text = stdout
-    if len(text.encode("utf-8")) > _MAX_LOG_BYTES:
-        text = text.encode("utf-8")[:_MAX_LOG_BYTES].decode("utf-8", errors="replace")
-    return {"logs": text}
+    encoded = stdout.encode("utf-8")
+    if len(encoded) > _MAX_LOG_BYTES:
+        # The source string is valid UTF-8; only an incomplete final code point
+        # can be discarded. A replacement character could exceed the byte cap.
+        stdout = encoded[:_MAX_LOG_BYTES].decode("utf-8", errors="ignore")
+    return {"logs": stdout}
 
 
 def _parse_privilege(stdout: str) -> dict[str, Any]:
-    columns = _rows(stdout, 6)
-    if not columns:
-        raise DockerAdapterError("docker info returned no record")
-    server, operating_system, architecture, root_dir, cgroup_driver, cgroup_version = columns[0]
+    columns = _rows(stdout, 7)
+    if len(columns) != 1:
+        raise DockerAdapterError("docker info must return exactly one record")
+    server, operating_system, architecture, root_dir, cgroup_driver, cgroup_version, options = columns[0]
     root_dir = _field(root_dir, "docker_root_dir")
+    try:
+        security_options = json.loads(options)
+    except ValueError as exc:
+        raise DockerAdapterError("docker info returned invalid security options") from exc
+    if not isinstance(security_options, list) or not all(isinstance(item, str) for item in security_options):
+        raise DockerAdapterError("docker info returned invalid security options")
+    rootless = any(item.split(",", 1)[0] in {"name=rootless", "rootless"} for item in security_options)
     return {
         "privilege": {
             "server_version": _field(server, "server_version"),
@@ -188,9 +198,7 @@ def _parse_privilege(stdout: str) -> dict[str, Any]:
             "docker_root_dir": root_dir,
             "cgroup_driver": _field(cgroup_driver, "cgroup_driver"),
             "cgroup_version": _field(cgroup_version, "cgroup_version"),
-            # Rootless daemons keep their data directory under the user's home
-            # instead of the rootful /var/lib/docker default.
-            "rootless": not root_dir.startswith("/var/lib/docker"),
+            "rootless": rootless,
         }
     }
 

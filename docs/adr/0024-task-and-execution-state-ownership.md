@@ -11,7 +11,7 @@ Earlier planning assigned MCP Lab engineering issues to GitHub Issues and treate
 ## Decision
 
 - Beads is the task and dependency authority for MCP Lab engineering in the designated checkout. The repository tracks only its seed backlog; live Beads data remains checkout-local.
-- Each project managed by MCP Lab selects one task provider. Beads is the native local provider. GitHub Issues may be integrated only as an explicitly selected provider where that integration is implemented.
+- Beads is the native engineering task provider. The existing read-only operator-side GitHub issue inspection and external GitHub collaboration may be used for feedback and selective triage into Beads. Do not introduce a second task authority, issue synchronization or mandatory remote access. Reconsider additional providers only against demonstrated requirements and independent qualification.
 - OpenSpec owns specifications and change lifecycle.
 - MCP Lab SQLite owns execution attempts, leases, recovery and delivery intent. It does not duplicate task records.
 - GitHub owns remote repositories, branches, pull requests, CI and releases. MCP Lab does not require GitHub Issues to run locally.

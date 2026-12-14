@@ -125,7 +125,6 @@ def _scratch(parent: Path | None = None) -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="git-lifecycle-", dir=base) as temporary:
         root = Path(temporary) / "repo"
         root.mkdir()
-        _git(root, "init", "-q", "-b", "result")
         yield root
 
 
@@ -134,12 +133,21 @@ def _fetch_pair(
     target_root: Path, target_branch: str,
     source_root: Path, source_branch: str,
 ) -> None:
+    target_format = _checked(target_root, "rev-parse", "--show-object-format").strip()
+    source_format = _checked(source_root, "rev-parse", "--show-object-format").strip()
+    if target_format not in {"sha1", "sha256"} or source_format not in {"sha1", "sha256"}:
+        raise ProjectGitError("Git repository has an unknown object format")
+    if target_format != source_format:
+        raise ProjectGitError("Git repositories use different object formats")
+    _checked(scratch, "init", "-q", "-b", "result", f"--object-format={target_format}")
     _checked(scratch, "remote", "add", "target", str(target_root))
     _checked(scratch, "remote", "add", "source", str(source_root))
+    target_ref = "HEAD" if target_branch == "HEAD" else f"refs/heads/{target_branch}"
+    source_ref = "HEAD" if source_branch == "HEAD" else f"refs/heads/{source_branch}"
     _checked(scratch, "fetch", "-q", "--no-tags", "target",
-             f"{target_branch}:refs/remotes/target/{target_branch}")
+             f"{target_ref}:refs/remotes/target/{target_branch}")
     _checked(scratch, "fetch", "-q", "--no-tags", "source",
-             f"{source_branch}:refs/remotes/source/{source_branch}")
+             f"{source_ref}:refs/remotes/source/{source_branch}")
 
 
 def _head(root: Path, branch: str) -> str:
@@ -307,11 +315,17 @@ def _compute_merge(
     destination: str | None,
     strategy: str,
     source_head: str,
+    target_head: str,
 ) -> dict[str, Any]:
     target_ref = f"refs/remotes/target/{target_branch}"
     source_ref = f"refs/remotes/source/{source_branch}"
+    if (_sha(_checked(scratch, "rev-parse", target_ref)) != target_head
+            or _sha(_checked(scratch, "rev-parse", source_ref)) != source_head):
+        raise ProjectGitError("fetched Git refs changed during merge preparation")
     base = _git(scratch, "merge-base", target_ref, source_ref)
-    merge_base = base.stdout.strip() or None
+    if base.returncode not in (0, 1) or base.stdout_truncated or base.stderr_truncated:
+        raise ProjectGitError("Git merge-base failed or returned incomplete output")
+    merge_base = _sha(base.stdout) if base.returncode == 0 else None
     merge_ref = source_ref
     if destination:
         index = scratch / "prefix.index"
@@ -331,6 +345,8 @@ def _compute_merge(
         arguments.append("--allow-unrelated-histories")
     arguments += [target_ref, merge_ref]
     result = _git(scratch, *arguments)
+    if result.returncode not in (0, 1) or result.stdout_truncated or result.stderr_truncated:
+        raise ProjectGitError("Git merge-tree failed or returned incomplete output")
     lines = result.stdout.splitlines()
     if not lines or not _SHA.fullmatch(lines[0].strip()):
         raise ProjectGitError("Git merge-tree did not return a result tree")
@@ -340,6 +356,8 @@ def _compute_merge(
         if not line.strip():
             break
         conflicts.append(line.strip())
+    if bool(conflicts) != (result.returncode == 1):
+        raise ProjectGitError("Git merge-tree returned inconsistent conflict evidence")
     resolved: list[str] = []
     if conflicts and strategy in {"target", "source"}:
         side = target_ref if strategy == "target" else merge_ref
@@ -362,6 +380,8 @@ def _compute_merge(
         resolved = list(conflicts)
         conflicts = []
     changed = _git(scratch, "diff", "--name-only", target_ref, tree)
+    if changed.returncode or changed.stdout_truncated or changed.stderr_truncated:
+        raise ProjectGitError("Git merge diff failed or returned incomplete output")
     return {
         "tree": tree,
         "merge_base": merge_base,
@@ -420,6 +440,7 @@ def merge_preview(
         computed = _compute_merge(
             scratch, target_branch=target_branch, source_branch=source_branch,
             destination=destination, strategy=strategy, source_head=source_head,
+            target_head=target_head,
         )
     plan_id = uuid.uuid4().hex
     created = time.time()

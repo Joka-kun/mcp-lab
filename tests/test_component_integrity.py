@@ -8,6 +8,7 @@ SHA of every pinned skill, and the aggregate status reflects real results.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -52,8 +53,10 @@ def make_archive(member_name: str = "beads/bd", content: bytes = b"#!/bin/sh\nec
     info = tarfile.TarInfo(member_name)
     info.size = len(content)
     info.mode = 0o755
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        archive.addfile(info, io.BytesIO(content))
+    # The manifest and the mock download must agree across clock ticks.
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w") as archive:
+            archive.addfile(info, io.BytesIO(content))
     return buffer.getvalue()
 
 
@@ -66,6 +69,15 @@ def beads_manifest(archive: bytes) -> dict:
     artifact["sha256"] = hashlib.sha256(archive).hexdigest()
     artifact["url"] = RELEASE_URL
     return manifest
+
+
+class ArchiveFixtureTests(unittest.TestCase):
+    def test_archive_fixture_is_independent_of_wall_clock(self):
+        with patch("time.time", return_value=1000):
+            first = make_archive()
+        with patch("time.time", return_value=2000):
+            second = make_archive()
+        self.assertEqual(first, second)
 
 
 class _IsolatedStateTestCase(unittest.TestCase):
@@ -86,7 +98,7 @@ class _IsolatedStateTestCase(unittest.TestCase):
     def install_beads(self, manifest):
         with (
             patch("mcp_lab.artifacts.load_manifest", return_value=manifest),
-            patch("urllib.request.urlopen", return_value=FakeResponse(make_archive())),
+            patch("urllib.request.urlopen", side_effect=lambda *args, **kwargs: FakeResponse(make_archive())),
         ):
             return install_component(self.root, "beads", manifest_path=MANIFEST_PATH,
                                      system="Linux", machine="x86_64")
@@ -198,6 +210,42 @@ class AggregateIntegrityTests(_IsolatedStateTestCase):
             self.assertEqual(load.call_count, 2)
             self.assertEqual(second["components"]["beads"]["state"], "mismatch")
             self.assertEqual(first["components"]["beads"]["state"], "verified")
+
+    def test_combined_snapshot_reuses_reads_and_rechecks_next_request(self):
+        manifest = beads_manifest(make_archive())
+        binary = self.install_beads(manifest)
+        with (
+            patch("mcp_lab.artifacts.load_manifest", return_value=manifest) as load,
+            patch("mcp_lab.artifacts._active_version", wraps=artifact_module._active_version) as active,
+            patch("mcp_lab.artifacts._find_installed", wraps=artifact_module._find_installed) as find,
+        ):
+            inventory, integrity = artifact_module.component_snapshot(self.root, system="Linux", machine="x86_64")
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(active.call_count, 3)
+            self.assertEqual(integrity["components"]["beads"]["state"], "verified")
+            self.assertTrue(next(x for x in inventory if x["id"] == "beads")["installed"])
+            bead_lookups = [c for c in find.call_args_list if c.args[1] == "beads" and c.args[0] is not None]
+            self.assertEqual(len(bead_lookups), 1)
+            data = bytearray(binary.read_bytes()); data[0] ^= 1
+            binary.write_bytes(data)
+            _, again = artifact_module.component_snapshot(self.root, system="Linux", machine="x86_64")
+            self.assertEqual(again["components"]["beads"]["state"], "mismatch")
+
+    def test_combined_snapshot_retains_mismatch_despite_inventory_fallback(self):
+        manifest = beads_manifest(make_archive())
+        binary = self.install_beads(manifest)
+        bundled = self.root / "bundled"
+        target = bundled / "beads" / "1.3.4" / "linux_amd64"
+        target.parent.mkdir(parents=True)
+        shutil.copytree(binary.parent.parent, target)
+        (target / "install.json").write_text("{}")
+        with patch("mcp_lab.artifacts.load_manifest", return_value=manifest), patch.dict(
+            os.environ, {"MCP_LAB_BUNDLED_COMPONENTS_DIR": str(bundled)},
+        ):
+            inventory, integrity = artifact_module.component_snapshot(self.root, system="Linux", machine="x86_64")
+        self.assertEqual(next(x for x in inventory if x["id"] == "beads")["binary"], str(binary))
+        self.assertEqual(integrity["components"]["beads"]["state"], "mismatch")
+        self.assertEqual(integrity["status"], "failed")
 
     def test_partial_when_some_components_unavailable(self):
         manifest = beads_manifest(make_archive())

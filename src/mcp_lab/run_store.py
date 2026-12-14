@@ -72,21 +72,25 @@ def _event(db, run: dict[str, Any]) -> None:
     )
 
 
+def _require_active_workspace(db, run: dict[str, Any]) -> None:
+    workspace_id = run.get("workspace_id")
+    if run["status"] in {"queued", "running", "awaiting_candidate"}:
+        if not isinstance(workspace_id, str) or not workspace_id.strip():
+            raise ValueError("active workflow requires a registered workspace ID")
+        registered = db.execute(
+            "SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,),
+        ).fetchone()
+        if registered is None:
+            raise ValueError("workspace is no longer registered; refusing to save an active workflow")
+
+
 def save(run: dict[str, Any], *, completing: str | None = None) -> None:
     values = (run["status"], _attempt_id(run), json.dumps(run, sort_keys=True))
     with _database() as db:
         # _database holds the maintenance lock first; keep this mutex limited
         # to save's transaction so lock ordering with maintenance is unchanged.
         with _save_transaction(db):
-            workspace_id = run.get("workspace_id")
-            if run["status"] in {"queued", "running", "awaiting_candidate"}:
-                if not isinstance(workspace_id, str) or not workspace_id.strip():
-                    raise ValueError("active workflow requires a registered workspace ID")
-                registered = db.execute(
-                    "SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,),
-                ).fetchone()
-                if registered is None:
-                    raise ValueError("workspace is no longer registered; refusing to save an active workflow")
+            _require_active_workspace(db, run)
             if completing is None:
                 db.execute(
                     """INSERT INTO workflow_runs(status, attempt_id, payload, id) VALUES (?, ?, ?, ?)
@@ -155,6 +159,7 @@ def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
         previous = _submission(db, run["workspace_id"], run["request_key"])
         if previous is not None:
             return previous
+        _require_active_workspace(db, run)
         db.execute(
             "INSERT INTO workflow_runs VALUES (?, ?, NULL, ?)",
             (run["id"], run["status"], json.dumps(run)),
@@ -203,6 +208,20 @@ def recoverable_ids() -> Iterator[str]:
             break
 
 
+# Keep both queue views on the same definition of a publication receipt.
+_DELIVERY_STATUS = """CASE WHEN json_type(payload, '$.delivery') = 'object'
+     THEN CASE WHEN json_type(payload, '$.delivery.pull_request') = 'text'
+                 OR (json_type(payload, '$.delivery.pull_request') = 'object'
+                     AND json_type(payload, '$.delivery.pull_request.url') = 'text')
+               THEN 'published' ELSE 'pending' END
+     WHEN json_extract(payload, '$.local_publication.status') = 'published'
+          AND json_type(payload, '$.local_publication.branch') = 'text'
+          AND json_type(payload, '$.local_publication.commit_sha') = 'text'
+          AND json_type(payload, '$.local_publication.tree_sha') = 'text'
+          AND json_type(payload, '$.local_publication.attempt_id') = 'text'
+     THEN 'published' END"""
+
+
 def candidate_page(
     workspace_id: str, expected_sequence: int | None, offset: int, limit: int,
 ) -> tuple[int, list[Any]]:
@@ -216,15 +235,15 @@ def candidate_page(
         ).fetchone()[0]
         if expected_sequence is not None and sequence != expected_sequence:
             raise ValueError("queue changed since the cursor was issued; restart paging")
+        # Reuse extracted metadata for validation and ranking without repeatedly
+        # walking each run payload. Keep request content out of the temporary table.
         rows = db.execute(
-            """WITH receipts AS (
+            f"""WITH receipts AS MATERIALIZED (
                 SELECT id, json_extract(payload,'$.base_commit') AS base,
                        json_extract(payload,'$.attempts[#-1].verified_tree') AS tree,
                        json_extract(payload,'$.review.verified_tree') AS reviewed,
                        json_extract(payload,'$.review.decision') AS verdict,
-                       CASE WHEN json_extract(payload,'$.delivery.pull_request') IS NOT NULL
-                              OR json_extract(payload,'$.local_publication.status')='published'
-                            THEN 1 ELSE 0 END AS published
+                       CASE WHEN {_DELIVERY_STATUS} = 'published' THEN 1 ELSE 0 END AS published
                 FROM workflow_runs
                 WHERE status='verified' AND json_extract(payload,'$.workspace_id')=?
             ), scoped AS (
@@ -250,26 +269,70 @@ def candidate_page(
         return sequence, rows
 
 
+def _recent_runs(db, limit: int) -> list[dict[str, Any]]:
+    rows = db.execute(
+        f"""SELECT id, status, json_extract(payload, '$.project_id') AS project_id,
+                  json_extract(payload, '$.workspace_id') AS workspace_id,
+                  json_array_length(payload, '$.attempts') AS attempts,
+                  json_extract(payload, '$.beads_task') AS beads_task,
+                  json_extract(payload, '$.spec_change') AS spec_change,
+                  {_DELIVERY_STATUS} AS delivery_status
+           FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
+        (limit,),
+    )
+    return [
+        {key: row[key] for key in row.keys()
+         if key not in {"beads_task", "spec_change", "delivery_status"} or row[key] is not None}
+        for row in rows
+    ]
+
+
 def recent_runs(limit: int) -> list[dict[str, Any]]:
     """List persisted run receipts without reading artifacts or request content."""
     with _database() as db:
-        rows = db.execute(
-            """SELECT id, status, json_extract(payload, '$.project_id') AS project_id,
-                      json_extract(payload, '$.workspace_id') AS workspace_id,
-                      json_array_length(payload, '$.attempts') AS attempts,
-                      json_extract(payload, '$.beads_task') AS beads_task,
-                      json_extract(payload, '$.spec_change') AS spec_change,
-                      CASE WHEN json_type(payload, '$.delivery') = 'object'
-                           THEN CASE WHEN json_type(payload, '$.delivery.pull_request') = 'text'
-                                       OR (json_type(payload, '$.delivery.pull_request') = 'object'
-                                           AND json_type(payload, '$.delivery.pull_request.url') = 'text')
-                                     THEN 'published' ELSE 'pending' END
-                           END AS delivery_status
-               FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
-            (limit,),
-        )
-        return [
-            {key: row[key] for key in row.keys()
-             if key not in {"beads_task", "spec_change", "delivery_status"} or row[key] is not None}
-            for row in rows
-        ]
+        return _recent_runs(db, limit)
+
+
+def queue_snapshot(limit: int) -> tuple[dict[str, int], dict[str, int], list[dict[str, Any]]]:
+    """Read queue counts and recent receipts from one consistent SQLite snapshot."""
+    with _database() as db:
+        db.execute("BEGIN")
+        counts: dict[str, int] = {}
+        failure_counts: dict[str, int] = {}
+        # The covering index supplies totals. Only failed runs need JSON reads.
+        for status, category, total in db.execute(
+            """SELECT status, NULL, COUNT(*) FROM workflow_runs GROUP BY status
+               UNION ALL
+               SELECT 'failed', CASE
+                   WHEN json_extract(payload, '$.error')
+                        GLOB 'resource request is impossible:*' THEN 'resource_impossible'
+                   WHEN json_extract(payload, '$.error') =
+                        'attempt limit reached after interruption' THEN 'interruption_limit'
+                   WHEN error =
+                        'the task ownership was transferred during verification' THEN 'ownership_lost'
+                   WHEN error
+                        GLOB 'verification exited with status *'
+                        AND json_type(payload, '$.attempts[#-1].check_exit_code') = 'integer'
+                        AND json_extract(payload, '$.attempts[#-1].check_exit_code') != 0
+                        THEN 'verification_failed'
+                   WHEN error LIKE '%pids budget%' THEN 'resource_pids'
+                   WHEN error LIKE '%memory budget%' THEN 'resource_memory'
+                   WHEN error LIKE '%cpu%budget%' THEN 'resource_cpu'
+                   WHEN error GLOB 'resource_impossible:*' THEN 'resource_impossible'
+                   WHEN error LIKE 'git apply failed:%corrupt patch%' THEN 'patch_corrupt'
+                   WHEN error LIKE 'git apply failed:%patch does not apply%' THEN 'patch_conflict'
+                   WHEN error LIKE 'git fetch failed:%dubious ownership%' THEN 'git_ownership'
+                   WHEN error LIKE 'input % escapes the execution root%' THEN 'input_scope'
+                   WHEN error LIKE '%checkout does not belong to the registered workspace%' THEN 'workspace_mismatch'
+                   ELSE 'unknown'
+               END AS category, COUNT(*)
+               FROM (
+                   SELECT payload, json_extract(payload, '$.attempts[#-1].error') AS error
+                   FROM workflow_runs WHERE status = 'failed'
+               ) GROUP BY category"""
+        ):
+            if category is None:
+                counts[status] = total
+            else:
+                failure_counts[category] = total
+        return counts, failure_counts, _recent_runs(db, limit)

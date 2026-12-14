@@ -90,13 +90,17 @@ class DoctorTests(unittest.TestCase):
         self.state_root.mkdir()
 
     def _report(self, layered: dict) -> dict:
+        layered = {"host": {"docker_cli": True}, **layered}
         with (
-            patch("mcp_lab.diagnostics.host_snapshot", return_value={"docker_cli": True}),
+            patch("mcp_lab.diagnostics.host_snapshot") as duplicate_probe,
             patch("mcp_lab.diagnostics.build_identity", return_value={"git_sha": "x"}),
             patch("mcp_lab.status.host_status_snapshot", return_value=layered),
             patch("mcp_lab.status.deployment_present", return_value=True),
         ):
-            return diagnostics.doctor_report(self.root)
+            report = diagnostics.doctor_report(self.root)
+        duplicate_probe.assert_not_called()
+        self.assertTrue(report["docker_cli"])
+        return report
 
     def test_every_finding_explains_itself(self):
         layered = {
@@ -131,6 +135,33 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(owner)
         self.assertFalse(owner[0]["real_problem"])
         self.assertIn("chown", owner[0]["detail"])
+
+    def test_running_broker_health_is_not_confused_with_process_state(self):
+        for health, status, problem in (
+            ("healthy", "ok", False),
+            ("unhealthy", "warning", True),
+            ("missing", "warning", True),
+            ("starting", "warning", False),
+            ("unknown", "warning", False),
+        ):
+            with self.subTest(health=health):
+                report = self._report({
+                    "installation": {"status": "installed", "state_root_owner": "host"},
+                    "services": {
+                        "mcp": {"running": True, "health": "healthy"},
+                        "broker": {"running": True, "health": health},
+                    },
+                    "core": {"status": "healthy"},
+                    "mcp_connectivity": "connected",
+                    "developer_components": {
+                        "source": "container", "profile_status": "qualified",
+                        "integrity_status": "verified",
+                    },
+                })
+                finding = next(f for f in report["findings"] if f["check"] == "service_broker")
+                self.assertEqual(finding["status"], status)
+                self.assertEqual(finding["real_problem"], problem)
+                self.assertEqual(finding["action"] is None, status == "ok")
 
     def test_unreachable_core_is_a_warning_not_healthy(self):
         layered = {

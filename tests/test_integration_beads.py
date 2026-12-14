@@ -208,6 +208,7 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ))
             self.assertIn(task_id, {item["id"] for item in listed})
 
+            bd("update", task_id, "--append-notes", "Prior engineering evidence", "--json")
             claimed = unwrap(await client.call_tool("dev_claim", {
                 "task_id": task_id, "workspace_id": workspace_id,
                 "profile_id": "python-tests", "project_id": project.id,
@@ -292,9 +293,14 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             shown = json.loads(bd("show", task_id, "--json", "--brief-deps"))[0]
             self.assertEqual(shown["status"], "closed")
             self.assertEqual(
-                shown.get("notes") or shown.get("close_reason"),
-                completed["beads_outcome"]["reason"],
+                shown.get("notes"),
+                "Prior engineering evidence\n" + completed["beads_outcome"]["reason"],
             )
+            repeated = unwrap(await client.call_tool("dev_complete", {
+                "run_id": run_id, "attempt_id": token,
+            }))
+            self.assertEqual(repeated["beads_outcome"], completed["beads_outcome"])
+            self.assertEqual(json.loads(bd("show", task_id, "--json", "--brief-deps"))[0]["notes"], shown["notes"])
             self.assertIsNone(beads.owner_of(root, workspace_id, task_id))
 
             results = unwrap(await client.call_tool("dev_results", {"run_id": run_id}))

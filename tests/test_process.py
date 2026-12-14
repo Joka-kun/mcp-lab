@@ -9,7 +9,7 @@ import tempfile
 import time
 import unittest
 
-from mcp_lab._process import ProcessRunnerError, run_bounded_process
+from mcp_lab._process import ProcessRunnerError, git_environment, run_bounded_process
 
 
 class BoundedProcessRunnerTests(unittest.TestCase):
@@ -157,6 +157,38 @@ class BoundedProcessRunnerTests(unittest.TestCase):
                     timeout_seconds=1,
                     max_total_output_bytes=1024,
                 )
+
+    def test_invalid_timeout_is_rejected_before_launch(self):
+        for timeout in (True, 0, -1, float("nan"), float("inf"), 10**1000, -10**1000):
+            with self.subTest(timeout=timeout), patch("mcp_lab._process.subprocess.Popen") as launch:
+                with self.assertRaises(ProcessRunnerError) as error:
+                    run_bounded_process(
+                        [sys.executable, "-c", "pass"], cwd=self.root,
+                        environment=self.environment, timeout_seconds=timeout,
+                        max_total_output_bytes=1024,
+                    )
+                self.assertEqual(error.exception.kind, "invalid")
+                launch.assert_not_called()
+
+    def test_git_environment_preserves_complete_scoped_configuration(self):
+        settings = {
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "safe.directory",
+            "GIT_CONFIG_VALUE_0": "/repo/one",
+            "GIT_CONFIG_KEY_1": "safe.directory",
+            "GIT_CONFIG_VALUE_1": "/repo/two",
+        }
+        with patch.dict(os.environ, settings, clear=True):
+            result = git_environment(self.root)
+        self.assertEqual({key: result[key] for key in settings}, settings)
+
+    def test_git_environment_rejects_impossible_count_before_iteration(self):
+        with patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1000000000"}, clear=True):
+            with patch("mcp_lab._process.range", create=True) as iterate:
+                with self.assertRaises(ProcessRunnerError) as error:
+                    git_environment(self.root)
+                self.assertEqual(error.exception.kind, "invalid")
+                iterate.assert_not_called()
 
     def test_invalid_environment_is_rejected_before_launch(self):
         for environment in (None, {"BAD=KEY": "value"}, {"KEY": "bad\x00value"}):

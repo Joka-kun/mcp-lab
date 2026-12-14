@@ -441,6 +441,56 @@ assert not unexpected, sorted(unexpected)
                     component_install_status(root, "beads", system="Linux", machine="x86_64")
                 self.assertEqual(hasher.call_count, 2)
 
+    def test_skill_digest_rejects_replaced_path_on_cold_and_warm_cache(self):
+        original_read = artifact_module._read_fd_all
+        original_identity = artifact_module._binary_stat_identity
+        self.addCleanup(artifact_module._clear_skill_blob_cache)
+        for warm in (False, True):
+            with self.subTest(warm=warm), tempfile.TemporaryDirectory() as temporary:
+                artifact_module._clear_skill_blob_cache()
+                skill = Path(temporary) / 'skill.md'
+                replacement = Path(temporary) / 'replacement.md'
+                skill.write_bytes(b'old')
+                replacement.write_bytes(b'new')
+                if warm:
+                    artifact_module._verified_skill_blob_sha(skill)
+                def read_and_replace(fd):
+                    data = original_read(fd)
+                    os.replace(replacement, skill)
+                    return data
+                def identity_and_replace(info):
+                    result = original_identity(info)
+                    if replacement.exists():
+                        os.replace(replacement, skill)
+                    return result
+                target = '_binary_stat_identity' if warm else '_read_fd_all'
+                effect = identity_and_replace if warm else read_and_replace
+                with patch.object(artifact_module, target, side_effect=effect):
+                    with self.assertRaisesRegex(ArtifactError, "changed during integrity verification"):
+                        artifact_module._verified_skill_blob_sha(skill)
+                self.assertEqual(len(artifact_module._SKILL_BLOB_CACHE), int(warm))
+                self.assertEqual(artifact_module._verified_skill_blob_sha(skill),
+                                 artifact_module._git_blob_sha(b'new'))
+
+    def test_skill_digest_reuses_unchanged_file(self):
+        self.addCleanup(artifact_module._clear_skill_blob_cache)
+        artifact_module._clear_skill_blob_cache()
+        with tempfile.TemporaryDirectory() as temporary:
+            skill = Path(temporary) / 'skill.md'
+            skill.write_bytes(b'content')
+            with patch.object(artifact_module, '_read_fd_all', wraps=artifact_module._read_fd_all) as read:
+                first = artifact_module._verified_skill_blob_sha(skill)
+                self.assertEqual(artifact_module._verified_skill_blob_sha(skill), first)
+                self.assertEqual(read.call_count, 1)
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo') and getattr(os, 'O_NONBLOCK', 0), 'FIFO requires POSIX')
+    def test_skill_digest_rejects_fifo_without_blocking(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            skill = Path(temporary) / 'skill.md'
+            os.mkfifo(skill)
+            with self.assertRaisesRegex(ArtifactError, "not a regular file"):
+                artifact_module._verified_skill_blob_sha(skill)
+
 
     def test_concurrent_installs_share_one_verified_download(self):
         archive = make_archive()

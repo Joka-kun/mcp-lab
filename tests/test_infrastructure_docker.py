@@ -93,6 +93,21 @@ class DockerAdapterParsingTests(unittest.TestCase):
         logs = adapter.execute(self.target, "docker.container.logs", {"container_id": "a" * 64})
         self.assertEqual(logs["logs"].count("\n"), 100)
 
+    def test_logs_preserve_the_exact_utf8_byte_budget(self):
+        limit = 64 * 1024
+        for original, expected in (
+            ("x" * limit, "x" * limit),
+            ("x" * (limit + 1), "x" * limit),
+            ("é" * (limit // 2), "é" * (limit // 2)),
+            ("x" * (limit - 1) + "€", "x" * (limit - 1)),
+            ("x" * (limit - 2) + "😀", "x" * (limit - 2)),
+        ):
+            with self.subTest(expected_bytes=len(expected.encode("utf-8"))):
+                adapter, _ = _adapter(original)
+                logs = adapter.execute(self.target, "docker.container.logs", {"container_id": "a" * 64})
+                self.assertEqual(logs["logs"], expected)
+                self.assertLessEqual(len(logs["logs"].encode("utf-8")), limit)
+
     def test_lifecycle_operation_returns_outcome(self):
         adapter, base = _adapter("")
         result = adapter.execute(self.target, "docker.container.stop", {"container_id": "a" * 64})
@@ -397,10 +412,10 @@ class DockerLifecycleIntegrationTests(unittest.TestCase):
 
 _LITERAL_TAB = chr(92) + "t"
 PRIVILEGE_ROOTFUL_TSV = _LITERAL_TAB.join(
-    ["29.10.1", "CachyOS", "x86_64", "/var/lib/docker", "systemd", "2"]
+    ["29.10.1", "CachyOS", "x86_64", "/var/lib/docker", "systemd", "2", '["name=seccomp,profile=builtin"]']
 )
 PRIVILEGE_ROOTLESS_TSV = _LITERAL_TAB.join(
-    ["29.10.1", "Ubuntu", "x86_64", "/home/op/.local/share/docker", "fuse-overlayfs", "2"]
+    ["29.10.1", "Ubuntu", "x86_64", "/home/op/.local/share/docker", "fuse-overlayfs", "2", '["name=rootless"]']
 )
 
 
@@ -430,6 +445,19 @@ class DockerPrivilegeTests(unittest.TestCase):
         privilege = adapter.execute(target, "docker.privilege", {})["privilege"]
         self.assertTrue(privilege["rootless"])
         self.assertEqual(privilege["docker_root_dir"], "/home/op/.local/share/docker")
+
+    def test_custom_data_root_is_not_evidence_of_rootless(self):
+        stdout = PRIVILEGE_ROOTFUL_TSV.replace("/var/lib/docker", "/srv/docker")
+        adapter = DockerAdapter(lambda target: _ScriptedBase({"docker.privilege": stdout}))
+        target = register_target("custom-root", "docker", "local")
+        self.assertFalse(adapter.execute(target, "docker.privilege", {})["privilege"]["rootless"])
+
+    def test_invalid_security_options_are_rejected(self):
+        stdout = PRIVILEGE_ROOTFUL_TSV.rsplit(_LITERAL_TAB, 1)[0] + _LITERAL_TAB + "{}"
+        adapter = DockerAdapter(lambda target: _ScriptedBase({"docker.privilege": stdout}))
+        target = register_target("invalid-info", "docker", "local")
+        with self.assertRaisesRegex(DockerAdapterError, "security options"):
+            adapter.execute(target, "docker.privilege", {})
 
     def test_rootful_change_grant_requires_explicit_acceptance(self):
         with self.assertRaisesRegex(InfrastructureTargetError, "privilege acceptance"):

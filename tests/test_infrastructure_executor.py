@@ -21,6 +21,7 @@ from mcp_lab.infrastructure_executor import (
     decode_response,
     encode_request,
     encode_response,
+    local_process_environment,
     resolve_executable,
     run_request,
     validate_request,
@@ -75,6 +76,30 @@ class ExecutorProtocolTests(unittest.TestCase):
             with self.assertRaises(ExecutorProtocolError):
                 decode_request(json.dumps(value))
 
+    def test_wire_limits_and_utf8_errors_are_typed_for_both_directions(self):
+        for decoder, limit, code in (
+            (decode_request, 64 * 1024, "invalid_request"),
+            (decode_response, 512 * 1024, "invalid_response"),
+        ):
+            for raw, message in (
+                (b"\xff" * (limit + 1), "exceeds"),
+                ("é" * (limit // 2 + 1), "exceeds"),
+                (b"\xff", "not valid UTF-8"),
+                ("\ud800", "not valid UTF-8"),
+            ):
+                with self.subTest(decoder=decoder.__name__, message=message):
+                    with self.assertRaisesRegex(ExecutorProtocolError, message) as caught:
+                        decoder(raw)
+                    self.assertEqual(caught.exception.code, code)
+
+    def test_wire_bytes_roundtrip_and_exact_limit(self):
+        request = json.dumps(_request()).encode("utf-8")
+        response = encode_response(ExecutorResponse(True, {"stdout": "é"}, None, None)).encode("utf-8")
+        self.assertEqual(decode_request(request).operation, "docker.inventory")
+        self.assertEqual(decode_response(response).result, {"stdout": "é"})
+        self.assertEqual(decode_request(request.ljust(64 * 1024, b" ")).operation, "docker.inventory")
+        self.assertEqual(decode_response(response.ljust(512 * 1024, b" ")).result, {"stdout": "é"})
+
     def test_invalid_json_is_rejected(self):
         with self.assertRaisesRegex(ExecutorProtocolError, "not valid JSON"):
             decode_request("{not json")
@@ -115,6 +140,20 @@ class ExecutorProtocolTests(unittest.TestCase):
             validate_request(_request(max_output_bytes=-1))
         with self.assertRaisesRegex(ExecutorProtocolError, "max_output_bytes"):
             validate_request(_request(max_output_bytes=10**9))
+
+    def test_timeout_validation_rejects_extreme_numbers_without_overflow(self):
+        for timeout in (10**1000, -(10**1000), float("nan"), float("inf"),
+                        -float("inf"), True, False, 0, -0.5, 3601):
+            with self.subTest(timeout_type=type(timeout).__name__):
+                request = _request(timeout_seconds=timeout)
+                for validate in (validate_request, lambda value: decode_request(json.dumps(value))):
+                    with self.assertRaisesRegex(ExecutorProtocolError, "timeout_seconds"):
+                        validate(request)
+        for timeout in (0.25, 1, 3600):
+            with self.subTest(timeout=timeout):
+                request = _request(timeout_seconds=timeout)
+                self.assertEqual(validate_request(request).timeout_seconds, float(timeout))
+                self.assertEqual(decode_request(json.dumps(request)).timeout_seconds, float(timeout))
 
     def test_valid_response_round_trips(self):
         response = ExecutorResponse(
@@ -207,6 +246,18 @@ class RunBoundariesTests(unittest.TestCase):
         self.assertFalse(response.ok)
         self.assertEqual(response.error_code, ERROR_NONZERO_EXIT)
 
+    def test_nonzero_exit_long_stderr_round_trips(self):
+        response = self._run(
+            ExecutorRequest("docker.inventory", {}, 10, 4096),
+            "/bin/sh",
+            ["-c", "printf '%0600d' 0 >&2; exit 7"],
+        )
+        self.assertFalse(response.ok)
+        self.assertEqual(response.error_code, ERROR_NONZERO_EXIT)
+        self.assertEqual(len(response.error), 512)
+        self.assertTrue(response.error.startswith("exit code 7: "))
+        self.assertEqual(decode_response(encode_response(response)), response)
+
     def test_success_returns_stdout(self):
         response = self._run(
             ExecutorRequest(
@@ -217,6 +268,27 @@ class RunBoundariesTests(unittest.TestCase):
         )
         self.assertTrue(response.ok)
         self.assertIn("hello", response.result["stdout"])
+
+
+class EnvironmentPolicyTests(unittest.TestCase):
+    def test_only_absolute_docker_config_is_inherited(self):
+        for config in ("", "relative", "/absolute/config"):
+            with self.subTest(config=config), patch.dict(
+                os.environ, {"DOCKER_CONFIG": config, "SSH_AUTH_SOCK": "/tmp/agent",
+                             "UNRELATED_TOKEN": "fixture"}, clear=True,
+            ):
+                expected = {
+                    "PATH": "/usr/bin:/bin:/usr/local/bin",
+                    "HOME": str(Path.home()), "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8",
+                }
+                if config.startswith("/"):
+                    expected["DOCKER_CONFIG"] = config
+                self.assertEqual(local_process_environment(), expected)
+                self.assertEqual(LocalProcessAdapter("docker")._environment_or_default(), expected)
+
+    def test_explicit_local_environment_is_not_replaced(self):
+        override = {}
+        self.assertIs(LocalProcessAdapter("docker", environment=override)._environment_or_default(), override)
 
 
 class LocalAdapterTests(unittest.TestCase):

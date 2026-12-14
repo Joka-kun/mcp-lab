@@ -91,6 +91,28 @@ class CgroupParsingTests(unittest.TestCase):
             self.assertEqual(resources.host_memory_headroom(), 0)
             self.assertEqual(resources.automatic_worker_budgets(), (18.0, 30 * GIB, 8192))
 
+    def test_host_memory_headroom_reads_one_fresh_snapshot(self):
+        with patch.object(resources, "Path") as path:
+            read = path.return_value.read_text
+            read.side_effect = [
+                "MemTotal: 8388608 kB\nMemAvailable: 4194304 kB\n",
+                "MemTotal: 8388608 kB\nMemAvailable: 2097152 kB\n",
+            ]
+            self.assertEqual(resources.host_memory_headroom(), 3 * GIB)
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(resources.host_memory_headroom(), GIB)
+            self.assertEqual(read.call_count, 2)
+
+    def test_host_memory_headroom_missing_or_malformed_fields(self):
+        for meminfo, expected in (
+            ("MemTotal: 8388608 kB\n", 0),
+            ("MemAvailable: unknown\nMemTotal: 8388608 kB\n", 0),
+            ("MemTotal: invalid\nMemAvailable: 4194304 kB\n", 7 * GIB // 2),
+            ("MemAvailable: 4194304 kB\n", 7 * GIB // 2),
+        ):
+            with self.subTest(meminfo=meminfo), _fake_path({"/proc/meminfo": meminfo}):
+                self.assertEqual(resources.host_memory_headroom(), expected)
+
     def test_controller_fd_budget_respects_hard_limit(self):
         import resource
         with (

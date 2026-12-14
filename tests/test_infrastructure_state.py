@@ -131,6 +131,52 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
             set_target_permissions(target.id, ["docker.inventory", "docker.inventory"])
         self.assertEqual(get_target(target.id), updated)
 
+    def test_batch_cancellation_preserves_other_targets_and_confirmed_plans(self):
+        from mcp_lab.infrastructure_control import prepare_operation
+        from mcp_lab.infrastructure_state import _cancel_pending_plans
+
+        grants = ["docker.inventory", "docker.container.remove"]
+        target = register_target("first", "docker", "local", privilege_level="rootless",
+                                 allowed_operations=grants)
+        other = register_target("second", "docker", "local", privilege_level="rootless",
+                                allowed_operations=grants)
+        def pending(target_id, key, character):
+            return prepare_operation(target_id, "docker.container.remove",
+                                     {"container_id": character * 64}, key).id
+
+        cancelled = [pending(target.id, "cancel-one", "a"),
+                     pending(target.id, "cancel-two", "b")]
+        untouched = pending(other.id, "other-one", "c")
+        confirmed = prepare_operation(target.id, "docker.inventory", {}, "read-one").id
+        with sqlite3.connect(self.state / "state.sqlite3") as connection:
+            def snapshot():
+                return (
+                    connection.execute("SELECT id, status, updated_at FROM infrastructure_plans ORDER BY id").fetchall(),
+                    connection.execute("SELECT * FROM infrastructure_events ORDER BY sequence").fetchall(),
+                )
+            before = snapshot()
+            connection.execute("BEGIN IMMEDIATE")
+            _cancel_pending_plans(connection, target.id, "test-time", "test-reason")
+            connection.rollback()
+            self.assertEqual(snapshot(), before)
+
+        set_target_enabled(target.id, False)
+        set_target_enabled(target.id, False)
+        with sqlite3.connect(self.state / "state.sqlite3") as connection:
+            plans = dict(connection.execute("SELECT id, status FROM infrastructure_plans"))
+            self.assertEqual(plans, {cancelled[0]: "cancelled", cancelled[1]: "cancelled",
+                                     untouched: "planned", confirmed: "confirmed"})
+            events = connection.execute(
+                """SELECT e.plan_id, e.run_id, e.actor, e.channel, e.details_json,
+                          e.recorded_at = p.updated_at
+                   FROM infrastructure_events e JOIN infrastructure_plans p ON p.id = e.plan_id
+                   WHERE e.event_type = 'cancelled' ORDER BY e.plan_id"""
+            ).fetchall()
+            self.assertEqual(events, [
+                (plan_id, None, "local-operator", "cli", '{"reason":"target_disabled"}', 1)
+                for plan_id in sorted(cancelled)
+            ])
+
     def test_rootful_docker_mutations_need_separate_privilege_acceptance(self):
         target = register_target("rootful", "docker", "local", privilege_level="host-admin-equivalent")
         with self.assertRaisesRegex(InfrastructureTargetError, "privilege acceptance"):

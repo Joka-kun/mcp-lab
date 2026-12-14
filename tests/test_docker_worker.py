@@ -55,6 +55,21 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         self.assertIn(f"--memory={128 * 1024 * 1024}", argv)
         self.assertIn("--cpus=0.125", argv)
 
+    def test_scratch_ceiling_scales_with_worker_memory_budget(self):
+        for memory, size in ((None, 1024), (128 * 1024**2, 1024),
+                             (3 * 1024**3 + 512 * 1024, 3072)):
+            with self.subTest(memory=memory):
+                argv = self._launch(memory_bytes=memory)["argv"]
+                self.assertEqual(
+                    argv[argv.index("--tmpfs") + 1],
+                    f"/tmp:rw,exec,nosuid,nodev,size={size}m",
+                )
+                self.assertIn("--network=none", argv)
+                self.assertIn("--read-only", argv)
+                self.assertIn("--cap-drop=ALL", argv)
+                self.assertIn("--security-opt=no-new-privileges", argv)
+                self.assertIn(f"--memory={memory or docker_worker.RUN_MEMORY_BYTES}", argv)
+
     def test_memory_below_one_mebibyte_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "at least 1 MiB"):
             self._launch(memory_bytes=512 * 1024)
@@ -72,6 +87,13 @@ class DockerWorkerLaunchTests(unittest.TestCase):
             self._launch(cpus=0)
         with self.assertRaisesRegex(ValueError, "positive integer"):
             self._launch(timeout_seconds=0)
+
+    def test_nonfinite_cpu_budget_is_rejected_before_docker(self):
+        for value in (float("nan"), float("inf"), float("-inf"), True):
+            with self.subTest(value=value), patch("mcp_lab.docker_worker.shutil.which") as docker:
+                with self.assertRaisesRegex(ValueError, "positive number"):
+                    docker_worker.launch("fixture:latest", ["/usr/bin/true"], self.home, self.home, {}, cpus=value)
+                docker.assert_not_called()
 
     def test_an_individual_pids_limit_reaches_the_container_flags(self):
         argv = self._launch(pids_limit=128)["argv"]

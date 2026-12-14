@@ -120,16 +120,25 @@ class WorkspaceRegistryTests(unittest.TestCase):
         self.assertEqual(get_workspace(workspace.id), workspace)
 
     def test_concurrent_active_run_save_and_unregister_cannot_orphan_the_run(self):
+        self._assert_concurrent_writer_and_unregister("save")
+
+    def test_concurrent_enqueue_once_and_unregister_cannot_orphan_the_run(self):
+        self._assert_concurrent_writer_and_unregister("enqueue_once")
+
+    def _assert_concurrent_writer_and_unregister(self, writer):
+        from mcp_lab import run_store
+
         workspace = register_workspace("example", self.make_workspace())
         run_id = uuid.uuid4().hex
         run = {"id": run_id, "status": "queued", "attempts": [], "workspace_id": workspace.id}
+        if writer == "enqueue_once":
+            run["request_key"] = "race"
         barrier = threading.Barrier(2)
 
         def save_run():
-            from mcp_lab.run_store import save
             barrier.wait()
             try:
-                save(run)
+                getattr(run_store, writer)(run)
                 return "saved"
             except ValueError:
                 return "rejected"
@@ -158,6 +167,37 @@ class WorkspaceRegistryTests(unittest.TestCase):
             self.assertIsNotNone(recorded)
             self.assertIsNotNone(registered)
 
+    def test_enqueue_once_rejects_removed_workspace_without_receipt_or_event(self):
+        from mcp_lab.run_store import enqueue_once, find_submission
+
+        workspace = register_workspace("example", self.make_workspace())
+        unregister_workspace(workspace.id, "example")
+        for status in ("queued", "awaiting_candidate"):
+            with self.subTest(status=status):
+                run = {"id": uuid.uuid4().hex, "status": status, "attempts": [],
+                       "workspace_id": workspace.id, "request_key": status}
+                with self.assertRaisesRegex(ValueError, "workspace is no longer registered"):
+                    enqueue_once(run)
+                self.assertIsNone(find_submission(workspace.id, status))
+                with _database() as connection:
+                    self.assertIsNone(connection.execute(
+                        "SELECT 1 FROM workflow_events WHERE run_id = ?", (run["id"],),
+                    ).fetchone())
+
+    def test_enqueue_once_blocks_unregister_and_preserves_terminal_replay(self):
+        from mcp_lab.run_store import enqueue_once, save
+
+        workspace = register_workspace("example", self.make_workspace())
+        run = {"id": uuid.uuid4().hex, "status": "queued", "attempts": [],
+               "workspace_id": workspace.id, "request_key": "one"}
+        self.assertIsNone(enqueue_once(run))
+        with self.assertRaises(WorkspaceDependencyError):
+            unregister_workspace(workspace.id, "example")
+        terminal = dict(run, status="verified")
+        save(terminal)
+        unregister_workspace(workspace.id, "example")
+        self.assertEqual(enqueue_once(run), terminal)
+
     def test_active_run_save_requires_a_registered_workspace_id(self):
         from mcp_lab.run_store import save
 
@@ -179,8 +219,16 @@ class WorkspaceRegistryTests(unittest.TestCase):
             legacy.mkdir(parents=True)
             (legacy / "state.sqlite3").touch()
             self.assertEqual(default_state_dir(), legacy)
-            local.mkdir(parents=True)
+            local.mkdir(parents=True, mode=0o700)
             self.assertEqual(default_state_dir(), local)
+            from mcp_lab.state import maintenance_lock
+            with maintenance_lock(exclusive=True):
+                saved = local.with_name("saved-registry")
+                local.rename(saved)
+                try:
+                    self.assertEqual(default_state_dir(), local)
+                finally:
+                    saved.rename(local)
 
     def test_backup_restores_registry_and_artifacts_and_rejects_corruption(self):
         from mcp_lab.backup import create_backup, restore_backup, verify_backup
@@ -331,7 +379,8 @@ with maintenance_lock(exclusive=True):
 """
         child = subprocess.Popen(
             [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, env=os.environ.copy(),
+            stderr=subprocess.PIPE, text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
         )
         try:
             self.assertEqual(child.stdout.readline().strip(), "locked")
@@ -344,6 +393,29 @@ with maintenance_lock(exclusive=True):
         with maintenance_lock(exclusive=True):
             pass
 
+
+    def test_maintenance_barrier_survives_registry_rename(self):
+        import subprocess
+        import sys
+
+        from mcp_lab.state import maintenance_lock
+
+        list_workspaces()
+        saved = self.root / "saved-registry"
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+        with maintenance_lock(exclusive=True):
+            self.state_dir.rename(saved)
+            try:
+                child = subprocess.run(
+                    [sys.executable, "-c", "from mcp_lab.state import list_workspaces; list_workspaces()"],
+                    capture_output=True, text=True, env=env, timeout=10,
+                )
+                self.assertNotEqual(child.returncode, 0)
+                self.assertIn("busy", child.stderr)
+                self.assertFalse(self.state_dir.exists())
+            finally:
+                saved.rename(self.state_dir)
+        self.assertEqual(list_workspaces(), [])
 
     def test_nested_shared_state_access_under_the_exclusive_barrier_succeeds(self):
         # Regression: a nested shared request on another descriptor used to

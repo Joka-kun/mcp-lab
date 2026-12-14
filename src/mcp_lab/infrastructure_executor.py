@@ -14,7 +14,7 @@ Caller input never becomes a shell command; the executor selects fixed argv.
 from __future__ import annotations
 
 import json
-import math
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,9 +135,7 @@ def validate_request(payload: Any) -> ExecutorRequest:
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))
-        or not math.isfinite(timeout)
-        or timeout <= 0
-        or timeout > _MAX_TIMEOUT_SECONDS
+        or not 0 < timeout <= _MAX_TIMEOUT_SECONDS
     ):
         raise ExecutorProtocolError(
             "timeout_seconds must be positive and at most "
@@ -170,18 +168,24 @@ def validate_request(payload: Any) -> ExecutorRequest:
     )
 
 
+def _decode_wire_text(raw: str | bytes, *, kind: str, limit: int, code: str) -> str:
+    """Check the wire budget before decoding bytes; never re-encode decoded bytes."""
+    if not isinstance(raw, (str, bytes)):
+        raise ExecutorProtocolError(f"{kind} must be text or bytes", code=code)
+    if len(raw) > limit:
+        raise ExecutorProtocolError(f"{kind} exceeds {limit} bytes", code=code)
+    try:
+        if isinstance(raw, bytes):
+            return raw.decode("utf-8")
+        if len(raw.encode("utf-8")) > limit:
+            raise ExecutorProtocolError(f"{kind} exceeds {limit} bytes", code=code)
+    except UnicodeError as exc:
+        raise ExecutorProtocolError(f"{kind} is not valid UTF-8", code=code) from exc
+    return raw
+
+
 def decode_request(raw: str | bytes) -> ExecutorRequest:
-    if isinstance(raw, bytes):
-        try:
-            raw = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ExecutorProtocolError(
-                "request is not valid UTF-8", code=ERROR_INVALID_REQUEST
-            ) from exc
-    if len(raw.encode("utf-8")) > _MAX_REQUEST_BYTES:
-        raise ExecutorProtocolError(
-            f"request exceeds {_MAX_REQUEST_BYTES} bytes", code=ERROR_INVALID_REQUEST
-        )
+    raw = _decode_wire_text(raw, kind="request", limit=_MAX_REQUEST_BYTES, code=ERROR_INVALID_REQUEST)
     try:
         payload = json.loads(raw)
     except (TypeError, ValueError) as exc:
@@ -236,17 +240,7 @@ def validate_response(payload: Any) -> ExecutorResponse:
 
 
 def decode_response(raw: str | bytes) -> ExecutorResponse:
-    if isinstance(raw, bytes):
-        try:
-            raw = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ExecutorProtocolError(
-                "response is not valid UTF-8", code=ERROR_INVALID_RESPONSE
-            ) from exc
-    if len(raw.encode("utf-8")) > _MAX_RESPONSE_BYTES:
-        raise ExecutorProtocolError(
-            f"response exceeds {_MAX_RESPONSE_BYTES} bytes", code=ERROR_INVALID_RESPONSE
-        )
+    raw = _decode_wire_text(raw, kind="response", limit=_MAX_RESPONSE_BYTES, code=ERROR_INVALID_RESPONSE)
     try:
         payload = json.loads(raw)
     except (TypeError, ValueError) as exc:
@@ -256,6 +250,20 @@ def decode_response(raw: str | bytes) -> ExecutorResponse:
 
 def encode_response(response: ExecutorResponse) -> str:
     return json.dumps(response.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def local_process_environment() -> dict[str, str]:
+    """Return a minimal isolated environment for local fixed-argv execution."""
+    environment = {
+        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "HOME": str(Path.home()),
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
+    docker_config = os.environ.get("DOCKER_CONFIG")
+    if docker_config and Path(docker_config).is_absolute():
+        environment["DOCKER_CONFIG"] = docker_config
+    return environment
 
 
 def resolve_executable(provider: str, executable: str | None = None) -> str:
@@ -303,7 +311,7 @@ def run_request(
             ok=False,
             result=None,
             error_code=ERROR_NONZERO_EXIT,
-            error=f"exit code {result.returncode}: {result.stderr.strip()[:_MAX_ERROR_TEXT]}",
+            error=f"exit code {result.returncode}: {result.stderr.strip()}"[:_MAX_ERROR_TEXT],
         )
     return ExecutorResponse(
         ok=True,

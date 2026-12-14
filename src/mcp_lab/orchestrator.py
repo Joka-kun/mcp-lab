@@ -162,9 +162,9 @@ def start_run(
     if resource_cpus is not None and (
         isinstance(resource_cpus, bool)
         or not isinstance(resource_cpus, (int, float))
-        or resource_cpus <= 0
+        or not 0 < resource_cpus < float("inf")
     ):
-        raise ValueError("resource_cpus must be a positive number")
+        raise ValueError("resource_cpus must be a positive finite number")
     if resource_timeout_seconds is not None and (
         not isinstance(resource_timeout_seconds, int)
         or isinstance(resource_timeout_seconds, bool)
@@ -674,7 +674,10 @@ def resume_run(
         if str(root) != run["workspace_path"] or directory.is_relative_to(root):
             raise ValueError("registered workspace path changed after the run started")
         if run.get("beads_admission"):
-            defer = run["status"] in {"queued", "running"} and patch is None and executor is None
+            defer = (
+                run["status"] in {"queued", "running"}
+                and patch is None and executor is None and patch_content is None
+            )
             if _wait_for_beads(directory, run, defer=defer):
                 return run
         if run["status"] == "running":

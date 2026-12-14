@@ -84,14 +84,18 @@ def run_remote(ssh: str, request: dict, *, cancel_fd=None) -> dict:
             argv, cwd=Path("/"), environment={"PATH": "/usr/bin:/bin"},
             timeout_seconds=timeout + 10, input=payload, keep_stdin_open=True,
             max_stream_output_bytes=_REPLY,
-            cancel_fd=cancel_fd,
+            cancel_fd=cancel_fd, stdout_errors="strict",
         )
+    except UnicodeError as exc:
+        raise HostError("invalid SSH response; command outcome unknown, check state before retrying") from exc
     except ProcessRunnerError as exc:
         raise HostError("SSH interrupted, check device state before retrying") from exc
     if result.returncode == 255:
         raise HostError("SSH failed, check the destination, verified host key and batch login")
     if result.returncode != 0:
         raise HostError("SSH helper failed, check Python 3.11+, setpriv and the remote account")
+    if result.stdout_truncated:
+        raise HostError("incomplete SSH response; command outcome unknown, check state before retrying")
     return _parse_reply(result.stdout.encode("utf-8"))
 
 

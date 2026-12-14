@@ -27,7 +27,7 @@ from pathlib import Path
 # Docker worker container flags and for capacity detection; changing one
 # without the other is a bug.
 RUN_MEMORY_BYTES = 512 * 1024 * 1024   # exact Docker hard memory limit
-RUN_TMPFS_BYTES = 1024 * 1024 * 1024  # tmpfs /tmp size=1g (charged to the container memory limit)
+RUN_TMPFS_BYTES = 1024 * 1024 * 1024  # /tmp minimum; pages count against the worker's memory limit
 RUN_CPUS = 1                           # docker run --cpus=1
 RUN_PIDS_LIMIT = 64                    # docker run --pids-limit=64
 # Checkout scratch, verification artifacts and the worker input staging on
@@ -196,14 +196,29 @@ def memory_current_bytes(group: dict[str, str] | None = None) -> int | None:
     )
 
 
-def _host_memory_field(field: str) -> int | None:
+def _host_memory_fields(*fields: str) -> dict[str, int | None]:
+    """Read requested fields from one fresh kernel snapshot."""
+    values: dict[str, int | None] = dict.fromkeys(fields)
+    remaining = set(fields)
     try:
-        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
-            if line.startswith(field + ":"):
-                return int(line.split()[1]) * 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return None
+        lines = Path("/proc/meminfo").read_text(encoding="ascii").splitlines()
+    except (OSError, ValueError):
+        return values
+    for line in lines:
+        field, separator, value = line.partition(":")
+        if separator and field in remaining:
+            remaining.remove(field)
+            try:
+                values[field] = int(value.split()[0]) * 1024
+            except (ValueError, IndexError):
+                pass
+            if not remaining:
+                break
+    return values
+
+
+def _host_memory_field(field: str) -> int | None:
+    return _host_memory_fields(field)[field]
 
 
 def memory_available_bytes() -> int | None:
@@ -217,10 +232,11 @@ def _memory_reserve(total: int) -> int:
 
 def host_memory_headroom() -> int:
     """Conservative host memory envelope; leave room for unrelated services."""
-    available = memory_available_bytes()
+    memory = _host_memory_fields("MemAvailable", "MemTotal")
+    available = memory["MemAvailable"]
     if available is None:
         return 0
-    total = _host_memory_field("MemTotal") or available
+    total = memory["MemTotal"] or available
     return max(0, available - _memory_reserve(total))
 
 

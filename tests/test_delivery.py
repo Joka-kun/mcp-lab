@@ -11,10 +11,37 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mcp_lab import delivery, run_store
+from mcp_lab import delivery, git, run_store
+from mcp_lab._process import ProcessResult
 
 
 class DeliveryPreviewTests(unittest.TestCase):
+    def test_exact_git_output_refuses_truncation(self):
+        for result in (
+            ProcessResult(0, "M\0a\0", "", stdout_truncated=True),
+            ProcessResult(0, "M\0a\0", "", stderr_truncated=True),
+        ):
+            with self.subTest(result=result), patch(
+                "mcp_lab.git.run_bounded_process", return_value=result,
+            ), patch("mcp_lab.git.shutil.which", return_value="/usr/bin/git"):
+                with self.assertRaisesRegex(ValueError, "incomplete exact output"):
+                    git.run_git(Path("/tmp"), Path("/tmp"), "diff", exact_text=True)
+            with self.subTest(export=result), patch(
+                "mcp_lab.delivery.run_bounded_process", return_value=result,
+            ), patch("mcp_lab.delivery.shutil.which", return_value="/usr/bin/git"):
+                with self.assertRaisesRegex(ValueError, "incomplete candidate export"):
+                    delivery._git_large(Path("/tmp"), Path("/tmp"), "cat-file",
+                                        max_output_bytes=100)
+
+    def test_name_status_requires_complete_nul_framing(self):
+        self.assertEqual(delivery._parse_name_status_z(""), [])
+        self.assertEqual(delivery._parse_name_status_z("M\0a\0"), [
+            {"status": "M", "path": "a"},
+        ])
+        for malformed in ("M\0a", "M\0a\0\0M\0b\0", "M\0a\0\0", "R100\0a\0"):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                delivery._parse_name_status_z(malformed)
+
     def test_preview_uses_the_bounded_patch_reader_and_reports_exact_tree(self):
         run_id = "a" * 32
         tree = "b" * 40
@@ -482,7 +509,8 @@ class DeliveryExportTests(unittest.TestCase):
         project = SimpleNamespace(id="project-1", repository="Joka-kun/mcp-lab", workspace_id="workspace-1")
         git_calls: list[tuple] = []
 
-        def fake_git(checkout, home, *args):
+        def fake_git(checkout, home, *args, **kwargs):
+            self.assertTrue(kwargs.get("exact_text"))
             git_calls.append(args)
             if "--name-status" in args:
                 return name_status

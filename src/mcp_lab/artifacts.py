@@ -889,7 +889,8 @@ def _read_fd_all(descriptor: int) -> bytes:
 
 def _verified_skill_blob_sha(path: Path) -> str:
     """Hash one vendored skill file, reusing a digest only for the same identity."""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NONBLOCK", 0))
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:
@@ -901,12 +902,18 @@ def _verified_skill_blob_sha(path: Path) -> str:
         identity = _binary_stat_identity(before)
         key = (str(path), *identity)
         with _SKILL_BLOB_CACHE_LOCK:
-            cached = _SKILL_BLOB_CACHE.get(key)
-            if cached is not None:
-                _SKILL_BLOB_CACHE.move_to_end(key)
-                return cached
-            digest = _git_blob_sha(_read_fd_all(descriptor))
+            digest = _SKILL_BLOB_CACHE.get(key)
+            if digest is None:
+                digest = _git_blob_sha(_read_fd_all(descriptor))
+            after = os.fstat(descriptor)
+            try:
+                path_identity = _binary_stat_identity(os.stat(path, follow_symlinks=False))
+            except OSError as exc:
+                raise ArtifactError(f"vendored skill changed during integrity verification: {path}") from exc
+            if _binary_stat_identity(after) != identity or path_identity != identity:
+                raise ArtifactError(f"vendored skill changed during integrity verification: {path}")
             _SKILL_BLOB_CACHE[key] = digest
+            _SKILL_BLOB_CACHE.move_to_end(key)
             if len(_SKILL_BLOB_CACHE) > _SKILL_BLOB_CACHE_MAX:
                 _SKILL_BLOB_CACHE.popitem(last=False)
             return digest
@@ -934,6 +941,32 @@ def _superpowers_integrity(component: dict[str, Any]) -> dict[str, Any]:
             "skills": len(skills)}
 
 
+class _ComponentScan:
+    """Reuse receipt and activation reads only within one combined report."""
+
+    def __init__(self) -> None:
+        self.versions: dict[tuple[Path, str, str], str] = {}
+        self.installations: dict[tuple[object, ...], tuple[Path, dict[str, Any]] | None] = {}
+
+    def active_version(self, root: Path, component: dict[str, Any], architecture: str) -> str:
+        key = (root, component["id"], architecture)
+        if key not in self.versions:
+            self.versions[key] = _active_version(root, component, architecture)
+        return self.versions[key]
+
+    def find_installed(self, location: Path | None, component_id: str, version: str,
+                       architecture: str, artifact: dict[str, Any], *,
+                       verify_integrity: bool = False) -> tuple[Path, dict[str, Any]] | None:
+        if verify_integrity:
+            return _find_installed(location, component_id, version, architecture, artifact)
+        key = (location, component_id, version, architecture, artifact["sha256"])
+        if key not in self.installations:
+            self.installations[key] = _find_installed(
+                location, component_id, version, architecture, artifact, verify_integrity=False,
+            )
+        return self.installations[key]
+
+
 def _component_integrity_from_manifest(
     project_root: Path,
     component_id: str,
@@ -941,8 +974,11 @@ def _component_integrity_from_manifest(
     *,
     system: str | None = None,
     machine: str | None = None,
+    scan: _ComponentScan | None = None,
 ) -> dict[str, Any]:
     """Return one component's real integrity state using a loaded manifest."""
+    active = scan.active_version if scan is not None else _active_version
+    find = scan.find_installed if scan is not None else _find_installed
     _safe_segment(component_id)
     if component_id == "superpowers":
         component = next(
@@ -954,7 +990,7 @@ def _component_integrity_from_manifest(
     component = _component(manifest, component_id)
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
-    version = _active_version(root, component, architecture)
+    version = active(root, component, architecture)
     _safe_segment(version)
     artifact = _artifact_for(component, architecture, version)
     for location in (_bundled_components(), _project_components_root(root), _legacy_components_root()):
@@ -970,7 +1006,7 @@ def _component_integrity_from_manifest(
             return {"state": _INTEGRITY_UNAVAILABLE, "component": component_id,
                     "reason": "installed binary file is missing"}
         try:
-            installed = _find_installed(
+            installed = find(
                 location, component_id, version, architecture, artifact, verify_integrity=False,
             )
         except ArtifactError:
@@ -1019,13 +1055,18 @@ def developer_components_integrity(
     machine: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate the real integrity state of every Developer component."""
-    manifest = load_manifest(manifest_path)
+    return _aggregate_integrity(project_root, load_manifest(manifest_path), system=system, machine=machine)
+
+
+def _aggregate_integrity(project_root: Path, manifest: dict[str, Any], *,
+                         system: str | None = None, machine: str | None = None,
+                         scan: _ComponentScan | None = None) -> dict[str, Any]:
     states: dict[str, dict[str, Any]] = {}
     for component in manifest["components"]:
         component_id = component["id"]
         try:
             states[component_id] = _component_integrity_from_manifest(
-                project_root, component_id, manifest, system=system, machine=machine,
+                project_root, component_id, manifest, system=system, machine=machine, scan=scan,
             )
         except (ArtifactError, OSError, ValueError) as exc:
             states[component_id] = {
@@ -1050,7 +1091,15 @@ def component_inventory(
     machine: str | None = None,
     verify_integrity: bool = True,
 ) -> list[dict[str, Any]]:
-    manifest = load_manifest(manifest_path)
+    return _inventory(project_root, load_manifest(manifest_path), system=system, machine=machine,
+                      verify_integrity=verify_integrity)
+
+
+def _inventory(project_root: Path, manifest: dict[str, Any], *,
+               system: str | None = None, machine: str | None = None,
+               verify_integrity: bool = True, scan: _ComponentScan | None = None) -> list[dict[str, Any]]:
+    active = scan.active_version if scan is not None else _active_version
+    find = scan.find_installed if scan is not None else _find_installed
     root = _project_root(project_root)
     architecture = linux_architecture(system, machine)
     bundled = _bundled_components()
@@ -1061,13 +1110,13 @@ def component_inventory(
     for component in manifest["components"]:
         component_id = component["id"]
         _safe_segment(component_id)
-        active_version = _active_version(root, component, architecture) if component_id in _EXECUTABLES else component["version"]
+        active_version = active(root, component, architecture) if component_id in _EXECUTABLES else component["version"]
         _safe_segment(active_version)
         binary = None
         if component_id in _EXECUTABLES:
             artifact = _artifact_for(component, architecture, active_version)
             for location in (bundled, project_components_root):
-                installed = _find_installed(
+                installed = find(
                     location, component_id, active_version, architecture, artifact,
                     verify_integrity=verify_integrity,
                 )
@@ -1078,7 +1127,7 @@ def component_inventory(
                 if not legacy_checked:
                     legacy_components_root = _legacy_components_root()
                     legacy_checked = True
-                installed = _find_installed(
+                installed = find(
                     legacy_components_root, component_id, active_version, architecture, artifact,
                     verify_integrity=verify_integrity,
                 )
@@ -1098,3 +1147,19 @@ def component_inventory(
             "installation_model": "agent-side" if component_id == "superpowers" else "project-local",
         })
     return inventory
+
+
+def component_snapshot(project_root: Path, *, manifest_path: Path | None = None,
+                       system: str | None = None, machine: str | None = None
+                       ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return inventory and real integrity from one request-local scan.
+
+    Keep each traversal's fallback and fail-closed rules; share only the
+    underlying successful lookup results, never a cross-request digest claim.
+    """
+    manifest = load_manifest(manifest_path)
+    scan = _ComponentScan()
+    integrity = _aggregate_integrity(project_root, manifest, system=system, machine=machine, scan=scan)
+    inventory = _inventory(project_root, manifest, system=system, machine=machine,
+                           verify_integrity=False, scan=scan)
+    return inventory, integrity

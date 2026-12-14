@@ -10,7 +10,6 @@ the Compose adapter slice.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sqlite3
 import uuid
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mcp_lab._process import ProcessRunnerError, run_bounded_process
+from mcp_lab.infrastructure_executor import local_process_environment
 from mcp_lab.infrastructure_operations import InfrastructureOperationError, operation_definition
 from mcp_lab.infrastructure_state import InfrastructureTarget
 from mcp_lab.state import _database, _validate_name
@@ -235,19 +235,6 @@ def resolve_compose_path(path: str | Path) -> ComposeProject:
     raise ComposeProjectError("path does not belong to a registered compose project")
 
 
-def _compose_environment() -> dict[str, str]:
-    environment = {
-        "PATH": "/usr/bin:/bin:/usr/local/bin",
-        "HOME": str(Path.home()),
-        "LC_ALL": "C.UTF-8",
-        "LANG": "C.UTF-8",
-    }
-    docker_config = os.environ.get("DOCKER_CONFIG")
-    if docker_config and Path(docker_config).is_absolute():
-        environment["DOCKER_CONFIG"] = docker_config
-    return environment
-
-
 def _parse_compose_config(stdout: str) -> dict[str, Any]:
     return {"config": stdout}
 
@@ -335,7 +322,7 @@ class ComposeAdapter:
             return self._runner(
                 [self._resolve_executable(), *argv],
                 cwd=Path(project.root),
-                environment=_compose_environment(),
+                environment=local_process_environment(),
                 timeout_seconds=definition.timeout_seconds,
                 max_total_output_bytes=definition.max_output_bytes,
             )

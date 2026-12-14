@@ -513,6 +513,52 @@ class BrokerSocketTests(_BrokerTestCase):
         self.assertEqual(payload["error"]["code"], "admission")
         self.assertIn("broker is busy", payload["error"]["message"])
 
+    def test_incomplete_frames_release_slot_with_absolute_deadline(self):
+        import socket as _socket
+        from dataclasses import replace
+
+        for drip in (False, True):
+            with self.subTest(drip=drip), patch(
+                "mcp_lab.broker._IPC_FRAME_TIMEOUT_SECONDS", 0.4,
+            ), patch.object(self.server, "_config", replace(self.config, max_connections=1)):
+                with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as held:
+                    held.connect(str(self.config.socket_path))
+                    held.sendall(b"{")
+                    deadline = time.monotonic() + 2.0
+                    while self.server._connections == 0 and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertEqual(self.server._connections, 1)
+                    if drip:
+                        deadline = time.monotonic() + 1.5
+                        while self.server._connections and time.monotonic() < deadline:
+                            try:
+                                held.sendall(b" ")
+                            except OSError:
+                                break
+                            time.sleep(0.04)
+                    else:
+                        held.settimeout(1.5)
+                        self.assertEqual(held.recv(1), b"")
+                    deadline = time.monotonic() + 0.1
+                    while self.server._connections and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertEqual(self.server._connections, 0)
+                    self.assertEqual(BrokerClient(self.config.socket_path, timeout=2).call(
+                        {"operation": "health"})["status"], "ok")
+
+    def test_frame_deadline_does_not_limit_operation_execution(self):
+        original_handle = self.service.handle
+
+        def slow_handle(*args, **kwargs):
+            time.sleep(0.3)
+            return original_handle(*args, **kwargs)
+
+        with patch("mcp_lab.broker._IPC_FRAME_TIMEOUT_SECONDS", 0.1), patch.object(
+            self.service, "handle", side_effect=slow_handle,
+        ):
+            self.assertEqual(BrokerClient(self.config.socket_path, timeout=2).call(
+                {"operation": "health"})["status"], "ok")
+
     def test_a_deadline_turns_a_stalled_broker_into_a_bounded_error(self):
         # The coordinator must never block indefinitely on a peer that accepts
         # the connection but never answers.
@@ -1464,8 +1510,25 @@ class BrokerImpossibleResourceTests(_BrokerTestCase):
             return connection.execute(
                 "SELECT COUNT(*) FROM broker_reservations").fetchone()[0]
 
+    def test_impossible_reservation_does_not_open_database(self):
+        service = self._service()
+        limits = dict(max_concurrent_workers=8, max_total_cpus=8,
+                      max_total_memory_bytes=1024, max_total_pids=256)
+        cases = ((9, 2048, 257, "cpus:"), (1, 2048, 257, "memory_bytes:"),
+                 (1, 512, 257, "pids_limit:"))
+        with patch.object(service._store, "_connect",
+                          side_effect=AssertionError("hard refusal must not open SQLite")):
+            for cpus, memory_bytes, pids, prefix in cases:
+                with self.subTest(prefix=prefix):
+                    refusal, kind = service._store.try_reserve(
+                        "impossible", cpus=cpus, memory_bytes=memory_bytes,
+                        pids=pids, **limits,
+                    )
+                    self.assertEqual(kind, "impossible")
+                    self.assertTrue(refusal.startswith(prefix))
+        self.assertEqual(self._reservation_count(service), 0)
+
     def test_impossible_cpu_request_is_refused_as_impossible(self):
-        """A worker requesting more CPUs than the broker's maximum is a hard failure."""
         """A worker requesting more CPUs than the broker's maximum is a hard failure."""
         request = self.start_request(
             idempotency_key="impossible-cpu",

@@ -166,11 +166,13 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                             "active OpenSpec change specs/ tree exceeds "
                             f"the {_MAX_ARCHIVE_SCAN_ENTRIES}-entry safety limit"
                         )
-                    if entry.is_symlink():
+                    source_info = entry.stat(follow_symlinks=False)
+                    # Use one stat snapshot for both type and identity; DirEntry
+                    # type predicates may reuse an older directory-entry type.
+                    if stat.S_ISLNK(source_info.st_mode):
                         raise OpenSpecError("active OpenSpec change specs/ tree contains a symlink")
                     source = Path(entry.path)
                     target = target_dir / entry.name
-                    source_info = entry.stat(follow_symlinks=False)
                     try:
                         target_info = target.lstat()
                     except FileNotFoundError:
@@ -178,7 +180,7 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                     except OSError as exc:
                         raise OpenSpecError("OpenSpec destination spec target is unsafe") from exc
 
-                    if entry.is_dir(follow_symlinks=False):
+                    if stat.S_ISDIR(source_info.st_mode):
                         if depth >= _MAX_ARCHIVE_SCAN_DEPTH:
                             raise OpenSpecError(
                                 "active OpenSpec change specs/ tree exceeds "
@@ -198,7 +200,7 @@ def _archive_target_identity(root: Path, change: str) -> tuple[tuple[str, int, i
                         else:
                             identities.append((str(target), 0, 0, 0, 0))
                         pending.append((source, target, depth + 1))
-                    elif entry.is_file(follow_symlinks=False):
+                    elif stat.S_ISREG(source_info.st_mode):
                         if source_info.st_nlink > 1:
                             raise OpenSpecError(
                                 "active OpenSpec source spec file is hard-linked elsewhere"

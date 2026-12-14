@@ -45,6 +45,7 @@ class FakeBeads:
         self.owner = owner
         self.lease_expired = False
         self.closed_reason: str | None = None
+        self.notes = ""
         self.calls: list[list[str]] = []
         self._lock = threading.Lock()
 
@@ -75,7 +76,9 @@ class FakeBeads:
             }
             if self.owner and not self.closed_reason:
                 task["assignee"] = self.owner
-            if self.closed_reason:
+            if self.notes:
+                task["notes"] = self.notes
+            elif self.closed_reason:
                 task["close_reason"] = self.closed_reason
             return SimpleNamespace(returncode=0, stdout=json.dumps([task]))
         if "reclaim" in argv:
@@ -110,13 +113,14 @@ class FakeBeads:
             actor = self._actor(argv)
             if_assignee = argv[argv.index("--if-assignee") + 1]
             if_status = argv[argv.index("--if-status") + 1]
-            notes = argv[argv.index("--notes") + 1]
+            notes = argv[argv.index("--append-notes") + 1]
             current = (
                 "closed" if self.closed_reason
                 else "in_progress" if self.owner else "open"
             )
             if self.owner == if_assignee and current == if_status:
                 self.closed_reason = notes
+                self.notes = (self.notes + "\n" if self.notes else "") + notes
                 return SimpleNamespace(returncode=0, stdout=json.dumps({
                     "id": self.TASK, "status": "closed", "assignee": actor,
                 }))
@@ -185,6 +189,28 @@ class DeveloperServiceTests(unittest.TestCase):
             )
         self.assertEqual(result["status"], "verified", result)
         return {"run_id": result["run_id"], "attempt_id": first["attempt_id"]}
+
+    def test_inline_patch_forwards_validated_bytes_without_intermediate_file(self):
+        run_id = "a" * 32
+        owner = developer.server_principal()
+        run = {"beads_attempt": "token", "beads_principal": owner}
+        payload = "diff --git a/value.txt b/value.txt\n+é\n"
+        with (
+            patch("mcp_lab.developer.get_run", return_value=run),
+            patch("mcp_lab.developer.submit_result", return_value={"status": "verified"}) as submit,
+            patch("tempfile.mkstemp", side_effect=AssertionError("unnecessary temporary file")),
+        ):
+            self.assertEqual(developer.submit_patch(run_id, "token", payload), {"status": "verified"})
+            submit.assert_called_once_with(
+                run_id, patch_content=payload.encode("utf-8"), principal=owner, attempt_id="token",
+            )
+            submit.reset_mock()
+            for invalid in ("", "not a diff", "diff --git a/x b/x\x00", "diff --git " + "x" * (2 * 1024 * 1024)):
+                with self.assertRaises(ValueError):
+                    developer.submit_patch(run_id, "token", invalid)
+            with self.assertRaises(ValueError):
+                developer.submit_patch(run_id, "wrong", payload)
+            submit.assert_not_called()
 
     def test_claim_infers_unique_project_and_passes_profile_memory(self):
         project = SimpleNamespace(id="project-1", workspace_id=self.workspace)
@@ -712,6 +738,7 @@ class DeveloperServiceTests(unittest.TestCase):
         # The native close is a CAS update: a transferred owner fails the
         # precondition and the task is left untouched for the new owner.
         self.beads.owner = "mcplab-session-x"
+        self.beads.notes = "Prior engineering evidence"
         with self.assertRaisesRegex(ValueError, "ownership was transferred"):
             developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertFalse(self.beads.closed_reason)
@@ -726,8 +753,14 @@ class DeveloperServiceTests(unittest.TestCase):
             "verified_tree": tree,
             "local_publication": local_receipt,
         })
+        expected_notes = "Prior engineering evidence\n" + result["beads_outcome"]["reason"]
+        self.assertEqual(self.beads.notes, expected_notes)
         repeated = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])
+        self.assertEqual(self.beads.notes, expected_notes)
+        self.beads.notes += "\nDifferent outcome"
+        with self.assertRaisesRegex(ValueError, "different outcome"):
+            developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
 
     def test_queue_view_reports_depth_capacity_and_recent_runs(self):
         run_id = self.claim()["run_id"]
@@ -737,6 +770,89 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertIsInstance(view["worker_capacity"], int)
         self.assertGreaterEqual(view["worker_capacity"], 0)
         self.assertEqual([row["id"] for row in view["recent_runs"]], [run_id])
+        self.assertEqual(view["failure_counts"], {})
+
+    def test_queue_classifies_failed_runs_without_rewriting_history(self):
+        examples = [
+            {"error": "resource request is impossible: private detail"},
+            {"error": "attempt limit reached after interruption"},
+            {"attempts": [{"error": "the task ownership was transferred during verification"}]},
+            {"attempts": [{"error": "verification exited with status 1", "check_exit_code": 1}]},
+            {"attempts": [{"error": "verification exited with status 1", "check_exit_code": 1}]},
+            {"attempts": [{"error": "verification exited with status 1"}]},
+            {"error": "private detail"},
+            {},
+        ]
+        for index, fields in enumerate(examples):
+            run_store.save({
+                "id": f"{index:032x}", "status": "failed", "attempts": [],
+                "workspace_id": self.workspace, **fields,
+            })
+        self.claim()
+        with run_store._database() as db:
+            before = db.execute("SELECT payload FROM workflow_runs ORDER BY id").fetchall()
+        view = developer.queue_view()
+        self.assertEqual(view["counts"], {"failed": 8, "queued": 1})
+        self.assertEqual(view["failure_counts"], {
+            "resource_impossible": 1, "interruption_limit": 1,
+            "ownership_lost": 1, "verification_failed": 2, "unknown": 3,
+        })
+        self.assertNotIn("private detail", json.dumps(view))
+        with run_store._database() as db:
+            after = db.execute("SELECT payload FROM workflow_runs ORDER BY id").fetchall()
+        self.assertEqual(before, after)
+
+    def test_queue_view_classifies_only_last_attempt_of_failed_runs(self):
+        cases = [
+            ("verification exited with status 1", "verification_failed"),
+            ("the worker pids budget would exceed the broker total", "resource_pids"),
+            ("the worker memory budget would exceed the broker total", "resource_memory"),
+            ("the worker CPU budget would exceed the broker total", "resource_cpu"),
+            ("resource_impossible: hard limit", "resource_impossible"),
+            ("git apply failed: error: corrupt patch at line 7", "patch_corrupt"),
+            ("git apply failed: error: patch failed: x:1\nerror: x: patch does not apply", "patch_conflict"),
+            ("git fetch failed: fatal: detected dubious ownership in repository", "git_ownership"),
+            ("input MCP_LAB_BROKER_SOCKET escapes the execution root", "input_scope"),
+            ("the worker checkout does not belong to the registered workspace", "workspace_mismatch"),
+            ("unknown private /path RAW_SECRET_TOKEN", "unknown"),
+            (None, "unknown"),
+        ]
+        expected = {}
+        for index, (error, category) in enumerate(cases, 1):
+            attempt = {"id": "b" * 32}
+            if error is not None:
+                attempt["error"] = error
+            if category == "verification_failed":
+                attempt["check_exit_code"] = 1
+            run_store.save({
+                "id": f"{index:032x}", "status": "failed",
+                "attempts": [{"id": "a" * 32, "error": "unrelated earlier failure"}, attempt],
+            })
+            expected[category] = expected.get(category, 0) + 1
+        run_store.save({
+            "id": "f" * 32, "status": "verified",
+            "attempts": [{"id": "c" * 32, "error": "verification exited with status 1"}],
+        })
+        view = developer.queue_view()
+        self.assertEqual(view["counts"]["failed"], len(cases))
+        self.assertEqual(view["counts"]["verified"], 1)
+        self.assertEqual(view["failure_counts"], expected)
+        self.assertNotIn("RAW_SECRET_TOKEN", json.dumps(view))
+
+    def test_queue_view_uses_one_snapshot_before_host_probe(self):
+        prior = self.claim()["run_id"]
+        other = {"id": "c" * 32, "workspace_id": self.workspace, "status": "verified", "attempts": []}
+
+        def save_run_then_fail(_state_dir):
+            run_store.save(other)
+            raise OSError("host probe unavailable")
+
+        with patch("mcp_lab.developer.report", side_effect=save_run_then_fail):
+            view = developer.queue_view()
+
+        self.assertEqual(view["counts"], {"queued": 1})
+        self.assertEqual([row["id"] for row in view["recent_runs"]], [prior])
+        self.assertEqual(run_store.recent_runs(1)[0]["id"], other["id"])
 
     def test_scoped_queue_is_verified_inventory_and_excludes_run_secrets(self):
         head = self.git("rev-parse", "HEAD")
@@ -832,6 +948,7 @@ class CheckExcerptTests(unittest.TestCase):
             ("MCP_LAB_CHECK_DISCOVERY_FAILED", "test discovery failed"),
             ("MCP_LAB_CHECK_NO_TESTS", "no tests discovered"),
             ("MCP_LAB_CHECK_ALL_SKIPPED", "all tests skipped"),
+            ("MCP_LAB_CHECK_NO_SUCCESSFUL_TESTS", "no successful tests"),
         ):
             with self.subTest(marker=marker):
                 summary = developer._unittest_failure_summary(1, "SECRET /private/path\n" + marker + "\n")
@@ -855,6 +972,44 @@ class CheckExcerptTests(unittest.TestCase):
                 self.assertIn(expected, summary)
                 self.assertNotIn("SECRET", summary)
                 self.assertNotIn("/private/path", summary)
+
+    def test_check_excerpt_refuses_special_files_and_links(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            outside = root / "outside.txt"
+            outside.write_text("SECRET")
+            stderr = root / "check.stderr.txt"
+            stdout = root / "check.stdout.txt"
+            stderr.symlink_to(outside)
+            os.mkfifo(stdout)
+            run = {"attempts": [{"directory": temporary, "check_exit_code": 0}]}
+            self.assertEqual(developer._check_excerpt("a" * 32, run), "")
+            stdout.unlink()
+            os.link(outside, stdout)
+            self.assertEqual(developer._check_excerpt("a" * 32, run), "")
+            run["attempts"][0]["check_exit_code"] = 1
+            self.assertEqual(developer._check_excerpt("a" * 32, run),
+                             "Check failed (exit code 1).")
+
+    def test_check_excerpt_known_signal_does_not_open_logs(self):
+        with patch.object(developer, "_read_check_log") as read_log:
+            for code, expected in ((124, "execution timeout"), (137, "process killed")):
+                summary = developer._check_excerpt("a" * 32, {
+                    "attempts": [{"directory": "/unused", "check_exit_code": code}],
+                })
+                self.assertIn(expected, summary)
+            read_log.assert_not_called()
+
+    def test_check_excerpt_success_preserves_utf8_and_newlines_with_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            text = "😀\r\n" + "я" * 1000
+            (Path(temporary) / "check.stdout.txt").write_bytes(text.encode("utf-8"))
+            result = developer._check_excerpt("a" * 32, {
+                "attempts": [{"directory": temporary, "check_exit_code": 0}],
+            })
+            self.assertEqual(result, text.replace("\r\n", "\n")[:developer.MAX_EXCERPT_CHARS])
 
     def test_failed_non_unittest_check_has_fixed_generic_summary(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -123,19 +123,7 @@ def list_skills() -> dict[str, Any]:
     version, commit, skills = _pins()
     result = []
     for item in skills:
-        if not isinstance(item, dict):
-            raise SuperpowersSkillError("invalid Superpowers skill entry")
-        skill_id = item.get("id")
-        path = item.get("path")
-        blob_sha = item.get("blob_sha")
-        if (
-            not isinstance(skill_id, str)
-            or not _SKILL_ID.fullmatch(skill_id)
-            or not isinstance(path, str)
-            or not isinstance(blob_sha, str)
-            or not re.fullmatch(r"[0-9a-f]{40}", blob_sha)
-        ):
-            raise SuperpowersSkillError("invalid Superpowers skill pin")
+        skill_id, path, blob_sha = item["id"], item["path"], item["blob_sha"]
         content, size = _read_pinned_file(path, blob_sha)
         frontmatter = content.split("---", 2)[1] if content.startswith("---\n") and content.count("---") >= 2 else ""
         match = re.search(r"(?m)^description:\s*(.+)$", frontmatter)
@@ -157,13 +145,10 @@ def read_skill(skill_id: str) -> dict[str, Any]:
     if not isinstance(skill_id, str) or not _SKILL_ID.fullmatch(skill_id):
         raise SuperpowersSkillError("invalid Superpowers skill ID")
     version, commit, skills = _pins()
-    selected = next((item for item in skills if item.get("id") == skill_id), None)
-    if not isinstance(selected, dict):
+    selected = next((item for item in skills if item["id"] == skill_id), None)
+    if selected is None:
         raise SuperpowersSkillError("Superpowers skill is not in the pinned allowlist")
-    path = selected.get("path")
-    blob_sha = selected.get("blob_sha")
-    if not isinstance(path, str) or not isinstance(blob_sha, str):
-        raise SuperpowersSkillError("invalid Superpowers skill pin")
+    path, blob_sha = selected["path"], selected["blob_sha"]
     content, size = _read_pinned_file(path, blob_sha)
     return {
         "id": skill_id,

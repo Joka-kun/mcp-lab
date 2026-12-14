@@ -9,28 +9,43 @@ from typing import Any
 from mcp_lab.state import default_state_dir, resolve_workspace
 
 
-def _probe(path: Path, *, directory: bool, write: bool = False) -> str:
-    """Inspect one known entry, never follow a link at that entry."""
+def _probe_access(path: Path, *, directory: bool, write: bool) -> tuple[str, str]:
+    """Collect advisory read and requested write readiness in one probe."""
+    readable = "ready"
     try:
         info = path.lstat()
         expected = stat.S_ISDIR if directory else stat.S_ISREG
         if not expected(info.st_mode) or (not directory and info.st_nlink != 1):
-            return "unsafe"
+            return "unsafe", "unsafe"
         mode = os.R_OK | (os.X_OK if directory else 0)
         if not os.access(path, mode):
-            return "permission_denied"
-        if write:
-            if os.statvfs(path).f_flag & os.ST_RDONLY:
-                return "read_only"
-            if not os.access(path, os.W_OK):
-                return "permission_denied"
+            return "permission_denied", "permission_denied"
     except FileNotFoundError:
-        return "missing"
+        readable = "missing"
     except PermissionError:
-        return "permission_denied"
+        readable = "permission_denied"
     except OSError:
-        return "unavailable"
-    return "ready"
+        readable = "unavailable"
+    if readable != "ready" or not write:
+        return readable, readable
+    try:
+        if os.statvfs(path).f_flag & os.ST_RDONLY:
+            return readable, "read_only"
+        if not os.access(path, os.W_OK):
+            return readable, "permission_denied"
+    except FileNotFoundError:
+        return readable, "missing"
+    except PermissionError:
+        return readable, "permission_denied"
+    except OSError:
+        return readable, "unavailable"
+    return readable, "ready"
+
+
+def _probe(path: Path, *, directory: bool, write: bool = False) -> str:
+    """Inspect one known entry, never follow a link at that entry."""
+    readable, writable = _probe_access(path, directory=directory, write=write)
+    return writable if write else readable
 
 
 def _gate(path: Path) -> str:
@@ -99,16 +114,14 @@ def _openspec(root: Path) -> dict[str, Any]:
     }
     if initial != "ready":
         return result
-    reads = {
-        name: _probe(store / name, directory=True) for name in ("changes", "specs")
+    access = {
+        name: _probe_access(store / name, directory=True, write=True)
+        for name in ("changes", "specs")
     }
     # Missing optional native trees are distinguished from an initialized,
     # fully writable tree. Never follow a symlink or create a missing path.
-    result["readable"] = all(v in ("ready", "missing") for v in reads.values())
-    checks = {
-        name: _probe(store / name, directory=True, write=True)
-        if value == "ready" else value for name, value in reads.items()
-    }
+    result["readable"] = all(read in ("ready", "missing") for read, _ in access.values())
+    checks = {name: write for name, (_, write) in access.items()}
     result["checks"] = checks
     result["status"] = _aggregate(checks)
     return result
