@@ -62,6 +62,9 @@ _RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 _MAX_LOCAL_PATCH_BYTES = 2 * 1024 * 1024
 _MAX_LOCAL_PATCH_B64_CHARS = 3_000_000
 _TERMINAL_STATES = frozenset({"done", "failed", "cancelled", "interrupted"})
+# Bounded retention for finished workers: the registry keeps the most recent
+# terminal workers for result retrieval, then evicts the oldest.
+_MAX_RETAINED_TERMINAL_WORKERS = 256
 
 
 class BrokerError(ValueError):
@@ -144,6 +147,7 @@ class _Worker:
     exit_code: int | None = None
     stdout: str = ""
     stderr: str = ""
+    result_retrieved: bool = False
     started_at: float = field(default_factory=time.time)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -1512,14 +1516,37 @@ class BrokerService:
             if isinstance(worker_id, str) and worker_id in self._workers:
                 return self._workers[worker_id]
             if isinstance(key, str):
+                # A retry with the same key supersedes earlier terminal workers;
+                # prefer the live one so status/result/cancel never hit a dead
+                # record while a replacement is running.
+                fallback: _Worker | None = None
                 for worker in self._workers.values():
                     if worker.idempotency_key == key:
-                        return worker
+                        if worker.state not in _TERMINAL_STATES:
+                            return worker
+                        fallback = worker
+                if fallback is not None:
+                    return fallback
         raise BrokerError("no such worker", code="not_found")
+
+    def _prune_terminal_workers(self) -> None:
+        """Evict terminal workers beyond bounded retention, consumed results first."""
+        terminal = [
+ (wid, worker) for wid, worker in self._workers.items()
+            if worker.state in _TERMINAL_STATES
+        ]
+        excess = len(terminal) - _MAX_RETAINED_TERMINAL_WORKERS
+        if excess <= 0:
+            return
+        # Evict already-consumed results first, then the oldest unretrieved.
+        terminal.sort(key=lambda item: (not item[1].result_retrieved, item[1].started_at))
+        for wid, _worker in terminal[:excess]:
+            del self._workers[wid]
 
     def _result_payload(self, worker: _Worker) -> dict[str, Any]:
         with worker.lock:
             state, exit_code = worker.state, worker.exit_code
+            worker.result_retrieved = True
         return {
             "worker_id": worker.worker_id,
             "state": state,
@@ -1532,8 +1559,18 @@ class BrokerService:
         with worker.lock:
             if worker.state in _TERMINAL_STATES:
                 return {"worker_id": worker.worker_id, "state": worker.state, "cancelled": False}
+            previous = worker.state
             worker.state = "cancelled"
-        self._remove_container(worker.container)
+        try:
+            self._remove_container(worker.container)
+        except Exception:
+            # The container may still be running; restore the state so a retry
+            # can actually cancel it. A worker that already completed (exit
+            # code set by the completion path) stays cancelled.
+            with worker.lock:
+                if worker.state == "cancelled" and worker.exit_code is None:
+                    worker.state = previous
+            raise
         return {"worker_id": worker.worker_id, "state": "cancelled", "cancelled": True}
 
     def _start_worker(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -1616,6 +1653,7 @@ class BrokerService:
                 self._store.release(worker.worker_id)
                 raise
             self._workers[worker.worker_id] = worker
+            self._prune_terminal_workers()
 
         variables = {name: str(path) for name, path in inputs.items()}
         staged: Path | None = None
@@ -1623,9 +1661,9 @@ class BrokerService:
         # daemon, so it lives under the daemon-readable staging root rather
         # than the owner-only private Broker home.
         inputs_dir = self._staging_root / f"inputs-{worker.worker_id}"
-        inputs_dir.mkdir(mode=0o700, exist_ok=True)
-        self._make_stage_tree_daemon_readable(inputs_dir)
         try:
+            inputs_dir.mkdir(mode=0o700, exist_ok=True)
+            self._make_stage_tree_daemon_readable(inputs_dir)
             # TOCTOU closure: the worker bind mount never observes the
             # coordinator-owned staging directory again. The checkout is
             # copied into broker-private storage and the copy's pinned Git
@@ -1667,6 +1705,15 @@ class BrokerService:
             worker.stdout = result.stdout
             worker.stderr = result.stderr
         self._store.finish_intent(worker)
+        # The retry succeeded; its terminal predecessors are now superseded
+        # and can be dropped so the registry cannot grow without bound.
+        with self._lock:
+            for old_id in [
+                wid for wid, old in self._workers.items()
+                if wid != worker.worker_id and old.idempotency_key == key
+                and old.state in _TERMINAL_STATES
+            ]:
+                del self._workers[old_id]
         return self._result_payload(worker)
 
     def _copy_stage_file(self, source: str, destination: str) -> str:

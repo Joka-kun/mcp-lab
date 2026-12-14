@@ -21,6 +21,7 @@ from mcp_lab.broker import (
     BrokerServer,
     BrokerService,
     _Worker,
+    _MAX_RETAINED_TERMINAL_WORKERS,
 )
 from mcp_lab.state import register_workspace
 
@@ -2073,3 +2074,70 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(result["status"], "created")
         self.assertEqual(head_path.read_bytes(), head_before)
         self.assertEqual(config_path.read_bytes(), config_before)
+
+
+class BrokerRegistryTests(_BrokerTestCase):
+    def _service(self):
+        return BrokerService(self.config)
+
+    def _terminal(self, service, index, *, retrieved, started):
+        worker = _Worker(
+            worker_id=f"w{index}", idempotency_key=f"k{index}", request_digest="d",
+            container=f"c{index}", workspace_id=self.workspace_id, image="fixture:latest",
+            state="done", exit_code=0, started_at=started,
+        )
+        worker.result_retrieved = retrieved
+        service._workers[worker.worker_id] = worker
+        return worker
+
+    def test_prune_evicts_consumed_results_before_unretrieved(self):
+        service = self._service()
+        total = _MAX_RETAINED_TERMINAL_WORKERS + 4
+        for index in range(total):
+            # The four oldest workers have already had their results consumed.
+            self._terminal(
+                service, index,
+                retrieved=index < 4, started=float(index),
+            )
+        service._prune_terminal_workers()
+        self.assertEqual(len(service._workers), _MAX_RETAINED_TERMINAL_WORKERS)
+        for index in range(4):
+            self.assertNotIn(f"w{index}", service._workers)
+        self.assertIn(f"w{4}", service._workers)
+
+    def test_cancel_restores_state_when_removal_fails(self):
+        service = self._service()
+        worker = _Worker(
+            worker_id="live", idempotency_key="k", request_digest="d",
+            container="c", workspace_id=self.workspace_id, image="fixture:latest",
+            state="running",
+        )
+        service._workers["live"] = worker
+        with patch.object(service, "_remove_container", side_effect=OSError("docker gone")):
+            with self.assertRaises(OSError):
+                service._cancel_worker(worker)
+        self.assertEqual(worker.state, "running")
+        with patch.object(service, "_remove_container", return_value=None):
+            result = service._cancel_worker(worker)
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(worker.state, "cancelled")
+
+    def test_cancel_does_not_restore_a_completed_worker(self):
+        service = self._service()
+        worker = _Worker(
+            worker_id="done", idempotency_key="k", request_digest="d",
+            container="c", workspace_id=self.workspace_id, image="fixture:latest",
+            state="running", exit_code=None,
+        )
+        service._workers["done"] = worker
+
+        def complete_then_fail(_container):
+            # The completion path sets the exit code while the worker is
+            # marked cancelled, then the container removal fails.
+            worker.exit_code = 0
+            raise OSError("docker gone")
+
+        with patch.object(service, "_remove_container", side_effect=complete_then_fail):
+            with self.assertRaises(OSError):
+                service._cancel_worker(worker)
+        self.assertEqual(worker.state, "cancelled")
