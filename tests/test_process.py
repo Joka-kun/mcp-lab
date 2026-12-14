@@ -406,3 +406,113 @@ class BoundedProcessRunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class StopPhaseBudgetTests(unittest.TestCase):
+    """Regression tests for the separate stop-phase budget and the
+    leader-exit-before-deadline ordering in run_bounded_process.
+
+    Every timing target is an absolute wall-clock instant captured by the
+    test before launch; each process waits until its target instant
+    instead of sleeping a relative duration. Exit times therefore do not
+    depend on interpreter start-up latency or sleep granularity, and the
+    margins below are measured against the runner's own clocks.
+    """
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.environment = os.environ.copy()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    @staticmethod
+    def _epoch(offset: float) -> float:
+        return time.time() + offset
+
+    def test_leader_exiting_near_timeout_is_not_misreported(self):
+        # Timeout 3.0s; the leader exits at ~0.9*timeout = 2.7s. The runner
+        # polls the leader every _LEADER_EXIT_POLL_SECONDS (0.05s), so exit
+        # detection lands in [2.7, ~2.76]s, strictly before the 3.0s
+        # deadline. The leader-exit check runs before the deadline check,
+        # so the run must succeed instead of raising a false
+        # ProcessRunnerError. Python start-up (~1.6s here) only delays the
+        # leader's first instruction; the absolute target still dominates.
+        timeout = 3.0
+        exit_at = self._epoch(timeout * 0.9)
+        marker = self.root / "descendant-finished"
+        leader = (
+            "import subprocess, sys, time\n"
+            "subprocess.Popen(['sh', '-c', "
+            f"'sleep 0.2; touch {marker}'])\n"
+            "target = float(sys.argv[1])\n"
+            "while time.time() < target:\n"
+            "    time.sleep(0.02)\n"
+            "print('done')\n"
+        )
+        result = run_bounded_process(
+            [sys.executable, "-I", "-S", "-c", leader, repr(exit_at)],
+            cwd=self.root,
+            environment=self.environment,
+            timeout_seconds=timeout,
+            max_total_output_bytes=1024,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "done\n")
+        self.assertTrue(marker.is_file(), "descendant never completed")
+
+    def test_drain_after_leader_exit_uses_stop_phase_budget(self):
+        # Command deadline 3.0s. The leader exits at 2.5s; a descendant
+        # holding the inherited stdout pipe ignores SIGTERM and exits at
+        # 3.3s -- past the command deadline but far inside the 5.0s
+        # _STOP_PHASE_SECONDS. The post-leader drain must therefore wait
+        # under the separate stop budget instead of raising the leader's
+        # timeout. The marker proves the descendant outlived the deadline
+        # while the drain was still waiting on its pipe.
+        timeout = 3.0
+        leader_exit_at = self._epoch(2.5)
+        descendant_exit_ns = int(self._epoch(3.3) * 1_000_000_000)
+        marker = self.root / "descendant-finished"
+        descendant = (
+            "trap '' TERM\n"
+            f"end={descendant_exit_ns}\n"
+            'while [ "$(date +%s%N)" -lt "$end" ]; do sleep 0.05; done\n'
+            f"touch {marker}\n"
+        )
+        leader = (
+            "import subprocess, sys, time\n"
+            "subprocess.Popen(['sh', '-c', sys.argv[1]])\n"
+            "target = float(sys.argv[2])\n"
+            "while time.time() < target:\n"
+            "    time.sleep(0.02)\n"
+            "print('leader-done')\n"
+        )
+        result = run_bounded_process(
+            [sys.executable, "-I", "-S", "-c", leader, descendant,
+             repr(leader_exit_at)],
+            cwd=self.root,
+            environment=self.environment,
+            timeout_seconds=timeout,
+            max_total_output_bytes=1024,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "leader-done\n")
+        self.assertTrue(
+            marker.is_file(),
+            "descendant was killed before the stop-phase drain could finish",
+        )
+
+    def test_deadline_still_fires_when_leader_outlives_timeout(self):
+        # The leader sleeps 10s, far beyond the 0.5s timeout, so the
+        # leader-exit branch can never preempt the deadline check: the
+        # command timeout must still fire with kind="timeout".
+        with self.assertRaises(ProcessRunnerError) as error:
+            run_bounded_process(
+                [sys.executable, "-I", "-S", "-c", "import time; time.sleep(10)"],
+                cwd=self.root,
+                environment=self.environment,
+                timeout_seconds=0.5,
+                max_total_output_bytes=1024,
+            )
+        self.assertEqual(error.exception.kind, "timeout")
+        self.assertIn("timed out", str(error.exception))
