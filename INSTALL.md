@@ -66,11 +66,29 @@ Exit codes: `0` success, `1` deployment/runtime error (message is actionable),
 For CLI-only use (local workspaces, components, workflow):
 
 ```bash
-uv sync --locked --no-dev
-. .venv/bin/activate
-mcp-lab bootstrap --profile developer
-mcp-lab components list
-mcp-lab server run
+./mcp-lab bootstrap --profile developer
+./mcp-lab components list
+./mcp-lab server run
+```
+
+The wrapper materialises the pinned runtime in a machine-local directory
+(`${XDG_DATA_HOME:-~/.local/share}/mcp-lab/venv`, override with `MCP_LAB_VENV`)
+and recreates it whenever its integrity probe fails, so the same checkout can
+be used from several hosts without sharing one environment.
+
+### Shared or NFS-mounted checkout
+
+When one checkout is mounted on several hosts at different absolute paths (for
+example an NFS export used by a development PC and a production mini-PC), never
+share one `.venv` between them: absolute-path shebangs and the interpreter
+symlink are host-specific. The machine-local runtime above removes that
+coupling. If a workspace is registered at a path that exists on only one host,
+make it resolve on every host with a bind mount rather than a symlink (the
+registry rejects symlinked roots):
+
+```bash
+sudo mount --bind <checkout-path-on-this-host> /home/admin/project/MCP_Lab
+echo '<checkout-path-on-this-host> /home/admin/project/MCP_Lab none bind 0 0' | sudo tee -a /etc/fstab
 ```
 
 ## Offline / air-gapped hosts
