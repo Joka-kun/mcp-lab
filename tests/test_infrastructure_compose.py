@@ -133,7 +133,7 @@ class _FakeRunner:
         self.calls: list[dict] = []
 
     def __call__(self, argv, *, cwd, environment, timeout_seconds, max_total_output_bytes):
-        self.calls.append({"argv": list(argv), "cwd": str(cwd)})
+        self.calls.append({"argv": list(argv), "cwd": str(cwd), "environment": environment})
         return ProcessResult(returncode=self.returncode, stdout=self.stdout, stderr=self.stderr)
 
 
@@ -166,6 +166,17 @@ class ComposeAdapterUnitTests(unittest.TestCase):
         call = runner.calls[0]
         self.assertEqual(call["argv"], ["/usr/bin/docker", "compose", "-f", "compose.yaml", "config"])
         self.assertEqual(call["cwd"], str(self.project_root.resolve()))
+
+    def test_environment_uses_the_same_restricted_policy(self):
+        runner = _FakeRunner(stdout="services: {}")
+        with patch.dict(os.environ, {"DOCKER_CONFIG": "/absolute/config",
+                                     "SSH_AUTH_SOCK": "/tmp/agent",
+                                     "UNRELATED_TOKEN": "fixture"}):
+            self._adapter(runner).execute(None, "compose.config", {"project": self.project.id})
+        self.assertEqual(runner.calls[0]["environment"], {
+            "PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(Path.home()),
+            "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8", "DOCKER_CONFIG": "/absolute/config",
+        })
 
     def test_ps_parses_service_records(self):
         runner = _FakeRunner(

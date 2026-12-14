@@ -12,10 +12,11 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 from mcp_lab.infrastructure_executor import (
     ERROR_INVALID_REQUEST,
+    _MAX_REQUEST_BYTES,
     ExecutorProtocolError,
     ExecutorResponse,
     decode_request,
@@ -46,7 +47,7 @@ def _failure(code: str, message: str) -> ExecutorResponse:
 
 
 def handle_request(
-    raw: str,
+    raw: str | bytes,
     *,
     executable_resolver=resolve_executable,
     cwd: Path | None = None,
@@ -87,12 +88,12 @@ def handle_request(
 def main(
     argv: list[str] | None = None,
     *,
-    stdin: TextIO | None = None,
+    stdin: TextIO | BinaryIO | None = None,
     stdout: TextIO | None = None,
     environ: dict[str, str] | None = None,
 ) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    input_stream: TextIO = sys.stdin if stdin is None else stdin
+    input_stream = getattr(sys.stdin, "buffer", sys.stdin) if stdin is None else stdin
     output_stream: TextIO = sys.stdout if stdout is None else stdout
     env = os.environ if environ is None else environ
     # A forced-command helper receives exactly one JSON request on stdin and no
@@ -108,10 +109,11 @@ def main(
             )
         )
         return 1
-    raw = input_stream.read()
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8", errors="replace")
-    response = handle_request(raw)
+    raw = input_stream.read(_MAX_REQUEST_BYTES + 1)
+    if len(raw) > _MAX_REQUEST_BYTES:
+        response = _failure(ERROR_INVALID_REQUEST, f"request exceeds {_MAX_REQUEST_BYTES} bytes")
+    else:
+        response = handle_request(raw)
     output_stream.write(encode_response(response))
     return 0 if response.ok else 1
 

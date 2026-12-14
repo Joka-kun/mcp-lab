@@ -102,17 +102,22 @@ def _parse_services(stdout: str, limit: int) -> dict[str, Any]:
 
 
 def _parse_journal(stdout: str, limit: int) -> dict[str, Any]:
-    lines = [bounded_field(line, 512) for line in stdout.splitlines() if line.strip()]
-    return {"journal": lines[:limit], "entry_count": min(len(lines), limit)}
+    lines = []
+    for line in stdout.splitlines():
+        if len(lines) >= limit:
+            break
+        if line.strip():
+            lines.append(bounded_field(line, 512))
+    return {"journal": lines, "entry_count": len(lines)}
 
 
 def _parse_filesystem(stdout: str, limit: int) -> dict[str, Any]:
     filesystems = []
     for line in stdout.splitlines()[1:]:
-        fields = line.split(None, 5)
-        if len(fields) < 6:
+        fields = line.split(None, 6)
+        if len(fields) < 7:
             continue
-        device, size, used, available, use_percent, mount = fields
+        device, _fs_type, size, used, available, use_percent, mount = fields
         filesystems.append(
             {
                 "device": bounded_field(device, 256),
@@ -153,9 +158,11 @@ def _service_status_argv(unit: str) -> list[str]:
 
 # The effect each named service change must produce, judged against the real
 # observed unit state during reconciliation.
-_SERVICE_EFFECTS: dict[str, Callable[[dict[str, str]], bool]] = {
+_SERVICE_EFFECTS: dict[str, Callable[[dict[str, str]], bool | None]] = {
     "linux.service.start": lambda state: state["active_state"] == "active",
-    "linux.service.restart": lambda state: state["active_state"] == "active",
+    # ActiveState alone cannot distinguish a completed restart from a unit
+    # that was already active before the interrupted operation.
+    "linux.service.restart": lambda state: None if state["active_state"] == "active" else False,
     "linux.service.stop": lambda state: state["active_state"] == "inactive",
     "linux.service.enable": lambda state: state["unit_file_state"] == "enabled",
     "linux.service.disable": lambda state: state["unit_file_state"]

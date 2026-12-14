@@ -31,6 +31,9 @@ _INFRA_WRITE_TOOLS = {
 _BASE_TOOLS = {
     "lab_status",
     "developer_components",
+    "documents_collections",
+    "documents_list",
+    "documents_read",
     "workspace_list",
     "project_list",
     "project_discover",
@@ -140,9 +143,10 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     status = await client.call_tool("lab_status", {})
                     self.assertIsNotNone(status.structured_content)
                     status_data = unwrap_result(status)
+                    self.assertEqual(status_data["access_profile"], "full")
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 10)
+                    self.assertEqual(status_data["mcp_interface_version"], 11)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)
@@ -228,6 +232,8 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
 
                 async with Client(create_server(read_only=True)) as client:
+                    status = unwrap_result(await client.call_tool("lab_status", {}))
+                    self.assertEqual(status["access_profile"], "read_only")
                     self.assertEqual(unwrap_result(await client.call_tool("project_list", {})), [attached])
                     self.assertEqual(FULL_TOOL_SET, {tool.name for tool in (await client.list_tools()).tools})
                     self.assertIn("project_attach", FULL_TOOL_SET)
@@ -260,6 +266,8 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                 "MCP_LAB_STATE_DIR": str(root / "state"),
             }):
                 async with Client(create_server(project_management=True)) as client:
+                    status = unwrap_result(await client.call_tool("lab_status", {}))
+                    self.assertEqual(status["access_profile"], "project_management")
                     names = {tool.name for tool in (await client.list_tools()).tools}
                     self.assertEqual(names, FULL_TOOL_SET)
                     results = unwrap_result(await client.call_tool("project_discover", {}))
@@ -630,14 +638,14 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertTrue(unknown.is_error)
 
-    def test_status_snapshot_uses_fast_receipt_inventory(self):
+    def test_status_snapshot_preserves_independent_fallback(self):
         with tempfile.TemporaryDirectory() as state_dir:
             with patch.dict(
                 os.environ,
                 {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
                 clear=False,
             ):
-                with patch("mcp_lab.artifacts.component_inventory", return_value=[
+                with patch("mcp_lab.artifacts.component_snapshot", side_effect=OSError("report unavailable")), patch("mcp_lab.artifacts.component_inventory", return_value=[
                     {
                         "qualification": "pending",
                         "installed": False,
@@ -728,6 +736,10 @@ if eager:
                 self.assertIn("confirmed", publication_properties)
                 properties = tools["dev_claim"].input_schema["properties"]
                 self.assertIn("profile_id", properties)
+                for name in ("dev_claim", "dev_submit_patch", "dev_review"):
+                    description = tools[name].description or ""
+                    self.assertIn("ownership", description, name)
+                    self.assertIn("attempt.id", description, name)
                 self.assertNotIn("worker_image", properties)
                 self.assertNotIn("check", properties)
                 self.assertNotIn("patch_path", properties)
@@ -776,6 +788,75 @@ if eager:
                     self.assertTrue(denied_read.is_error)
             finally:
                 environment.stop()
+
+    async def test_explicit_personal_documents_are_read_only_and_outside_workflow_history(self):
+        with tempfile.TemporaryDirectory() as collection, tempfile.TemporaryDirectory() as state_dir:
+            root = Path(collection)
+            (root / "notes.md").write_text("private personal note", encoding="utf-8")
+            environment = {
+                "MCP_LAB_STATE_DIR": state_dir,
+                "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": json.dumps({"personal": str(root)}),
+                "MCP_LAB_DOCUMENT_COLLECTIONS_BASE": "",
+            }
+            with patch.dict(os.environ, environment, clear=False):
+                for profile in ({"read_only": True}, {"project_management": True}):
+                    async with Client(create_server(**profile)) as client:
+                        for tool, args in (
+                            ("documents_collections", {}),
+                            ("documents_list", {"collection_id": "personal"}),
+                            ("documents_read", {"collection_id": "personal", "path": "notes.md"}),
+                        ):
+                            response = await client.call_tool(tool, args)
+                            self.assertTrue(response.is_error)
+                            self.assertNotIn("private personal note", str(response))
+                            self.assertNotIn(str(root), str(response))
+                async with Client(create_server()) as client:
+                    self.assertEqual(
+                        unwrap_result(await client.call_tool("documents_collections", {})),
+                        {"collections": ["personal"]},
+                    )
+                    listed = unwrap_result(await client.call_tool(
+                        "documents_list", {"collection_id": "personal", "path": ""},
+                    ))
+                    self.assertEqual([item["name"] for item in listed["entries"]], ["notes.md"])
+                    self.assertNotIn(str(root), json.dumps(listed))
+                    read = unwrap_result(await client.call_tool(
+                        "documents_read", {"collection_id": "personal", "path": "notes.md"},
+                    ))
+                    self.assertEqual(read["content"], "private personal note")
+                    self.assertNotIn(str(root), json.dumps(read))
+                    queue = unwrap_result(await client.call_tool("dev_queue", {}))
+                    self.assertEqual(queue["recent_runs"], [])
+
+    async def test_document_read_error_does_not_log_document_bytes(self):
+        with tempfile.TemporaryDirectory() as collection:
+            (Path(collection) / "broken.txt").write_bytes(b"private-sentinel\xff")
+            with patch.dict(os.environ, {
+                "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": json.dumps({"notes": collection}),
+                "MCP_LAB_DOCUMENT_COLLECTIONS_BASE": "",
+            }), self.assertNoLogs("mcp", level="ERROR"):
+                async with Client(create_server()) as client:
+                    result = await client.call_tool(
+                        "documents_read", {"collection_id": "notes", "path": "broken.txt"},
+                    )
+                    self.assertTrue(result.is_error)
+                    self.assertNotIn("private-sentinel", str(result))
+                    self.assertNotIn(collection, str(result))
+
+    async def test_unconfigured_personal_documents_are_empty(self):
+        with patch.dict(os.environ, {
+            "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": "",
+            "MCP_LAB_DOCUMENT_COLLECTIONS_BASE": "",
+        }, clear=False):
+            async with Client(create_server()) as client:
+                self.assertEqual(
+                    unwrap_result(await client.call_tool("documents_collections", {})),
+                    {"collections": []},
+                )
+                refused = await client.call_tool(
+                    "documents_read", {"collection_id": "personal", "path": "notes.md"},
+                )
+                self.assertTrue(refused.is_error)
 
     async def test_pinned_superpowers_skills_are_available_in_read_only_profile(self):
         async with Client(create_server(read_only=True)) as client:

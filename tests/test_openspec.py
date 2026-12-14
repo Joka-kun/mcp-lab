@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab.cli import main
@@ -302,6 +302,27 @@ class OpenSpecAdapterTests(unittest.TestCase):
             archive_change(self.project_root, self.workspace_id, "add-feature", confirmed=True)
         install_status.assert_not_called()
         run_native.assert_not_called()
+
+    def test_archive_rejects_stale_directory_entry_type(self):
+        from mcp_lab.openspec import _archive_target_identity
+
+        source = self.change / "specs"
+        source.mkdir()
+        link = source / "spec.md"
+        link.symlink_to(self.root / "missing")
+        entry = Mock()
+        entry.name = link.name
+        entry.path = str(link)
+        entry.is_symlink.return_value = False
+        entry.is_dir.return_value = False
+        entry.is_file.return_value = True
+        entry.stat.return_value = link.lstat()
+        with patch("mcp_lab.openspec.os.scandir") as scan:
+            scan.return_value.__enter__.return_value = [entry]
+            with self.assertRaisesRegex(OpenSpecError, "tree contains a symlink"):
+                _archive_target_identity(self.workspace, "add-feature")
+        entry.stat.assert_called_once_with(follow_symlinks=False)
+        entry.is_file.assert_not_called()
 
     @patch("mcp_lab.openspec.component_install_status")
     @patch("mcp_lab.openspec._run_native")

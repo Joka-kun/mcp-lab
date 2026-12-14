@@ -41,12 +41,14 @@ class HostSshTests(HermeticStateMixin, unittest.TestCase):
     def test_uses_fixed_ssh_and_framed_bundle_request(self, run):
         run.return_value.stdout = '{"ok":true}\n'
         run.return_value.returncode = 0
+        run.return_value.stdout_truncated = False
         self.assertEqual(run_remote("me@host", {"x": "; id"}), {"ok": True})
         args, kwargs = run.call_args
         self.assertEqual(args[0][0:2], ["/usr/bin/ssh", "-T"])
         self.assertIn("--", args[0])
         self.assertEqual(args[0][-2], "me@host")
         self.assertTrue(kwargs["keep_stdin_open"])
+        self.assertEqual(kwargs["stdout_errors"], "strict")
         payload = kwargs["input"]
         size = struct.unpack(">I", payload[:4])[0]
         bundle = payload[4:4 + size]
@@ -92,8 +94,22 @@ class HostSshTests(HermeticStateMixin, unittest.TestCase):
     def test_rejects_bad_response(self, run):
         run.return_value.stdout = "not-json\n"
         run.return_value.returncode = 0
+        run.return_value.stdout_truncated = False
         with self.assertRaises(HostError):
             run_remote("alias", {})
+
+    @patch("mcp_lab.host_ssh.run_bounded_process")
+    def test_exact_response_rejects_truncation_and_invalid_utf8(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = '{"ok":true,"stdout":"\uFFFD"}\n'
+        run.return_value.stdout_truncated = False
+        self.assertEqual(run_remote("desk", {})["stdout"], "\uFFFD")
+        run.return_value.stdout_truncated = True
+        with self.assertRaisesRegex(HostError, "outcome unknown"):
+            run_remote("desk", {})
+        run.side_effect = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")
+        with self.assertRaisesRegex(HostError, "outcome unknown"):
+            run_remote("desk", {})
 
 
 class HostDevicesTests(HermeticStateMixin, unittest.TestCase):

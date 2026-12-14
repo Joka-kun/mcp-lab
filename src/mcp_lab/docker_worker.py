@@ -104,7 +104,7 @@ def launch(
     if not isinstance(memory, int) or isinstance(memory, bool) or memory < 1024 * 1024:
         raise ValueError("the worker memory limit must be an integer of at least 1 MiB")
     cpu_budget = RUN_CPUS if cpus is None else cpus
-    if not isinstance(cpu_budget, (int, float)) or isinstance(cpu_budget, bool) or cpu_budget <= 0:
+    if not isinstance(cpu_budget, (int, float)) or isinstance(cpu_budget, bool) or not 0 < cpu_budget < float("inf"):
         raise ValueError("the worker CPU limit must be a positive number")
     total = 180 if timeout_seconds is None else timeout_seconds
     if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
@@ -148,7 +148,9 @@ def launch(
             f"--cpus={cpu_budget:g}",
             f"--pids-limit={pids}",
             *user_flag, *group_flags,
-            "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={RUN_TMPFS_BYTES // (1024 * 1024)}m",
+            # tmpfs pages remain charged to the hard container memory limit.
+            # Preserve the legacy minimum while allowing larger worker profiles.
+            "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={max(RUN_TMPFS_BYTES, memory) // (1024 * 1024)}m",
             "--mount", f"type=bind,source={workspace},target=/source,readonly",
             "--mount", f"type=bind,source={inputs},target=/inputs,readonly",
             "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp", "--env", "GIT_CONFIG_GLOBAL=/dev/null",

@@ -99,6 +99,30 @@ class WorkspaceFileTests(unittest.TestCase):
         self.assertEqual(result["content"], "value = 1\n")
         self.assertEqual(len(result["file_sha256"]), 64)
 
+    def test_valid_replacement_character_is_preserved_in_head_and_worktree(self):
+        content = "literal replacement character: \ufffd\n"
+        (self.repo / "source.py").write_text(content, encoding="utf-8")
+        self.git("add", "source.py")
+        self.git("commit", "-qm", "valid Unicode fixture")
+        for revision in ("head", "worktree"):
+            with self.subTest(revision=revision):
+                self.assertEqual(read_file(self.workspace_id, "source.py", revision)["content"], content)
+
+    def test_invalid_utf8_blob_is_rejected(self):
+        (self.repo / "source.py").write_bytes(b"invalid: \xff\n")
+        self.git("add", "source.py")
+        self.git("commit", "-qm", "invalid UTF-8 fixture")
+        for revision in ("head", "worktree"):
+            with self.subTest(revision=revision), self.assertRaisesRegex(WorkspaceFileError, "UTF-8"):
+                read_file(self.workspace_id, "source.py", revision)
+
+    def test_invalid_utf8_filename_is_not_reported_as_replacement_character(self):
+        filename = os.fsencode(self.repo) + b"/invalid-\xff.txt"
+        fd = os.open(filename, os.O_CREAT | os.O_WRONLY, 0o600)
+        os.close(fd)
+        with self.assertRaisesRegex(WorkspaceFileError, "UTF-8"):
+            git_status(self.workspace_id)
+
     def test_reads_modified_and_untracked_files_only_in_explicit_worktree_mode(self):
         (self.repo / "source.py").write_text("value = 2\n", encoding="utf-8")
         (self.repo / "new.py").write_text("print('new')\n", encoding="utf-8")

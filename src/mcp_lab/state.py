@@ -96,7 +96,9 @@ def default_state_dir() -> Path:
     ):
         local = checkout / ".state" / "registry"
         # Preserve existing state until the operator explicitly relocates it.
-        if local.exists() or not (legacy / _DATABASE_NAME).exists():
+        # Keep the selected registry stable even while restore has renamed it.
+        local_lock = local.with_name(local.name + ".maintenance.lock")
+        if local.exists() or local_lock.exists() or local_lock.is_symlink() or not (legacy / _DATABASE_NAME).exists():
             return local
     return legacy
 
@@ -115,9 +117,8 @@ def _assert_owned_private(path: Path, *, directory: bool) -> None:
         raise PermissionError(f"MCP Lab state path must be owner-only (mode 0700/0600): {path.name}")
 
 
-def private_state_dir() -> Path:
-    """Create and verify the owner-only MCP Lab state root."""
-    state_dir = default_state_dir()
+def _ensure_private_state_dir(state_dir: Path) -> Path:
+    """Create and verify the registry only after taking its maintenance lock."""
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     if state_dir.is_symlink():
         raise PermissionError("MCP Lab state directory must not be a symbolic link")
@@ -126,6 +127,12 @@ def private_state_dir() -> Path:
     _assert_owned_private(state_dir, directory=True)
     return state_dir
 
+
+
+def private_state_dir() -> Path:
+    """Resolve the owner-only registry without racing a restore rename."""
+    with maintenance_lock() as state_dir:
+        return state_dir
 
 
 def remove_workflow_scratch(path: Path) -> None:
@@ -138,7 +145,7 @@ _LOCK_NESTING = threading.local()
 
 
 @contextmanager
-def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -> Iterator[None]:
+def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -> Iterator[Path]:
     """Coordinate state operations across local processes.
 
     Cross-process coordination stays a real non-blocking flock. A nested
@@ -148,8 +155,11 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
     existing hold (for example, the exclusive backup barrier around a state
     read). An exclusive request always takes the real path.
     """
-    state = private_state_dir()
-    path = state / "maintenance.lock"
+    configured = default_state_dir()
+    configured.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    state = configured.parent.resolve(strict=True) / configured.name
+    # The lock must survive replacement of the registry directory itself.
+    path = state.with_name(state.name + ".maintenance.lock")
     canonical = str(path)
     holds = getattr(_LOCK_NESTING, "holds", None)
     if holds is None:
@@ -158,14 +168,15 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
     if not exclusive and holds.get(canonical):
         holds[canonical] += 1
         try:
-            yield
+            yield state
         finally:
             holds[canonical] -= 1
         return
     descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
             raise PermissionError("maintenance lock must be an owner-only regular file")
         mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
         if timeout is None:
@@ -183,9 +194,10 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
                     if time.monotonic() >= deadline:
                         raise RuntimeError("MCP Lab state is busy with maintenance or active operations")
                     time.sleep(0.05)
+        state = _ensure_private_state_dir(state)
         holds[canonical] = holds.get(canonical, 0) + 1
         try:
-            yield
+            yield state
         finally:
             holds[canonical] -= 1
     finally:

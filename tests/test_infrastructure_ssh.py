@@ -5,7 +5,7 @@ import os
 import stat
 import tempfile
 import unittest
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,6 +135,27 @@ class HostHelperTests(unittest.TestCase):
         self.assertTrue(json.loads(out.getvalue())["ok"])
         handler.assert_called_once()
 
+    def test_main_bounds_input_before_request_handler(self):
+        for stream in (StringIO("x" * 100000), BytesIO(b"x" * 100000)):
+            out = StringIO()
+            with patch("mcp_lab.infrastructure_host_helper.handle_request") as handler:
+                code = main([], stdin=stream, stdout=out, environ={})
+            self.assertEqual(code, 1)
+            self.assertEqual(stream.tell(), 64 * 1024 + 1)
+            self.assertEqual(json.loads(out.getvalue())["error_code"], "invalid_request")
+            handler.assert_not_called()
+
+    def test_main_rejects_invalid_utf8_bytes(self):
+        raw = b'{"protocol":1,"operation":"docker.inventory","arguments":{"bad":"\xff"}}'
+        out = StringIO()
+        with patch("mcp_lab.infrastructure_host_helper.run_request") as runner:
+            code = main([], stdin=BytesIO(raw), stdout=out, environ={})
+        self.assertEqual(code, 1)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["error_code"], "invalid_request")
+        self.assertIn("UTF-8", payload["error"])
+        runner.assert_not_called()
+
     def test_main_rejects_extra_command_arguments(self):
         out = StringIO()
         code = main(["rm", "-rf", "/"], stdin=StringIO(""), stdout=out, environ={})
@@ -215,6 +236,16 @@ class SshTransportTests(unittest.TestCase):
         self.assertIn("operator@mini-pc", argv)
         self.assertTrue(any(item.startswith("UserKnownHostsFile=") for item in argv))
         self.assertIn("-i", argv)
+
+    def test_destination_cannot_be_parsed_as_an_option(self):
+        from dataclasses import replace
+
+        target = replace(self.target, endpoint="ssh://-test@mini-pc:2222")
+        argv = self._transport("ok").build_argv(target)
+        self.assertEqual(argv[-2:], ["--", "-test@mini-pc"])
+        target = replace(self.target, endpoint="ssh://operator@[2001:db8::1]:2222")
+        argv = self._transport("ok").build_argv(target)
+        self.assertEqual(argv[-2:], ["--", "operator@2001:db8::1"])
 
     def test_successful_transport_returns_helper_response(self):
         response = self._transport("ok").run(self.target, _request())

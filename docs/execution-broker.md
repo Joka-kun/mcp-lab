@@ -251,7 +251,7 @@ containers, host networking and a Docker socket in Core are not acceptable.
 The existing `deploy/mcp-lab-broker.service` and host ACL script are
 temporary development adapters, not production deployment. The Compose
 sidecar design and its required identity/socket/ACL probes are specified in
-[OpenSpec](../openspec/changes/harden-execution-boundaries/design.md) and
+[OpenSpec](../openspec/changes/archive/2026-12-11-harden-execution-boundaries/design.md) and
 [ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md). No Docker-only
 rollout is qualified until the full set of checks passes on the target
 rootless mini-PC.
@@ -385,3 +385,107 @@ sudo bash scripts/grant-git-publish-acl.sh /path/to/project-catalog
 ```
 
 The script does not grant write access to project files or the user's index. If the broker lacks the required metadata ACLs, `workspace.git.publish` fails with a remediation message. The Core MCP tool additionally requires the current attempt lease and explicit user confirmation before calling the broker.
+
+## Optional language Workers
+
+Keep the existing Python and project-specific profiles. The opt-in
+`deploy/compose.languages.yaml` overlay adds three profiles and their
+exact image IDs to the Broker allowlist. It requires no additional mount,
+secret, network access or model-supplied command. A missing pin, mutable
+tag or existing profile with the same ID causes configuration to fail.
+The operator can keep the existing workspace defaults.
+
+| Profile | Fixed offline check |
+| --- | --- |
+| `node-test` | Node 22 loads `*.test.js`, `*.test.cjs` and `*.test.mjs` directly under `test/` and `tests/` in one process. A passing TAP test is required. |
+| `rust-test` | Cargo runs `test --locked --offline --jobs 1` from the repository root with a disposable target directory. At least one test must pass. |
+| `mixed-test` | Runs both checks and Python unittest discovery under `tests/`. Every suite must pass with at least one successful test. |
+
+Each language profile requests one CPU, 1 GiB memory and a 180-second
+end-to-end worker deadline. The Broker still enforces admission, checkout
+integrity, offline execution and independent review. A project with different
+entry points or resource requirements can retain its own operator profile.
+Provide locked dependencies ahead of time, for example with vendored Cargo
+sources. The Worker never installs dependencies from the network.
+
+### Build and pin images
+
+Use the reviewed release's `Dockerfile.worker` and an empty, operator-owned
+build context. Each image inherits the installed Python runtime, Git,
+`timeout` and the trusted reviewer. Start with immutable, compatible source
+images for the same platform. The tested Linux amd64 toolchains were Node
+22.23.5 and Rust 1.99.1 on Debian Bookworm. The initial Rust stage installs
+Debian linker packages and may require network access during the build.
+
+```bash
+set -euo pipefail
+empty=$(mktemp -d)
+for lang in node rust mixed; do
+    docker build -f Dockerfile.worker --target "$lang-worker" \
+        --build-arg LAB_IMAGE="$LAB_IMAGE" --build-arg NODE_IMAGE="$NODE_IMAGE" \
+        --build-arg RUST_IMAGE="$RUST_IMAGE" --build-arg RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
+        -t "mcp-lab-worker:$lang-$release" "$empty"
+done
+rmdir "$empty"
+```
+
+Set `release` to a unique release label. Set `RUST_TOOLCHAIN` to the exact
+directory in the Rust source, such as `1.99.1-x86_64-unknown-linux-gnu`.
+For a previously qualified language image with the same OS, Python ABI,
+architecture and component manifest, refresh its installed runtime and
+reviewer without reinstalling its toolchain. Verify the source image IDs
+before building and repeat this step for each language.
+
+```bash
+empty=$(mktemp -d)
+docker build --network=none --pull=false --provenance=false -f Dockerfile.worker \
+    --target refresh-worker --build-arg LAB_IMAGE="$LAB_IMAGE" \
+    --build-arg WORKER_IMAGE="$PREVIOUS_WORKER_IMAGE" \
+    -t "mcp-lab-worker:$lang-$release" "$empty"
+rmdir "$empty"
+```
+
+Inspect the images on the daemon used by the Broker. If the builder and
+Broker use separate daemons, transfer the three IDs first. For example, on
+the mini-PC use the dedicated socket without changing the default context.
+
+```bash
+set -euo pipefail
+endpoint=unix:///run/user/1000/mcp-lab-docker/docker.sock
+for lang in node rust mixed; do
+    id=$(docker image inspect --format '{{.Id}}' "mcp-lab-worker:$lang-$release")
+    docker image save "$id" | docker -H "$endpoint" image load
+    test "$(docker -H "$endpoint" image inspect --format '{{.Id}}' "$id")" = "$id"
+    printf 'MCP_LAB_%s_WORKER_IMAGE=%s\n' "${lang^^}" "$id"
+done
+```
+
+### Enable explicitly
+
+Use the three printed `MCP_LAB_*_WORKER_IMAGE` values in the deployment's
+untracked `.env`. Append the absolute path to the overlay to the existing
+`COMPOSE_FILE`, keeping all earlier selections in order. A mini-PC example
+using an illustrative checkout path follows.
+
+```dotenv
+COMPOSE_FILE=/srv/mcp-lab/compose.yaml:/srv/mcp-lab/deploy/compose.minipc.yaml:/srv/mcp-lab/deploy/compose.languages.yaml
+```
+
+Generic deployments must first configure at least one base operator
+profile via `MCP_LAB_TEST_PROFILES_JSON` and set `MCP_LAB_REVIEWER` for
+review. The mini-PC configuration already provides `python-unit` and
+`selfhost-proof`. Check `docker compose config --quiet` and use the normal
+confirmed rollout procedure to apply the selected configuration. Verify
+`dev_test_profiles(workspace_id)` still lists the base IDs and default.
+
+Use `dev_claim` with the selected profile ID for each task. For combined
+work, submit the combined preview as a new candidate on the same base with
+`mixed-test`, then review the resulting tree before any approved publication.
+To disable the overlay after active attempts have finished, restore the
+previous file selection and remove only the three pins from `.env`.
+
+On 2026-12-14 a disposable Linux amd64 Broker verified four concurrent
+sessions on one mixed repository, then independently reviewed the combined
+candidate and published its exact tree to a disposable local branch. This
+fixture covered the supported layouts without third-party dependencies.
+Each production daemon, dependency set and architecture needs its own check.

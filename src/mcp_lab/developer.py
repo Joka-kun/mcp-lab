@@ -16,8 +16,8 @@ import hmac
 import json
 import os
 import re
+import stat
 import secrets
-import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -28,6 +28,7 @@ from typing import Any
 from mcp_lab import beads as beads_service
 from mcp_lab import projects as projects_service
 from mcp_lab import run_store
+from mcp_lab.language_workers import language_profiles
 from mcp_lab.orchestrator import (
     RunBusyError,
     _locked_run,
@@ -39,7 +40,7 @@ from mcp_lab.orchestrator import (
     _workflow_executable,
 )
 from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
-from mcp_lab.state import default_state_dir, private_state_dir
+from mcp_lab.state import default_state_dir
 
 AGENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
@@ -261,6 +262,10 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
         raise ValueError("MCP_LAB_TEST_PROFILES_JSON is not valid JSON") from exc
     if not isinstance(values, dict) or not values:
         raise ValueError("MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object")
+    additions = language_profiles()
+    if values.keys() & additions.keys():
+        raise ValueError("language worker profiles conflict with MCP_LAB_TEST_PROFILES_JSON")
+    values.update(additions)
     profiles: dict[str, dict[str, Any]] = {}
     for profile_id, item in values.items():
         if not isinstance(profile_id, str) or not _TEST_PROFILE_ID.fullmatch(profile_id):
@@ -585,6 +590,7 @@ def _unittest_failure_summary(code: int, tail: str) -> str | None:
         "MCP_LAB_CHECK_DISCOVERY_FAILED": "test discovery failed; select a matching operator-approved profile",
         "MCP_LAB_CHECK_NO_TESTS": "no tests discovered",
         "MCP_LAB_CHECK_ALL_SKIPPED": "all tests skipped",
+        "MCP_LAB_CHECK_NO_SUCCESSFUL_TESTS": "no successful tests",
     }
     for line in tail.splitlines():
         if line in reasons:
@@ -641,6 +647,24 @@ def _portable_failure_summary(code: int, tail: str) -> str | None:
     return None
 
 
+def _read_check_log(path: Path, *, tail: bool) -> str:
+    """Open and inspect the same bounded regular file, without following a link."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                return ""
+            if tail:
+                stream.seek(max(0, info.st_size - _CHECK_TAIL_BYTES))
+                return stream.read(_CHECK_TAIL_BYTES).decode("utf-8", errors="replace")
+            # Four UTF-8 bytes per character bound the prefix read; preserve
+            # the previous text-mode newline normalization.
+            text = stream.read(MAX_EXCERPT_CHARS * 4).decode("utf-8", errors="replace")
+            return text.replace("\r\n", "\n").replace("\r", "\n")[:MAX_EXCERPT_CHARS]
+    except OSError:
+        return ""
+
+
 def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     attempts = run.get("attempts") or []
     if not attempts:
@@ -650,35 +674,17 @@ def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     code = attempt.get("check_exit_code")
     failed = type(code) is int and code != 0
     fallback = (_portable_failure_summary(code, "") or f"Check failed (exit code {code}).") if failed else ""
-    if not isinstance(directory, str):
-        return fallback
-    if failed:
-        for name in ("check.stderr.txt", "check.stdout.txt"):
-            path = Path(directory) / name
-            try:
-                if path.is_file() and not path.is_symlink():
-                    with path.open("rb") as stream:
-                        stream.seek(0, os.SEEK_END)
-                        size = stream.tell()
-                        stream.seek(max(0, size - _CHECK_TAIL_BYTES))
-                        tail = stream.read(_CHECK_TAIL_BYTES).decode("utf-8", errors="replace")
-                    summary = _unittest_failure_summary(code, tail) or _portable_failure_summary(code, tail)
-                    if summary:
-                        return summary
-            except OSError:
-                continue
+    if code in (124, 137) or not isinstance(directory, str):
         return fallback
     for name in ("check.stderr.txt", "check.stdout.txt"):
-        path = Path(directory) / name
-        try:
-            if path.is_file() and not path.is_symlink():
-                with path.open(encoding="utf-8", errors="replace") as stream:
-                    excerpt = stream.read(MAX_EXCERPT_CHARS)
-                if excerpt:
-                    return excerpt
-        except OSError:
-            continue
-    return ""
+        text = _read_check_log(Path(directory) / name, tail=failed)
+        if failed:
+            summary = _unittest_failure_summary(code, text) or _portable_failure_summary(code, text)
+            if summary:
+                return summary
+        elif text:
+            return text
+    return fallback
 
 
 def _handoff_tool(run: dict[str, Any], principal: str | None) -> str:
@@ -840,25 +846,10 @@ def submit_patch(
         raise ValueError("patch must contain 1 byte to 2 MiB of UTF-8 text without NUL")
     if not (payload.startswith(b"diff --git ") or payload.startswith(b"--- ")):
         raise ValueError("patch must use unified diff format")
-    descriptor, name = tempfile.mkstemp(
-        prefix="mcp-agent-patch-", suffix=".diff", dir=private_state_dir(),
+    return submit_result(
+        run_id, patch_content=payload, principal=server_principal(),
+        attempt_id=token,
     )
-    path = Path(name)
-    try:
-        with os.fdopen(descriptor, "wb") as target:
-            os.fchmod(target.fileno(), 0o600)
-            target.write(payload)
-            target.flush()
-            os.fsync(target.fileno())
-        return submit_result(
-            run_id, patch_path=str(path), principal=server_principal(),
-            attempt_id=token,
-        )
-    finally:
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
@@ -1084,12 +1075,7 @@ def queue_view(
         return _candidate_queue(workspace_id, cursor, limit)
     if cursor is not None or limit != 20:
         raise ValueError("cursor and limit require workspace_id")
-    counts: dict[str, int] = {}
-    with run_store._database() as database:
-        for status, total in database.execute(
-            "SELECT status, COUNT(*) FROM workflow_runs GROUP BY status"
-        ):
-            counts[status] = total
+    counts, failure_counts, recent = run_store.queue_snapshot(RECENT_RUN_LIMIT)
     try:
         host_capacity = budget_slots(report(default_state_dir()), RUN_MEMORY_BYTES)
     except (OSError, ValueError):
@@ -1106,13 +1092,14 @@ def queue_view(
         pass
     return {
         "counts": counts,
+        "failure_counts": failure_counts,
         "queued": counts.get("queued", 0),
         "running": counts.get("running", 0),
         "worker_capacity": capacity,
         "host_resource_slots": host_capacity,
         "broker_capacity": broker_capacity,
         "effective_worker_capacity": capacity,
-        "recent_runs": run_store.recent_runs(RECENT_RUN_LIMIT),
+        "recent_runs": recent,
     }
 
 

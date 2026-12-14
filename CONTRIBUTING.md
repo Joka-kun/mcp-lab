@@ -11,6 +11,10 @@ MCP Lab is one product with explicit module boundaries. Changes should strengthe
 5. Keep Beads, OpenSpec, Codebase Memory and Superpowers as the native owners of their respective domains; do not create replacement subsystems.
 6. Track MCP Lab engineering work in the designated Beads store. Record requirements in OpenSpec and link the Beads task ID to the pull request and verification evidence.
 
+## External issue reports
+
+GitHub Issues is an optional channel for bug reports and feature requests. For accepted reports, search the existing Beads backlog before creating a task and include the source issue URL. Keep internal tasks and execution evidence local; do not mirror the Beads backlog to GitHub. Reference the external issue in the PR and use GitHub's native closing keywords only when the change actually resolves the report. Local contributions do not require a GitHub account.
+
 ## Pull requests
 
 - Keep changes focused and reviewable.

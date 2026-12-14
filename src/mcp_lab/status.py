@@ -13,7 +13,7 @@ from mcp_lab import __version__
 
 
 # Version 10 adds logical sessions, candidate inventory and paged integration previews.
-MCP_INTERFACE_VERSION = 10
+MCP_INTERFACE_VERSION = 11
 
 
 def current_project_root() -> Path:
@@ -54,18 +54,26 @@ def lab_status_snapshot() -> dict[str, Any]:
     """Build a lightweight status summary with real component digest verification."""
     import sqlite3
 
-    from mcp_lab.artifacts import component_inventory, developer_components_integrity
+    from mcp_lab.artifacts import component_inventory, component_snapshot, developer_components_integrity
     from mcp_lab.build import stamp
     from mcp_lab.resources import RUN_MEMORY_BYTES, budget_slots, report
     from mcp_lab.state import _SCHEMA_VERSION, default_state_dir, registry_status_counts
 
     identity = stamp()
+    root = current_project_root()
     try:
-        components = component_inventory(current_project_root(), verify_integrity=False)
+        components, integrity = component_snapshot(root)
+        component_integrity_status = integrity["status"]
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
-        # A state or lock problem must not crash the whole status; degrade to
-        # an empty inventory so the profile reports pending instead.
-        components = []
+        # Preserve independent degradation when either side of the report fails.
+        try:
+            components = component_inventory(root, verify_integrity=False)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            components = []
+        try:
+            component_integrity_status = developer_components_integrity(root)["status"]
+        except Exception:
+            component_integrity_status = "not_checked"
     qualified = sum(item["qualification"] == "qualified" for item in components)
     installed = sum(item["installed"] for item in components)
     agent_side = sum(item["installation_model"] == "agent-side" for item in components)
@@ -91,13 +99,6 @@ def lab_status_snapshot() -> dict[str, Any]:
         broker_capacity, worker_capacity = advisory_capacity(host_capacity)
     except (OSError, ValueError, ImportError):
         pass
-    # Aggregate the real component integrity states; fail closed to not_checked
-    # only when the check itself cannot run. The digest caches keep this cheap.
-    try:
-        component_integrity_status = developer_components_integrity(current_project_root())["status"]
-    except Exception:
-        component_integrity_status = "not_checked"
-
     return {
         "product": "MCP Lab",
         "version": __version__,
@@ -162,19 +163,18 @@ def _probe_core(project_root: Path, *, running: bool | None = None) -> dict[str,
 def _codebase_memory_summary(state_root: Path) -> dict[str, Any]:
     cbm = state_root / "codebase-memory"
     receipts = cbm / "receipts"
-    count = 0
-    state_present = False
+    count: int | None = None
+    state_present: bool | None = None
     try:
         state_present = cbm.is_dir()
-        if receipts.is_dir():
+        if state_present and receipts.is_dir():
             count = sum(1 for child in receipts.iterdir() if child.is_file())
+        else:
+            count = 0
     except OSError:
-        # The deployment state root can be container-owned (65532, mode 2710)
-        # and unreadable by the host user; Path.is_dir re-raises PermissionError
-        # (it only swallows not-found errors), so report CBM as absent rather
-        # than failing the whole host status.
-        state_present = False
-        count = 0
+        # Container-owned state may be unreadable by the host. Unknown is
+        # not absent; keep any established presence and an unknown count.
+        pass
     return {"state_present": state_present, "receipt_count": count}
 
 

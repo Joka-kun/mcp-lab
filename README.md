@@ -309,3 +309,20 @@ Register a workspace and install the pinned Beads component into the MCP Lab roo
 | Let an idle worker pull tasks | `workflow worker --pull-beads PROJECT_ID --worker-image IMAGE --executor /path/in/image --check /path/in/image` |
 
 Automatic selection uses Beads priority and task ID, skipping tasks with existing runs. Workers verify readiness again before starting an attempt. A blocked run stays queued and exposes its next check time in `workflow status`. Readiness checks and idle pulls back off for 30 seconds. Runnable SQLite work retains priority over pulls from Beads.
+
+### Personal document collections (opt-in)
+
+Personal documents can live outside Git workspaces. MCP Lab does not scan the home directory or infer document roots. Configure an explicit JSON allowlist; without it, `documents_collections` returns an empty list:
+
+~~~sh
+export MCP_LAB_DOCUMENT_COLLECTIONS_JSON='{"personal":"/home/operator/Documents/shared-notes","research":"/mnt/shared/research"}'
+mcp-lab documents collections
+mcp-lab documents list personal
+mcp-lab documents read personal notes.md
+~~~
+
+The same service backs the CLI and MCP tools `documents_collections`, `documents_list` and `documents_read`. Only direct-child metadata is listed (no recursive walk); reads are limited to regular, single-link UTF-8 text files up to 256 KiB. Hidden, credential, metadata and unsupported binary paths are refused. Document bodies are returned only to the requesting CLI/MCP client and are not written into Beads, workflow events, task notes or execution receipts. Only the full MCP profile can access configured collections. Both restricted profiles see the tool catalog and are denied at invocation. Share a dedicated directory containing only intended documents. File name filters cannot detect secrets in arbitrary text.
+
+For Docker Core, set `MCP_LAB_DOCUMENTS_HOST_DIR` to an absolute host directory, configure collection IDs as container paths under `/run/mcp-lab-documents`, and select `deploy/compose.personal-documents.yaml` in `COMPOSE_FILE`. The overlay mounts that directory read-only into Core only and does not expose documents to the Broker.
+
+Only direct child directories of the mount or their descendants can be configured as roots in Compose. Symlinks and overlapping roots are rejected. Set a maximum of 16 collections. Each listing returns at most 200 names and examines at most 5,000 entries.

@@ -107,7 +107,7 @@ class SshTransport:
             argv += ["-o", f"UserKnownHostsFile={self._known_hosts}"]
         if self._identity:
             argv += ["-i", self._identity]
-        argv.append(destination)
+        argv.extend(["--", destination])
         return argv
 
     def run(self, target: InfrastructureTarget, request: ExecutorRequest) -> ExecutorResponse:

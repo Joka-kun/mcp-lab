@@ -581,61 +581,50 @@ class BrokerStore:
         - refusal_type is "temporary" when the requested resources fit the maximum but current usage
           + requested exceeds it (this MIGHT succeed later when other workers complete)
 
-        The budget check and the insert share one IMMEDIATE transaction, so
+        The aggregate budget check and insert share one IMMEDIATE transaction, so
         parallel starts can never jointly oversubscribe the broker budgets.
         """
+        # Hard limits depend only on this request and the configured maximums.
+        # Reject impossible requests without opening SQLite or taking a write lock.
+        if cpus > max_total_cpus:
+            return (
+                f"cpus: the worker requests {cpus:.1f} CPUs but the broker's maximum is "
+                f"{max_total_cpus:.1f} CPUs — this request can never be satisfied",
+                "impossible",
+            )
+        if memory_bytes > max_total_memory_bytes:
+            return (
+                f"memory_bytes: the worker requests {memory_bytes} bytes of memory but the broker's "
+                f"maximum is {max_total_memory_bytes} bytes — this request can never be satisfied",
+                "impossible",
+            )
+        if pids > max_total_pids:
+            return (
+                f"pids_limit: the worker requests {pids} PIDs but the broker's maximum is "
+                f"{max_total_pids} PIDs — this request can never be satisfied",
+                "impossible",
+            )
+
         with self._lock, self._connect() as connection:
             connection.isolation_level = None
             connection.execute("BEGIN IMMEDIATE")
             try:
-                # First check if the request is IMPOSSIBLE (exceeds max budget)
-                # This is a hard failure that will never succeed, even if all current workers complete
+                totals = connection.execute(
+                    "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
+                    " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
+                    " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
+                ).fetchone()
                 refusal = None
-                refusal_type = None
-
-                if cpus > max_total_cpus:
-                    refusal = (
-                        f"cpus: the worker requests {cpus:.1f} CPUs but the broker's maximum is "
-                        f"{max_total_cpus:.1f} CPUs — this request can never be satisfied"
-                    )
-                    refusal_type = "impossible"
-                elif memory_bytes > max_total_memory_bytes:
-                    refusal = (
-                        f"memory_bytes: the worker requests {memory_bytes} bytes of memory but the broker's "
-                        f"maximum is {max_total_memory_bytes} bytes — this request can never be satisfied"
-                    )
-                    refusal_type = "impossible"
-                elif pids > max_total_pids:
-                    refusal = (
-                        f"pids_limit: the worker requests {pids} PIDs but the broker's maximum is "
-                        f"{max_total_pids} PIDs — this request can never be satisfied"
-                    )
-                    refusal_type = "impossible"
-                    refusal_type = "impossible"
-
-                # If the request is possible, check current usage
-                if refusal is None:
-                    totals = connection.execute(
-                        "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
-                        " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
-                        " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
-                    ).fetchone()
-
-                    if max_concurrent_workers and totals["workers"] >= max_concurrent_workers:
-                        refusal = f"the broker already runs {totals['workers']} workers"
-                        refusal_type = "temporary"
-                    elif totals["cpus"] + cpus > max_total_cpus:
-                        refusal = "the worker CPU budget would exceed the broker total"
-                        refusal_type = "temporary"
-                    elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
-                        refusal = "the worker memory budget would exceed the broker total"
-                        refusal_type = "temporary"
-                    elif host_memory_headroom is not None and totals["memory_bytes"] + memory_bytes > host_memory_headroom:
-                        refusal = "current host memory headroom is insufficient"
-                        refusal_type = "temporary"
-                    elif totals["pids"] + pids > max_total_pids:
-                        refusal = "the worker PIDs budget would exceed the broker total"
-                        refusal_type = "temporary"
+                if max_concurrent_workers and totals["workers"] >= max_concurrent_workers:
+                    refusal = f"the broker already runs {totals['workers']} workers"
+                elif totals["cpus"] + cpus > max_total_cpus:
+                    refusal = "the worker CPU budget would exceed the broker total"
+                elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
+                    refusal = "the worker memory budget would exceed the broker total"
+                elif host_memory_headroom is not None and totals["memory_bytes"] + memory_bytes > host_memory_headroom:
+                    refusal = "current host memory headroom is insufficient"
+                elif totals["pids"] + pids > max_total_pids:
+                    refusal = "the worker PIDs budget would exceed the broker total"
 
                 if refusal is None:
                     connection.execute(
@@ -648,7 +637,8 @@ class BrokerStore:
             except BaseException:
                 connection.execute("ROLLBACK")
                 raise
-            return (refusal, refusal_type)
+            return (refusal, "temporary" if refusal is not None else None)
+
 
     def release(self, worker_id: str) -> int:
         """Release one reservation; a repeated release is a safe no-op."""
@@ -1376,11 +1366,11 @@ class BrokerService:
         with tempfile.TemporaryDirectory(prefix="git-merge-", dir=self.config.data_dir) as temporary:
             scratch = Path(temporary) / "repo"
             scratch.mkdir()
-            self._git_checked(scratch, "init", "-q", "-b", "result")
             _fetch_pair(scratch, target_root, target_branch, source_root, source_branch)
             computed = _compute_merge(
                 scratch, target_branch=target_branch, source_branch=source_branch,
                 destination=destination, strategy=strategy, source_head=expected_source_head,
+                target_head=expected_target_head,
             )
             if computed["tree"] != expected_tree:
                 raise BrokerError("recomputed merge tree does not match the planned tree", code="conflict")
@@ -1400,25 +1390,43 @@ class BrokerService:
                 "-m", f"MCP Lab merge {plan_id}", environment=commit_environment,
             )
             self._git_checked(scratch, "update-ref", "refs/heads/result", commit)
-            self._git_checked(target_root, "fetch", "--no-tags", str(scratch), "refs/heads/result")
+            self._git_checked(target_root, "fetch", "--no-tags", "--no-write-fetch-head",
+                              str(scratch), "refs/heads/result")
+            target_ref = "HEAD" if target_branch == "HEAD" else f"refs/heads/{target_branch}"
             transaction = (
                 "start\n"
-                f"verify HEAD {expected_target_head}\n"
+                f"verify {target_ref} {expected_target_head}\n"
                 f"create {branch_ref} {commit}\n"
                 "prepare\ncommit\n"
             ).encode("ascii")
             updated = self._git_run(target_root, ["update-ref", "--stdin", "-m", f"MCP Lab merge {plan_id}"],
                                     input_data=transaction)
+            status = "created"
             if updated.returncode:
                 detail = (updated.stderr or updated.stdout).strip()[:1000]
-                if "already exists" in detail:
-                    raise BrokerError(f"result branch {branch} already exists; it was not overwritten", code="conflict")
-                raise BrokerError(f"could not create the merge branch: {detail}", code="conflict")
+                # A lost response after a successful transaction may be retried.
+                # Accept only the identical deterministic commit and unchanged
+                # target ref, verified together; never overwrite another branch.
+                if branch_ref != target_ref:
+                    verification = (
+                        "start\n"
+                        f"verify {target_ref} {expected_target_head}\n"
+                        f"verify {branch_ref} {commit}\n"
+                        "prepare\ncommit\n"
+                    ).encode("ascii")
+                    observed = self._git_run(target_root, ["update-ref", "--stdin"],
+                                             input_data=verification)
+                    if observed.returncode == 0:
+                        status = "existing"
+                if status != "existing":
+                    if "already exists" in detail:
+                        raise BrokerError(f"result branch {branch} already exists; it was not overwritten", code="conflict")
+                    raise BrokerError(f"could not create the merge branch: {detail}", code="conflict")
             written = self._git_checked(target_root, "rev-parse", f"{branch_ref}^{{tree}}")
             if written != expected_tree:
                 raise BrokerError("merge branch failed its post-write verification", code="error")
             return {
-                "status": "created", "plan_id": plan_id,
+                "status": status, "plan_id": plan_id,
                 "target_workspace_id": target_id, "source_workspace_id": source_id,
                 "branch": branch, "commit_sha": commit, "tree_sha": expected_tree,
                 "target_head": expected_target_head, "source_head": expected_source_head,
@@ -1726,6 +1734,9 @@ class BrokerService:
         return destination
 
 
+_IPC_FRAME_TIMEOUT_SECONDS = 10.0
+
+
 class BrokerServer:
     """Threaded Unix Domain Socket server: one bounded connection per client."""
 
@@ -1806,13 +1817,23 @@ class BrokerServer:
     def _handle_connection(self, connection: socket.socket) -> None:
         uid, pid = self._peer_identity(connection)
         buffer = b""
+        deadline = time.monotonic() + _IPC_FRAME_TIMEOUT_SECONDS
         try:
             with connection:
                 while self._running.is_set():
+                    # Bound the entire frame, not just individual reads: slow
+                    # peers must not retain an admission slot indefinitely.
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    connection.settimeout(remaining)
                     chunk = connection.recv(65536)
                     if not chunk:
                         break
                     buffer += chunk
+                    # A completed request may legitimately run for much longer
+                    # than the receive deadline. Bound only socket I/O.
+                    connection.settimeout(_IPC_FRAME_TIMEOUT_SECONDS)
                     # Bound the incomplete buffer before parsing: a peer that
                     # never sends a newline must not grow memory unboundedly.
                     if b"\n" not in buffer and len(buffer) > _MAX_LINE:
@@ -1826,6 +1847,7 @@ class BrokerServer:
                             self._respond(connection, {"ok": False, "error": {"code": "denied", "message": "request too large"}})
                             continue
                         self._respond(connection, self._process_line(line, uid, pid))
+                        deadline = time.monotonic() + _IPC_FRAME_TIMEOUT_SECONDS
         except OSError:
             pass
         finally:

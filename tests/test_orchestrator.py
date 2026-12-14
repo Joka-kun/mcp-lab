@@ -535,6 +535,19 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             self.assertEqual(self.call(*arguments), (0, {"status": "idle"}))
             self.assertEqual(native.call_count, 7)
 
+    def test_explicit_inline_patch_is_not_deferred_as_implicit_recovery(self):
+        from mcp_lab.orchestrator import resume_run
+
+        queued = start_run(
+            self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+            queue=True, patch=self.patch, beads_task="mcplab-abc", beads_root=self.root,
+        )
+        with patch("mcp_lab.orchestrator._wait_for_beads", return_value=True) as wait:
+            result = resume_run(queued["id"], None, None, patch_content=self.patch.read_bytes())
+        self.assertEqual(result["status"], "queued")
+        self.assertFalse(wait.call_args.kwargs["defer"])
+        self.assertEqual(result["attempts"], [])
+
     def test_beads_dispatch_wait_does_not_consume_attempts_and_backs_off(self):
         queued = start_run(
             self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
@@ -628,6 +641,43 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 work_queue(admit=admit)
         self.assertEqual(admit.call_count, 2)
         self.assertEqual(scan.call_count, 3)
+
+    def test_queue_and_recent_runs_report_only_complete_publication_receipts(self):
+        receipt = {
+            "status": "published", "branch": "candidate/test",
+            "commit_sha": "a" * 40, "tree_sha": "b" * 40,
+            "attempt_id": "c" * 32,
+        }
+        cases = (
+            ({"local_publication": receipt}, "published"),
+            ({"local_publication": {"status": "published"}}, None),
+            ({"local_publication": {**receipt, "status": "pending"}}, None),
+            ({"local_publication": {**receipt, "tree_sha": None}}, None),
+            ({"delivery": {}}, "pending"),
+            ({"delivery": {}, "local_publication": receipt}, "pending"),
+            ({"delivery": {"pull_request": {}}}, "pending"),
+            ({"delivery": {"pull_request": {"url": 42}}}, "pending"),
+            ({"delivery": {"pull_request": {"url": "https://github.com/a/b/pull/1"}}}, "published"),
+            ({"delivery": {"pull_request": "https://github.com/a/b/pull/1"}}, "published"),
+            ({}, None),
+        )
+        for index, (fields, _) in enumerate(cases):
+            run_store.save({
+                "id": f"{index + 1:032x}", "status": "verified",
+                "base_commit": f"{index + 1:064x}",
+                "attempts": [{"id": receipt["attempt_id"], "verified_tree": receipt["tree_sha"]}],
+                "workspace_id": self.workspace, **fields,
+            })
+        rows = {row["id"]: row for row in run_store.recent_runs(len(cases))}
+        _, page = run_store.candidate_page(self.workspace, None, 0, len(cases))
+        publications = {row["id"]: row["publications"] for row in page}
+        for index, (_, expected) in enumerate(cases):
+            with self.subTest(index=index):
+                row = rows[f"{index + 1:032x}"]
+                self.assertEqual(row.get("delivery_status"), expected)
+                self.assertEqual(publications[row["id"]], int(expected == "published"))
+                if expected is None:
+                    self.assertNotIn("delivery_status", row)
 
     def test_ready_pages_allow_writes_and_defer_new_runs_to_the_next_scan(self):
         def queue(request):
@@ -1218,6 +1268,33 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         from mcp_lab.orchestrator import _budgets_for
 
         self.assertEqual(_budgets_for(run["id"])[0], 1024 * 1024)
+
+    def test_start_run_rejects_nonfinite_cpu_before_persisting(self):
+        before = list((self.root / "state" / "runs").glob("*"))
+        for invalid in (float("nan"), float("inf"), float("-inf"), True, 0, -1):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "positive finite"):
+                    start_run(self.workspace, "Invalid CPU", ["/usr/bin/true"],
+                              worker_image="fixture", queue=True, patch=self.patch,
+                              resource_cpus=invalid)
+        self.assertEqual(list((self.root / "state" / "runs").glob("*")), before)
+        run = start_run(self.workspace, "Fractional CPU", ["/usr/bin/true"],
+                        worker_image="fixture", queue=True, patch=self.patch,
+                        resource_cpus=0.25)
+        self.assertEqual(run["resource_cpus"], 0.25)
+
+    def test_workflow_cli_rejects_nonfinite_cpu(self):
+        for invalid in ("nan", "inf", "-inf"):
+            with self.subTest(invalid=invalid):
+                errors, output = StringIO(), StringIO()
+                with redirect_stderr(errors), redirect_stdout(output):
+                    code = main(["workflow", "start", "--workspace-id", self.workspace,
+                                 "--request", "Invalid CPU", "--patch", str(self.patch),
+                                 "--worker-image", "fixture", "--queue",
+                                 "--resource-cpus=" + invalid, "--check", "/usr/bin/true"])
+                self.assertEqual(code, 1)
+                self.assertIn("positive finite", errors.getvalue())
+                self.assertEqual(output.getvalue(), "")
 
     def test_workflow_start_cli_passes_the_resource_memory_budget(self):
         code, queued = self.call(

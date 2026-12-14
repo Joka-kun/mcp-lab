@@ -67,6 +67,8 @@ class TestContinuousCoordinator(unittest.TestCase):
 
         # CORRECT configuration: execution_root must contain state_dir
         cls.state_root = cls.root / ".state"
+        cls.state_root.mkdir(mode=0o710)
+        cls.state_root.chmod(0o710)
         cls.state_dir = cls.state_root / "registry"
         cls.broker_socket = cls.root / "broker.sock"
         cls.data_dir = cls.state_root / "broker"
@@ -168,16 +170,18 @@ class TestContinuousCoordinator(unittest.TestCase):
         if hasattr(cls, "coord_proc"):
             cls.coord_proc.terminate()
             try:
-                cls.coord_proc.wait(timeout=5)
+                cls.coord_proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 cls.coord_proc.kill()
+                cls.coord_proc.communicate(timeout=5)
 
         if hasattr(cls, "broker_proc"):
             cls.broker_proc.terminate()
             try:
-                cls.broker_proc.wait(timeout=5)
+                cls.broker_proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 cls.broker_proc.kill()
+                cls.broker_proc.communicate(timeout=5)
 
         os.environ.clear()
         os.environ.update(cls.env_backup)

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
 _REQUIRED_COMPONENTS = {"beads", "openspec", "codebase-memory", "superpowers"}
 _REQUIRED_LINUX_ARCHES = {"linux/amd64", "linux/arm64"}
 
@@ -80,6 +81,9 @@ def validate_manifest(data: Any) -> None:
     by_id = {item["id"]: item for item in components}
 
     for component_id, component in by_id.items():
+        version = component.get("version")
+        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+            raise ValueError(f"{component_id}: component version must be a safe non-empty string")
         if component.get("status") != "candidate":
             raise ValueError(f"{component_id}: unverified components must remain candidates")
         verification = component.get("verification")
@@ -138,7 +142,7 @@ def validate_manifest(data: Any) -> None:
         if catalog[component["version"]] != artifacts:
             raise ValueError(f"{component_id}: current artifacts must match the version catalog")
         for version, catalog_artifacts in catalog.items():
-            if not isinstance(version, str) or not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}", version):
+            if not isinstance(version, str) or not _VERSION.fullmatch(version):
                 raise ValueError(f"{component_id}: version catalog contains an invalid version")
             _validate_artifact_map(component_id, catalog_artifacts, version=version)
 

@@ -7,17 +7,13 @@ import unittest
 
 
 class ExecutedTestResult(unittest.TextTestResult):
-    """Distinguish a real success (including a subtest) from skips only."""
+    """Distinguish a real success (including a subtest) from skips and xfails."""
 
     executed = False
 
     def addSuccess(self, test):
         self.executed = True
         super().addSuccess(test)
-
-    def addExpectedFailure(self, test, err):
-        self.executed = True
-        super().addExpectedFailure(test, err)
 
     def addSubTest(self, test, subtest, err):
         if err is None:
@@ -42,7 +38,10 @@ def main(argv: list[str] | None = None) -> int:
     if not result.wasSuccessful():
         return 1
     if not result.executed:
-        print("MCP_LAB_CHECK_ALL_SKIPPED", file=sys.stderr)
+        if result.expectedFailures:
+            print("MCP_LAB_CHECK_NO_SUCCESSFUL_TESTS", file=sys.stderr)
+        else:
+            print("MCP_LAB_CHECK_ALL_SKIPPED", file=sys.stderr)
         return 1
     return 0
 

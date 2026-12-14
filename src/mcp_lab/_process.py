@@ -1,11 +1,11 @@
 """Shared bounded process supervision for trusted upstream CLI adapters."""
 from __future__ import annotations
 
-import math
 import os
 import selectors
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -50,6 +50,10 @@ def _safe_directory_environment() -> dict[str, str]:
         limit = int(count)
     except ValueError:
         return {}
+    # Each entry requires two distinct environment variables. Reject an
+    # impossible count before iterating or forwarding it to Git.
+    if limit > (len(os.environ) - 1) // 2:
+        raise ProcessRunnerError("Git configuration count exceeds available environment entries", kind="invalid")
     settings: dict[str, str] = {"GIT_CONFIG_COUNT": count}
     for index in range(max(0, limit)):
         key = os.environ.get(f"GIT_CONFIG_KEY_{index}")
@@ -160,8 +164,7 @@ def run_bounded_process(
     if (
         isinstance(timeout_seconds, bool)
         or not isinstance(timeout_seconds, (int, float))
-        or not math.isfinite(timeout_seconds)
-        or timeout_seconds <= 0
+        or not 0 < timeout_seconds <= sys.float_info.max
     ):
         raise ProcessRunnerError("timeout must be positive and finite", kind="invalid")
     if not isinstance(environment, Mapping) or any(

@@ -87,6 +87,21 @@ class NetworkAdapterUnitTests(unittest.TestCase):
         self.assertEqual(result["nameservers"], ["192.168.1.1", "1.1.1.1"])
         self.assertEqual(result["search_domains"], ["lan.example", "lab.example"])
 
+    def test_dns_bounds_keep_independent_ordered_prefixes(self):
+        from mcp_lab.infrastructure_network import _parse_dns
+
+        for stdout in (
+            "search a.example b.example c.example d.example\n"
+            "nameserver 192.0.2.1\nnameserver 192.0.2.2\nnameserver 192.0.2.3\n",
+            "nameserver 192.0.2.1\nnameserver 192.0.2.2\nnameserver 192.0.2.3\n"
+            "search a.example\nsearch b.example c.example d.example\n",
+        ):
+            with self.subTest(stdout=stdout):
+                result = _parse_dns(stdout, 2)
+                self.assertEqual(result["nameservers"], ["192.0.2.1", "192.0.2.2"])
+                self.assertEqual(result["nameserver_count"], 2)
+                self.assertEqual(result["search_domains"], ["a.example", "b.example"])
+
     def test_connectivity_probes_exactly_one_named_address(self):
         runner = _FakeRunner(lambda argv: ProcessResult(0, "1 packets transmitted", ""))
         adapter = NetworkAdapter(runner=runner)
@@ -200,6 +215,13 @@ class NetworkAdapterUnitTests(unittest.TestCase):
         )
         self.assertFalse(observation["effect_observed"])
 
+    def test_exact_route_checks_entire_bounded_response(self):
+        destination = "192.0.2.0/24"
+        adapter = NetworkAdapter()
+        unrelated = "\n  \n" + "default\n" * 1001 + "192.0.2.128/25 dev eth0\n"
+        self.assertFalse(adapter._exact_route_present(unrelated, destination))
+        self.assertTrue(adapter._exact_route_present(unrelated + "  192.0.2.0/24 dev eth0\n", destination))
+
     def test_route_add_snapshot_failure_does_not_delete(self):
         state = {"show_calls": 0}
 
@@ -223,11 +245,19 @@ class NetworkAdapterUnitTests(unittest.TestCase):
             {"destination": "192.0.2.0/24", "gateway": "192.168.1.1"},
         )
         self.assertFalse(result["ok"])
-        # Without a trustworthy snapshot the rollback fails closed: nothing
-        # is deleted, even though a route is now observable.
+        # A failed preflight must not issue either mutation.
         self.assertFalse(result["rolled_back"])
-        del_calls = [call for call in runner.calls if call[:3] == ["ip", "route", "del"]]
-        self.assertEqual(del_calls, [])
+        self.assertIn("snapshot failed", result["error"])
+        self.assertEqual(len(runner.calls), 1)
+        self.assertFalse(any(call[:3] in (["ip", "route", "add"], ["ip", "route", "del"]) for call in runner.calls))
+
+    def test_reconcile_failed_observation_is_unknown(self):
+        runner = _FakeRunner(lambda argv: ProcessResult(1, "", "snapshot failed"))
+        observation = NetworkAdapter(runner=runner).reconcile(
+            self.target, "network.route.add", {"destination": "192.0.2.0/24"}
+        )
+        self.assertIsNone(observation["effect_observed"])
+        self.assertEqual(len(runner.calls), 1)
 
     def test_address_and_cidr_range_validation(self):
         for bad in ("999.999.999.999/99", "192.0.2.0/33", "256.1.1.0/24"):

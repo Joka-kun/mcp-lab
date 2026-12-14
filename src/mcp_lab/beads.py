@@ -355,6 +355,14 @@ def _reader(
                     return
 
 
+def _has_completion_receipt(task: dict[str, Any], reason: str) -> bool:
+    """Accept a legacy receipt or the exact final appended receipt line."""
+    notes = task.get("notes")
+    return task.get("close_reason") == reason or (
+        isinstance(notes, str) and (notes == reason or notes.endswith("\n" + reason))
+    )
+
+
 @guarded_operation
 def complete_run(
     run_id: str, *, require_beads_attempt: str | None = None,
@@ -364,7 +372,7 @@ def complete_run(
     The close is a native CAS update guarded by the run's ownership
     principal (Beads exits 13 when the precondition no longer holds and
     writes nothing), so a handoff between the check and the write can
-    never be overwritten. The receipt is stored in the task notes and in
+    never be overwritten. The receipt is appended to the task notes and stored in
     the Beads audit trail under the owner's actor identity.
     """
     from mcp_lab.artifacts import component_install_status
@@ -470,7 +478,7 @@ def complete_run(
 
                 task = _exact_task(command, task_id)
                 if task.get("status") == "closed":
-                    if task.get("close_reason") != reason and task.get("notes") != reason:
+                    if not _has_completion_receipt(task, reason):
                         raise ValueError("Beads task was closed with a different outcome")
                 else:
                     if previous is not None:
@@ -481,7 +489,7 @@ def complete_run(
                                 str(executable), "--sandbox", "--actor", principal,
                                 "update", task_id,
                                 "--if-assignee", principal, "--if-status", "in_progress",
-                                "--status", "closed", "--notes", reason, "--json",
+                                "--status", "closed", "--append-notes", reason, "--json",
                             ],
                             cwd=workspace, environment=environment, timeout_seconds=30,
                             max_total_output_bytes=1024 * 1024,
@@ -499,9 +507,7 @@ def complete_run(
                     else:
                         command("close", task_id, "--reason", reason)
                     task = _exact_task(command, task_id)
-                    if task.get("status") != "closed" or (
-                        task.get("close_reason") != reason and task.get("notes") != reason
-                    ):
+                    if task.get("status") != "closed" or not _has_completion_receipt(task, reason):
                         raise RuntimeError("Beads did not confirm the requested outcome")
         if previous is None:
             run["beads_outcome"] = receipt

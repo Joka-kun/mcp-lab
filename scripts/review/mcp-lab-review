@@ -1,4 +1,4 @@
-#!/opt/mcp-lab/.venv/bin/python
+#!/opt/mcp-lab/.venv/bin/python -I
 """Independent reviewer for MCP Lab developer-workflow candidates.
 
 The orchestrator launches this executable inside the isolated review
@@ -22,6 +22,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from mcp_lab._process import ProcessRunnerError, run_bounded_process
 
 # Read the operator-owned check captured in the verified run. The file is
 # supplied by the coordinator, not resolved from the candidate repository.
@@ -102,14 +104,14 @@ def main() -> int:
         print("reviewer: review budget exhausted before recorded check", file=sys.stderr)
         return 2
     try:
-        suite = subprocess.run(check, capture_output=True, text=True, timeout=suite_timeout)
-    except subprocess.TimeoutExpired:
-        verdict = {
-            "decision": "changes_requested",
-            "summary": "recorded check exceeded the available review budget.",
-        }
-        print(json.dumps(verdict))
-        return 0
+        suite = run_bounded_process(
+            check, cwd=Path.cwd(), environment=os.environ,
+            timeout_seconds=suite_timeout, max_stream_output_bytes=8192,
+            capture_tail=True,
+        )
+    except ProcessRunnerError as exc:
+        print(f"reviewer: recorded check supervision failed ({exc.kind})", file=sys.stderr)
+        return 2
     output = (suite.stderr or "") + (suite.stdout or "")
     tail = output[-4000:]
     if suite.returncode == 0:

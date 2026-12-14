@@ -52,8 +52,21 @@ class SuperpowersSkillTests(unittest.TestCase):
 
     def test_tampered_skill_is_rejected(self):
         self.skill_path.write_text(self.content + "\nchanged\n", encoding="utf-8")
-        with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "Git blob SHA"):
-            superpowers.read_skill("test-skill")
+        for operation in (superpowers.list_skills, lambda: superpowers.read_skill("test-skill")):
+            with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "Git blob SHA"):
+                operation()
+
+    def test_both_entrypoints_reject_invalid_or_duplicate_pins(self):
+        skills = self.manifest["components"][0]["skills"]
+        original = dict(skills[0])
+        for bad in ([original, dict(original)], [dict(original, blob_sha=None)],
+                    [dict(original, path="README.md")], [None]):
+            with self.subTest(pins=bad):
+                skills[:] = bad
+                for operation in (superpowers.list_skills, lambda: superpowers.read_skill("test-skill")):
+                    with self.assertRaises(superpowers.SuperpowersSkillError):
+                        operation()
+        skills[:] = [original]
 
     def test_unlisted_and_unsafe_skill_ids_are_rejected(self):
         with self.assertRaisesRegex(superpowers.SuperpowersSkillError, "invalid"):

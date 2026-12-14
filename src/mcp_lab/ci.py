@@ -62,8 +62,13 @@ def inspect_run_ci(run_id: str, required_checks: list[str]) -> dict[str, Any]:
         for row in rows if row.get("head_sha") == commit
     ]
     names = result["required_checks"]
-    required = [row for row in checks if row["name"] in names]
-    missing = [name for name in names if not any(row["name"] == name for row in required)]
+    required_names = set(names)
+    required = [
+        row for row in checks
+        if isinstance(row["name"], str) and row["name"] in required_names
+    ]
+    present = {row["name"] for row in required}
+    missing = [name for name in names if name not in present]
     status = "observed"
     if names:
         if any(row["status"] == "completed" and row["conclusion"] != "success" for row in required):

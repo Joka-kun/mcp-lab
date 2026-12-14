@@ -25,5 +25,7 @@ def run_git(
     )
     if result.returncode:
         raise RuntimeError(f"Git {args[0]} failed: {result.stderr.strip()[:1000]}")
+    if exact_text and (result.stdout_truncated or result.stderr_truncated):
+        raise ValueError(f"Git {args[0]} returned incomplete exact output")
     return result.stdout if exact_text else result.stdout.removesuffix("\n")
 

@@ -76,17 +76,21 @@ def _parse_dns(stdout: str, limit: int) -> dict[str, Any]:
     nameservers: list[str] = []
     search_domains: list[str] = []
     for line in stdout.splitlines():
+        if len(nameservers) >= limit and len(search_domains) >= limit:
+            break
         stripped = line.strip()
-        if stripped.startswith("nameserver"):
-            parts = stripped.split()
+        if stripped.startswith("nameserver") and len(nameservers) < limit:
+            parts = stripped.split(maxsplit=2)
             if len(parts) >= 2:
                 nameservers.append(bounded_field(parts[1], 128))
-        elif stripped.startswith("search"):
-            search_domains.extend(bounded_field(part, 128) for part in stripped.split()[1:])
+        elif stripped.startswith("search") and len(search_domains) < limit:
+            remaining = limit - len(search_domains)
+            parts = stripped.split(maxsplit=remaining + 1)
+            search_domains.extend(bounded_field(part, 128) for part in parts[1:remaining + 1])
     return {
-        "nameservers": nameservers[:limit],
-        "search_domains": search_domains[:limit],
-        "nameserver_count": min(len(nameservers), limit),
+        "nameservers": nameservers,
+        "search_domains": search_domains,
+        "nameserver_count": len(nameservers),
     }
 
 
@@ -153,8 +157,11 @@ class NetworkAdapter:
         The comparison does not rely on iproute2 selector semantics: a covering
         or more-specific route alone never counts as this change's effect.
         """
-        parsed = _parse_routes(stdout, 1000)
-        return any(route["destination"] == destination for route in parsed["routes"])
+        for line in stdout.splitlines():
+            fields = line.split(maxsplit=1)
+            if fields and fields[0] == destination:
+                return True
+        return False
 
     def _connectivity(
         self, target: InfrastructureTarget, normalized: dict[str, Any]
@@ -186,16 +193,20 @@ class NetworkAdapter:
         normalized: dict[str, Any],
     ) -> dict[str, Any]:
         destination = normalized["destination"]
-        snapshot_ok = True
         try:
             before_present = self._exact_route_present(
                 self._route_show(target, destination), destination
             )
-        except NetworkOperationError:
-            # Without a trustworthy snapshot the rollback must not delete
-            # anything: fail closed instead of guessing.
-            snapshot_ok = False
-            before_present = False
+        except NetworkOperationError as exc:
+            # Without a trustworthy snapshot neither mutation nor rollback
+            # can be justified.
+            return {
+                "ok": False,
+                "rolled_back": False,
+                "error": str(exc)[:256],
+                "destination": destination,
+                "operation_id": "network.route.add",
+            }
         try:
             self._run_for_stdout(target, "network.route.add", normalized)
         except NetworkOperationError as exc:
@@ -203,21 +214,20 @@ class NetworkAdapter:
             # connection loss). Observe the routing table and remove a route
             # that landed only because of this attempt, then report honestly.
             rolled_back = False
-            if snapshot_ok:
+            try:
+                after_present = self._exact_route_present(
+                    self._route_show(target, destination), destination
+                )
+            except NetworkOperationError:
+                after_present = False
+            if after_present and not before_present:
                 try:
-                    after_present = self._exact_route_present(
-                        self._route_show(target, destination), destination
+                    self._run_for_stdout(
+                        target, "network.route.del", {"destination": destination}
                     )
+                    rolled_back = True
                 except NetworkOperationError:
-                    after_present = False
-                if after_present and not before_present:
-                    try:
-                        self._run_for_stdout(
-                            target, "network.route.del", {"destination": destination}
-                        )
-                        rolled_back = True
-                    except NetworkOperationError:
-                        rolled_back = False
+                    rolled_back = False
             return {
                 "ok": False,
                 "rolled_back": rolled_back,
@@ -259,7 +269,7 @@ class NetworkAdapter:
                 self._route_show(target, destination), destination
             )
         except NetworkOperationError:
-            present = False
+            present = None
         return {
             "effect_observed": present,
             "destination": destination,

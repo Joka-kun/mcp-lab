@@ -126,13 +126,65 @@ class BackupTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "busy"):
                     backup.create_backup()
 
+    def test_failed_registry_only_restore_preserves_live_codebase_memory(self):
+        workspace = self.register("registry-only ux")
+        bundle = backup.create_backup()
+        cbm = private_state_dir().parent / "codebase-memory"
+        cbm.mkdir()
+        marker = cbm / "live-index"
+        marker.write_text("must survive")
+        receipt = bundle / "manifest.json"
+        manifest = json.loads(receipt.read_text())
+        self.assertNotIn("codebase_memory_files", manifest)
+        manifest["files"]["state.sqlite3"] = "0" * 64
+        receipt.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "checksums"):
+            backup.restore_backup(bundle.name)
+        self.assertEqual(marker.read_text(), "must survive")
+        self.assertEqual([item.id for item in list_workspaces()], [workspace.id])
+
+    def test_restore_rename_failures_leave_both_live_directories_intact(self):
+        workspace = self.register("rename fault")
+        state = private_state_dir()
+        cbm = state.parent / "codebase-memory"
+        cbm.mkdir()
+        marker = cbm / "live"
+        marker.write_text("before backup")
+        bundle = backup.create_backup()
+        marker.write_text("after backup")
+        ws2 = self.root / "ws2"
+        ws2.mkdir()
+        newer = register_workspace("after backup", ws2)
+        real_rename = Path.rename
+        for phase in ("save-state", "publish-state", "save-cbm", "publish-cbm"):
+            with self.subTest(phase=phase):
+                def fail_rename(source, target):
+                    if (
+                        (phase == "save-state" and source == state)
+                        or (phase == "save-cbm" and source == cbm)
+                        or (phase == "publish-state" and target == state and source.name == "state")
+                        or (phase == "publish-cbm" and target == cbm and source.name == "codebase-memory")
+                    ):
+                        raise OSError("injected rename failure")
+                    return real_rename(source, target)
+
+                with patch.object(Path, "rename", fail_rename):
+                    with self.assertRaisesRegex(OSError, "injected rename failure"):
+                        backup.restore_backup(bundle)
+                self.assertEqual(marker.read_text(), "after backup")
+                self.assertEqual({item.id for item in list_workspaces()}, {workspace.id, newer.id})
+
+        backup.restore_backup(bundle)
+        self.assertEqual(marker.read_text(), "before backup")
+        self.assertEqual([item.id for item in list_workspaces()], [workspace.id])
+
     def test_restore_rolls_back_when_codebase_memory_fails(self):
         self.register("cbm ux")
         cbm = private_state_dir().parent / "codebase-memory"
         (cbm / "receipts").mkdir(parents=True, mode=0o700)
         bundle = backup.create_backup()
-        # Corrupt the captured Codebase Memory so staging fails after the
-        # current state was already saved aside.
+        # Corrupt the captured Codebase Memory so validation fails before
+        # any live state is moved.
         (bundle / "codebase-memory" / "receipts" / "x.json").write_text("{}")
         manifest = json.loads((bundle / "manifest.json").read_text())
         manifest["codebase_memory_files"] = {"receipts/x.json": "0" * 64}

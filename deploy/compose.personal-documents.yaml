@@ -1,0 +1,14 @@
+# Optional, explicitly selected read-only personal document mount for Core.
+# Set MCP_LAB_DOCUMENTS_HOST_DIR and MCP_LAB_DOCUMENT_COLLECTIONS_JSON in .env.
+services:
+  mcp:
+    environment:
+      MCP_LAB_DOCUMENT_COLLECTIONS_JSON: ${MCP_LAB_DOCUMENT_COLLECTIONS_JSON:?set an explicit JSON collection allowlist}
+      MCP_LAB_DOCUMENT_COLLECTIONS_BASE: /run/mcp-lab-documents
+    volumes:
+      - type: bind
+        source: ${MCP_LAB_DOCUMENTS_HOST_DIR:?set an explicit host documents directory}
+        target: /run/mcp-lab-documents
+        read_only: true
+        bind:
+          create_host_path: false

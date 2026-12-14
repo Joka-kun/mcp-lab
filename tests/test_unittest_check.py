@@ -44,6 +44,35 @@ class UnittestCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("MCP_LAB_CHECK_ALL_SKIPPED", result.stderr)
 
+    def test_only_expected_failure_fails(self):
+        result = self.run_check(
+            "import unittest\nclass Test(unittest.TestCase):\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_known_bug(self): self.fail('known bug')\n"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MCP_LAB_CHECK_NO_SUCCESSFUL_TESTS", result.stderr)
+
+    def test_expected_failure_and_skip_without_success_fail(self):
+        result = self.run_check(
+            "import unittest\nclass Test(unittest.TestCase):\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_known_bug(self): self.fail('known bug')\n"
+            "    @unittest.skip('optional')\n"
+            "    def test_skip(self): pass\n"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MCP_LAB_CHECK_NO_SUCCESSFUL_TESTS", result.stderr)
+
+    def test_expected_failure_and_success_pass(self):
+        result = self.run_check(
+            "import unittest\nclass Test(unittest.TestCase):\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_known_bug(self): self.fail('known bug')\n"
+            "    def test_ok(self): self.assertTrue(True)\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_nonstandard_directory_and_real_test_pass(self):
         result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n", directory="Test")
         self.assertEqual(result.returncode, 0, result.stderr)

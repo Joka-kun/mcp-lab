@@ -105,6 +105,22 @@ class ComponentManifestTests(unittest.TestCase):
                     self.assertRegex(artifact["sha256"], r"^[0-9a-f]{64}$")
                     self.assertGreater(artifact["size_bytes"], 0)
 
+    def test_component_version_must_be_a_safe_string(self):
+        for component_id in ("beads", "openspec", "codebase-memory", "superpowers"):
+            for version in (None, [], {}, True, "", "../invalid", "v" * 65):
+                with self.subTest(component=component_id, version=version):
+                    data = load_manifest(ROOT / "versions/components.lock.json")
+                    component = next(item for item in data["components"] if item["id"] == component_id)
+                    component["version"] = version
+                    with self.assertRaisesRegex(ValueError, "component version"):
+                        validate_manifest(data)
+            with self.subTest(component=component_id, version="missing"):
+                data = load_manifest(ROOT / "versions/components.lock.json")
+                component = next(item for item in data["components"] if item["id"] == component_id)
+                del component["version"]
+                with self.assertRaisesRegex(ValueError, "component version"):
+                    validate_manifest(data)
+
     def test_native_version_catalog_contains_current_pin_and_trusted_rollback(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
         beads = next(item for item in data["components"] if item["id"] == "beads")

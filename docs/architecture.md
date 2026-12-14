@@ -41,7 +41,7 @@ production deployment and must not be installed. Broker execution remains
 mandatory and fail-closed; direct Docker execution exists only in explicit
 local development mode. See [ADR 0027](adr/0027-hardened-execution-boundaries.md),
 [proposed ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md),
-[OpenSpec design](../openspec/changes/harden-execution-boundaries/design.md)
+[OpenSpec design](../openspec/changes/archive/2026-12-11-harden-execution-boundaries/design.md)
 and [execution-broker.md](execution-broker.md).
 
 ## 3. Product ownership and independence
@@ -173,7 +173,7 @@ flowchart TD
 
 ### Local state and optional providers
 
-- **Work items:** each project uses one task authority. Beads is the native local task provider; an explicitly configured remote provider may be used where supported. MCP Lab's SQLite journal stores execution attempts and logs, not a second task backlog.
+- **Work items:** Beads is the native task and dependency authority for local engineering. MCP Lab's SQLite journal stores execution attempts and logs, not a second task backlog. GitHub Issues is an optional external feedback and triage channel, not a second engineering task authority. The existing operator-side `project github PROJECT_ID --section issues` command reads bounded issue metadata through `gh`; the connected GitHub integration can handle external discussions. Neither is required by Core or Workers. Triage selected reports into Beads with their source URL; use the native GitHub PR closing reference where appropriate. No automatic import, bidirectional synchronization, new provider abstraction or webhook service is warranted by the current requirements.
 - **Specifications and context:** OpenSpec stores change specifications in the workspace; Codebase Memory provides verified context for the current Git revision. Small changes can use a short plan and targeted checks.
 - **Execution:** local agent adapters and test commands run inside an isolated workspace. The Core owns workspace, tool and privilege boundaries. A local Git worktree is one isolation option. GitHub integration is independent from model choice; fully offline operation also requires local models and available dependencies.
 - **Delivery:** the verified local artifact is a complete outcome. A local-only workspace can create a deterministic branch/commit through the fixed Host Execution Broker Git operation; it uses a temporary index and does not change the current worktree or real index. GitHub push, PR and CI are available through a configured integration. Publishing and deployment each have an operator approval gate.

@@ -192,6 +192,50 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
             ROOT, "beads", manifest_path=ROOT / "versions" / "components.lock.json", version="1.3.3"
         )
 
+    def test_documents_cli_uses_the_same_explicit_read_only_service(self):
+        with tempfile.TemporaryDirectory() as collection, tempfile.TemporaryDirectory() as state_dir:
+            root = Path(collection)
+            (root / "notes.md").write_text("local document body\n", encoding="utf-8")
+            environment = {
+                "MCP_LAB_ROOT": str(ROOT),
+                "MCP_LAB_STATE_DIR": state_dir,
+                "MCP_LAB_DOCUMENT_COLLECTIONS_JSON": json.dumps({"personal": str(root)}),
+                "MCP_LAB_DOCUMENT_COLLECTIONS_BASE": "",
+            }
+            with patch.dict(os.environ, environment, clear=False):
+                listed = StringIO()
+                with redirect_stdout(listed):
+                    self.assertEqual(main(["documents", "collections"]), 0)
+                self.assertEqual(json.loads(listed.getvalue()), ["personal"])
+                metadata = StringIO()
+                with redirect_stdout(metadata):
+                    self.assertEqual(main(["documents", "list", "personal"]), 0)
+                self.assertEqual(json.loads(metadata.getvalue())["entries"][0]["name"], "notes.md")
+                body = StringIO()
+                with redirect_stdout(body):
+                    self.assertEqual(main(["documents", "read", "personal", "notes.md"]), 0)
+                self.assertEqual(body.getvalue(), "local document body\n")
+
+    def test_documents_cli_dispatches_to_the_shared_service(self):
+        with patch("mcp_lab.documents.list_collections", return_value=["personal"]) as list_collections:
+            code, output = self.run_cli(["documents", "collections"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), ["personal"])
+        list_collections.assert_called_once_with()
+
+        metadata = {"collection_id": "personal", "path": "", "entries": [], "truncated": False}
+        with patch("mcp_lab.documents.list_documents", return_value=metadata) as list_documents:
+            code, output = self.run_cli(["documents", "list", "personal"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), metadata)
+        list_documents.assert_called_once_with("personal", "")
+
+        with patch("mcp_lab.documents.read_document", return_value={"content": "local document body\n"}) as read_document:
+            code, output = self.run_cli(["documents", "read", "personal", "notes.md"])
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "local document body\n")
+        read_document.assert_called_once_with("personal", "notes.md")
+
     def test_workspace_add_and_list_use_mcp_lab_registry(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace:
             environment = {

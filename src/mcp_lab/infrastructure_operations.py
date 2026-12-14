@@ -100,7 +100,7 @@ _add(OperationDefinition(
     id="docker.privilege", provider="docker", risk="read-only", argument_names=(),
     resource_argument=None, timeout_seconds=8, max_output_bytes=16 * 1024,
     cancellation_supported=True,
-    build_argv=lambda args: ["info", "--format", "{{.ServerVersion}}\\t{{.OperatingSystem}}\\t{{.Architecture}}\\t{{.DockerRootDir}}\\t{{.CgroupDriver}}\\t{{.CgroupVersion}}"],
+    build_argv=lambda args: ["info", "--format", "{{.ServerVersion}}\\t{{.OperatingSystem}}\\t{{.Architecture}}\\t{{.DockerRootDir}}\\t{{.CgroupDriver}}\\t{{.CgroupVersion}}\\t{{json .SecurityOptions}}"],
 ))
 _add(OperationDefinition(
     id="docker.container.inspect", provider="docker", risk="read-only", argument_names=("container_id",),

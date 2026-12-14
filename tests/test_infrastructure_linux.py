@@ -69,14 +69,21 @@ class LinuxAdapterUnitTests(unittest.TestCase):
 
     def test_filesystem_parse_skips_header(self):
         stdout = (
-            "Filesystem 1K-blocks Used Available Use% Mounted on\n"
-            "overlay 100000 50000 50000 50% /\n"
-            "tmpfs 65536 0 65536 0% /dev\n"
+            "Filesystem Type Size Used Avail Use% Mounted on\n"
+            "overlay overlay 100G 50G 50G 50% /\n"
+            "tmpfs tmpfs 64M 0 64M 0% /with space\n"
         )
         adapter = LinuxAdapter(runner=_FakeRunner(stdout=stdout))
         result = adapter.execute(self.target, "linux.filesystem", {})
         self.assertEqual(result["filesystem_count"], 2)
-        self.assertEqual(result["filesystems"][0]["mount"], "/")
+        self.assertEqual(result["filesystems"][0], {
+            "device": "overlay", "size": "100G", "used": "50G",
+            "available": "50G", "use_percent": "50%", "mount": "/",
+        })
+        self.assertEqual(result["filesystems"][1], {
+            "device": "tmpfs", "size": "64M", "used": "0",
+            "available": "64M", "use_percent": "0%", "mount": "/with space",
+        })
 
     def test_host_reports_bounded_uname(self):
         adapter = LinuxAdapter(runner=_FakeRunner(stdout="Linux host 6.1.0 #1 SMP\n"))
@@ -95,9 +102,11 @@ class LinuxAdapterUnitTests(unittest.TestCase):
     def test_journal_pagination(self):
         stdout = "\n".join(f"Jan 01 00:00:{i:02d} host svc[{i}]: line" for i in range(20))
         adapter = LinuxAdapter(runner=_FakeRunner(stdout=stdout))
-        result = adapter.execute(self.target, "linux.journal", {"limit": 5})
+        with patch("mcp_lab.infrastructure_linux.bounded_field", side_effect=lambda value, size: value[:size]) as bound:
+            result = adapter.execute(self.target, "linux.journal", {"limit": 5})
         self.assertEqual(result["entry_count"], 5)
-        self.assertEqual(len(result["journal"]), 5)
+        self.assertEqual(result["journal"], stdout.splitlines()[:5])
+        self.assertEqual(bound.call_count, 5)
 
     def test_services_parse(self):
         stdout = (
@@ -188,6 +197,7 @@ class LinuxAdapterUnitTests(unittest.TestCase):
             ("linux.service.start", "ActiveState=inactive\nSubState=dead\n", False),
             ("linux.service.start", "ActiveState=active\nSubState=running\n", True),
             ("linux.service.restart", "ActiveState=activating\n", False),
+            ("linux.service.restart", "ActiveState=active\nSubState=running\n", None),
             ("linux.service.enable", "UnitFileState=enabled\n", True),
             ("linux.service.enable", "UnitFileState=disabled\n", False),
             ("linux.service.disable", "UnitFileState=disabled\n", True),

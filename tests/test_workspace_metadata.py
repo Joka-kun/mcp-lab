@@ -53,6 +53,53 @@ class WorkspaceMetadataTests(unittest.TestCase):
         self.assertEqual(result["beads"]["status"], "ready")
         self.assertEqual(result["openspec"]["status"], "ready")
 
+    def test_openspec_checks_each_child_read_access_once(self):
+        spec = self.openspec()
+        real_lstat = Path.lstat
+        real_access = os.access
+        with (
+            patch.object(Path, "lstat", autospec=True, side_effect=real_lstat) as lstat,
+            patch.object(workspace_metadata.os, "access", side_effect=real_access) as access,
+        ):
+            result = workspace_metadata._openspec(self.workspace)
+        self.assertEqual(result["status"], "ready")
+        self.assertTrue(result["readable"])
+        for child in (spec / "changes", spec / "specs"):
+            self.assertEqual(lstat.call_args_list.count(unittest.mock.call(child)), 1)
+            self.assertEqual(access.call_args_list.count(
+                unittest.mock.call(child, os.R_OK | os.X_OK)), 1)
+            self.assertEqual(access.call_args_list.count(
+                unittest.mock.call(child, os.W_OK)), 1)
+
+    def test_openspec_read_and_write_denials_are_distinct(self):
+        spec = self.openspec()
+        real_access = os.access
+        child = spec / "changes"
+        for denied_mode, readable in ((os.W_OK, True), (os.R_OK | os.X_OK, False)):
+            with self.subTest(denied_mode=denied_mode), patch.object(
+                workspace_metadata.os, "access", side_effect=lambda p, mode:
+                False if Path(p) == child and mode == denied_mode else real_access(p, mode)
+            ):
+                result = workspace_metadata._openspec(self.workspace)
+                self.assertEqual(result["status"], "permission_denied")
+                self.assertEqual(result["readable"], readable)
+        with patch.object(workspace_metadata.os, "statvfs", side_effect=OSError):
+            result = workspace_metadata._openspec(self.workspace)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertTrue(result["readable"])
+
+    def test_openspec_child_symlink_is_unsafe_without_write_probe(self):
+        spec = self.openspec()
+        child = spec / "changes"
+        child.rmdir()
+        child.symlink_to(spec / "specs", target_is_directory=True)
+        real_statvfs = os.statvfs
+        with patch.object(workspace_metadata.os, "statvfs", side_effect=real_statvfs) as statvfs:
+            result = workspace_metadata._openspec(self.workspace)
+        self.assertEqual(result["status"], "unsafe")
+        self.assertFalse(result["readable"])
+        statvfs.assert_called_once_with(spec / "specs")
+
     def test_external_beads_is_supported(self):
         external = self.state / "beads" / self.wid
         (external / "embeddeddolt").mkdir(parents=True, mode=0o700)

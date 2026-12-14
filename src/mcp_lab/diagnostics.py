@@ -106,13 +106,22 @@ def _doctor_findings(layered: dict[str, Any], report: dict[str, Any]) -> list[di
     for name in ("mcp", "broker"):
         service = services[name]
         running = service["running"]
+        health = service["health"]
+        healthy = running and health == "healthy"
+        problem = installed and (not running or health in {"unhealthy", "missing"})
+        if not running:
+            action = "Run ./mcp-lab start to start the deployment." if installed else "Run ./mcp-lab install to deploy."
+        elif not healthy:
+            action = "Inspect ./mcp-lab logs if the service does not become healthy."
+        else:
+            action = None
         findings.append({
             "check": f"service_{name}",
             "where": "container",
-            "status": "ok" if running else "warning",
-            "detail": f"The {name} service is running ({service['health']})." if running else f"The {name} service is not running.",
-            "real_problem": not running and installed,
-            "action": None if running else ("Run ./mcp-lab start to start the deployment." if installed else "Run ./mcp-lab install to deploy."),
+            "status": "ok" if healthy else "warning",
+            "detail": f"The {name} service is running ({health})." if running else f"The {name} service is not running.",
+            "real_problem": problem,
+            "action": action,
         })
     if core["status"] == "unreachable":
         findings.append({
@@ -157,9 +166,9 @@ def doctor_report(project_root: Path) -> dict[str, Any]:
     """Full operator diagnostic: host indicators, build identity and explained findings."""
     from mcp_lab.status import deployment_present, host_status_snapshot
 
-    report: dict[str, Any] = host_snapshot()
-    report.update(build_identity())
     layered = host_status_snapshot(project_root)
+    report: dict[str, Any] = dict(layered["host"])
+    report.update(build_identity())
     report["deployment"] = {
         "present": deployment_present(project_root),
         "installation": layered["installation"],

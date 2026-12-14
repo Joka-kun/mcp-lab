@@ -185,6 +185,40 @@ class ProjectGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ProjectGitError, "conflict"):
             project_git.merge_apply(preview["plan_id"], confirmed=True)
 
+    def test_merge_preview_refuses_failed_or_incomplete_git_output(self):
+        target_id, _ = self.repository("bad-target", {"a.txt": "a\n"})
+        source_id, _ = self.repository("bad-source", {"b.txt": "b\n"})
+        original = project_git._git
+        for command, result in (
+            ("merge-base", project_git.ProcessResult(128, "", "failure")),
+            ("merge-tree", project_git.ProcessResult(128, "a" * 40 + "\n", "")),
+            ("merge-tree", project_git.ProcessResult(1, "a" * 40 + "\n", "")),
+            ("merge-tree", project_git.ProcessResult(0, "a" * 40 + "\n", "", True)),
+            ("diff", project_git.ProcessResult(128, "", "failure")),
+        ):
+            with self.subTest(command=command, result=result):
+                def faulty(root, *args, **kwargs):
+                    if args[0] == command:
+                        return result
+                    return original(root, *args, **kwargs)
+                with patch.object(project_git, "_git", side_effect=faulty):
+                    with self.assertRaises(ProjectGitError):
+                        project_git.merge_preview(target_id, source_id)
+
+    def test_merge_preview_refuses_refs_changed_during_fetch(self):
+        target_id, target = self.repository("race-target", {"a.txt": "a\n"})
+        source_id, _ = self.repository("race-source", {"b.txt": "b\n"})
+        original = project_git._fetch_pair
+
+        def moved(*args):
+            (target / "a.txt").write_text("new\n")
+            _commit(target, "new target")
+            return original(*args)
+
+        with patch.object(project_git, "_fetch_pair", side_effect=moved):
+            with self.assertRaisesRegex(ProjectGitError, "fetched Git refs changed"):
+                project_git.merge_preview(target_id, source_id)
+
     def test_conflict_strategy_selects_one_side(self):
         target_id, target = self.repository("s-target", {"f.txt": "target\n"})
         source_id, _ = self.repository("s-source", {"f.txt": "source\n"}, "s")
@@ -202,6 +236,79 @@ class ProjectGitTests(unittest.TestCase):
         )
         applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
         self.assertEqual(applied["status"], "created")
+
+    def test_merge_sha256_repositories_uses_matching_scratch_format(self):
+        with patch.dict(os.environ, {"GIT_DEFAULT_HASH": "sha256"}):
+            target_id, target = self.repository("sha256-target", {"a.txt": "a\n"})
+            source_id, _ = self.repository("sha256-source", {"b.txt": "b\n"})
+        before = self.snapshot(target)
+        self.assertEqual(len(before[0].strip()), 64)
+        preview = project_git.merge_preview(target_id, source_id)
+        result = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(len(result["receipt"]["commit_sha"]), 64)
+        self.assertEqual(self.snapshot(target), before)
+
+    def test_merge_refuses_mixed_git_formats_before_fetch(self):
+        with patch.dict(os.environ, {"GIT_DEFAULT_HASH": "sha256"}):
+            target_id, target = self.repository("sha256-mixed", {"a.txt": "a\n"})
+        with patch.dict(os.environ, {"GIT_DEFAULT_HASH": "sha1"}):
+            source_id, source = self.repository("sha1-mixed", {"b.txt": "b\n"})
+        before = self.snapshot(target), self.snapshot(source)
+        with self.assertRaisesRegex(ProjectGitError, "different object formats"):
+            project_git.merge_preview(target_id, source_id)
+        self.assertEqual((self.snapshot(target), self.snapshot(source)), before)
+
+    def test_merge_selected_noncurrent_branch_preserves_head_and_fetch_head(self):
+        target_id, target = self.repository("branch-target", {"a.txt": "a\n"})
+        source_id, _ = self.repository("branch-source", {"b.txt": "b\n"})
+        base = _git(target, "rev-parse", "main").strip()
+        _git(target, "checkout", "-b", "other")
+        (target / "other.txt").write_text("other\n")
+        _commit(target, "other")
+        before = self.snapshot(target)
+        fetch_head = target / ".git" / "FETCH_HEAD"
+        fetch_head.write_text("unchanged\n")
+        preview = project_git.merge_preview(target_id, source_id, target_branch="main")
+        result = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(result["receipt"]["target_head"], base)
+        self.assertEqual(self.snapshot(target), before)
+        self.assertEqual(fetch_head.read_text(), "unchanged\n")
+
+    def test_merge_ref_race_on_noncurrent_branch_is_refused(self):
+        target_id, target = self.repository("race-branch-target", {"a.txt": "a\n"})
+        source_id, _ = self.repository("race-branch-source", {"b.txt": "b\n"})
+        _git(target, "checkout", "-b", "other")
+        (target / "other.txt").write_text("other\n")
+        _commit(target, "other")
+        preview = project_git.merge_preview(target_id, source_id, target_branch="main")
+        original = BrokerService._git_run
+
+        def moved(service, root, arguments, **kwargs):
+            if (root == target and arguments[:2] == ["update-ref", "--stdin"]
+                    and b"create " in (kwargs.get("input_data") or b"")):
+                _git(target, "branch", "-f", "main", "other")
+            return original(service, root, arguments, **kwargs)
+
+        with patch.object(BrokerService, "_git_run", new=moved):
+            with self.assertRaises(ProjectGitError):
+                project_git.merge_apply(preview["plan_id"], confirmed=True)
+        branches = [item["name"] for item in project_git.list_branches(target_id)["local"]]
+        self.assertNotIn(f"mcp-lab/merge-{preview['plan_id'][:12]}", branches)
+
+    def test_merge_retries_after_lost_receipt(self):
+        target_id, _ = self.repository("retry-target", {"a.txt": "a\n"})
+        source_id, _ = self.repository("retry-source", {"b.txt": "b\n"})
+        preview = project_git.merge_preview(target_id, source_id)
+        original = project_git._load_plan(preview["plan_id"])
+        first = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        (project_git._plan_directory() / f"{preview['plan_id']}.json").write_text(
+            __import__("json").dumps(original), encoding="utf-8",
+        )
+        second = project_git.merge_apply(preview["plan_id"], confirmed=True)
+        self.assertEqual(second["status"], "existing")
+        self.assertEqual(second["receipt"]["commit_sha"], first["receipt"]["commit_sha"])
 
     def test_uncommitted_source_changes_do_not_block_a_merge(self):
         target_id, _ = self.repository("dirt-target", {"f.txt": "a\n"})
@@ -221,7 +328,7 @@ class ProjectGitTests(unittest.TestCase):
         with self.assertRaisesRegex(ProjectGitError, "HEAD changed"):
             project_git.merge_apply(preview["plan_id"], confirmed=True)
         branches = [branch["name"] for branch in project_git.list_branches(target_id)["local"]]
-        self.assertNotIn(f"merge-{preview['plan_id'][:12]}", branches)
+        self.assertNotIn(f"mcp-lab/merge-{preview['plan_id'][:12]}", branches)
 
     def test_repeated_apply_returns_the_existing_receipt(self):
         target_id, _ = self.repository("r-target", {"f.txt": "a\n"})
@@ -300,7 +407,7 @@ class ProjectGitTests(unittest.TestCase):
             with self.assertRaises(ProjectGitError):
                 project_git.merge_apply(preview["plan_id"], confirmed=True)
         branches = [branch["name"] for branch in project_git.list_branches(target_id)["local"]]
-        self.assertNotIn(f"merge-{preview['plan_id'][:12]}", branches)
+        self.assertNotIn(f"mcp-lab/merge-{preview['plan_id'][:12]}", branches)
         applied = project_git.merge_apply(preview["plan_id"], confirmed=True)
         self.assertEqual(applied["status"], "created")
 

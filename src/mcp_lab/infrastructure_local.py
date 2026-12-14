@@ -9,7 +9,6 @@ and the bundled image can pin exact paths.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from mcp_lab.infrastructure_executor import (
     ExecutorRequest,
     decode_request,
     encode_request,
+    local_process_environment,
     resolve_executable,
     run_request,
 )
@@ -25,20 +25,6 @@ from mcp_lab.infrastructure_operations import (
     normalize_operation,
 )
 from mcp_lab.infrastructure_state import InfrastructureTarget
-
-
-def _local_environment() -> dict[str, str]:
-    """Return a minimal isolated environment for local fixed-argv execution."""
-    environment = {
-        "PATH": "/usr/bin:/bin:/usr/local/bin",
-        "HOME": str(Path.home()),
-        "LC_ALL": "C.UTF-8",
-        "LANG": "C.UTF-8",
-    }
-    docker_config = os.environ.get("DOCKER_CONFIG")
-    if docker_config and Path(docker_config).is_absolute():
-        environment["DOCKER_CONFIG"] = docker_config
-    return environment
 
 
 class LocalProcessAdapter:
@@ -63,7 +49,7 @@ class LocalProcessAdapter:
         return resolve_executable(self.provider, self._executable)
 
     def _environment_or_default(self) -> dict[str, str]:
-        return self._environment if self._environment is not None else _local_environment()
+        return self._environment if self._environment is not None else local_process_environment()
 
     def execute(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
         definition, normalized, _resource_key = normalize_operation(operation_id, self.provider, arguments)

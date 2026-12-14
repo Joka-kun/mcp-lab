@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
 STAMP_ENVIRONMENT = "MCP_LAB_BUILD_STAMP"
 IMAGE_STAMP = Path("/opt/mcp-lab/build.json")
+_MAX_STAMP_BYTES = 4096
 _GIT_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
@@ -42,12 +44,22 @@ def stamp() -> dict[str, Any]:
         "git_sha": "unknown",
         "image_id": None,
     }
-    path = stamp_path()
-    if path is None:
-        return identity
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        path = stamp_path()
+        if path is None:
+            return identity
+        # The operator-configured path can refer to a FIFO or a large file.
+        # Inspect the opened descriptor and never perform an unbounded read.
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_STAMP_BYTES:
+                return identity
+            raw = stream.read(_MAX_STAMP_BYTES + 1)
+        if len(raw) > _MAX_STAMP_BYTES:
+            return identity
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
         return identity
     if not isinstance(data, dict):
         return identity

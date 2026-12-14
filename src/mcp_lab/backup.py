@@ -16,7 +16,7 @@ import stat
 import tempfile
 import uuid
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -380,21 +380,6 @@ def _check_restore_compatibility(manifest: dict, bundle: Path) -> None:
         )
 
 
-def _rollback_restore(
-    destination: Path, saved_state: Path | None,
-    cbm_destination: Path, saved_cbm: Path | None,
-) -> None:
-    """Undo a partial publish so the saved state stays available."""
-    if destination.exists() or destination.is_symlink():
-        _remove(destination)
-    if saved_state is not None:
-        saved_state.rename(destination)
-    if cbm_destination.exists() or cbm_destination.is_symlink():
-        _remove(cbm_destination)
-    if saved_cbm is not None:
-        saved_cbm.rename(cbm_destination)
-
-
 def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT_SECONDS) -> Path:
     bundle = resolve_backup(reference)
     manifest = _read_manifest(bundle)
@@ -406,37 +391,36 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
     has_cbm = "codebase_memory_files" in manifest
     cbm_destination = destination.parent / "codebase-memory"
     stamp = _utc_stamp()
-    with maintenance_lock(exclusive=True, timeout=lock_timeout):
-        saved_state = None
-        saved_cbm = None
-        if destination.exists() or destination.is_symlink():
-            saved_state = destination.parent / f"pre-restore-{stamp}"
-            destination.rename(saved_state)
-        if has_cbm and (cbm_destination.exists() or cbm_destination.is_symlink()):
-            saved_cbm = cbm_destination.parent / f"pre-restore-cbm-{stamp}"
-            cbm_destination.rename(saved_cbm)
-        try:
-            with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-                staged = Path(temp) / "state"
-                _inventory(bundle / "state", hash_files=False)
-                shutil.copytree(bundle / "state", staged)
-                if _inventory(staged) != manifest["files"]:
-                    raise ValueError("backup manifest or file checksums do not match")
-                _check_database(staged / "state.sqlite3")
-                # Stage and verify Codebase Memory before publishing the state so a
-                # checksum mismatch cannot leave the state published without its cbm.
-                staged_cbm = None
-                if has_cbm:
-                    staged_cbm = Path(temp) / "codebase-memory"
-                    shutil.copytree(bundle / "codebase-memory", staged_cbm)
-                    if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
-                        raise ValueError("Codebase Memory backup checksums do not match")
-                staged.rename(destination)
-                if staged_cbm is not None:
-                    staged_cbm.rename(cbm_destination)
-        except Exception:
-            _rollback_restore(destination, saved_state, cbm_destination, saved_cbm)
-            raise
+    with maintenance_lock(exclusive=True, timeout=lock_timeout), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        staged = Path(temp) / "state"
+        _inventory(bundle / "state", hash_files=False)
+        shutil.copytree(bundle / "state", staged)
+        if _inventory(staged) != manifest["files"]:
+            raise ValueError("backup manifest or file checksums do not match")
+        _check_database(staged / "state.sqlite3")
+        # Validate all captured data before moving any live directory.
+        staged_cbm = None
+        if has_cbm:
+            staged_cbm = Path(temp) / "codebase-memory"
+            shutil.copytree(bundle / "codebase-memory", staged_cbm)
+            if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
+                raise ValueError("Codebase Memory backup checksums do not match")
+
+        # Register compensation only after each successful rename. ExitStack
+        # unwinds in reverse order, even when one compensation itself fails.
+        with ExitStack() as rollback:
+            for incoming, active, saved in (
+                (staged, destination, destination.parent / f"pre-restore-{stamp}"),
+                (staged_cbm, cbm_destination, cbm_destination.parent / f"pre-restore-cbm-{stamp}"),
+            ):
+                if incoming is None:
+                    continue
+                if active.exists() or active.is_symlink():
+                    active.rename(saved)
+                    rollback.callback(saved.rename, active)
+                incoming.rename(active)
+                rollback.callback(_remove, active)
+            rollback.pop_all()
     return destination
 
 

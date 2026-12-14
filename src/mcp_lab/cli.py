@@ -193,6 +193,18 @@ def _parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--profile", choices=("developer",), default="developer")
     bootstrap.set_defaults(handler="bootstrap")
 
+    documents = commands.add_parser("documents", help="read explicitly configured local document collections")
+    document_commands = documents.add_subparsers(dest="documents_action", required=True)
+    document_commands.add_parser("collections", help="list configured collection IDs").set_defaults(handler="documents_collections")
+    document_list = document_commands.add_parser("list", help="list bounded metadata within one collection")
+    document_list.add_argument("collection_id")
+    document_list.add_argument("path", nargs="?", default="")
+    document_list.set_defaults(handler="documents_list")
+    document_read = document_commands.add_parser("read", help="read one bounded UTF-8 text document")
+    document_read.add_argument("collection_id")
+    document_read.add_argument("path")
+    document_read.set_defaults(handler="documents_read")
+
     workspace = commands.add_parser("workspace", help="manage explicitly selected MCP Lab workspaces")
     workspace_commands = workspace.add_subparsers(dest="workspace_action", required=True)
     workspace_list = workspace_commands.add_parser("list", help="list registered workspace metadata")
@@ -855,6 +867,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json({"profile": args.profile, "installed": installed})
             print("Installation does not imply native qualification or activation.")
             return 0
+        if args.handler == "documents_collections":
+            from mcp_lab.documents import list_collections
+
+            _print_json(list_collections())
+            return 0
+        if args.handler == "documents_list":
+            from mcp_lab.documents import list_documents
+
+            _print_json(list_documents(args.collection_id, args.path))
+            return 0
+        if args.handler == "documents_read":
+            from mcp_lab.documents import read_document
+
+            sys.stdout.write(read_document(args.collection_id, args.path)["content"])
+            return 0
         if args.handler == "workspace_list":
             from mcp_lab.state import list_workspaces
 
@@ -1011,6 +1038,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             import threading
 
             from mcp_lab.broker import BrokerConfig, BrokerServer, BrokerService, configured_worker_images
+            from mcp_lab.language_workers import language_images
 
             budgets = {
                 "max_concurrent_workers": args.max_concurrent_workers,
@@ -1032,7 +1060,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 data_dir=Path(args.data_dir),
                 workspace_root=args.workspace_root,
                 docker_endpoint=args.docker_endpoint,
-                image_allowlist=configured_worker_images(args.image, os.environ.get("MCP_LAB_WORKER_IMAGES_JSON", "")),
+                image_allowlist=configured_worker_images(
+                    [*args.image, *language_images().values()], os.environ.get("MCP_LAB_WORKER_IMAGES_JSON", ""),
+                ),
                 allowed_peer_uids=tuple(args.allow_peer_uid),
                 max_connections=args.max_connections or None,
                 live_host_guard=True,

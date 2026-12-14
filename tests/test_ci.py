@@ -73,6 +73,31 @@ class WorkflowCITests(unittest.TestCase):
                 self.responses(*rows, total=total)
                 self.assertEqual(inspect_run_ci("test-run", ["tests"])["status"], expected)
 
+    def test_required_names_preserve_order_and_reject_malformed_evidence(self):
+        invalid = dict(self.check(), name=["tests"])
+        self.responses(invalid, self.check())
+        result = inspect_run_ci("test-run", ["second", "tests", "first", "second"])
+        self.assertEqual(result["status"], "missing")
+        self.assertEqual(result["missing_checks"], ["second", "first"])
+        self.responses(dict(self.check(), status={"value": "completed"}))
+        self.assertEqual(inspect_run_ci("test-run", ["tests"])["status"], "pending")
+        self.responses(dict(self.check(), conclusion=["success"]))
+        self.assertEqual(inspect_run_ci("test-run", ["tests"])["status"], "failure")
+
+    def test_multiple_required_checks_keep_order_and_duplicate_failure(self):
+        self.responses(
+            self.check(),
+            dict(self.check(), name="lint"),
+            dict(self.check("failure"), name="lint"),
+            dict(self.check("failure"), name=["tests"]),
+            dict(self.check("failure"), name={"name": "lint"}),
+        )
+        result = inspect_run_ci("test-run", ["build", "lint", "tests", "build", "scan"])
+        self.assertEqual(result["status"], "failure")
+        self.assertEqual(result["missing_checks"], ["build", "scan"])
+        self.assertEqual(result["required_checks"], ["build", "lint", "tests", "scan"])
+        self.assertEqual(len(result["checks"]), 5)
+
     def test_unconfigured_required_checks_only_show_observations(self):
         self.responses(self.check())
         self.assertEqual(inspect_run_ci("test-run", [])["status"], "observed")

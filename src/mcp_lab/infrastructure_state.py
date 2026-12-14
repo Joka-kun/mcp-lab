@@ -194,21 +194,21 @@ def _validate_grants(
 
 def _cancel_pending_plans(connection, target_id: str, now: str, reason: str) -> None:
     """Invalidate unconsumed confirmations whenever their target policy changes."""
-    rows = connection.execute(
-        "SELECT id FROM infrastructure_plans WHERE target_id = ? AND status = 'planned'",
-        (target_id,),
-    ).fetchall()
-    if not rows:
+    # The caller holds BEGIN IMMEDIATE: event creation and status changes
+    # select the same plans and commit or roll back together.
+    inserted = connection.execute(
+        """INSERT INTO infrastructure_events (
+               plan_id, run_id, actor, channel, event_type, details_json, recorded_at
+           )
+           SELECT id, NULL, 'local-operator', 'cli', 'cancelled', ?, ?
+           FROM infrastructure_plans WHERE target_id = ? AND status = 'planned'""",
+        (json.dumps({"reason": reason}, separators=(",", ":")), now, target_id),
+    )
+    if inserted.rowcount == 0:
         return
     connection.execute(
         "UPDATE infrastructure_plans SET status = 'cancelled', updated_at = ? WHERE target_id = ? AND status = 'planned'",
         (now, target_id),
-    )
-    connection.executemany(
-        """INSERT INTO infrastructure_events (
-               plan_id, run_id, actor, channel, event_type, details_json, recorded_at
-           ) VALUES (?, NULL, 'local-operator', 'cli', 'cancelled', ?, ?)""",
-        [(row["id"], json.dumps({"reason": reason}, separators=(",", ":")), now) for row in rows],
     )
 
 

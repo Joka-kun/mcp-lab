@@ -10,7 +10,9 @@ import unittest
 from pathlib import Path
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from mcp_lab._process import ProcessResult, ProcessRunnerError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REVIEWER = REPO_ROOT / "scripts" / "review" / "mcp-lab-review"
@@ -65,7 +67,7 @@ class ReviewerScriptTests(unittest.TestCase):
                     self.assertEqual(suite_timeout(budget, elapsed), expected)
         self.assertEqual(suite_timeout(5, 10), 0)
 
-    def _run_budgeted_reviewer(self, instants):
+    def _run_budgeted_reviewer(self, instants, *, failure=None):
         reviewer = runpy.run_path(str(REVIEWER))
         with tempfile.TemporaryDirectory() as temporary:
             patch_file = Path(temporary) / "candidate.patch"
@@ -78,29 +80,42 @@ class ReviewerScriptTests(unittest.TestCase):
                 "MCP_LAB_CHECK_FILE": str(check_file),
             }
             git = subprocess.CompletedProcess(["git"], 0, "", "")
-            suite = subprocess.CompletedProcess([sys.executable], 0, "passed", "")
+            suite = Mock(return_value=ProcessResult(0, "passed", ""), side_effect=failure)
             output, errors = StringIO(), StringIO()
             with (
                 patch.dict(os.environ, environment),
-                patch("subprocess.run", side_effect=[git, suite]) as run,
+                patch("subprocess.run", return_value=git) as run,
+                patch.dict(reviewer["main"].__globals__, {"run_bounded_process": suite}),
                 patch("time.monotonic", side_effect=instants),
                 redirect_stdout(output), redirect_stderr(errors),
             ):
                 result = reviewer["main"]()
-            return result, run, output.getvalue(), errors.getvalue()
+            return result, run, suite, output.getvalue(), errors.getvalue()
 
     def test_worker_budget_and_elapsed_time_reach_recorded_suite_timeout(self):
-        result, run, output, errors = self._run_budgeted_reviewer([100, 100, 107])
+        result, run, suite, output, errors = self._run_budgeted_reviewer([100, 100, 107])
         self.assertEqual(result, 0, errors)
-        self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args_list[1].kwargs["timeout"], 868)
+        run.assert_called_once()
+        suite.assert_called_once()
+        self.assertEqual(suite.call_args.kwargs["timeout_seconds"], 868)
+        self.assertEqual(suite.call_args.kwargs["max_stream_output_bytes"], 8192)
+        self.assertTrue(suite.call_args.kwargs["capture_tail"])
         self.assertEqual(json.loads(output)["decision"], "approved")
 
     def test_expired_review_budget_prevents_recorded_suite_from_starting(self):
-        result, run, output, errors = self._run_budgeted_reviewer([100, 100, 1000])
+        result, run, suite, output, errors = self._run_budgeted_reviewer([100, 100, 1000])
         self.assertNotEqual(result, 0)
-        self.assertEqual(run.call_count, 1)
+        run.assert_called_once()
+        suite.assert_not_called()
         self.assertIn("budget exhausted before recorded check", errors)
+        self.assertEqual(output, "")
+
+    def test_suite_supervision_failure_is_not_a_candidate_verdict(self):
+        failure = ProcessRunnerError("test deadline", kind="timeout")
+        result, _, suite, output, errors = self._run_budgeted_reviewer([100, 100, 107], failure=failure)
+        suite.assert_called_once()
+        self.assertNotEqual(result, 0)
+        self.assertIn("timeout", errors)
         self.assertEqual(output, "")
 
     def setUp(self):
@@ -133,6 +148,8 @@ class ReviewerScriptTests(unittest.TestCase):
         if patch is not None:
             self.patch.write_text(patch)
         environment = dict(os.environ)
+        # Exercise the checkout's shared process runner when tests run outside an installed image.
+        environment["PYTHONPATH"] = str(REPO_ROOT / "src")
         environment.pop("MCP_LAB_PATCH_FILE", None)
         environment.pop("MCP_LAB_CHECK_FILE", None)
         if include_check:
@@ -173,6 +190,15 @@ class ReviewerScriptTests(unittest.TestCase):
         verdict = json.loads(result.stdout)
         self.assertEqual(verdict["decision"], "approved")
         self.assertIn("custom check ran", verdict["summary"])
+
+    def test_noisy_check_keeps_bounded_tail_and_verdict(self):
+        result = self.run_reviewer(patch_applied=True, patch=_PASSING_PATCH,
+                                   check=[sys.executable, "-c", "print('x'*200000); print('end-of-check')"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        verdict = json.loads(result.stdout)
+        self.assertEqual(verdict["decision"], "approved")
+        self.assertIn("end-of-check", verdict["summary"])
+        self.assertLess(len(verdict["summary"]), 4200)
 
     def test_selected_check_failure_is_not_masked_by_passing_python_suite(self):
         result = self.run_reviewer(patch_applied=True, patch=_PASSING_PATCH,
