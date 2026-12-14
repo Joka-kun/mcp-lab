@@ -163,6 +163,35 @@ async def _measure_mcp(
     return measurements
 
 
+async def _measure_concurrent_mcp(
+    parameters: StdioServerParameters,
+    *,
+    sessions: int,
+    timeout_seconds: float,
+) -> dict[str, object]:
+    """Run independent stdio clients against shared isolated benchmark state."""
+    if sessions < 1:
+        raise ValueError("sessions must be positive")
+    started = time.perf_counter()
+    async with asyncio.TaskGroup() as group:
+        tasks = [
+            group.create_task(_mcp_sample(parameters, timeout_seconds=timeout_seconds))
+            for _ in range(sessions)
+        ]
+    elapsed = time.perf_counter() - started
+    samples = [task.result() for task in tasks]
+    return {
+        "sessions": sessions,
+        "completed": len(samples),
+        "elapsed_ms": round(elapsed * 1000, 3),
+        "sessions_per_second": round(sessions / elapsed, 3),
+        "latency": {
+            key: summarize([sample[key] for sample in samples])
+            for key in samples[0]
+        },
+    }
+
+
 def _git_revision(root: Path) -> str | None:
     result = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -186,6 +215,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--iterations", type=int, default=20, help="measured samples per operation")
     parser.add_argument("--warmups", type=int, default=3, help="discarded warm-up samples")
     parser.add_argument("--timeout", type=float, default=30.0, help="timeout per MCP stdio session")
+    parser.add_argument(
+        "--concurrent-sessions", nargs="+", type=int, default=[],
+        help="opt-in simultaneous stdio process counts (e.g. 1 5 10 20 50 100); "
+             "run on an isolated host with sufficient RAM and PID budget",
+    )
     parser.add_argument("--output", type=Path, help="also write the JSON report to this path")
     return parser
 
@@ -194,6 +228,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.iterations < 1 or args.warmups < 0 or args.timeout <= 0:
         raise SystemExit("--iterations must be positive; --warmups non-negative; --timeout positive")
+
+    if any(count < 1 for count in args.concurrent_sessions):
+        raise SystemExit("--concurrent-sessions values must be positive")
 
     root = args.root.expanduser().resolve(strict=True)
     if not (root / "versions" / "components.lock.json").is_file():
@@ -253,6 +290,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
 
+        concurrent_measurements = [
+            asyncio.run(_measure_concurrent_mcp(
+                parameters, sessions=count, timeout_seconds=args.timeout,
+            ))
+            for count in args.concurrent_sessions
+        ]
+
     report = {
         "schema_version": 1,
         "revision": _git_revision(root),
@@ -268,6 +312,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "cli": cli_measurements,
         "mcp_stdio": mcp_measurements,
     }
+    if args.concurrent_sessions:
+        report["mcp_stdio_concurrent"] = concurrent_measurements
     rendered = json.dumps(report, indent=2, sort_keys=True)
     if args.output:
         output = args.output.expanduser()

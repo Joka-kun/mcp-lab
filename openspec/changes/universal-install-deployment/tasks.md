@@ -21,3 +21,5 @@
   release workflow. (commit 702665fb)
 - [x] 9. Verify `./mcp-lab install` from a fresh clone on a Docker host.
   (evidence: clean-clone run, see verification.md)
+- [ ] 10. Qualify paired Core/Broker update and rollback on a disposable two-service
+  deployment, including rollback compatibility of the selected Compose configuration.

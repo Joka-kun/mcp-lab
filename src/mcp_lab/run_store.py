@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,27 @@ from mcp_lab.state import _database
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 SUBMISSION_PREFIX = ".submission-"
+_SAVE_LOCK = threading.Lock()
+_SAVE_BEGIN_TIMEOUT = 30.0
+
+
+@contextmanager
+def _save_transaction(db) -> Iterator[None]:
+    """Serialize local writers after maintenance admission; never replay a write."""
+    deadline = time.monotonic() + _SAVE_BEGIN_TIMEOUT
+    if not _SAVE_LOCK.acquire(timeout=_SAVE_BEGIN_TIMEOUT):
+        raise TimeoutError("timed out waiting for workflow writer")
+    try:
+        # A separate MCP process can still own the SQLite write lock.
+        remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+        db.execute(f"PRAGMA busy_timeout = {remaining_ms}")
+        db.execute("BEGIN IMMEDIATE")
+        yield
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        _SAVE_LOCK.release()
 
 
 def _attempt_id(run: dict[str, Any]) -> str | None:
@@ -52,42 +75,44 @@ def _event(db, run: dict[str, Any]) -> None:
 def save(run: dict[str, Any], *, completing: str | None = None) -> None:
     values = (run["status"], _attempt_id(run), json.dumps(run, sort_keys=True))
     with _database() as db:
-        db.execute("BEGIN IMMEDIATE")
-        workspace_id = run.get("workspace_id")
-        if run["status"] in {"queued", "running", "awaiting_candidate"}:
-            if not isinstance(workspace_id, str) or not workspace_id.strip():
-                raise ValueError("active workflow requires a registered workspace ID")
-            registered = db.execute(
-                "SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,),
-            ).fetchone()
-            if registered is None:
-                raise ValueError("workspace is no longer registered; refusing to save an active workflow")
-        if completing is None:
-            db.execute(
-                """INSERT INTO workflow_runs(status, attempt_id, payload, id) VALUES (?, ?, ?, ?)
-                   ON CONFLICT(id) DO UPDATE SET status=excluded.status,
-                     attempt_id=excluded.attempt_id, payload=excluded.payload""",
-                (*values, run["id"]),
-            )
-        else:
-            updated = db.execute(
-                """UPDATE workflow_runs SET status=?, attempt_id=?, payload=?
-                   WHERE id=? AND status='running' AND attempt_id=?""",
-                (*values, run["id"], completing),
-            )
-            if updated.rowcount != 1:
-                recorded = db.execute(
-                    "SELECT attempt_id, payload FROM workflow_runs WHERE id=?", (run["id"],),
+        # _database holds the maintenance lock first; keep this mutex limited
+        # to save's transaction so lock ordering with maintenance is unchanged.
+        with _save_transaction(db):
+            workspace_id = run.get("workspace_id")
+            if run["status"] in {"queued", "running", "awaiting_candidate"}:
+                if not isinstance(workspace_id, str) or not workspace_id.strip():
+                    raise ValueError("active workflow requires a registered workspace ID")
+                registered = db.execute(
+                    "SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,),
                 ).fetchone()
-                if (
-                    recorded is not None
-                    and recorded["attempt_id"] == completing
-                    and json.loads(recorded["payload"]) == run
-                ):
-                    return
-                raise ValueError("workflow attempt is no longer current")
-        _event(db, run)
-        db.commit()
+                if registered is None:
+                    raise ValueError("workspace is no longer registered; refusing to save an active workflow")
+            if completing is None:
+                db.execute(
+                    """INSERT INTO workflow_runs(status, attempt_id, payload, id) VALUES (?, ?, ?, ?)
+                       ON CONFLICT(id) DO UPDATE SET status=excluded.status,
+                         attempt_id=excluded.attempt_id, payload=excluded.payload""",
+                    (*values, run["id"]),
+                )
+            else:
+                updated = db.execute(
+                    """UPDATE workflow_runs SET status=?, attempt_id=?, payload=?
+                       WHERE id=? AND status='running' AND attempt_id=?""",
+                    (*values, run["id"], completing),
+                )
+                if updated.rowcount != 1:
+                    recorded = db.execute(
+                        "SELECT attempt_id, payload FROM workflow_runs WHERE id=?", (run["id"],),
+                    ).fetchone()
+                    if (
+                        recorded is not None
+                        and recorded["attempt_id"] == completing
+                        and json.loads(recorded["payload"]) == run
+                    ):
+                        return
+                    raise ValueError("workflow attempt is no longer current")
+            _event(db, run)
+            db.commit()
 
 
 def _submission(db, workspace_id: str, request_key: str) -> dict[str, Any] | None:
@@ -112,7 +137,7 @@ def submitted_keys(workspace_id: str, keys: list[str]) -> set[str]:
     with _database() as db:
         return {
             row["key"] for row in db.execute(
-                """SELECT DISTINCT json_extract(payload, '$.request_key') AS key
+                """SELECT json_extract(payload, '$.request_key') AS key
                    FROM workflow_runs
                    WHERE json_extract(payload, '$.workspace_id') = ?
                      AND json_type(payload, '$.request_key') = 'text'
@@ -176,6 +201,53 @@ def recoverable_ids() -> Iterator[str]:
         after = page[-1]["rowid"]
         if len(page) < _READY_PAGE_SIZE:
             break
+
+
+def candidate_page(
+    workspace_id: str, expected_sequence: int | None, offset: int, limit: int,
+) -> tuple[int, list[Any]]:
+    """Read metadata only. The event watermark and page share a SQLite snapshot."""
+    with _database() as db:
+        db.execute("BEGIN")
+        sequence = db.execute(
+            """SELECT COALESCE(MAX(e.sequence), 0) FROM workflow_events e
+               JOIN workflow_runs r ON r.id=e.run_id
+               WHERE json_extract(r.payload, '$.workspace_id')=?""", (workspace_id,),
+        ).fetchone()[0]
+        if expected_sequence is not None and sequence != expected_sequence:
+            raise ValueError("queue changed since the cursor was issued; restart paging")
+        rows = db.execute(
+            """WITH receipts AS (
+                SELECT id, json_extract(payload,'$.base_commit') AS base,
+                       json_extract(payload,'$.attempts[#-1].verified_tree') AS tree,
+                       json_extract(payload,'$.review.verified_tree') AS reviewed,
+                       json_extract(payload,'$.review.decision') AS verdict,
+                       CASE WHEN json_extract(payload,'$.delivery.pull_request') IS NOT NULL
+                              OR json_extract(payload,'$.local_publication.status')='published'
+                            THEN 1 ELSE 0 END AS published
+                FROM workflow_runs
+                WHERE status='verified' AND json_extract(payload,'$.workspace_id')=?
+            ), scoped AS (
+                SELECT id, base, tree, published,
+                       CASE WHEN verdict IN ('approved','changes_requested','rejected')
+                            THEN verdict END AS decision,
+                       CASE WHEN verdict='approved' AND reviewed IS NOT tree THEN 1 ELSE 0 END AS invalid
+                FROM receipts
+                WHERE typeof(base)='text' AND length(base) IN (40,64) AND base NOT GLOB '*[^0-9a-f]*'
+                  AND typeof(tree)='text' AND length(tree) IN (40,64) AND tree NOT GLOB '*[^0-9a-f]*'
+            ), ranked AS (
+                SELECT id, base, tree, decision,
+                       COUNT(*) OVER g AS copies, SUM(published) OVER g AS publications,
+                       MAX(invalid) OVER g AS mismatch,
+                       MAX(decision='approved') OVER g AS approved,
+                       MAX(decision IN ('changes_requested','rejected')) OVER g AS opposed,
+                       ROW_NUMBER() OVER (g ORDER BY (decision='approved') DESC,
+                                          invalid, published DESC, id) AS rank
+                FROM scoped WINDOW g AS (PARTITION BY base,tree)
+            ) SELECT * FROM ranked WHERE rank=1 ORDER BY base,tree LIMIT ? OFFSET ?""",
+            (workspace_id, limit + 1, offset),
+        ).fetchall()
+        return sequence, rows
 
 
 def recent_runs(limit: int) -> list[dict[str, Any]]:

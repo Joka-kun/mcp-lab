@@ -5,18 +5,23 @@ tools; the CLI reaches the same underlying services (beads, orchestrator,
 run store, delivery) directly and remains the explicitly authorized
 operator path. Nothing here re-implements business logic — it adds typed,
 bounded contracts over the native Beads ownership primitives: the ownership
-principal is bound to the server process identity, every claim mints a
+principal is bound to the authorized channel or logical session, every claim mints a
 server-side attempt token that is mandatory for agent state changes, and
 the token is verified under the same lock as the mutation it authorises.
 """
 from __future__ import annotations
 
+import base64
+import hmac
 import json
 import os
 import re
+import secrets
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +30,6 @@ from mcp_lab import projects as projects_service
 from mcp_lab import run_store
 from mcp_lab.orchestrator import (
     RunBusyError,
-    _directory,
     _locked_run,
     _save,
     get_run,
@@ -48,6 +52,9 @@ _CLAIM_LOCK_RETRY_SECONDS = 0.05
 
 # The per-process ownership principal; see server_principal().
 _PROCESS_PRINCIPAL = f"mcplab-{uuid.uuid4().hex[:16]}"
+_SESSION_KEY = secrets.token_bytes(32)
+_SESSION_PRINCIPAL: ContextVar[str | None] = ContextVar("mcp_lab_session_principal", default=None)
+_SESSION_TOKEN = re.compile(r"[0-9a-f]{32}\.[0-9a-f]{64}\Z")
 
 MAX_CONTEXT_CHARS = 4000
 MAX_EXCERPT_CHARS = 512
@@ -92,18 +99,44 @@ def _excerpt(value: Any, limit: int = MAX_EXCERPT_CHARS) -> str:
     return str(value or "")[:limit]
 
 
-def server_principal() -> str:
-    """The ownership principal of this MCP Lab server process.
+def _session_signature(nonce: str) -> str:
+    return hmac.digest(_SESSION_KEY, nonce.encode("ascii"), "sha256").hex()
 
-    The MCP SDK exposes no transport session id on stdio, and in the stdio
-    deployment the server process *is* the authorized client channel (one
-    tunnel child process per connection), so the process identity is the
-    honest bound: the client never chooses it, every call of the process
-    shares it, and a restart changes it — ownership then survives only
-    within the native lease window. Clients multiplexed through one channel
-    share this identity; it authenticates the channel, not each end user.
+
+def open_agent_session() -> dict[str, str]:
+    """Mint a process-bound bearer capability, not a client-selected identity."""
+    nonce = secrets.token_hex(16)
+    return {
+        "session_id": f"mcplab-session-{nonce}",
+        "session_token": f"{nonce}.{_session_signature(nonce)}",
+    }
+
+
+@contextmanager
+def session_scope(session_token: str | None):
+    """Select an authenticated logical principal for one call, then reset it.
+
+    Legacy calls retain the process principal. Restart invalidates issued
+    capabilities; native Beads lease recovery remains unchanged.
     """
-    return _PROCESS_PRINCIPAL
+    principal = None
+    if session_token is not None:
+        if not isinstance(session_token, str) or not _SESSION_TOKEN.fullmatch(session_token):
+            raise ValueError("invalid or expired logical session capability")
+        nonce, signature = session_token.split(".")
+        if not hmac.compare_digest(signature, _session_signature(nonce)):
+            raise ValueError("invalid or expired logical session capability")
+        principal = f"mcplab-session-{nonce}"
+    scope = _SESSION_PRINCIPAL.set(principal)
+    try:
+        yield
+    finally:
+        _SESSION_PRINCIPAL.reset(scope)
+
+
+def server_principal() -> str:
+    """The authenticated logical principal, or legacy authorized channel."""
+    return _SESSION_PRINCIPAL.get() or _PROCESS_PRINCIPAL
 
 
 def list_ready_tasks(workspace_id: str) -> list[dict[str, Any]]:
@@ -388,6 +421,7 @@ def claim_task(
     cpus: float | None = None,
     timeout_seconds: int | None = None,
     mcp_workflow: dict[str, Any] | None = None,
+    allow_same_owner: bool = True,
 ) -> dict[str, Any]:
     """Atomically claim a Beads task for one session principal.
 
@@ -454,7 +488,8 @@ def claim_task(
         raise ValueError("timeout_seconds must be an integer in 1..3600")
     project_root = _project_root()
     ownership = beads_service.claim(
-        project_root, workspace_id, task_id, principal, manifest_path=_manifest_path()
+        project_root, workspace_id, task_id, principal, manifest_path=_manifest_path(),
+        allow_same_owner=allow_same_owner,
     )
     if ownership["status"] == "claimed_by_agent":
         # The loser neither creates nor mutates the execution record, and
@@ -512,10 +547,13 @@ def _record_ownership(
     """Persist the native ownership on the run under its exclusive lock."""
     with _locked_run(run_id) as (directory, stored):
         if status in {"claimed", "reclaimed"}:
+            previous_principal = stored.get("beads_principal")
             stored["beads_principal"] = principal
             stored["beads_attempt"] = uuid.uuid4().hex
             if agent_id is not None:
                 stored["beads_label"] = agent_id
+            elif previous_principal != principal:
+                stored.pop("beads_label", None)
             _save(directory, stored)
         run_status = stored["status"]
     attempt = stored.get("beads_attempt")
@@ -855,11 +893,29 @@ def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
     }
 
 
-def publish_preview(run_id: str) -> dict[str, Any]:
-    """Preview the exact verified candidate and bound GitHub destination."""
-    from mcp_lab.delivery import preview_run
+def publish_preview(
+    run_id: str, *, page_offset: int | None = None,
+    expected_payload_sha256: str | None = None, combine_with: list[str] | None = None,
+) -> dict[str, Any]:
+    """Preview one candidate or a new, unverified integration proposal."""
+    from mcp_lab.delivery import _payload_page, _validate_export_page, preview_run
 
-    return preview_run(run_id)
+    if combine_with is not None:
+        from mcp_lab.integration import prepare_integration
+
+        offset = 0 if page_offset is None else page_offset
+        _validate_export_page(offset, expected_payload_sha256)
+        proposal = prepare_integration([run_id, *combine_with])
+        raw = proposal.pop("patch").encode("utf-8")
+        return _payload_page(
+            raw, offset, expected_payload_sha256, format_name="integration-patch-base64-v1",
+            label="integration", identity=proposal,
+        )
+
+    return preview_run(
+        run_id, page_offset=page_offset,
+        expected_payload_sha256=expected_payload_sha256,
+    )
 
 
 def publish_export(
@@ -967,8 +1023,67 @@ def run_results(
     }
 
 
-def queue_view() -> dict[str, Any]:
-    """Queue depth, active workers, capacity and recent runs."""
+_QUEUE_CURSOR_LIMIT = 512
+
+
+def _candidate_queue(workspace_id: str, cursor: str | None, limit: int) -> dict[str, Any]:
+    from mcp_lab.workspace_files import _workspace
+
+    workspace, _, head_sha, _ = _workspace(workspace_id)
+    workspace_id = workspace.id
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer from 1 to 100")
+    offset = 0
+    expected_sequence = None
+    if cursor is not None:
+        if not isinstance(cursor, str) or len(cursor) > _QUEUE_CURSOR_LIMIT or not re.fullmatch(r"[A-Za-z0-9_-]+", cursor):
+            raise ValueError("invalid queue cursor")
+        try:
+            raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+            token = json.loads(raw)
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("invalid queue cursor") from exc
+        if (not isinstance(token, dict) or set(token) != {"workspace_id", "head_sha", "sequence", "offset"}
+                or token["workspace_id"] != workspace_id or token["head_sha"] != head_sha
+                or type(token["sequence"]) is not int or token["sequence"] < 0
+                or type(token["offset"]) is not int or not 0 <= token["offset"] <= 2**63 - 1):
+            raise ValueError("queue cursor does not match this workspace and HEAD")
+        expected_sequence, offset = token["sequence"], token["offset"]
+
+    sequence, rows = run_store.candidate_page(workspace_id, expected_sequence, offset, limit)
+    page = []
+    for row in rows[:limit]:
+        conflict = bool(row["mismatch"] or (row["approved"] and row["opposed"]))
+        page.append({
+            "run_id": row["id"], "base_sha": row["base"], "tree_sha": row["tree"],
+            "review_decision": None if conflict else row["decision"],
+            "conflict": conflict,
+            "published": bool(row["publications"]),
+            "publication_count": row["publications"],
+            "stale_base": row["base"] != head_sha,
+            "merged": None, "deployed": None,
+            "duplicate_count": row["copies"] - 1,
+        })
+    next_offset = offset + len(page)
+    next_cursor = None
+    if len(rows) > limit:
+        encoded = json.dumps({"workspace_id": workspace_id, "head_sha": head_sha,
+                              "sequence": sequence, "offset": next_offset}, separators=(",", ":")).encode()
+        next_cursor = base64.urlsafe_b64encode(encoded).decode().rstrip("=")
+    return {"workspace_id": workspace_id, "head_sha": head_sha, "candidates": page,
+            "next_cursor": next_cursor}
+
+
+def queue_view(
+    workspace_id: str | None = None, cursor: str | None = None, limit: int = 20,
+) -> dict[str, Any]:
+    """Queue depth, active workers, capacity and recent runs; workspace mode is candidate-only."""
+    if workspace_id is not None:
+        if not isinstance(workspace_id, str) or not workspace_id.strip():
+            raise ValueError("workspace_id must identify a registered workspace")
+        return _candidate_queue(workspace_id, cursor, limit)
+    if cursor is not None or limit != 20:
+        raise ValueError("cursor and limit require workspace_id")
     counts: dict[str, int] = {}
     with run_store._database() as database:
         for status, total in database.execute(

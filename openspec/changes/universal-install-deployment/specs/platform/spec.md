@@ -60,7 +60,14 @@ errors, correct exit codes and idempotent re-runs.
 
 - **WHEN** `./mcp-lab update` runs
 - **THEN** the confirmed update rehearses on disposable state, snapshots the
-  active state, recreates Core and verifies health, rolling back on failure
+  registry and, for the Compose sidecar, the idle Broker SQLite database,
+  recreates both from the same image and verifies identity and health,
+  rolling back both states and images on failure
+
+#### Scenario: An update cannot quiesce the Compose pair
+
+- **WHEN** image identity, Broker health, idle admission or stopped-state checks fail
+- **THEN** the update refuses unsafe state modification or automatic restore
 
 #### Scenario: An operator removes the deployment
 

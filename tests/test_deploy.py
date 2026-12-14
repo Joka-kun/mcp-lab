@@ -196,6 +196,16 @@ class DeployTests(unittest.TestCase):
             with self.assertRaisesRegex(deploy.DeployError, "compose-update.sh is missing"):
                 deploy.update(self.root)
 
+    def test_update_passes_expected_head_as_literal_argument(self) -> None:
+        script = self.root / "scripts" / "compose-update.sh"
+        script.parent.mkdir()
+        script.touch()
+        head = "a" * 40
+        with patch("mcp_lab.deploy.require_docker"), \
+             patch("mcp_lab.deploy._run", return_value=result()) as run:
+            deploy.update(self.root, expected_head=head)
+        self.assertEqual(run.call_args.args[1], ["bash", str(script), "--confirm", "--expected-head", head])
+
     def test_logs_builds_fixed_argv_without_a_shell(self) -> None:
         with patch("mcp_lab.deploy.require_docker"), \
              patch("mcp_lab.deploy.subprocess.run", return_value=result()) as run:

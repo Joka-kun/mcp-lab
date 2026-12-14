@@ -2,11 +2,28 @@ import json
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from tests import test_compose_update_rollback as rollback
 
 
 class ComposeSelectionTests(unittest.TestCase):
+    def test_core_starts_queue_worker_with_exec_argv_and_automatic_capacity(self):
+        compose = (Path(__file__).resolve().parents[1] / "compose.yaml").read_text()
+        core = compose.split("  broker:\n", 1)[0]
+
+        self.assertIn('command: ["workflow", "worker", "--jobs", "0"]', core)
+        self.assertNotIn("--pull-beads", core)
+        self.assertIn("restart: unless-stopped", core)
+        self.assertIn("stdin_open: true", core)
+        self.assertIn("tty: false", core)
+        self.assertIn("read_only: true", core)
+        self.assertIn("network_mode: none", core)
+        self.assertIn("cap_drop: [ALL]", core)
+        self.assertIn("security_opt: [no-new-privileges:true]", core)
+        self.assertNotIn("privileged:", core)
+        self.assertNotIn("cap_add:", core)
+
     def test_persistent_compose_selection_must_work_outside_checkout(self):
         with tempfile.TemporaryDirectory() as temp:
             root, env = rollback.RollbackTests().setup(temp)
