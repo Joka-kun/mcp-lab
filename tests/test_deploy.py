@@ -42,6 +42,7 @@ class LauncherTests(unittest.TestCase):
             external = Path(temp) / "unrelated-venv"
             env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ["PATH"],
                        UV_PROJECT_ENVIRONMENT=str(external),
+                       MCP_LAB_VENV=str(Path(temp) / "venv"),
                        SKIP_ENTRYPOINT="1" if skip_entrypoint else "0")
             run = subprocess.run(
                 ["/bin/sh", str(launcher), "doctor"],
@@ -58,7 +59,7 @@ class LauncherTests(unittest.TestCase):
     def test_bootstrap_reports_missing_entrypoint_after_successful_sync(self):
         run = self.run_launcher(skip_entrypoint=True)
         self.assertEqual(run.returncode, 1, run.stderr)
-        self.assertIn("uv sync did not create an executable .venv/bin/mcp-lab", run.stderr)
+        self.assertIn("uv sync did not produce a working", run.stderr)
 
 
 class DeployTests(unittest.TestCase):
