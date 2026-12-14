@@ -5,7 +5,7 @@ name: mcp-lab
 # absolute host/container path, because every Worker bind source the Broker
 # issues is resolved by the Docker daemon on the host. The installer
 # (./mcp-lab install) writes MCP_LAB_STATE_ROOT and the Docker socket identity
-# into .env; deploy/compose.minipc.yaml remains the opt-in mini-PC override.
+# into .env; deploy/compose.minipc.yaml remains the opt-in deployment-host override.
 services:
   mcp:
     init: true

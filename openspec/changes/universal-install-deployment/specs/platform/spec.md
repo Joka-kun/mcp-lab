@@ -40,7 +40,7 @@ the Docker socket.
 
 #### Scenario: A generic host starts the deployment
 
-- **WHEN** `docker compose up -d` runs on a host without the mini-PC override
+- **WHEN** `docker compose up -d` runs on a host without the deployment host override
 - **THEN** Core and Broker start from one image, the Broker becomes healthy
   and Core reports ready through the shared state root
 

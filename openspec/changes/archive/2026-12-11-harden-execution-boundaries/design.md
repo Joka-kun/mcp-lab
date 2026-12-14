@@ -90,4 +90,4 @@ Do not add an extra scheduler, socket proxy, database, or management daemon unle
 8. Verify Core has no Docker socket, no host network, no added capabilities and no direct-Docker fallback.
 9. Exercise upgrade and rollback using one image digest for Core and Broker; reject version skew.
 
-Until all checks pass on the target rootless mini-PC, the sidecar is a design candidate, not an implementation claim.
+Until all checks pass on the target rootless deployment host, the sidecar is a design candidate, not an implementation claim.

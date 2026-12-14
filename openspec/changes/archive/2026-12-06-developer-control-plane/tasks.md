@@ -22,9 +22,9 @@
 
 ## 5. MCP connection qualification
 
-- [x] 5.1 Diagnose the ChatGPT tunnel `lab_status` failure (tunnel-client unavailable for 300 s) to its actual cause on the mini-PC; verify connection recovery, restart correctness, state preservation, published MCP schema currency, Developer API availability and multiple independent clients. Record findings honestly; change the deployment only with operator permission.
+- [x] 5.1 Diagnose the ChatGPT tunnel `lab_status` failure (tunnel-client unavailable for 300 s) to its actual cause on the deployment host; verify connection recovery, restart correctness, state preservation, published MCP schema currency, Developer API availability and multiple independent clients. Record findings honestly; change the deployment only with operator permission.
 
-  Findings (2026-12-06, read-only diagnosis on the mini-PC):
+  Findings (2026-12-06, read-only diagnosis on the deployment host):
   - Actual cause: no tunnel-client process is running. The persistent
     `home-lab-mcp-tunnel.service` unit was removed after the 2026-11-26
     hosted test (which itself failed with `listen tcp 127.0.0.1:8080:
@@ -40,7 +40,7 @@
     persistent environment file.
   - `~/.config/tunnel-client/mcp-lab.yaml` (2026-12-05) targets
     `tunnel_6b11370a…` and the MCP compose at
-    `/olympus/hermes-data/projects/Home_Lab`; health port 8080 is now free.
+    `$MCP_LAB_PROJECTS_ROOT/Home_Lab`; health port 8080 is now free.
   - The 2026-12-05 journal shows control-plane 503 "Tunnel routing
     placement is unavailable" with correct client-side exponential
     backoff — hosted-side instability was observed and handled.

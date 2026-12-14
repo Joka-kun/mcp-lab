@@ -5,7 +5,7 @@
 - [x] Add read-only `dev_context` with `project_id` and safe bounded handoff fields; omit attempt tokens, files/paths, and raw logs.
 - [x] Route native-model and external Sky patch submissions through the same MCP Lab verification/review pipeline.
 - [x] Parse and validate optional positive-integer `memory_bytes` from operator-owned profiles and pass it to `start_run`; add no model-facing limit input.
-- [x] Set mini-PC `python-unit` memory to 1536 MiB; retain Broker caps.
+- [x] Set deployment host `python-unit` memory to 1536 MiB; retain Broker caps.
 - [x] Produce a bounded, useful failure summary rather than only truncating the first 512 characters; do not expose raw new logs.
 - [ ] Keep standalone runs functional and use the existing project registry only.
 - [ ] Add tests for unique/zero/ambiguous/mismatched project resolution and ownership non-mutation on rejection; reclaim binding/memory preservation; context safety and read-only access; identical patch flow; profile validation/forwarding and absent model limit; bounded failure summaries without log leakage; standalone behavior and unchanged registry/Broker limits.

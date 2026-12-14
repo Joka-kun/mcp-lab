@@ -79,7 +79,7 @@ be used from several hosts without sharing one environment.
 ### Shared or NFS-mounted checkout
 
 When one checkout is mounted on several hosts at different absolute paths (for
-example an NFS export used by a development PC and a production mini-PC), never
+example an NFS export used by a development host and a production deployment host), never
 share one `.venv` between them: absolute-path shebangs and the interpreter
 symlink are host-specific. The machine-local runtime above removes that
 coupling. If a workspace is registered at a path that exists on only one host,
@@ -87,8 +87,8 @@ make it resolve on every host with a bind mount rather than a symlink (the
 registry rejects symlinked roots):
 
 ```bash
-sudo mount --bind <checkout-path-on-this-host> /home/admin/project/MCP_Lab
-echo '<checkout-path-on-this-host> /home/admin/project/MCP_Lab none bind 0 0' | sudo tee -a /etc/fstab
+sudo mount --bind <checkout-path-on-this-host> <project-root>
+echo '<checkout-path-on-this-host> <project-root> none bind 0 0' | sudo tee -a /etc/fstab
 ```
 
 ## Offline / air-gapped hosts

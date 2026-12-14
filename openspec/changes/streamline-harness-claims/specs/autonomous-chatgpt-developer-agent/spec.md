@@ -44,7 +44,7 @@ MCP Lab SHALL process patches from its connected model and externally prepared S
 - **THEN** MCP Lab applies the same validation, Worker verification, and review requirements
 
 ### Requirement: Worker memory is operator-configured
-MCP Lab SHALL accept optional positive-integer memory_bytes and positive finite cpus only from operator-owned test profiles, pass the configured values to start_run, and SHALL NOT accept a model-supplied resource limit. The Docker hard memory limit SHALL equal the reserved bytes. The mini-PC python-unit profile SHALL request 3072 MiB total; independent review may use its own operator-configured budget. Broker resource caps SHALL remain independently enforced.
+MCP Lab SHALL accept optional positive-integer memory_bytes and positive finite cpus only from operator-owned test profiles, pass the configured values to start_run, and SHALL NOT accept a model-supplied resource limit. The Docker hard memory limit SHALL equal the reserved bytes. The deployment host python-unit profile SHALL request 3072 MiB total; independent review may use its own operator-configured budget. Broker resource caps SHALL remain independently enforced.
 
 #### Scenario: Start with configured memory
 - **WHEN** an approved profile contains a valid positive integer `memory_bytes`

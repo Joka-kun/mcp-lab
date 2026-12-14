@@ -4,11 +4,11 @@ Core keeps the project catalog read-only. Workspaces without a local Beads
 store keep using the existing external store mechanism. An existing local
 store must not be replaced by an empty database or duplicated.
 
-The legacy mini-PC override maps only MCP_Lab's Beads files. Generate a plan
+The legacy deployment-host override maps only MCP_Lab's Beads files. Generate a plan
 from a trusted, current workspace_list JSON snapshot:
 
     python3 scripts/plan_beads_access.py --registry /path/to/registry.json \
-      --catalog /olympus/hermes-data/projects \
+      --catalog "$MCP_LAB_PROJECTS_ROOT" \
       --access-root /var/lib/mcp-lab/beads-access --owner-uid 1000 --owner-gid 1000
 
 Use --format compose with the same arguments for the proposed Compose override.

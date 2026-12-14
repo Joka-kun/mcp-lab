@@ -5,7 +5,7 @@ command, on any Docker host, without author-machine prerequisites.
 
 ## Why
 
-The product ran in production through an opt-in mini-PC Compose override and
+The product ran in production through an opt-in deployment host Compose override and
 manual host preparation. A new user could not go from `git clone` to a
 working Core + Broker without machine-specific knowledge. The generic
 `compose.yaml` referenced a Broker socket but defined no Broker service, and

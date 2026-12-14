@@ -11,4 +11,4 @@
 ## 2. Qualification and closure
 
 - [x] 2.1 Update and extend the test suite: claim/reclaim/heartbeat unit tests, stale-attempt fencing including same-agent reclaim (ABA), an 8-thread convergence test against the native claim path, and contract tests for the new tool fields.
-- [x] 2.2 Full unit/integration suite locally and on the mini-PC, strict OpenSpec validation, ROADMAP update, and archive after equivalence evidence; remaining external blockers recorded in the ROADMAP.
+- [x] 2.2 Full unit/integration suite locally and on the deployment host, strict OpenSpec validation, ROADMAP update, and archive after equivalence evidence; remaining external blockers recorded in the ROADMAP.

@@ -1,6 +1,6 @@
 # Verification
 
-Date: 2026-12-09 (mini-PC 192.168.2.100, x86_64)
+Date: 2026-12-09 (deployment host, x86_64)
 
 ## Static and unit/MCP checks
 
@@ -44,7 +44,7 @@ Systemd had no failed units. The overall host reboot marker remains pending from
 
 ## 2026-12-10 catalog ownership regression
 
-- An isolated mini-PC container ran the real Codebase Memory binary against a registered, host-owned Git checkout mounted read-only. The adapter verified the indexed HEAD and file coverage, and the MCP search found the fixture symbol. Native Git required a protected file with exact worktree and Git-directory exceptions. Command-scoped trust alone did not reach the native Git subprocess.
+- An isolated deployment host container ran the real Codebase Memory binary against a registered, host-owned Git checkout mounted read-only. The adapter verified the indexed HEAD and file coverage, and the MCP search found the fixture symbol. Native Git required a protected file with exact worktree and Git-directory exceptions. Command-scoped trust alone did not reach the native Git subprocess.
 - 53 focused Scout and project tests passed on the final adapter code. The coordinator and isolation qualification passed separately on the local Docker host, including all 12 isolation properties.
 - Core-only rollout from `10efa946` passed upgrade and rollback rehearsal. Live image is `sha256:bb2bb5354ded59cddc9e2ec264e9d27fbfd38b2c804ff3e99547b9a674f8f57a`. The update retained `mcp-lab:rollback` and verified state backup `/var/lib/mcp-lab/.state/upgrade-backup-20261210T140607839988576Z`. The broker stayed active and Core and State were ready with 8 available slots.
 - On the registered `Home_Music/upstream` project, the live adapter indexed `9d10bf3bd7182fe8f522f6553afbb6a68a979f97` and returned a fresh receipt for `embedder/app/geometry.py`. The saved MCP connection found `facets` in that file. The operator independently confirmed hosted ChatGPT acceptance on 2026-12-10. The `codebase_search` call returned one result, `embedder.app.geometry.facets` at lines 133–166, with verified file coverage and no errors.

@@ -26,4 +26,4 @@ None. The existing OpenSpec capability set has no durable infrastructure-control
 
 ## Impact
 
-Affected areas include MCP tool registration, CLI, SQLite schema/repositories, process supervision, Docker/SSH adapters, Compose packaging, documentation and isolated security/integration tests. The design must account for root-equivalent authority exposed by a rootful Docker Engine, SSH host-key and credential management, streamed logs, destructive resource operations and the absence of the live Beads database or mini-PC shell access in this planning environment. No live infrastructure will be changed by this proposal.
+Affected areas include MCP tool registration, CLI, SQLite schema/repositories, process supervision, Docker/SSH adapters, Compose packaging, documentation and isolated security/integration tests. The design must account for root-equivalent authority exposed by a rootful Docker Engine, SSH host-key and credential management, streamed logs, destructive resource operations and the absence of the live Beads database or deployment host shell access in this planning environment. No live infrastructure will be changed by this proposal.

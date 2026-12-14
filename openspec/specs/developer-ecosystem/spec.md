@@ -236,7 +236,7 @@ MCP Lab MUST perform graph coverage validation and the requested graph operation
 
 ### Requirement: Embedded Beads store access is scoped
 
-The mini-PC Core SHALL use the designated checkout's existing Beads database and coordination files. Writable project mounts SHALL be limited to that database and its two gate files.
+The deployment-host Core SHALL use the designated checkout's existing Beads database and coordination files. Writable project mounts SHALL be limited to that database and its two gate files.
 
 #### Scenario: Read ready tasks through MCP
 
