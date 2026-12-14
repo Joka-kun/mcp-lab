@@ -29,6 +29,11 @@ from pathlib import Path
 
 
 def skip_source_objects(directory, names):
+    if directory == '/source':
+        return {
+            '.state', '.env', '.beads', '.beads.gate.lock',
+            '.mcp-lab-rootless-broker.json', '.aws', '.venv', '.compose-update.lock',
+        }.intersection(names)
     return {'objects'} if directory == '/source/.git' else set()
 
 
@@ -51,6 +56,18 @@ os.environ.pop("MCP_LAB_BUNDLED_COMPONENTS_DIR", None)
 object_info = Path('.git/objects/info')
 object_info.mkdir(parents=True)
 (object_info / 'alternates').write_text('/source/.git/objects\\n', encoding='utf-8')
+# .beads contains both tracked project metadata and private local database state.
+# Restore only index entries from this exact candidate tree after skipping the
+# inaccessible directory; never copy its live DB, locks or other local state.
+tracked_beads = subprocess.check_output(
+    ['/usr/bin/git', 'ls-files', '-z', '--', '.beads/']
+).split(b'\\0')
+tracked_beads = [os.fsdecode(path) for path in tracked_beads if path]
+if tracked_beads:
+    subprocess.run(
+        ['/usr/bin/git', 'checkout-index', '--force', '--prefix=/tmp/work/', '--', *tracked_beads],
+        check=True, stdout=subprocess.DEVNULL,
+    )
 
 
 def git(*args):

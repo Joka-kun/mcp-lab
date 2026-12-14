@@ -413,6 +413,7 @@ def _validate_limits(limits: Any, config: BrokerConfig) -> dict[str, Any]:
                 msg = f"pids_limit: the worker requests {value} PIDs but the broker's maximum is {upper} PIDs — this request can never be satisfied"
             else:
                 msg = f"{name}: must be at most {upper} but request is {value} — this request can never be satisfied"
+            raise BrokerError(msg, code="resource_impossible")
     if not isinstance(memory, int):
         raise BrokerError("memory_bytes must be an integer", code="invalid")
     if not isinstance(timeout, int):

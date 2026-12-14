@@ -878,6 +878,10 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertTrue(item["conflict"])
         self.assertIsNone(item["review_decision"])
         cursor = first["next_cursor"]
+        # Non-candidate events in this workspace do not change the inventory.
+        save(7, "e", status="failed")
+        save(8, "f", status="queued")
+        save(6, "d", "approved", workspace="foreign")
         second = developer.queue_view(self.workspace, cursor)
         conflict, approved = second["candidates"]
         self.assertTrue(conflict["conflict"])
@@ -893,6 +897,11 @@ class DeveloperServiceTests(unittest.TestCase):
         save(5, "c", "changes_requested")
         with self.assertRaisesRegex(ValueError, "restart paging"):
             developer.queue_view(self.workspace, cursor)
+        fresh_cursor = developer.queue_view(self.workspace, limit=1)["next_cursor"]
+        self.assertIsNotNone(fresh_cursor)
+        save(4, "c", status="failed")
+        with self.assertRaisesRegex(ValueError, "restart paging"):
+            developer.queue_view(self.workspace, fresh_cursor)
 
     def test_validation_rejects_malformed_inputs(self):
         with self.assertRaisesRegex(ValueError, "valid Beads task ID"):

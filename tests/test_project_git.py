@@ -80,7 +80,9 @@ class ProjectGitTests(unittest.TestCase):
         workspace_id, root = self.repository("alpha", {"f.txt": "a\n"})
         _git(root, "remote", "add", "origin", "https://user:secret@example.test/repo.git")
         before = self.snapshot(root)
-        inspected = project_git.inspect_source(workspace_id)
+        with patch.object(project_git, "_repository", wraps=project_git._repository) as resolve:
+            inspected = project_git.inspect_source(workspace_id)
+        resolve.assert_called_once_with(workspace_id)
         self.assertEqual(inspected["head_sha"], _git(root, "rev-parse", "HEAD").strip())
         self.assertEqual(inspected["branch"], "main")
         self.assertFalse(inspected["dirty"])
@@ -94,11 +96,33 @@ class ProjectGitTests(unittest.TestCase):
         self.assertIn("***@", remotes["remotes"][0]["fetch_url"])
         self.assertEqual(self.snapshot(root), before)
 
+    def test_remote_query_credentials_are_masked_in_both_read_operations(self):
+        workspace_id, root = self.repository("query", {"f.txt": "a\n"})
+        _git(root, "remote", "add", "origin",
+             "https://user:sentinel-user@example.test/repo.git?token=sentinel-token"
+             "&safe=ok&Password=sentinel-password&auth=sentinel-auth&key=sentinel-key#frag")
+        for report in (project_git.list_remotes(workspace_id),
+                       project_git.inspect_source(workspace_id)):
+            for remote in report["remotes"]:
+                for url in (remote["fetch_url"], remote["push_url"]):
+                    self.assertNotIn("sentinel", url)
+                    self.assertEqual(
+                        url, "https://***@example.test/repo.git?token=***"
+                        "&safe=ok&Password=***&auth=***&key=***#frag",
+                    )
+
     def test_validate_reports_integrity_and_rollback_capability(self):
         workspace_id, root = self.repository("beta", {"f.txt": "a\n"})
+        before = self.snapshot(root)
         report = project_git.validate_repository(workspace_id)
         self.assertEqual(report["integrity"], "ok")
-        self.assertEqual(self.snapshot(root), self.snapshot(root))
+        self.assertFalse(report["rollback_available"])
+        self.assertEqual(self.snapshot(root), before)
+        (root / "f.txt").write_text("b\n")
+        _commit(root, "second commit")
+        before = self.snapshot(root)
+        self.assertTrue(project_git.validate_repository(workspace_id)["rollback_available"])
+        self.assertEqual(self.snapshot(root), before)
 
     def test_history_limit_is_bounded(self):
         workspace_id, _ = self.repository("gamma", {"f.txt": "a\n"})

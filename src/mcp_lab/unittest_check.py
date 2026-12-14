@@ -25,6 +25,7 @@ class ExecutedTestResult(unittest.TextTestResult):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start-directory", default="tests")
+    parser.add_argument("--verbose", action="store_true", help="show each test name")
     args = parser.parse_args(argv)
     sys.path.insert(0, "src")
     sys.path.insert(1, str(Path.cwd()))
@@ -36,7 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     if not suite.countTestCases():
         print("MCP_LAB_CHECK_NO_TESTS", file=sys.stderr)
         return 1
-    result = unittest.TextTestRunner(verbosity=2, resultclass=ExecutedTestResult).run(suite)
+    result = unittest.TextTestRunner(
+        verbosity=2 if args.verbose else 1, resultclass=ExecutedTestResult,
+    ).run(suite)
     if not result.wasSuccessful():
         return 1
     if not result.executed:

@@ -31,7 +31,7 @@ _PLAN_TTL_SECONDS = 1800
 _GIT_TIMEOUT = 60
 _GIT_OUTPUT = 512 * 1024
 _CREDENTIAL = re.compile(r"(//)([^/@]*)@")
-_SECRET_QUERY = re.compile(r"([?&](?:token|password|auth|key)=[^&]*)", re.I)
+_SECRET_QUERY = re.compile(r"([?&](?:token|password|auth|key)=)[^&#]*", re.I)
 
 
 class ProjectGitError(RuntimeError):
@@ -107,7 +107,7 @@ def _branch_name(value: str, label: str) -> str:
 
 def _redact_url(url: str) -> str:
     redacted = _CREDENTIAL.sub(r"\1***@", url)
-    return _SECRET_QUERY.sub(r"\1", redacted)
+    return _SECRET_QUERY.sub(r"\1***", redacted)
 
 
 def _sha(value: str) -> str:
@@ -180,7 +180,7 @@ def inspect_source(workspace_id: str) -> dict[str, Any]:
         "root_commits": roots,
         "object_format": object_format,
         "repository_bytes": size,
-        "remotes": list_remotes(workspace_id)["remotes"],
+        "remotes": _list_remotes(root),
     }
 
 
@@ -231,6 +231,10 @@ def list_history(workspace_id: str, limit: int = 20, path: str | None = None) ->
 def list_remotes(workspace_id: str) -> dict[str, Any]:
     """Return remote names and credential-redacted URLs."""
     _, root = _repository(workspace_id)
+    return {"remotes": _list_remotes(root)}
+
+
+def _list_remotes(root: Path) -> list[dict[str, str]]:
     raw = _git(root, "remote", "-v").stdout
     remotes: dict[str, dict[str, str]] = {}
     for line in raw.splitlines():
@@ -243,7 +247,7 @@ def list_remotes(workspace_id: str) -> dict[str, Any]:
         direction = parts[2].strip("()") if len(parts) > 2 else "fetch"
         entry = remotes.setdefault(name, {"name": name})
         entry[f"{direction}_url"] = _redact_url(url)
-    return {"remotes": list(remotes.values())}
+    return list(remotes.values())
 
 
 def validate_repository(workspace_id: str) -> dict[str, Any]:
@@ -253,14 +257,18 @@ def validate_repository(workspace_id: str) -> dict[str, Any]:
     refs = _checked(root, "for-each-ref", "--format=%(refname)").splitlines()
     fsck = _git(root, "fsck", "--connectivity-only", "--no-dangling", timeout=120)
     healthy = fsck.returncode == 0
-    reflog = _git(root, "reflog", "exists", "HEAD")
+    # reflog exists is silent on success and does not prove a prior commit.
+    reflog = _git(root, "rev-parse", "--verify", "--quiet", "HEAD@{1}^{commit}")
+    previous = reflog.stdout.strip()
     return {
         "workspace_id": workspace_id,
         "head_sha": head,
         "ref_count": len([ref for ref in refs if ref.strip()]),
         "integrity": "ok" if healthy else "failed",
         "integrity_detail": (fsck.stderr or fsck.stdout).strip()[:1000] if not healthy else None,
-        "rollback_available": reflog.returncode == 0 and bool(reflog.stdout.strip()),
+        "rollback_available": (
+            reflog.returncode == 0 and _SHA.fullmatch(previous) is not None and previous != head
+        ),
     }
 
 

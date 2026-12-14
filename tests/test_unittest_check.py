@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 class UnittestCheckTests(unittest.TestCase):
-    def run_check(self, contents=None, *, directory="tests", create=True, candidate_package=False):
+    def run_check(self, contents=None, *, directory="tests", create=True, candidate_package=False, verbose=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             if create:
@@ -25,7 +25,8 @@ class UnittestCheckTests(unittest.TestCase):
             environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
             environment["PYTHONDONTWRITEBYTECODE"] = "1"
             return subprocess.run(
-                [sys.executable, "-m", "mcp_lab.unittest_check", "--start-directory", directory],
+                [sys.executable, "-m", "mcp_lab.unittest_check", "--start-directory", directory,
+                 *(["--verbose"] if verbose else [])],
                 cwd=root, env=environment, capture_output=True, text=True, timeout=10,
             )
 
@@ -80,6 +81,27 @@ class UnittestCheckTests(unittest.TestCase):
     def test_failure_fails(self):
         result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_fail(self): self.fail('expected')\n")
         self.assertNotEqual(result.returncode, 0)
+
+    def test_compact_output_is_default_and_verbose_is_opt_in(self):
+        fixture = "import unittest\nclass Test(unittest.TestCase):\n    def test_distinctive_success_name(self): pass\n"
+        compact = self.run_check(fixture)
+        detailed = self.run_check(fixture, verbose=True)
+        self.assertEqual(compact.returncode, 0, compact.stderr)
+        self.assertEqual(detailed.returncode, 0, detailed.stderr)
+        self.assertNotIn("test_distinctive_success_name", compact.stderr)
+        self.assertIn("test_distinctive_success_name", detailed.stderr)
+        self.assertIn("Ran 1 test", compact.stderr)
+        self.assertIn("OK", compact.stderr)
+
+    def test_compact_output_keeps_failure_name_and_traceback(self):
+        result = self.run_check(
+            "import unittest\nclass Test(unittest.TestCase):\n"
+            "    def test_distinctive_failure_name(self): self.fail('distinctive failure')\n"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test_distinctive_failure_name", result.stderr)
+        self.assertIn("AssertionError: distinctive failure", result.stderr)
+        self.assertIn("FAILED (failures=1)", result.stderr)
 
     def test_partial_skip_remains_visible(self):
         result = self.run_check("import unittest\nclass Test(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n    @unittest.skip('missing optional tool')\n    def test_skip(self): pass\n")

@@ -545,6 +545,13 @@ class BrokerSocketTests(_BrokerTestCase):
                     self.assertEqual(self.server._connections, 0)
                     self.assertEqual(BrokerClient(self.config.socket_path, timeout=2).call(
                         {"operation": "health"})["status"], "ok")
+                    # The health client closes before its server handler necessarily
+                    # releases the only admission slot. Drain that connection before
+                    # the next subtest so it tests the frame deadline, not admission.
+                    deadline = time.monotonic() + 2.0
+                    while self.server._connections and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertEqual(self.server._connections, 0)
 
     def test_frame_deadline_does_not_limit_operation_execution(self):
         original_handle = self.service.handle
@@ -1165,10 +1172,6 @@ class BrokerAttemptTreeTests(_BrokerTestCase):
         self.service = BrokerService(self.config, home=self.root / "home")
         self.addCleanup(self.service.close)
 
-    def _write_tree(self, path: Path) -> str:
-        return subprocess.check_output(
-            ["git", "-C", str(path), "write-tree"], text=True, timeout=30).strip()
-
     def test_a_missing_expected_tree_is_refused(self):
         request = self.start_request()
         del request["expected_tree"]
@@ -1509,6 +1512,26 @@ class BrokerImpossibleResourceTests(_BrokerTestCase):
         with service._store._connect() as connection:  # noqa: SLF001
             return connection.execute(
                 "SELECT COUNT(*) FROM broker_reservations").fetchone()[0]
+
+    def test_per_worker_limits_are_enforced_independently_of_aggregate_budgets(self):
+        from dataclasses import replace
+        from mcp_lab.broker import _validate_limits
+
+        config = replace(
+            self.config, max_cpus=2, max_memory_bytes=1024**3,
+            max_pids_limit=128, max_timeout_seconds=180,
+            max_total_cpus=8, max_total_memory_bytes=8 * 1024**3,
+            max_total_pids=1024,
+        )
+        for field, value in (
+            ("cpus", 3), ("memory_bytes", 2 * 1024**3),
+            ("pids_limit", 129), ("timeout_seconds", 181),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(BrokerError) as raised:
+                    _validate_limits({field: value}, config)
+                self.assertEqual(raised.exception.code, "resource_impossible")
+                self.assertIn(field, str(raised.exception))
 
     def test_impossible_reservation_does_not_open_database(self):
         service = self._service()

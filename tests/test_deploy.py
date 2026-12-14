@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,50 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def result(returncode: int = 0, stdout: str = "", stderr: str = "") -> ProcessResult:
     return ProcessResult(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class LauncherTests(unittest.TestCase):
+    def run_launcher(self, *, skip_entrypoint: bool = False):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "checkout with spaces"
+            root.mkdir()
+            launcher = root / "mcp-lab"
+            launcher.write_bytes((ROOT / "mcp-lab").read_bytes())
+            (root / "pyproject.toml").write_text('[tool.uv]\nrequired-version = "==0.13.13"\n')
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            uv = fake_bin / "uv"
+            uv.write_text(
+                '#!/bin/sh\n'
+                'set -eu\n'
+                'if [ "$1" = "--version" ]; then echo "uv 0.13.13"; exit 0; fi\n'
+                'test "$1" = sync\n'
+                'test "$SKIP_ENTRYPOINT" != 1 || exit 0\n'
+                'mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"\n'
+                'printf "#!/bin/sh\\necho launcher-ok\\n" > "$UV_PROJECT_ENVIRONMENT/bin/mcp-lab"\n'
+                'chmod +x "$UV_PROJECT_ENVIRONMENT/bin/mcp-lab"\n'
+            )
+            uv.chmod(0o755)
+            external = Path(temp) / "unrelated-venv"
+            env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ["PATH"],
+                       UV_PROJECT_ENVIRONMENT=str(external),
+                       SKIP_ENTRYPOINT="1" if skip_entrypoint else "0")
+            run = subprocess.run(
+                ["/bin/sh", str(launcher), "doctor"],
+                cwd=temp, env=env, capture_output=True, text=True, timeout=10,
+            )
+            self.assertFalse(external.exists())
+            return run
+
+    def test_bootstrap_ignores_external_project_environment(self):
+        run = self.run_launcher()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "launcher-ok")
+
+    def test_bootstrap_reports_missing_entrypoint_after_successful_sync(self):
+        run = self.run_launcher(skip_entrypoint=True)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("uv sync did not create an executable .venv/bin/mcp-lab", run.stderr)
 
 
 class DeployTests(unittest.TestCase):

@@ -214,10 +214,18 @@ class ComposeAdapterUnitTests(unittest.TestCase):
         self.assertIn("override.yaml", argv)
 
     def test_snapshot_returns_config_recovery_artifact(self):
+        (self.project_root / "override.yaml").write_text("services: {}\n", encoding="utf-8")
+        project = register_compose_project("Multi Snapshot", self.project_root, ["compose.yaml", "override.yaml"])
         runner = _FakeRunner(stdout="services:\n  web: {}\n")
-        snapshot = self._adapter(runner).snapshot(None, self.project.id)
-        self.assertEqual(snapshot["project"], self.project.id)
-        self.assertIn("services", snapshot["config"])
+        adapter = self._adapter(runner)
+        snapshot = adapter.snapshot(None, project.id)
+        config = adapter.execute(None, "compose.config", {"project": project.id})
+        self.assertEqual(snapshot, {"project": project.id, "config": config["config"]})
+        self.assertEqual(len(runner.calls), 2)
+        self.assertEqual(runner.calls[0], runner.calls[1])
+        self.assertEqual(runner.calls[0]["argv"], [
+            "/usr/bin/docker", "compose", "-f", "compose.yaml", "-f", "override.yaml", "config",
+        ])
 
 
 @unittest.skipUnless(docker_daemon_available(), "docker CLI or daemon is not available")

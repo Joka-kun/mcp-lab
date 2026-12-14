@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import ast
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -185,6 +188,100 @@ class DockerWorkerLaunchTests(unittest.TestCase):
         self.assertTrue(source.is_relative_to(self.home))
         self.assertFalse(source.exists())
 
+
+class DockerWorkerBootstrapTests(unittest.TestCase):
+    @staticmethod
+    def _source_ignore():
+        tree = ast.parse(docker_worker._BOOT)
+        function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "skip_source_objects"
+        )
+        namespace = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "<worker-bootstrap>", "exec"), namespace)
+        return namespace["skip_source_objects"]
+
+    def test_bootstrap_skips_only_local_runtime_entries_and_git_objects(self):
+        ignore = self._source_ignore()
+        private = {
+            ".state", ".env", ".beads", ".beads.gate.lock",
+            ".mcp-lab-rootless-broker.json", ".aws", ".venv", ".compose-update.lock",
+        }
+        names = private | {".git", ".env.example", ".gitignore", "src"}
+        self.assertEqual(ignore("/source", names), private)
+        self.assertEqual(ignore("/source/.git", ["objects", "refs", "config"]), {"objects"})
+        self.assertEqual(ignore("/source/src", [".env", ".state", ".beads"]), set())
+
+    def test_private_state_is_excluded_but_tracked_beads_files_are_restored(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "source"
+            root.mkdir()
+            beads = root / ".beads"
+            beads.mkdir()
+            (beads / "README.md").write_text("tracked README\n", encoding="utf-8")
+            (beads / "config.yaml").write_text("issue-prefix: mcplab\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            subprocess.run([
+                "git", "-C", str(root), "-c", "user.name=Worker test",
+                "-c", "user.email=worker-test@example.invalid", "commit", "-qm", "base",
+            ], check=True)
+
+            # The working tree may contain inaccessible local state alongside
+            # tracked Beads metadata. The index remains the candidate authority.
+            (beads / "config.yaml").write_text("local runtime override\n", encoding="utf-8")
+            (beads / "private.db").write_text("private database contents\n", encoding="utf-8")
+            os.chmod(beads, 0o700)
+            (root / ".state").mkdir()
+            (root / ".state" / "state.db").write_text("private state\n", encoding="utf-8")
+            (root / ".env").write_text("PRIVATE_TOKEN=do-not-copy\n", encoding="utf-8")
+            (root / ".beads.gate.lock").write_text("lock\n", encoding="utf-8")
+            (root / ".aws").mkdir()
+            (root / ".aws" / "credentials").write_text("secret\n", encoding="utf-8")
+            (root / ".venv").mkdir()
+            (root / ".venv" / "pyvenv.cfg").write_text("local env\n", encoding="utf-8")
+            (root / ".mcp-lab-rootless-broker.json").write_text("private receipt\n", encoding="utf-8")
+            (root / ".compose-update.lock").write_text("lock\n", encoding="utf-8")
+
+            work = Path(temporary) / "work"
+            source_ignore = self._source_ignore()
+
+            def ignore(directory, names):
+                if directory == str(root):
+                    return source_ignore("/source", names)
+                if directory == str(root / ".git"):
+                    return source_ignore("/source/.git", names)
+                return source_ignore(directory, names)
+
+            shutil.copytree(root, work, symlinks=True, ignore=ignore)
+            object_info = work / ".git" / "objects" / "info"
+            object_info.mkdir(parents=True)
+            (object_info / "alternates").write_text(
+                str(root / ".git" / "objects") + "\n", encoding="utf-8",
+            )
+            tracked = subprocess.check_output([
+                "git", "-C", str(work), "ls-files", "-z", "--", ".beads/",
+            ]).split(b"\0")
+            paths = [os.fsdecode(path) for path in tracked if path]
+            self.assertEqual(paths, [".beads/README.md", ".beads/config.yaml"])
+            if paths:
+                subprocess.run([
+                    "git", "-C", str(work), "checkout-index", "--force",
+                    f"--prefix={work}/", "--", *paths,
+                ], check=True, stdout=subprocess.DEVNULL)
+
+            self.assertEqual((work / ".beads" / "config.yaml").read_text(), "issue-prefix: mcplab\n")
+            self.assertEqual((work / ".beads" / "README.md").read_text(), "tracked README\n")
+            for path in (
+                ".beads/private.db", ".state", ".env", ".beads.gate.lock",
+                ".aws", ".venv", ".mcp-lab-rootless-broker.json", ".compose-update.lock",
+            ):
+                self.assertFalse((work / path).exists(), path)
+            status = subprocess.check_output(
+                ["git", "-C", str(work), "status", "--porcelain", "--untracked-files=normal"],
+                text=True,
+            )
+            self.assertEqual(status, "")
 
 if __name__ == "__main__":
     unittest.main()

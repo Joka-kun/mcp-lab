@@ -77,6 +77,39 @@ class DocumentCollectionTests(unittest.TestCase):
         self.assertNotIn("private body", str(result))
         self.assertNotIn(str(self.root), str(result))
 
+    def test_listing_skips_stat_for_unsupported_non_directories(self):
+        from contextlib import contextmanager
+        from mcp_lab import documents
+
+        (self.root / "archive.bin").touch()
+        (self.root / "folder.bin").mkdir()
+        (self.root / "escape.bin").symlink_to(self.root / "folder.bin")
+        (self.root / "notes.md").write_text("notes", encoding="utf-8")
+        original_scandir = os.scandir
+        stat_names = []
+
+        class Entry:
+            def __init__(self, entry):
+                self.entry = entry
+                self.name = entry.name
+
+            def is_dir(self, *, follow_symlinks):
+                return self.entry.is_dir(follow_symlinks=follow_symlinks)
+
+            def stat(self, *, follow_symlinks):
+                stat_names.append(self.name)
+                return self.entry.stat(follow_symlinks=follow_symlinks)
+
+        @contextmanager
+        def scan(fd):
+            with original_scandir(fd) as children:
+                yield (Entry(child) for child in children)
+
+        with self.config(), patch.object(documents.os, "scandir", side_effect=scan):
+            result = list_documents("personal")
+        self.assertEqual([x["name"] for x in result["entries"]], ["folder.bin", "notes.md"])
+        self.assertCountEqual(stat_names, ["folder.bin", "notes.md"])
+
     def test_read_preserves_unicode_and_hashes_content(self):
         content = "Заметка — literal replacement: \ufffd\n"
         (self.root / "notes.md").write_text(content, encoding="utf-8")
@@ -143,6 +176,50 @@ class DocumentCollectionTests(unittest.TestCase):
             self.assertTrue(result["truncated"])
             with patch.dict(os.environ, {"MCP_LAB_DOCUMENT_COLLECTIONS_JSON": ""}, clear=False):
                 self.assertEqual(list_collections(), [])
+
+    def test_listing_validates_parent_once_and_keeps_child_filters(self):
+        from mcp_lab import documents
+
+        path = "nested/deeper"
+        nested = self.root / path
+        nested.mkdir(parents=True)
+        for name in ("notes.md", "token.txt", "bad\\name.txt"):
+            (nested / name).write_text("x", encoding="utf-8")
+        with self.config(), patch.object(documents, "_parts", wraps=documents._parts) as validate:
+            result = list_documents("personal", path)
+        self.assertEqual([x["name"] for x in result["entries"]], ["notes.md"])
+        self.assertFalse(result["truncated"])
+        self.assertEqual(validate.call_count, 4)
+        validate.assert_any_call(path, empty=True)
+        for name in ("notes.md", "token.txt", "bad\\name.txt"):
+            validate.assert_any_call(name)
+
+    def test_nested_listing_respects_full_path_length_budget(self):
+        path = "/".join(["a" * 250] * 4)
+        nested = self.root / path
+        nested.mkdir(parents=True)
+        accepted = "a" * 16 + ".txt"
+        rejected = "b" * 17 + ".txt"
+        self.assertEqual(len(path + "/" + accepted), 1024)
+        for name in (accepted, rejected):
+            (nested / name).write_text("x", encoding="utf-8")
+        with self.config():
+            result = list_documents("personal", path)
+        self.assertEqual([x["name"] for x in result["entries"]], [accepted])
+        self.assertFalse(result["truncated"])
+
+    def test_nested_listing_respects_full_path_component_budget(self):
+        path = "/".join(["a"] * 31)
+        deepest = self.root / path / "b"
+        deepest.mkdir(parents=True)
+        (deepest / "notes.txt").write_text("x", encoding="utf-8")
+        with self.config():
+            self.assertEqual(list_documents("personal", path)["entries"], [
+                {"name": "b", "kind": "directory"},
+            ])
+            result = list_documents("personal", path + "/b")
+        self.assertEqual(result["entries"], [])
+        self.assertFalse(result["truncated"])
 
 
 if __name__ == "__main__":

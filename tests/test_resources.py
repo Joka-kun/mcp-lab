@@ -174,9 +174,15 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(unknown.cpu_slots)
         self.assertIsNone(unknown.disk_bytes)
 
-    def test_fractional_cpu_quota_slots_floor(self):
-        result = self._report(quota=2.5, cores=None, limit=None, current=None, available=8 * GIB, free=8 * GIB)
-        self.assertEqual(result.cpu_slots, 2)
+    def test_fractional_cpu_quota_preserved_for_dispatch(self):
+        for quota, standard_slots in ((0.5, 0), (2.5, 2)):
+            with self.subTest(quota=quota):
+                result = self._report(quota=quota, cores=None, limit=None, current=None, available=8 * GIB, free=8 * GIB)
+                self.assertEqual(result.cpu_slots, quota)
+                self.assertGreaterEqual(result.cpu_slots, 0.25)
+                slots = budget_slots(result, RUN_MEMORY_BYTES)
+                self.assertEqual(slots, standard_slots)
+                self.assertIs(type(slots), int)
 
     def test_each_report_resolves_v2_group_paths_once_without_stale_cache(self):
         files = {
@@ -252,7 +258,7 @@ class RealCgroupTests(unittest.TestCase):
             for value in (cpu_quota_cpus(), resources.cpuset_count(), effective_cpu_count())
             if value is not None
         ]
-        self.assertEqual(result.cpu_slots, int(min(counts) // resources.RUN_CPUS))
+        self.assertEqual(result.cpu_slots, min(counts))
 
 
 

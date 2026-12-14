@@ -30,7 +30,11 @@ if [ ! -x .venv/bin/mcp-lab ]; then
         fi
     fi
     echo "mcp-lab: creating the pinned runtime (.venv) from uv.lock..." >&2
-    uv sync --locked --no-dev
+    UV_PROJECT_ENVIRONMENT="$root/.venv" uv sync --locked --no-dev
+    if [ ! -x .venv/bin/mcp-lab ]; then
+        echo "mcp-lab: uv sync did not create an executable .venv/bin/mcp-lab." >&2
+        exit 1
+    fi
 fi
 
 exec .venv/bin/mcp-lab "$@"

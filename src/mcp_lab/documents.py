@@ -22,6 +22,8 @@ _SENSITIVE_NAME = re.compile(
 _SECRET_SUFFIX = (".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".token")
 _MAX_CONFIG = 16 * 1024
 _MAX_FILE = 256 * 1024
+_MAX_PATH = 1024
+_MAX_PATH_PARTS = 32
 
 
 class DocumentCollectionError(ValueError):
@@ -87,14 +89,14 @@ def list_collections() -> list[str]:
 
 
 def _parts(value: str, *, empty: bool = False) -> tuple[str, ...]:
-    if not isinstance(value, str) or len(value) > 1024:
+    if not isinstance(value, str) or len(value) > _MAX_PATH:
         raise DocumentCollectionError("path must be a bounded relative path")
     if value == "" and empty:
         return ()
     if not value or value.startswith("/") or "\\" in value or "\x00" in value:
         raise DocumentCollectionError("path must stay inside the collection")
     parts = value.split("/")
-    if len(parts) > 32:
+    if len(parts) > _MAX_PATH_PARTS:
         raise DocumentCollectionError("path has too many components")
     for part in parts:
         name = part.casefold()
@@ -140,7 +142,10 @@ def _collection(name: str) -> Path:
 
 def list_documents(collection_id: str, path: str = "") -> dict[str, Any]:
     """List bounded direct-child metadata only; no recursion or file bodies."""
-    fd = _open_dir(_collection(collection_id), _parts(path, empty=True))
+    root = _collection(collection_id)
+    parts = _parts(path, empty=True)
+    max_child_length = _MAX_PATH - len(path) - bool(path) if len(parts) < _MAX_PATH_PARTS else 0
+    fd = _open_dir(root, parts)
     entries, truncated = [], False
     try:
         with os.scandir(fd) as children:
@@ -151,17 +156,22 @@ def list_documents(collection_id: str, path: str = "") -> dict[str, Any]:
                     break
                 scanned += 1
                 name = child.name
+                if len(name) > max_child_length:
+                    continue
                 try:
-                    _parts(f"{path}/{name}" if path else name)
+                    _parts(name)
                 except DocumentCollectionError:
                     continue
                 try:
+                    allowed_suffix = Path(name).suffix.casefold() in _SUFFIXES
+                    if not allowed_suffix and not child.is_dir(follow_symlinks=False):
+                        continue
                     info = child.stat(follow_symlinks=False)
                 except OSError as exc:
                     raise DocumentCollectionError("collection changed while listing") from exc
                 if stat.S_ISDIR(info.st_mode):
                     entries.append({"name": name, "kind": "directory"})
-                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and Path(name).suffix.casefold() in _SUFFIXES:
+                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and allowed_suffix:
                     entries.append({"name": name, "kind": "file", "size_bytes": info.st_size, "readable": info.st_size <= _MAX_FILE})
         entries.sort(key=lambda item: (item["name"].casefold(), item["name"]))
     except OSError as exc:
