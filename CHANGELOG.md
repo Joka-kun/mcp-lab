@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.8] - 2026-12-14
+
+### Changed
+- The CLI wrapper keeps the pinned runtime in a machine-local directory
+  (`${XDG_DATA_HOME:-~/.local/share}/mcp-lab/venv`, overridable via
+  `MCP_LAB_VENV`) instead of the checkout's `.venv`, so a shared or
+  NFS-mounted checkout no longer leaks one host's absolute-path shebangs
+  and interpreter symlink into another host's environment. The runtime is
+  recreated whenever its integrity probe fails.
+
+### Fixed
+- Broke the runtime import cycle between `infrastructure_operations` and
+  `infrastructure_state`: `InfrastructureTarget` is now a `TYPE_CHECKING`-
+  only import, so importing the operation catalogue no longer loads the
+  state module at runtime.
 ## [0.2.7] - 2026-12-14
 
 ### Added
