@@ -4,9 +4,12 @@ from __future__ import annotations
 import ipaddress
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Protocol
 
-from mcp_lab.infrastructure_state import InfrastructureTarget
+if TYPE_CHECKING:
+    # Annotation-only use (Protocol signatures); keeps the runtime import
+    # graph acyclic — infrastructure_state reaches this module lazily.
+    from mcp_lab.infrastructure_state import InfrastructureTarget
 
 _CONTAINER_ID = re.compile(r"[0-9a-f]{64}\Z")
 _RESOURCE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
