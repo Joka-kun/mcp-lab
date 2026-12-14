@@ -86,6 +86,30 @@ class UnittestCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped=1", result.stderr)
 
+    def test_isolated_mode_discovers_tests_package_from_cwd(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "__init__.py").write_text("class HermeticStateMixin: pass\n")
+            (tests / "test_fixture.py").write_text(
+                "import unittest\nfrom tests import HermeticStateMixin\n"
+                "class Test(HermeticStateMixin, unittest.TestCase):\n"
+                "    def test_ok(self): self.assertTrue(True)\n"
+            )
+            source = Path(__file__).resolve().parents[1] / "src"
+            bootstrap = (
+                "import runpy, sys; "
+                f"sys.path.insert(0, {str(source)!r}); "
+                "runpy.run_module('mcp_lab.unittest_check', run_name='__main__')"
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", bootstrap],
+                cwd=root, capture_output=True, text=True, timeout=10,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Ran 1 test", result.stderr)
+
     def test_candidate_package_is_imported_from_temporary_root(self):
         result = self.run_check(
             """import unittest
