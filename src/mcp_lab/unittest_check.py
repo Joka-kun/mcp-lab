@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 import unittest
+from pathlib import Path
 
 
 class ExecutedTestResult(unittest.TextTestResult):
@@ -26,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start-directory", default="tests")
     args = parser.parse_args(argv)
     sys.path.insert(0, "src")
+    sys.path.insert(1, str(Path.cwd()))
     try:
         suite = unittest.defaultTestLoader.discover(args.start_directory)
     except (ImportError, OSError, ValueError):
