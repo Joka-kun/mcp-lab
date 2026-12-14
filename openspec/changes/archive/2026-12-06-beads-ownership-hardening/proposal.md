@@ -62,7 +62,7 @@ no proof through the real stack:
 - A real integration test drives MCP + native Beads + SQLite end to end
   (dev_tasks → dev_claim → dev_submit → dev_heartbeat → dev_complete),
   skipped unless `MCP_LAB_TEST_BEADS_BIN` points to the pinned `bd`
-  executable, and executed on the mini-PC verification host.
+  executable, and executed on the deployment host verification host.
 
 ## Impact
 

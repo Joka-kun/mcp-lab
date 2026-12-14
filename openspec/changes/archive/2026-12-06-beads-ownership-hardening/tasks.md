@@ -68,11 +68,11 @@
   (verified) → dev_heartbeat → approved review → dev_complete, with the CAS
   close confirmed through `bd show` (status closed, receipt in notes) and
   ownership released. It skips unless `MCP_LAB_TEST_BEADS_BIN` is set.
-  Acceptance: the test passes on the mini-PC with Beads 1.3.4 and skips in
+  Acceptance: the test passes on the deployment host with Beads 1.3.4 and skips in
   the binary-free default suite.
 
 ## 7. Closure
 
-- [x] 7.1 Full suite green locally and on the mini-PC (the integration test
+- [x] 7.1 Full suite green locally and on the deployment host (the integration test
   executing there), `openspec validate --strict` green, ROADMAP updated,
   the corrective change committed to the PR #177 branch.

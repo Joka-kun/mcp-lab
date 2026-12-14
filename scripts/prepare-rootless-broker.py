@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Iterable
 
 DEFAULT_IMAGE = "mcp-lab:local"
-DEFAULT_PROJECTS_ROOT = "/olympus/hermes-data/projects"
 DEFAULT_STATE_ROOT = "/var/lib/mcp-lab/.state"
 CONTAINER_UID = 65532
 
@@ -402,7 +401,7 @@ def main() -> int:
                         default=Path(os.environ.get("MCP_LAB_DOCKER_SOCKET_DIR",
                                                     f"{os.environ.get('XDG_RUNTIME_DIR', '/run/user/' + str(os.getuid()))}/mcp-lab-docker")))
     parser.add_argument("--projects-root", type=Path,
-                        default=Path(os.environ.get("MCP_LAB_PROJECTS_ROOT", DEFAULT_PROJECTS_ROOT)))
+                        default=Path(os.environ["MCP_LAB_PROJECTS_ROOT"]) if os.environ.get("MCP_LAB_PROJECTS_ROOT") else None)
     parser.add_argument("--state-root", type=Path,
                         default=Path(os.environ.get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT)))
     parser.add_argument("--probe-repo", type=Path,
@@ -415,6 +414,8 @@ def main() -> int:
     parser.add_argument("--rollback", action="store_true", help="remove this setup's ACL entries and restore state-root owner/mode")
     parser.add_argument("--receipt-file", type=Path, default=Path(".mcp-lab-rootless-broker.json"))
     args = parser.parse_args()
+    if args.projects_root is None:
+        parser.error("--projects-root or MCP_LAB_PROJECTS_ROOT is required")
 
     try:
         if args.rollback:

@@ -1,6 +1,6 @@
 # ADR 0028 — Docker-only rootless Broker sidecar
 
-- **Status:** Proposed; not qualified on the target mini-PC
+- **Status:** Proposed; not qualified on the target deployment host
 - **Date:** 2026-12-11
 - **Supersedes:** the deployment-placement portion of ADR 0027 only; execution authorization and provenance controls remain unchanged
 
@@ -69,7 +69,7 @@ This ADR does not authorize:
 
 ## Qualification required before acceptance
 
-The proposal becomes accepted only after the target rootless mini-PC proves:
+The proposal becomes accepted only after the target rootless deployment host proves:
 1. correct UID/GID mapping and persistent least-privilege socket access across
    daemon restarts;
 2. Core cannot reach Docker while Broker can;

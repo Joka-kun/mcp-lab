@@ -77,7 +77,7 @@ deployment must not depend on the coordinator behaving correctly.
 - The current host service template is an unqualified adapter only. A
   Docker-only Compose Broker is not accepted until the rootless identity,
   socket-restart, metadata-only ACL, worker, publication and rollback checks
-  in ADR 0028 pass on the target mini-PC. The live deployment remains untouched.
+  in ADR 0028 pass on the target deployment host. The live deployment remains untouched.
 - Measured overhead per worker start: binding probe ~1.3 ms median,
   reservation round-trip ~0.1 ms median — negligible against container
   startup (seconds).

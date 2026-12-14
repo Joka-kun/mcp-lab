@@ -2,7 +2,7 @@
 
 ## D1 — One ownership authority: the Beads task store
 
-The native primitives qualified on the mini-PC are the ownership mechanism:
+The native primitives qualified on the deployment host are the ownership mechanism:
 
 - `bd --actor <principal> update <task> --claim` is atomic; at 32 concurrent
   actors exactly one process obtained ownership, and a non-owner claim or

@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for motivation and `specs/infrastructure-control/spec.md` for the external contract. Current MCP Lab has one Core, a shared bounded subprocess runner, and owner-only SQLite state; it has no infrastructure target registry, operation authorization model or audit journal. The live Beads database and shell/Compose access to the mini-PC are unavailable in this checkout, so its current task state and deployment digest cannot be treated as verified.
+See `proposal.md` for motivation and `specs/infrastructure-control/spec.md` for the external contract. Current MCP Lab has one Core, a shared bounded subprocess runner, and owner-only SQLite state; it has no infrastructure target registry, operation authorization model or audit journal. The live Beads database and shell/Compose access to the deployment host are unavailable in this checkout, so its current task state and deployment digest cannot be treated as verified.
 
 ## Goals / Non-Goals
 
@@ -15,7 +15,7 @@ See `proposal.md` for motivation and `specs/infrastructure-control/spec.md` for 
 **Non-Goals:**
 - General shell, arbitrary Docker Engine API proxying, network discovery, or an unrestricted socket mount.
 - A persistent executor daemon, second database, separate admin application, or additional deployment profile.
-- Automatic access to mini-PC production services, Home Lab, or unregistered machines.
+- Automatic access to deployment host production services, Home Lab, or unregistered machines.
 
 ## Decisions
 
@@ -45,7 +45,7 @@ Compose runs the canonical MCP Lab image only. It gains the minimum packaged Ope
 
 ### Qualification and rollout
 
-Before live deployment, qualify on a disposable Docker Engine and SSH host: allow/deny cases, target isolation, host-key mismatch, command-injection attempts, output/deadline limits, cancellation, concurrent leases, idempotent retry, crash recovery, Docker lifecycle and Compose rollback. Run full unit/integration suites, strict OpenSpec validation, CI, Secret Scan and independent security review. Only then run a separately scoped mini-PC smoke test against disposable resources; do not touch the router, production containers, active Compose projects or services without separate permission.
+Before live deployment, qualify on a disposable Docker Engine and SSH host: allow/deny cases, target isolation, host-key mismatch, command-injection attempts, output/deadline limits, cancellation, concurrent leases, idempotent retry, crash recovery, Docker lifecycle and Compose rollback. Run full unit/integration suites, strict OpenSpec validation, CI, Secret Scan and independent security review. Only then run a separately scoped deployment host smoke test against disposable resources; do not touch the router, production containers, active Compose projects or services without separate permission.
 
 ## Risks / Trade-offs
 
@@ -54,7 +54,7 @@ Before live deployment, qualify on a disposable Docker Engine and SSH host: allo
 - **SQLite cannot atomically commit with a remote side effect** → persist intent/lease first and reconcile target state after interruption; never promise exactly-once behavior for non-idempotent operations.
 - **Compose files can mount or control host resources** → restrict to registered roots, inspect the fully rendered configuration, classify privilege/host-path requests as critical, and require explicit policy plus rollback.
 - **Bundled Docker/OpenSSH increases image size and update surface** → pin exact artifacts/package versions, include only client binaries, measure final image and refresh on a documented cadence.
-- **Current environment lacks mini-PC shell/Compose and live Beads access** → do not claim remote deployment or task-state verification; keep these as explicit acceptance evidence still required.
+- **Current environment lacks deployment host shell/Compose and live Beads access** → do not claim remote deployment or task-state verification; keep these as explicit acceptance evidence still required.
 
 ## Migration Plan
 
@@ -65,4 +65,4 @@ Before live deployment, qualify on a disposable Docker Engine and SSH host: allo
 
 ## Open Questions
 
-None that change the initial architecture. The exact mini-PC host account, rootless Docker availability, target credentials and disposable Engine location are deployment facts to discover during qualification; they do not authorize production changes.
+None that change the initial architecture. The exact deployment host host account, rootless Docker availability, target credentials and disposable Engine location are deployment facts to discover during qualification; they do not authorize production changes.

@@ -47,7 +47,8 @@ Group=65532
 SupplementaryGroups=docker
 Environment=MCP_LAB_IMAGE=mcp-lab:local
 Environment=MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry
-Environment=MCP_LAB_PROJECTS_ROOT=/olympus/hermes-data/projects
+# Projects root comes from local configuration (portable across hosts).
+EnvironmentFile=/etc/mcp-lab/deploy.env
 ExecStart=/usr/local/bin/mcp-lab broker run --socket /run/mcp-lab/broker.sock --execution-root /var/lib/mcp-lab/.state --workspace-root ${MCP_LAB_PROJECTS_ROOT} --data-dir /var/lib/mcp-lab/.state/broker --image ${MCP_LAB_IMAGE} --max-total-pids 512
 Restart=on-failure
 RestartSec=2

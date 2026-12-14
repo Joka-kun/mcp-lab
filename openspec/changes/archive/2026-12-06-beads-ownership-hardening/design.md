@@ -77,5 +77,5 @@ dispatch timing jitter-sensitive.
 The new integration test drives the in-process MCP server, the pinned `bd`
 binary (real claim, heartbeat, CAS close verified through `bd show`) and the
 real SQLite run store. It skips unless `MCP_LAB_TEST_BEADS_BIN` is set, so
-the default suite stays binary-free and the test executes on the mini-PC
+the default suite stays binary-free and the test executes on the deployment host
 verification host.

@@ -9,7 +9,7 @@
   update/logs/uninstall) over fixed-argv compose invocations and wire the CLI.
   (evidence: commit 129a83ee, tests/test_deploy.py 13 tests)
 - [x] 4. Add the generic `broker` service to `compose.yaml` with identical-path
-  state-root bind, socket group and staging GID; keep the mini-PC override
+  state-root bind, socket group and staging GID; keep the deployment host override
   merging cleanly. (evidence: `docker compose config` base + override OK)
 - [x] 5. Ship `.env.example` and document every variable. (commit 129a83ee)
 - [x] 6. Make the state root work with or without root (`MCP_LAB_STATE_GID`,

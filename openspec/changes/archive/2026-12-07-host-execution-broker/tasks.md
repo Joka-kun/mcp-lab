@@ -68,7 +68,7 @@
   record a result (attempt fencing), broker never writes ownership.
 - [x] 6.6 Core-has-no-Docker-socket check: the production Core configuration
   mounts no Docker socket; the broker is the only Docker client.
-- [x] 6.7 Local qualification on the mini-PC: a real Docker worker ran end to
+- [x] 6.7 Local qualification on the deployment host: a real Docker worker ran end to
   end through the broker (bounded result, no-network isolation, an audit trail,
   and cancellation of a live worker), and the full suite passed there with the
   native Beads integration test. Remaining: a load/before-after CPU/RAM/time

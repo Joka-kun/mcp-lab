@@ -217,7 +217,7 @@ The Broker now exposes `--rootless-worker-user` so a Compose sidecar can run
 Workers as its own mapped non-root UID/GID (for example `65532:65532`). The
 sidecar must use the same mapped identity for Broker-owned staging and Worker
 access; a regression test covers this handoff, but it is not yet qualified on
-the target mini-PC. Production is not switched to rootless until an operator
+the target deployment host. Production is not switched to rootless until an operator
 makes the deployment decision. The residual risk of the rootful path
 (Docker-group access is host-root-equivalent) is mitigated by the broker's
 narrow fixed-argv surface, per-request authorization, path confinement, audit,
@@ -254,7 +254,7 @@ sidecar design and its required identity/socket/ACL probes are specified in
 [OpenSpec](../openspec/changes/archive/2026-12-11-harden-execution-boundaries/design.md) and
 [ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md). No Docker-only
 rollout is qualified until the full set of checks passes on the target
-rootless mini-PC.
+rootless deployment host.
 
 ## Performance
 
@@ -283,16 +283,16 @@ authorization, audit and IPC layer costs roughly 10 ms per worker.
   server/client round-trip, owner-only socket mode, malformed-request
   handling) plus an orchestrator→broker integration test. Full suite: 507
   passed + 2 skipped + 101 subtests locally; 509 passed + 101 subtests on the
-  mini-PC with the native Beads integration test executing.
+  deployment host with the native Beads integration test executing.
 - The production Compose topology is asserted to mount no Docker socket into
   the Core (`CoreHasNoDockerSocketTests`).
-- Real-container qualification on the mini-PC with the pinned worker image:
+- Real-container qualification on the deployment host with the pinned worker image:
   a worker ran end to end through the broker and returned a bounded result
   (`1234+5678` → `6912`); a network probe inside a worker failed (no network,
   exit 1); the audit trail recorded the operations; and cancelling a live
   worker terminated it (`state: cancelled`). `ALL_QUALIFICATION_CHECKS_PASSED`.
 - 2026-12-07 real-container re-qualification on both daemon modes with the
-  worker image: rootful (coordinator host) and rootless (mini-PC user daemon)
+  worker image: rootful (coordinator host) and rootless (deployment-host user daemon)
   each passed 13/13 checks — bounded result, mode-aware container user
   (rootful: explicit host uid; rootless: `--user 0:0`, namespace root mapping
   to the host user), host-user-owned execution root readable under rootless,
@@ -447,7 +447,7 @@ rmdir "$empty"
 
 Inspect the images on the daemon used by the Broker. If the builder and
 Broker use separate daemons, transfer the three IDs first. For example, on
-the mini-PC use the dedicated socket without changing the default context.
+the deployment host use the dedicated socket without changing the default context.
 
 ```bash
 set -euo pipefail
@@ -464,7 +464,7 @@ done
 
 Use the three printed `MCP_LAB_*_WORKER_IMAGE` values in the deployment's
 untracked `.env`. Append the absolute path to the overlay to the existing
-`COMPOSE_FILE`, keeping all earlier selections in order. A mini-PC example
+`COMPOSE_FILE`, keeping all earlier selections in order. A deployment-host example
 using an illustrative checkout path follows.
 
 ```dotenv
@@ -473,7 +473,7 @@ COMPOSE_FILE=/srv/mcp-lab/compose.yaml:/srv/mcp-lab/deploy/compose.minipc.yaml:/
 
 Generic deployments must first configure at least one base operator
 profile via `MCP_LAB_TEST_PROFILES_JSON` and set `MCP_LAB_REVIEWER` for
-review. The mini-PC configuration already provides `python-unit` and
+review. The deployment-host configuration already provides `python-unit` and
 `selfhost-proof`. Check `docker compose config --quiet` and use the normal
 confirmed rollout procedure to apply the selected configuration. Verify
 `dev_test_profiles(workspace_id)` still lists the base IDs and default.

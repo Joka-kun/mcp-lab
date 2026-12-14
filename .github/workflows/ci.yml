@@ -77,7 +77,7 @@ jobs:
           docker compose config --quiet
           # The update tool must resolve the deployment's compose layout (the
           # project name and volume layout come from the compose files, with the
-          # mini-PC override opted in via deploy/compose.minipc.yaml); an
+          # deployment-host override opted in via deploy/compose.minipc.yaml); an
           # explicit base-only -f would target the wrong stack.
           grep -qF 'compose=(docker compose --project-directory "$root")' scripts/compose-update.sh
       - name: Bootstrap pinned Developer Ecosystem through MCP Lab

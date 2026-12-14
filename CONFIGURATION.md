@@ -60,7 +60,7 @@ Set `MCP_LAB_WORKER_IMAGES_JSON` to an optional JSON array of exact additional
 image references, for example `["workers/rust:1","workers/node:22"]`. The
 operator must build or load the images beforehand and separately define
 matching approved test profiles. Both the generic Compose deployment and its
-mini-PC override inherit this Broker-only environment setting. Repeated CLI
+machine-specific override inherit this Broker-only environment setting. Repeated CLI
 `--image` flags still work; duplicates are removed. A missing or empty array
 adds nothing; invalid configuration stops startup instead of broadening access.
 There are no wildcard grants or automatic pulls. Prefer digest-pinned images.

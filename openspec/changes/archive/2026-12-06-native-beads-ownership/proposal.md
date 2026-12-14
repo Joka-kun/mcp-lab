@@ -2,7 +2,7 @@
 
 ## Why
 
-The practical qualification on the mini-PC (PR #177) proved that the pinned
+The practical qualification on the deployment host (PR #177) proved that the pinned
 Beads 1.3.4 native ownership primitives — atomic claim, owner-only
 heartbeat, scoped reclaim, conditional updates (CAS, exit 13 on stale
 writes), a five-minute lease with real expiry — give exactly one owner at

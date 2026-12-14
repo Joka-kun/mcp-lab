@@ -506,7 +506,7 @@ class DeliveryExportTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temporary:
                 yield Path(temporary)
 
-        project = SimpleNamespace(id="project-1", repository="Joka-kun/mcp-lab", workspace_id="workspace-1")
+        project = SimpleNamespace(id="project-1", repository="example/project", workspace_id="workspace-1")
         git_calls: list[tuple] = []
 
         def fake_git(checkout, home, *args, **kwargs):

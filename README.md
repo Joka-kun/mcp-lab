@@ -69,7 +69,7 @@ The CLI also provides bounded OpenSpec list/show/strict-validate/archive operati
 For Docker inventory, configure a Docker context with an `ssh://` endpoint on the machine that runs the MCP process, then set `MCP_LAB_DOCKER_CONTEXT` to that context name. The standard Compose runtime is intentionally offline and has neither a Docker socket nor network access, so it cannot reach that context and reports inventory unavailable. The image includes a pinned Docker CLI client, but that does not grant daemon access; run MCP Lab natively when this optional integration is needed.
 
 ~~~sh
-MCP_LAB_DOCKER_CONTEXT=mini-pc mcp-lab infra docker
+MCP_LAB_DOCKER_CONTEXT=deployment-host mcp-lab infra docker
 ~~~
 
 See the [roadmap](ROADMAP.md) for verified runs and remaining qualification.
@@ -279,10 +279,10 @@ Every image build stamps its Git SHA into `/opt/mcp-lab/build.json` via the `MCP
 
 `docker compose run --rm -T mcp components list` verifies the installed binaries against their receipts. The image keeps the binaries outside the state volume. Beads keeps one native Dolt store per registered workspace. Existing `<workspace>/.beads` stores are reused; when a workspace has no local store, the first task creation provisions a private external store under `beads/<workspace-id>` in MCP Lab's private state directory using `BEADS_DIR` and Beads `--stealth`. This leaves the source checkout read-only and does not add Git hooks or agent files. Superpowers is loaded by the operator's agent harness.
 
-### Mini-PC-specific Compose override
+### Deployment-host-specific Compose override
 
 The host-specific Compose file is opt-in so a generic checkout never auto-loads
-paths from another machine. On the prepared mini-PC, export this before running
+paths from another machine. On the prepared deployment host, export this before running
 Compose commands or `scripts/compose-update.sh`:
 
 ```sh
@@ -296,7 +296,7 @@ files as the checkout owner. The unit requires Linux ID-mapped bind support and
 maps the designated host owner (1000) to the Core's UID/GID (65532). Verify the
 unit before starting Core. Stop Core before removing the mapping or restoring
 the task store. This narrow ID-mapped bind is retained only for the existing
-mini-PC deployment; other workspaces use private external stores and need no
+deployment host; other workspaces use private external stores and need no
 per-project host mount.
 
 ### Repository-managed developer profile

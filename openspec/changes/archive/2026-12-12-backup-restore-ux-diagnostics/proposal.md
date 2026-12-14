@@ -58,4 +58,4 @@ is never probed, so an ordinary user reads a healthy installation as broken.
   `README.md`, `CHANGELOG.md`, `ROADMAP.md`, `docs/recovery.md`.
 - No change to the MCP protocol, the sidecar-broker architecture, pinned
   component versions, rootless/Worker isolation or the Docker socket surface.
-- Olympus and its production state are untouched.
+- The deployment host and its production state are untouched.

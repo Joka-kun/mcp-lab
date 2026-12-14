@@ -30,7 +30,7 @@ reports no execution accounting and no build identity.
   running runs, active worker slots and detected capacity. Connected MCP
   clients remain independent of Docker containers and of each other.
 - Measure worker scaling (1/2/4/8 concurrent workers) and concurrent MCP
-  client sessions on the mini-PC and record raw numbers in the ROADMAP.
+  client sessions on the deployment host and record raw numbers in the ROADMAP.
 
 ## Capabilities
 

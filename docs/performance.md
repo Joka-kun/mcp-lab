@@ -80,9 +80,9 @@ The rebased CLI path now defers each adapter until the selected command handler 
 
 Subprocess regression tests assert the import boundaries. The CI benchmark smoke is retained to measure fresh-process CLI and MCP latency on the hosted runner. The historical measurements above predate this deeper command-scoped split; no additional speedup is claimed until the rebased head produces a new report.
 
-### Same-host comparison on the mini-PC
+### Same-host comparison on the deployment host
 
-Two reports were collected in network-disabled containers from the same `mcp-lab-live-mcp` image on the mini-PC. Both used Python 3.12.16, x86-64, 20 measured samples and 3 warm-ups. The filesystem cache was not flushed. The baseline is `4718e02e`, the revision that introduced the bundled component layout; the candidate is `5547aaf8`. Both can inspect the same installed binaries. The revisions include other changes as well, so the results are directional and do not establish which individual change caused a difference.
+Two reports were collected in network-disabled containers from the same `mcp-lab-live-mcp` image on the deployment host. Both used Python 3.12.16, x86-64, 20 measured samples and 3 warm-ups. The filesystem cache was not flushed. The baseline is `4718e02e`, the revision that introduced the bundled component layout; the candidate is `5547aaf8`. Both can inspect the same installed binaries. The revisions include other changes as well, so the results are directional and do not establish which individual change caused a difference.
 
 | Operation | Baseline median / p95 | Candidate median / p95 |
 | --- | ---: | ---: |
@@ -106,7 +106,7 @@ A local SQLite benchmark used 50,000 synthetic runs, including 500 queued runs a
 
 ### Docker worker Git objects
 
-In a mini-PC SHA-256 Git fixture with a 4 MiB file, the worker read an existing 4,196,834-byte Git object store from the read-only mount while keeping new Git objects in tmpfs. The fixture verified lookup of the recorded Git revision, writes to the local object directory, offline recovery and independent review. This measures bytes avoided in the temporary copy.
+In a deployment-host SHA-256 Git fixture with a 4 MiB file, the worker read an existing 4,196,834-byte Git object store from the read-only mount while keeping new Git objects in tmpfs. The fixture verified lookup of the recorded Git revision, writes to the local object directory, offline recovery and independent review. This measures bytes avoided in the temporary copy.
 
 ### Workspace count in status
 
@@ -114,7 +114,7 @@ On a temporary SQLite registry with 20,000 synthetic workspaces, the median of 2
 
 ### Concurrent Docker slots
 
-The mini-PC fixture overlapped two offline Docker checks through `workflow worker --jobs 2`. Each container reported about 22 MiB peak memory on this small fixture. Each slot is limited to 1 CPU and 512 MiB by Docker. These observations cover the verification fixture. The resource needs of a model or a larger project must be measured independently.
+The deployment-host fixture overlapped two offline Docker checks through `workflow worker --jobs 2`. Each container reported about 22 MiB peak memory on this small fixture. Each slot is limited to 1 CPU and 512 MiB by Docker. These observations cover the verification fixture. The resource needs of a model or a larger project must be measured independently.
 
 The two-slot coordinator caps submitted futures at the slot count and starts another queued run when either slot opens. In a synthetic 20,000-run scan, measured Python allocation during initial scheduling fell from 38.9 MB to 11.1 kB. The measurement used `tracemalloc` after constructing the ready ID list and held the first two tasks blocked while measuring. SQLite reads, the ID list and execution memory are outside this comparison.
 
@@ -126,7 +126,7 @@ Reading the scan boundary and its first page on the same connection reduced the 
 
 ### Reusing bundled components during image builds
 
-On the mini-PC, the native stage verified and copied the existing Beads,
+On the deployment host, the native stage verified and copied the existing Beads,
 OpenSpec and Codebase Memory binaries in 1.1 seconds. It skipped downloading
 their three pinned release archives (145,010,318 bytes total). With the
 Python and OS layers cached, the build completed in 4.0 seconds. A separate
@@ -156,7 +156,7 @@ modified; the figures above are direct measurements of the new code only.
 
 ## Production host baseline (2026-12-08)
 
-Measured directly on the Olympus mini-PC production host (AMD Ryzen 7 8845HS, 16 cores, 30 GiB RAM, NVMe storage, Ubuntu 24.04.5). Environment: host system Python 3.12.3, revision `f585687d`, benchmark_core.py with 20 measured samples and 3 warm-ups. The filesystem cache was not flushed. This is a production-host measurement, not a container measurement; it is not directly comparable to the container-based baselines above (different Python minor version, no container overhead, normal OS caching).
+Measured directly on the production deployment host (AMD Ryzen 7 8845HS, 16 cores, 30 GiB RAM, NVMe storage, Ubuntu 24.04.5). Environment: host system Python 3.12.3, revision `f585687d`, benchmark_core.py with 20 measured samples and 3 warm-ups. The filesystem cache was not flushed. This is a production-host measurement, not a container measurement; it is not directly comparable to the container-based baselines above (different Python minor version, no container overhead, normal OS caching).
 
 ### CLI measurements (steady state, median / p95)
 
@@ -187,7 +187,7 @@ Measured directly on the Olympus mini-PC production host (AMD Ryzen 7 8845HS, 16
 
 ## Historical worker concurrency measurement (2026-12-08; before the 512-PID deployment)
 
-Controlled test on the Olympus mini-PC production host with lightweight disposable Git workspaces (5 Python files each, trivial check command `python -c "print('ok')"`). The broker's aggregate admission budgets: 8 concurrent workers / 8 CPUs / 8 GiB RAM / 256 PIDs. Host: AMD Ryzen 7 8845HS (16 cores), 30 GiB RAM (11 Gi available), no swap, NVMe.
+Controlled test on the production deployment host with lightweight disposable Git workspaces (5 Python files each, trivial check command `python -c "print('ok')"`). The broker's aggregate admission budgets: 8 concurrent workers / 8 CPUs / 8 GiB RAM / 256 PIDs. Host: AMD Ryzen 7 8845HS (16 cores), 30 GiB RAM (11 Gi available), no swap, NVMe.
 
 ### Initial measurement (2/4/8 workers, 1 repetition each)
 
@@ -354,7 +354,7 @@ At the time of this initial measurement, the broker's PIDs budget was 256, limit
  
 ### Stage F benchmark with corrected harness (2026-12-08)
 
-The corrected qualification harness ran the full performance benchmark against the production registry on the Olympus mini-PC with the updated 512 PIDs budget. Configuration: 4 worker counts (1, 2, 4, 8) × 5 task types (lightweight, git_checkout, python_testing, build_subprocesses, mixed) × 3 repetitions = 60 configurations. Environment: `MCP_LAB_BROKER_SOCKET=/run/mcp-lab/broker.sock`, `MCP_LAB_EXECUTION_MODE=broker`, `MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry`, workspace `capacity-test` (7b4a5213).
+The corrected qualification harness ran the full performance benchmark against the production registry on the production deployment host with the updated 512 PIDs budget. Configuration: 4 worker counts (1, 2, 4, 8) × 5 task types (lightweight, git_checkout, python_testing, build_subprocesses, mixed) × 3 repetitions = 60 configurations. Environment: `MCP_LAB_BROKER_SOCKET=/run/mcp-lab/broker.sock`, `MCP_LAB_EXECUTION_MODE=broker`, `MCP_LAB_STATE_DIR=/var/lib/mcp-lab/.state/registry`, workspace `capacity-test` (7b4a5213).
 
 #### Results by worker count
 
@@ -516,7 +516,7 @@ A synthetic temporary Git repository was measured with 30 warm-ups and 400 indiv
 | Separate rev-parse HEAD + symbolic-ref processes | 2.6150 ms | 3.6459 ms |
 | Combined rev-parse HEAD --abbrev-ref HEAD process | 1.2921 ms | 2.1221 ms |
 
-The p50 for this two-command identity lookup fell by 50.6%. This is a subprocess microbenchmark, not an end-to-end git_status measurement or a mini-PC result.
+The p50 for this two-command identity lookup fell by 50.6%. This is a subprocess microbenchmark, not an end-to-end git_status measurement or a deployment-host result.
 
 The status result also now marks the 500-entry limit as truncated only when additional NUL-delimited entries remain. Exactly 500 changed files are no longer reported as truncated; 501 still are. Regression tests cover the exact boundary and detached HEAD behavior. The full project test suite remains pending.
 
@@ -532,7 +532,7 @@ A synthetic 50 MiB executable fixture was measured after warming the file in the
 | Full SHA-256 read | 20 | 38.4853 ms | 40.6429 ms |
 | Cached identity verification | 400 | 0.0062 ms | 0.0095 ms |
 
-The helper-level p50 is approximately 6,207× lower on an unchanged file. This does not include the full component manifest/receipt/status path, is not a mini-PC measurement, and does not qualify the cache for deployment. Regression coverage verifies a same-size rewrite with restored mtime is re-hashed and rejected against the pinned digest. The cache is process-local and bounded; a process restart causes a fresh full hash.
+The helper-level p50 is approximately 6,207× lower on an unchanged file. This does not include the full component manifest/receipt/status path, is not a deployment-host measurement, and does not qualify the cache for deployment. Regression coverage verifies a same-size rewrite with restored mtime is re-hashed and rejected against the pinned digest. The cache is process-local and bounded; a process restart causes a fresh full hash.
 
 ## Deferred queue measurement
 
@@ -576,7 +576,7 @@ image separately before attributing the same speedup to a deployment.
 
 ## Host Docker capacity smoke (2026-12-13)
 
-On the mini-PC (Ryzen AI 9 HX 470, 24 logical CPUs, 30 GiB visible RAM),
+On the deployment host (Ryzen AI 9 HX 470, 24 logical CPUs, 30 GiB visible RAM),
 the already installed MCP Lab image was used in 64 disposable containers.
 Each was limited to 0.125 CPU, 128 MiB RAM and 64 PIDs; network disabled,
 root filesystem read-only, no capabilities, non-root, no Docker socket.
@@ -611,14 +611,14 @@ Use a separately qualified lightweight profile with 128 MiB and 0.125–0.25
 CPU for the 64-way test. A code audit found the previous Docker launch
 added 1536 MiB to every reservation, including lightweight ones. The
 candidate removes that blanket addition: the Docker hard limit equals
-the reserved bytes. The mini-PC python-unit profile explicitly reserves
+the reserved bytes. The deployment-host python-unit profile explicitly reserves
 3072 MiB (its former effective Docker limit); the independent full review
 has its own operator-owned 3072 MiB budget. Existing external full-test
 profiles must explicitly include any nested-test headroom before upgrade.
 Do not lower full-test or review budgets to make the count fit.
 Capacity must also respect current host headroom.
 
-Integrated scratch validation on the mini-PC: the corrected reproducible
+Integrated scratch validation on the deployment host: the corrected reproducible
 script ran 64/64 containers, all exit 0, zero leaks, 6.273 s to reach 64,
 9.896 s total, MemAvailable 16531 MiB at peak. Separately, a 64-thread
 scheduler barrier passed in 0.024 s using simulated worker execution and
@@ -632,7 +632,7 @@ throughput. Production has not been changed.
 The corrected integrated candidate ran the actual queue, Git staging,
 Broker socket, Docker Worker bootstrap, patch verification and SQLite
 result accounting against one disposable Git repository. The test image
-was mcp-lab:local on the mini-PC local rootful Docker engine; production
+was mcp-lab:local on the deployment-host local rootful Docker engine; production
 rootless Compose is a separate rollout qualification. Each Worker had
 an exact 128 MiB memory reservation and 0.125 CPU. The verification read
 the changed file and held the process for the indicated interval.

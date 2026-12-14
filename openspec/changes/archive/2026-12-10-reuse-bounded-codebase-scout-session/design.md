@@ -33,7 +33,7 @@ See `proposal.md` for measured motivation. The current Codebase Memory adapter v
 
 - **SDK transport may surface errors differently from the one-shot JSON envelope** → map `CallToolResult` structured/content fields into the existing domain errors and add negative-path tests before rollout.
 - **A native daemon may be shared with another active client** → close this request's session, allow the upstream daemon to remain only while another client is connected, and verify daemon/socket exit after all isolated clients close.
-- **A single MCP session can retain more native memory than two short calls** → scope it to a single request; compare full request peak RSS as well as latency on the mini-PC.
+- **A single MCP session can retain more native memory than two short calls** → scope it to a single request; compare full request peak RSS as well as latency on the deployment host.
 - **The SDK may buffer a large result before MCP Lab checks its size** → keep native result limits small (`limit <= 50`, at most eight coverage paths), validate encoded response size, and test oversized output handling.
 - **The current timing sample is host-specific** → keep it as evidence, not an SLO; compare before/after on the same host and checkout.
 
