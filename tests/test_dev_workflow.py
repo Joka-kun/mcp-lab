@@ -65,8 +65,10 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
         (self.repo / "untracked.txt").write_text("untracked\n")
         async with Client(create_server()) as client:
             tools = {item.name: item for item in (await client.list_tools()).tools}
-            self.assertEqual(set(tools["dev_claim"].input_schema["properties"]), {"task_id", "workspace_id", "profile_id", "agent_id", "spec_change", "project_id"})
-            self.assertEqual(set(tools["dev_submit_patch"].input_schema["properties"]), {"run_id", "attempt_id", "patch"})
+            self.assertEqual(set(tools["dev_claim"].input_schema["properties"]), {"task_id", "workspace_id", "profile_id", "agent_id", "spec_change", "project_id", "session_token"})
+            self.assertEqual(set(tools["dev_submit_patch"].input_schema["properties"]), {"run_id", "attempt_id", "patch", "session_token"})
+            for name in ("dev_claim", "dev_submit_patch"):
+                self.assertNotIn("session_token", tools[name].input_schema.get("required", []))
             self.assertTrue({"dev_submit", "workspace_register"}.isdisjoint(tools))
             for selector in (self.workspace.id, self.workspace.name, self.workspace.name.upper()):
                 source = await client.call_tool("dev_read_file", {"path": "value.txt", "workspace_id": selector})

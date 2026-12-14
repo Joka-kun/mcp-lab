@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
-from scripts.benchmarks.benchmark_core import _measure_command, _mcp_sample, summarize
+from scripts.benchmarks.benchmark_core import (
+    _measure_command, _measure_concurrent_mcp, _mcp_sample, summarize,
+)
 
 
 class BenchmarkSummaryTests(unittest.TestCase):
@@ -48,6 +51,34 @@ class BenchmarkSummaryTests(unittest.TestCase):
 
 
 class SessionBenchmarkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_sessions_overlap_and_report_all_samples(self):
+        entered = 0
+        all_started = asyncio.Event()
+
+        async def sample(_parameters, *, timeout_seconds):
+            nonlocal entered
+            entered += 1
+            if entered == 5:
+                all_started.set()
+            await asyncio.wait_for(all_started.wait(), timeout=1)
+            return {"initialize": 2.0, "session_total": 3.0}
+
+        with patch("scripts.benchmarks.benchmark_core._mcp_sample", side_effect=sample):
+            result = await _measure_concurrent_mcp(None, sessions=5, timeout_seconds=2)
+        self.assertEqual(result["completed"], 5)
+        self.assertEqual(result["sessions"], 5)
+        self.assertEqual(result["latency"]["initialize"]["count"], 5)
+        self.assertEqual(result["latency"]["initialize"]["p95_ms"], 2.0)
+        self.assertGreater(result["sessions_per_second"], 0)
+
+    async def test_concurrent_sessions_fail_closed(self):
+        with patch("scripts.benchmarks.benchmark_core._mcp_sample",
+                   side_effect=RuntimeError("MCP failed")):
+            with self.assertRaises(ExceptionGroup):
+                await _measure_concurrent_mcp(None, sessions=2, timeout_seconds=2)
+        with self.assertRaises(ValueError):
+            await _measure_concurrent_mcp(None, sessions=0, timeout_seconds=2)
+
     async def test_repeated_calls_reuse_session_and_preserve_short_session_metric(self):
         names = ("lab_status", "developer_components")
         client = SimpleNamespace(

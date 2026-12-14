@@ -449,6 +449,7 @@ def _parser() -> argparse.ArgumentParser:
     deploy_restart.set_defaults(handler="deploy_restart")
     deploy_update = commands.add_parser("update", help="run the confirmed Compose update with rollback")
     deploy_update.add_argument("--include-broker", action="store_true", help="also update the host Broker source")
+    deploy_update.add_argument("--expected-head", help="require the exact full Git commit SHA and a clean checkout")
     deploy_update.set_defaults(handler="deploy_update")
     deploy_logs = commands.add_parser("logs", help="show Compose deployment logs")
     deploy_logs.add_argument("--service", help="limit to one service (mcp or broker)")
@@ -996,7 +997,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _print_json({"status": "restarted"})
                 return 0
             if args.handler == "deploy_update":
-                deploy.update(project_root, include_broker=args.include_broker)
+                deploy.update(project_root, include_broker=args.include_broker, expected_head=args.expected_head)
                 _print_json({"status": "updated"})
                 return 0
             if args.handler == "deploy_logs":

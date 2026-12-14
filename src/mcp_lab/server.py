@@ -294,6 +294,11 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             "profiles enforce their permission ceilings at invocation. It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
+            "On shared channels open a private dev_session_open session per chat, retain the token for "
+            "developer calls and never share it. Before starting duplicate work, consult dev_queue with "
+            "workspace_id. Combine compatible approved runs with dev_publish_preview(combine_with=...). "
+            "Submit the resulting proposal as new work for verification and review. A verified run is not "
+            "a merge or production rollout. Require confirmation for each publication and deployment. "
             "Use project_discover for an explicitly requested catalog lookup, then project_attach for the selected Git root. "
             "Codebase graph tools are read-only, use the upstream Scout profile, and fail closed "
             "unless the selected registered workspace has a fresh exact-revision receipt and verified "
@@ -713,36 +718,47 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return developer.read_workspace_file(workspace_id, path, revision)
 
     @server.tool()
-    def dev_publish_preview(run_id: str) -> dict[str, Any]:
-        """Preview files and diff stats for the exact verified candidate without publishing."""
+    def dev_publish_preview(
+        run_id: str, page_offset: int | None = None,
+        expected_payload_sha256: str | None = None, combine_with: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Preview a candidate. With combine_with, combine 2–8 approved runs at current HEAD.
+        The paged integration patch requires a new claim, submission, verification and review."""
         require_write()
         from mcp_lab import developer
 
-        return developer.publish_preview(run_id)
+        return developer.publish_preview(
+            run_id, page_offset=page_offset,
+            expected_payload_sha256=expected_payload_sha256, combine_with=combine_with,
+        )
 
     @server.tool()
     def dev_publish_export(
         run_id: str, attempt_id: str, confirmed: bool = False,
         page_offset: int | None = None, expected_payload_sha256: str | None = None,
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """Export the exact reviewed candidate for ChatGPT's GitHub connector after confirmation."""
         require_write()
         from mcp_lab import developer
 
-        return developer.publish_export(
-            run_id, attempt_id, confirmed=confirmed, page_offset=page_offset,
-            expected_payload_sha256=expected_payload_sha256,
-        )
+        with developer.session_scope(session_token):
+            return developer.publish_export(
+                run_id, attempt_id, confirmed=confirmed, page_offset=page_offset,
+                expected_payload_sha256=expected_payload_sha256,
+            )
 
     @server.tool()
     def dev_publish_local(
         run_id: str, attempt_id: str, confirmed: bool = False,
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """Create a local branch from the exact reviewed tree; preserves the user's worktree and index."""
         require_write()
         from mcp_lab import developer
 
-        return developer.publish_local(run_id, attempt_id, confirmed=confirmed)
+        with developer.session_scope(session_token):
+            return developer.publish_local(run_id, attempt_id, confirmed=confirmed)
 
     @server.tool()
     def dev_task_search(workspace_id: str, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
@@ -843,15 +859,17 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         idempotency_key: str,
         priority: int = 2,
         issue_type: str = "task",
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """Create an idempotent native Beads task; retries return the same verified issue."""
         require_write()
         from mcp_lab import developer
 
-        return developer.create_task(
-            workspace_id, title, description,
-            idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
-        )
+        with developer.session_scope(session_token):
+            return developer.create_task(
+                workspace_id, title, description,
+                idempotency_key=idempotency_key, priority=priority, issue_type=issue_type,
+            )
 
     @server.tool()
     def dev_task_update(
@@ -866,18 +884,20 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         expected_description_sha256: str | None = None,
         append_notes: str | None = None,
         expected_notes_sha256: str | None = None,
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """CAS-update task text with full SHA-256; append progress to native notes. Closing remains dev_complete-only."""
         require_write()
         from mcp_lab import developer
 
-        return developer.update_task(
-            workspace_id, task_id,
-            expected_status=expected_status, expected_assignee=expected_assignee,
-            status=status, priority=priority, title=title, description=description,
-            expected_description_sha256=expected_description_sha256,
-            append_notes=append_notes, expected_notes_sha256=expected_notes_sha256,
-        )
+        with developer.session_scope(session_token):
+            return developer.update_task(
+                workspace_id, task_id,
+                expected_status=expected_status, expected_assignee=expected_assignee,
+                status=status, priority=priority, title=title, description=description,
+                expected_description_sha256=expected_description_sha256,
+                append_notes=append_notes, expected_notes_sha256=expected_notes_sha256,
+            )
 
     @server.tool()
     def dev_task_dependency(
@@ -886,15 +906,17 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         depends_on: str,
         operation: str = "add",
         dependency_type: str = "blocks",
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """Add/remove one native Beads dependency with upstream cycle checking."""
         require_write()
         from mcp_lab import developer
 
-        return developer.set_task_dependency(
-            workspace_id, task_id, depends_on,
-            operation=operation, dependency_type=dependency_type,
-        )
+        with developer.session_scope(session_token):
+            return developer.set_task_dependency(
+                workspace_id, task_id, depends_on,
+                operation=operation, dependency_type=dependency_type,
+            )
 
     @server.tool()
     def openspec_create_change(workspace_id: str, change: str, summary: str) -> dict[str, Any]:
@@ -954,6 +976,14 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         )
 
     @server.tool()
+    def dev_session_open() -> dict[str, Any]:
+        """Open an independent logical agent session. Keep the returned bearer token private."""
+        require_write()
+        from mcp_lab import developer
+
+        return developer.open_agent_session()
+
+    @server.tool()
     def dev_claim(
         task_id: str,
         workspace_id: str,
@@ -961,48 +991,55 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         agent_id: str | None = None,
         spec_change: str | None = None,
         project_id: str | None = None,
+        session_token: str | None = None,
     ) -> dict[str, Any]:
-        """Claim a Beads task using only an operator-approved worker/test profile."""
+        """Claim a Beads task using an operator-approved profile.
+
+        Retain the returned attempt token; use it for subsequent operations."""
         require_write()
         import json
         import os
 
         from mcp_lab import developer
 
-        profile = developer.resolve_claim_profile(task_id, workspace_id, profile_id)
-        destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
-        destination = destinations.get(workspace_id)
-        extra = {"mcp_workflow": {"destination": destination}} if destination is not None else {}
-        if "cpus" in profile:
-            extra["cpus"] = profile["cpus"]
-        return developer.claim_task(
-            task_id, workspace_id, developer.server_principal(),
-            profile["worker_image"], profile["check"],
-            agent_id=agent_id, spec_change=spec_change, project_id=project_id,
-            memory_bytes=profile.get("memory_bytes"), timeout_seconds=profile.get("timeout_seconds"), **extra,
-        )
+        with developer.session_scope(session_token):
+            profile = developer.resolve_claim_profile(task_id, workspace_id, profile_id)
+            destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
+            destination = destinations.get(workspace_id)
+            extra = {"mcp_workflow": {"destination": destination}} if destination is not None else {}
+            if "cpus" in profile:
+                extra["cpus"] = profile["cpus"]
+            return developer.claim_task(
+                task_id, workspace_id, developer.server_principal(),
+                profile["worker_image"], profile["check"],
+                agent_id=agent_id, spec_change=spec_change, project_id=project_id,
+                allow_same_owner=session_token is not None,
+                memory_bytes=profile.get("memory_bytes"), timeout_seconds=profile.get("timeout_seconds"), **extra,
+            )
 
     @server.tool()
-    async def dev_submit_patch(run_id: str, attempt_id: str, patch: str) -> dict[str, Any]:
+    async def dev_submit_patch(run_id: str, attempt_id: str, patch: str, session_token: str | None = None) -> dict[str, Any]:
         """Submit a UTF-8 unified diff directly from ChatGPT; no Core-local path is required."""
         require_write()
         from mcp_lab import developer
 
-        return await to_thread.run_sync(
-            developer.submit_patch, run_id, attempt_id, patch,
-            limiter=development_limiter,
-        )
+        with developer.session_scope(session_token):
+            return await to_thread.run_sync(
+                developer.submit_patch, run_id, attempt_id, patch,
+                limiter=development_limiter,
+            )
 
     @server.tool()
-    async def dev_review(run_id: str, attempt_id: str) -> dict[str, Any]:
+    async def dev_review(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Run the operator-configured independent reviewer against the exact verified tree."""
         require_write()
         from mcp_lab import developer
 
-        return await to_thread.run_sync(
-            developer.review_work, run_id, attempt_id,
-            limiter=development_limiter,
-        )
+        with developer.session_scope(session_token):
+            return await to_thread.run_sync(
+                developer.review_work, run_id, attempt_id,
+                limiter=development_limiter,
+            )
 
     @server.tool()
     def dev_record_publication(
@@ -1017,75 +1054,86 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         pull_request_url: str,
         draft: bool,
         confirmed: bool = False,
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """Record a Draft PR created through ChatGPT's connected GitHub integration."""
         require_write()
         from mcp_lab import developer
 
-        return developer.record_publication(
-            run_id, attempt_id,
-            repository=repository, base=base, base_commit=base_commit,
-            branch=branch, commit_sha=commit_sha, tree_sha=tree_sha,
-            pull_request_url=pull_request_url, draft=draft, confirmed=confirmed,
-        )
-
+        with developer.session_scope(session_token):
+            return developer.record_publication(
+                run_id, attempt_id,
+                repository=repository, base=base, base_commit=base_commit,
+                branch=branch, commit_sha=commit_sha, tree_sha=tree_sha,
+                pull_request_url=pull_request_url, draft=draft, confirmed=confirmed,
+            )
 
     @server.tool()
-    def dev_heartbeat(run_id: str, attempt_id: str) -> dict[str, Any]:
+    def dev_heartbeat(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Explicitly renew the native ownership lease for long agent work; the authorized owner only."""
         require_write()
         from mcp_lab import developer
 
-        return developer.heartbeat_work(
-            run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-        )
+        with developer.session_scope(session_token):
+            return developer.heartbeat_work(
+                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+            )
 
     @server.tool()
-    def dev_resume(run_id: str, attempt_id: str) -> dict[str, Any]:
+    def dev_resume(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
         require_write()
         from mcp_lab import developer
 
-        return developer.resume_work(
-            run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-        )
+        with developer.session_scope(session_token):
+            return developer.resume_work(
+                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+            )
 
     @server.tool()
-    def dev_complete(run_id: str, attempt_id: str) -> dict[str, Any]:
+    def dev_complete(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Close the originating Beads task with the verified run receipt; the CAS close is guarded by the current ownership."""
         require_write()
         from mcp_lab import developer
 
-        return developer.complete_work(
-            run_id, principal=developer.server_principal(), attempt_id=attempt_id,
-        )
+        with developer.session_scope(session_token):
+            return developer.complete_work(
+                run_id, principal=developer.server_principal(), attempt_id=attempt_id,
+            )
 
     @server.tool()
     def dev_context(
         target: str, workspace_id: str | None = None,
         text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
+        session_token: str | None = None,
     ) -> dict[str, Any]:
         """Read run/task context; page exact Beads description or notes without renewing the lease."""
         from mcp_lab import developer
 
-        return developer.run_context(
-            target, principal=developer.server_principal(), workspace_id=workspace_id,
-            text_field=text_field, text_offset=text_offset, text_limit=text_limit,
-        )
+        with developer.session_scope(session_token):
+            return developer.run_context(
+                target, principal=developer.server_principal(), workspace_id=workspace_id,
+                text_field=text_field, text_offset=text_offset, text_limit=text_limit,
+            )
 
     @server.tool()
-    def dev_results(run_id: str) -> dict[str, Any]:
+    def dev_results(run_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Execution and review results for one run; a pure read that never discloses the attempt token."""
         from mcp_lab import developer
 
-        return developer.run_results(run_id, principal=developer.server_principal())
+        with developer.session_scope(session_token):
+            return developer.run_results(run_id, principal=developer.server_principal())
 
     @server.tool()
-    def dev_queue() -> dict[str, Any]:
-        """Queue depth, active workers, detected capacity and recent runs."""
+    def dev_queue(
+        workspace_id: str | None = None, cursor: str | None = None, limit: int = 20,
+    ) -> dict[str, Any]:
+        """Queue overview by default; with workspace_id, page only verified workspace candidates."""
         from mcp_lab import developer
 
-        return developer.queue_view()
+        if workspace_id is None and cursor is None and limit == 20:
+            return developer.queue_view()
+        return developer.queue_view(workspace_id=workspace_id, cursor=cursor, limit=limit)
 
     @server.tool()
     def codebase_search(

@@ -331,8 +331,8 @@ class DeveloperServiceTests(unittest.TestCase):
     def test_concurrent_claims_converge_on_exactly_one_run(self):
         from concurrent.futures import ThreadPoolExecutor
 
-        principals = [f"mcplab-session-{index}" for index in range(8)]
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        principals = [f"mcplab-session-{index}" for index in range(100)]
+        with ThreadPoolExecutor(max_workers=16) as pool:
             results = list(pool.map(self.claim, principals))
         winners = [result for result in results if result["status"] in {"claimed", "reclaimed"}]
         self.assertEqual(len(winners), 1)
@@ -369,6 +369,47 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(stored["beads_principal"], "mcplab-session-b")
         self.assertNotEqual(stored["beads_attempt"], first["attempt_id"])
         self.assertEqual(self.beads.owner, "mcplab-session-b")
+
+    def test_transferred_ownership_does_not_inherit_the_previous_agent_label(self):
+        first = self.claim("mcplab-session-a", agent_id="old-agent")
+        self.beads.lease_expired = True
+        second = self.claim("mcplab-session-b")
+        self.assertEqual(second["status"], "reclaimed")
+        self.assertEqual(second["run_id"], first["run_id"])
+        self.assertNotIn("beads_label", get_run(second["run_id"]))
+
+    def test_same_principal_preserves_its_agent_label_on_retry(self):
+        first = self.claim("mcplab-session-a", agent_id="agent-a")
+        second = self.claim("mcplab-session-a")
+        self.assertEqual(second["run_id"], first["run_id"])
+        self.assertEqual(get_run(second["run_id"])["beads_label"], "agent-a")
+
+    def test_multiplexed_channel_cannot_rotate_live_attempt(self):
+        first = self.claim(allow_same_owner=False, agent_id="first")
+        again = self.claim(allow_same_owner=False, agent_id="second")
+        self.assertEqual(again["status"], "claimed_by_agent")
+        self.assertIsNone(again["attempt_id"])
+        stored = get_run(first["run_id"])
+        self.assertEqual(stored["beads_attempt"], first["attempt_id"])
+        self.assertEqual(stored["beads_label"], "first")
+
+    def test_multiplexed_channel_can_recover_expired_lease(self):
+        first = self.claim(allow_same_owner=False)
+        self.beads.lease_expired = True
+        again = self.claim(allow_same_owner=False)
+        self.assertEqual(again["status"], "reclaimed")
+        self.assertEqual(again["run_id"], first["run_id"])
+        self.assertNotEqual(again["attempt_id"], first["attempt_id"])
+
+    def test_multiplexed_channel_concurrent_claims_return_one_token(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda i: self.claim(
+                allow_same_owner=False, agent_id=f"client-{i}"), range(8)))
+        winners = [result for result in results if result["attempt_id"]]
+        self.assertEqual(len(winners), 1)
+        self.assertEqual(get_run(winners[0]["run_id"])["beads_attempt"], winners[0]["attempt_id"])
 
     def test_the_same_principal_reclaiming_mints_a_new_attempt(self):
         first = self.claim("mcplab-session-a")
@@ -696,6 +737,46 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertIsInstance(view["worker_capacity"], int)
         self.assertGreaterEqual(view["worker_capacity"], 0)
         self.assertEqual([row["id"] for row in view["recent_runs"]], [run_id])
+
+    def test_scoped_queue_is_verified_inventory_and_excludes_run_secrets(self):
+        head = self.git("rev-parse", "HEAD")
+
+        def save(index, tree, decision=None, reviewed=None, workspace=None, status="verified"):
+            run_store.save({
+                "id": f"{index:032x}", "workspace_id": workspace or self.workspace,
+                "status": status, "base_commit": head, "beads_attempt": "private-token",
+                "attempts": [{"id": "private-attempt", "verified_tree": tree * 40}],
+                "review": {"decision": decision, "verified_tree": (reviewed or tree) * 40},
+            })
+
+        save(1, "a", "approved", "b")
+        save(2, "b", "changes_requested")
+        save(3, "b", "approved")
+        save(4, "c")
+        save(5, "c", "approved")
+        save(6, "d", workspace="foreign")
+        save(7, "e", status="failed")
+        first = developer.queue_view(self.workspace, limit=1)
+        self.assertNotIn("private-", json.dumps(first))
+        item, = first["candidates"]
+        self.assertTrue(item["conflict"])
+        self.assertIsNone(item["review_decision"])
+        cursor = first["next_cursor"]
+        second = developer.queue_view(self.workspace, cursor)
+        conflict, approved = second["candidates"]
+        self.assertTrue(conflict["conflict"])
+        self.assertIsNone(conflict["review_decision"])
+        self.assertEqual(approved["duplicate_count"], 1)
+        self.assertEqual(approved["run_id"], f"{5:032x}")
+        self.assertEqual(approved["review_decision"], "approved")
+        self.assertFalse(approved["stale_base"])
+        self.assertIsNone(approved["deployed"])
+        self.assertIsNone(second["next_cursor"])
+        with self.assertRaisesRegex(ValueError, "workspace_id"):
+            developer.queue_view(cursor=cursor)
+        save(5, "c", "changes_requested")
+        with self.assertRaisesRegex(ValueError, "restart paging"):
+            developer.queue_view(self.workspace, cursor)
 
     def test_validation_rejects_malformed_inputs(self):
         with self.assertRaisesRegex(ValueError, "valid Beads task ID"):

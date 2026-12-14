@@ -100,6 +100,18 @@ From a clean checkout on the Docker host, run:
 scripts/compose-update.sh --confirm
 ```
 
+For a Compose Broker sidecar, preflight refuses a missing or unhealthy Broker,
+a different image identity, active Workers, or the legacy `--include-broker`
+flag before tagging images or stopping services. After Core stops, it checks
+Broker reservations again, stops Broker, then captures registry and separate
+checksummed Broker SQLite backups. The same candidate image is used to start
+both services; startup checks their image identities and Broker connectivity.
+Rollback stops both, verifies and restores the Broker snapshot and registry,
+and starts the baseline pair. Failed candidate database files are retained.
+This procedure requires disposable two-service deployment qualification before
+production use, including compatibility of the selected Compose configuration
+with the rollback image. Do not run self-update over the connection it stops.
+
 The script validates Compose configuration, records the currently running
 image ID, retains it as `mcp-lab:rollback`, builds and rehearses the candidate
 on disposable state, then stops the service and snapshots the persistent state
