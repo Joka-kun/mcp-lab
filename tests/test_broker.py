@@ -1165,10 +1165,6 @@ class BrokerAttemptTreeTests(_BrokerTestCase):
         self.service = BrokerService(self.config, home=self.root / "home")
         self.addCleanup(self.service.close)
 
-    def _write_tree(self, path: Path) -> str:
-        return subprocess.check_output(
-            ["git", "-C", str(path), "write-tree"], text=True, timeout=30).strip()
-
     def test_a_missing_expected_tree_is_refused(self):
         request = self.start_request()
         del request["expected_tree"]
