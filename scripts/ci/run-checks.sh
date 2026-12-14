@@ -13,6 +13,10 @@
 # exports the environment the smoke procedures expect. It never depends on a
 # global toolchain or on a GitHub account.
 #
+# Ordering matters: the unit suite runs before the bootstrap so it observes a
+# checkout with no installed components (its hermetic assumption), and the state
+# registry is initialized before the MCP smoke so it observes a ready state.
+#
 # Environment overrides:
 #   MCP_LAB_VENV          pinned runtime directory (default: per-install path)
 #   MCP_LAB_CI_STATE_DIR  state root for the checks (default: fresh mktemp)
@@ -42,24 +46,6 @@ fi
 export PATH="$venv_dir/bin:$PATH"
 export MCP_LAB_STDIO_COMMAND="$venv_dir/bin/mcp-lab"
 export GITHUB_WORKSPACE="$root"
-
-# Resolve the pinned component inventory once; bootstrap only when something is
-# missing, then re-resolve. This keeps the integrity-verifying components list
-# to a single call in the common already-installed case.
-bin_json="$(mcp-lab components list)"
-if ! printf '%s' "$bin_json" | "$py" -c '
-import json, sys
-items = {i["id"]: i for i in json.load(sys.stdin)}
-sys.exit(0 if all(items.get(c, {}).get("installed") for c in ("beads", "openspec", "codebase-memory")) else 1)
-'; then
-    echo "== bootstrapping Developer Ecosystem =="
-    mcp-lab bootstrap --profile developer
-    bin_json="$(mcp-lab components list)"
-fi
-BEADS_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="beads"][0])')"
-OPENSPEC_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="openspec"][0])')"
-CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="codebase-memory"][0])')"
-export BEADS_BIN OPENSPEC_BIN CBM_BIN
 
 pass=0
 fail=0
@@ -105,6 +91,8 @@ maybe() {
 
 echo "== MCP Lab CI checks @ $sha (tree $tree, state: $state) =="
 
+# Phase 1 — static checks and the unit suite, before any component is installed
+# so the suite's hermetic "nothing installed" assumption holds.
 check "component-pins"      "$py" scripts/validate_components.py
 check "unit-and-mcp-tests"  "$py" -m unittest discover -s tests
 check "compileall"          "$py" -m compileall -q src tests scripts
@@ -113,6 +101,29 @@ check "dependency-lock"     env UV_PROJECT_ENVIRONMENT="$venv_dir" uv lock --che
 check "compose-config"      docker compose config --quiet
 check "compose-lifecycle"   bash -n scripts/compose-update.sh scripts/ci/accept_upgrade.sh
 check "docker-build"        docker build -q -t "mcp-lab:ci-$sha" .
+check "whitespace"          git diff --check
+
+# Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
+# then resolve the checksum-verified component binaries for the smokes.
+bin_json="$(mcp-lab components list)"
+if ! printf '%s' "$bin_json" | "$py" -c '
+import json, sys
+items = {i["id"]: i for i in json.load(sys.stdin)}
+sys.exit(0 if all(items.get(c, {}).get("installed") for c in ("beads", "openspec", "codebase-memory")) else 1)
+'; then
+    echo "== bootstrapping Developer Ecosystem =="
+    mcp-lab bootstrap --profile developer
+    bin_json="$(mcp-lab components list)"
+fi
+BEADS_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="beads"][0])')"
+OPENSPEC_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="openspec"][0])')"
+CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="codebase-memory"][0])')"
+export BEADS_BIN OPENSPEC_BIN CBM_BIN
+
+# Phase 3 — initialize the state registry so the MCP smoke observes a ready state.
+mcp-lab status > /dev/null
+
+# Phase 4 — integration smokes against the bootstrapped ecosystem.
 check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
 check "openspec-validate"   "$OPENSPEC_BIN" validate --all --strict --json --no-interactive
 check "openspec-archived"   "$OPENSPEC_BIN" validate --archived --strict --json --no-interactive
@@ -120,7 +131,6 @@ check "openspec-lifecycle"  "$py" scripts/ci/smoke_openspec.py
 check "beads-lifecycle"     bash scripts/ci/smoke_beads.sh
 check "beads-bootstrap"     bash scripts/ci/smoke_beads_bootstrap.sh
 check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py
-check "whitespace"          git diff --check
 maybe "gitleaks" "command -v gitleaks >/dev/null 2>&1" gitleaks detect --source "$root" --no-banner
 
 # Write the qualification receipt binding the result to SHA, tree, config and env.
