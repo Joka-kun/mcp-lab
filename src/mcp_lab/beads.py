@@ -1110,6 +1110,60 @@ def update_task(
         return {"changed": True, "task": _task_projection(updated, detailed=True)}
 
 
+
+def close_task(
+    project_root: Path,
+    workspace_id: str,
+    task_id: str,
+    principal: str,
+    *,
+    reason: str,
+    expected_status: str,
+    expected_assignee: str,
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    """CAS-close an ordinary (run-less) Beads task with bounded evidence.
+
+    Mirrors update_task's ownership CAS but targets the closed status and
+    appends the reason to the task notes as the completion evidence. Tasks
+    bound to a workflow run are closed by complete_run instead, which also
+    records the verified run receipt.
+    """
+    if not TASK_ID.fullmatch(task_id):
+        raise ValueError("use a valid Beads task ID")
+    if not isinstance(principal, str) or not principal:
+        raise ValueError("a Beads actor principal is required")
+    if expected_status not in _TASK_STATUSES:
+        raise ValueError("expected_status is invalid")
+    if not isinstance(expected_assignee, str) or len(expected_assignee) > 96:
+        raise ValueError("expected_assignee must be a string (empty when unassigned)")
+    reason = _bounded_text(reason, "completion reason", 4000)
+    with _writer(project_root, workspace_id, manifest_path, exclusive=True) as run:
+        current = _owned_issue(run, task_id)
+        current_assignee = current.get("assignee") or ""
+        if current.get("status") != expected_status or current_assignee != expected_assignee:
+            raise OwnershipError(
+                "Beads task changed; refresh it and retry with the current status and assignee"
+            )
+        if current.get("status") == "closed":
+            raise OwnershipError("the task is already closed")
+        current_notes = _text_value(current, "notes")
+        code, out, err = run(
+            "--actor", principal, "update", task_id,
+            "--if-status", expected_status, "--if-assignee", expected_assignee,
+            "--status", "closed", "--append-notes", reason, "--json",
+        )
+        if code == 13:
+            raise OwnershipError("Beads task ownership or status changed before completion")
+        if code:
+            raise OwnershipError(f"Beads close failed (exit {code}): {(err or out)[-1000:]}")
+        updated = _owned_issue(run, task_id)
+        if updated.get("status") != "closed":
+            raise RuntimeError("Beads did not confirm the task closure")
+        if _text_value(updated, "notes") != (current_notes + "\n" if current_notes else "") + reason:
+            raise RuntimeError("Beads did not record the completion evidence")
+        return {"changed": True, "task": _task_projection(updated, detailed=True)}
+
 def _dependency_rows(run: Callable[..., Any], task_id: str) -> list[tuple[str, str]]:
     code, out, err = run("dep", "list", task_id, "--json")
     if code:

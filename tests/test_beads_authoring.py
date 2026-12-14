@@ -967,5 +967,24 @@ class BeadsAuthoringTests(unittest.TestCase):
         ])
 
 
+
+
+class BeadsCloseTaskTests(unittest.TestCase):
+    """close_task validates its inputs before it touches the store."""
+
+    def test_close_task_rejects_invalid_inputs(self):
+        valid = "mcplab-0000000000000000"
+        with self.assertRaisesRegex(ValueError, "valid Beads task ID"):
+            beads.close_task(Path("/tmp/x"), "ws", "-invalid", "principal",
+                             reason="done", expected_status="open", expected_assignee="")
+        with self.assertRaisesRegex(ValueError, "principal is required"):
+            beads.close_task(Path("/tmp/x"), "ws", valid, "",
+                             reason="done", expected_status="open", expected_assignee="")
+        with self.assertRaisesRegex(ValueError, "expected_status is invalid"):
+            beads.close_task(Path("/tmp/x"), "ws", valid, "principal",
+                             reason="done", expected_status="bogus", expected_assignee="")
+        with self.assertRaisesRegex(ValueError, "expected_assignee must be a string"):
+            beads.close_task(Path("/tmp/x"), "ws", valid, "principal",
+                             reason="done", expected_status="open", expected_assignee="x" * 97)
 if __name__ == "__main__":
     unittest.main()
