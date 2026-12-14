@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.7] - 2026-12-14
 
 ### Added
 - Git project lifecycle management. A new Project Manager module
@@ -28,6 +28,21 @@ the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
   repository into the managed catalog preserving history, branches and tags,
   idempotently and without touching the source; `project_move` relocates a
   registered project and re-registers it. Exposed as MCP tools and CLI.
+
+### Fixed
+- Process runner separates the stop-phase budget from the leader deadline and
+  detects leader exit before the deadline check, so a leader that exits at the
+  timeout boundary no longer burns the whole stop budget.
+- SSH host-key pinning is bound to the target's host/port record
+  (`ssh-keygen -F`) and fails loudly when a pin exists without known_hosts.
+- Broker worker lifecycle: cancellation state is restored only for an
+  unfinished worker, predecessors are deleted after a successful launch,
+  staging happens inside the try block, and consumed results are evicted
+  before unconsumed ones.
+- `move_project` moves first and rolls the registration back on failure;
+  `import_repository` verifies the destination origin for URL sources and
+  rolls back when history is lost.
+- Orchestrator readiness comment is aligned with `_READY_FILTER`.
 
 ## [0.2.6] - 2026-12-12
 
