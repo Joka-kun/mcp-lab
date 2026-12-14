@@ -10,7 +10,7 @@ from mcp_lab._process import git_environment, run_bounded_process
 
 def run_git(
     cwd: Path, home: Path, *args: str, environment: dict[str, str] | None = None,
-    exact_text: bool = False,
+    exact_text: bool = False, max_output_bytes: int = 65536,
 ) -> str:
     executable = shutil.which("git", path=os.defpath)
     if executable is None:
@@ -20,7 +20,7 @@ def run_git(
         cwd=cwd,
         environment=git_environment(home) | (environment or {}),
         timeout_seconds=120,
-        max_total_output_bytes=65536,
+        max_total_output_bytes=max_output_bytes,
         stdout_errors="strict" if exact_text else "replace",
     )
     if result.returncode:

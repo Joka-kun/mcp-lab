@@ -196,13 +196,37 @@ def _parse_cat_file_batch(batch: str, blob_shas: list[str]) -> dict[str, str]:
     return result
 
 
-def preview_run(run_id: str) -> dict[str, Any]:
-    """Return a read-only summary of the exact verified candidate tree."""
+def preview_run(
+    run_id: str, *, page_offset: int | None = None,
+    expected_payload_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Return a summary or a bounded page of the approved candidate patch."""
+    _validate_export_page(page_offset, expected_payload_sha256)
     with _locked_run(run_id) as (directory, run):
         if run.get("status") != "verified":
             raise ValueError("the workflow must pass verification before preview")
+        if page_offset is not None:
+            review = run.get("review") or {}
+            latest_tree = (run.get("attempts") or [{}])[-1].get("verified_tree")
+            if (
+                review.get("decision") != "approved"
+                or not isinstance(latest_tree, str)
+                or review.get("verified_tree") != latest_tree
+            ):
+                raise ValueError("paged preview requires an approved review of the latest verified tree")
         with _workflow_scratch(directory) as stage:
             checkout, home, patch, tree = _snapshot(directory, stage, run)
+            if page_offset is not None:
+                if tree != latest_tree:
+                    raise ValueError("preview candidate does not match the approved tree")
+                return _payload_page(
+                    _read_patch(patch), page_offset, expected_payload_sha256,
+                    format_name="patch-base64-v1", label="preview",
+                    identity={
+                        "run_id": run_id, "verified_tree": tree,
+                        "base_commit": run["base_commit"],
+                    },
+                )
             names = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "--")
             diff_stat = _git(checkout, home, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat", "--")
             try:
@@ -275,16 +299,25 @@ def _validate_export_page(offset: int | None, expected: str | None) -> None:
 def _export_page(payload: dict[str, Any], offset: int, expected: str | None) -> dict[str, Any]:
     # Revalidate the complete export on each call; no mutable cache.
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return _payload_page(
+        raw, offset, expected, format_name="json-utf8-base64-v1", label="export",
+        identity={"run_id": payload["run_id"], "verified_tree": payload["verified_tree"]},
+    )
+
+
+def _payload_page(
+    raw: bytes, offset: int, expected: str | None, *,
+    format_name: str, label: str, identity: dict[str, Any],
+) -> dict[str, Any]:
     digest = hashlib.sha256(raw).hexdigest()
     if expected is not None and expected != digest:
-        raise ValueError("export payload changed; restart from page_offset=0")
+        raise ValueError(f"{label} payload changed; restart from page_offset=0")
     if offset >= len(raw):
-        raise ValueError("page_offset is beyond the export payload")
+        raise ValueError(f"page_offset is beyond the {label} payload")
     end = min(offset + _EXPORT_PAGE_BYTES, len(raw))
     return {
-        "format": "json-utf8-base64-v1",
-        "run_id": payload["run_id"],
-        "verified_tree": payload["verified_tree"],
+        "format": format_name,
+        **identity,
         "payload_sha256": digest,
         "total_bytes": len(raw),
         "offset": offset,

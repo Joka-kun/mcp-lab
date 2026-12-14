@@ -680,6 +680,7 @@ def _owned_issue(run: Callable[..., Any], task_id: str) -> dict[str, Any]:
 def claim(
     project_root: Path, workspace_id: str, task_id: str, principal: str, *,
     manifest_path: Path | None = None,
+    allow_same_owner: bool = True,
 ) -> dict[str, Any]:
     """Own a Beads task for one principal with the native claim primitive.
 
@@ -692,10 +693,19 @@ def claim(
         raise ValueError("use a valid Beads task ID")
     if not isinstance(principal, str) or not principal:
         raise ValueError("a claim principal is required")
-    with _writer(project_root, workspace_id, manifest_path) as run:
-        code, _, _ = run("--actor", principal, "update", task_id, "--claim", "--json")
-        if code == 0:
-            return {"status": "claimed", "owner": principal}
+    # A multiplexed MCP channel is not a logical session. Do not let a
+    # second caller rotate a live owner's attempt merely by sharing its
+    # transport principal. Hold the existing exclusive workspace lock
+    # across inspection and claim; legacy internal callers retain semantics.
+    with _writer(project_root, workspace_id, manifest_path, exclusive=not allow_same_owner) as run:
+        same_live_owner = False
+        if not allow_same_owner:
+            issue = _owned_issue(run, task_id)
+            same_live_owner = issue.get("status") == "in_progress" and issue.get("assignee") == principal
+        if not same_live_owner:
+            code, _, _ = run("--actor", principal, "update", task_id, "--claim", "--json")
+            if code == 0:
+                return {"status": "claimed", "owner": principal}
         code, out, _ = run("reclaim", "--id", task_id, "--older-than", "0s", "--json")
         if code == 0:
             try:

@@ -3,16 +3,26 @@
 set -Eeuo pipefail
 
 INCLUDE_BROKER=false
+CONFIRM=false
+EXPECTED_HEAD=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --confirm) CONFIRM=true ;;
         --include-broker) INCLUDE_BROKER=true ;;
-        *) echo "Unknown argument: $1" >&2; echo "Usage: scripts/compose-update.sh --confirm [--include-broker]" >&2; exit 2 ;;
+        --expected-head)
+            if [[ $# -lt 2 || -n "$EXPECTED_HEAD" || ! "$2" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+                echo "--expected-head requires one full Git commit SHA" >&2
+                exit 2
+            fi
+            EXPECTED_HEAD="$2"
+            shift
+            ;;
+        *) echo "Unknown argument: $1" >&2; echo "Usage: scripts/compose-update.sh --confirm [--include-broker] [--expected-head SHA]" >&2; exit 2 ;;
     esac
     shift
 done
 if [[ "${CONFIRM:-}" != true ]]; then
-    echo "Usage: scripts/compose-update.sh --confirm [--include-broker]" >&2
+    echo "Usage: scripts/compose-update.sh --confirm [--include-broker] [--expected-head SHA]" >&2
     echo "Builds the local Compose image, verifies it on disposable state, snapshots the active state, then updates or restores the previous image and state." >&2
     echo "With --include-broker: also updates the Host Execution Broker source and restarts its service." >&2
     exit 2
@@ -43,6 +53,25 @@ if ! flock -n 9; then
     exit 2
 fi
 
+# Check persistent source drift; this is not an immutable build context.
+require_expected_head() {
+    [[ -z "$EXPECTED_HEAD" ]] && return 0
+    local checkout current changes
+    if ! checkout="$(git -C "$root" rev-parse --show-toplevel)" ||
+       [[ "$checkout" != "$root" ]] ||
+       ! current="$(git -C "$root" rev-parse --verify 'HEAD^{commit}')" ||
+       [[ "$current" != "$EXPECTED_HEAD" ]]; then
+        echo "Expected Git HEAD $EXPECTED_HEAD does not match the rollout checkout" >&2
+        return 1
+    fi
+    if ! changes="$(GIT_OPTIONAL_LOCKS=0 git -C "$root" status --porcelain --untracked-files=normal --ignore-submodules=none)" ||
+       [[ -n "$changes" ]]; then
+        echo "Guarded rollout requires a clean Git checkout" >&2
+        return 1
+    fi
+}
+
+require_expected_head || exit 1
 "${compose[@]}" config --quiet
 # A tunnel or stdio launcher may run outside the checkout. Verify persistent
 # file selections from an unrelated directory before changing the deployment.
@@ -72,6 +101,41 @@ if [[ -n "$container" ]]; then
 else
     baseline_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
 fi
+# The Compose sidecar shares the immutable Core image. Never run the legacy
+# host-systemd update against this topology or proceed from a mismatched pair.
+sidecar=false
+services="$("${compose[@]}" config --services)"
+if grep -Fxq broker <<<"$services"; then
+    sidecar=true
+    if [[ "$INCLUDE_BROKER" == true ]]; then
+        echo "Legacy --include-broker is not supported with a Compose Broker" >&2
+        exit 1
+    fi
+    broker_container="$("${compose[@]}" ps --all -q broker)"
+    if [[ -z "$container" || -z "$broker_container" ]]; then
+        echo "Compose Core and Broker containers must both exist before update" >&2
+        exit 1
+    fi
+    broker_image="$(docker inspect --format '{{.Image}}' "$broker_container")"
+    if [[ "$broker_image" != "$baseline_id" ]]; then
+        echo "Compose Core and Broker image identities differ; refusing update" >&2
+        exit 1
+    fi
+    broker_health="$(docker inspect --format '{{.State.Health.Status}}' "$broker_container")"
+    if [[ "$broker_health" != healthy ]]; then
+        echo "Compose Broker is not healthy; refusing update" >&2
+        exit 1
+    fi
+    if ! "${compose[@]}" exec -T mcp /opt/mcp-lab/.venv/bin/python -c '
+from mcp_lab.broker import query_broker_capacity
+capacity = query_broker_capacity()
+if not capacity or capacity.get("status") != "ok" or capacity.get("current", {}).get("workers") != 0:
+    raise SystemExit(1)
+'; then
+        echo "Compose Broker is busy or unreachable; refusing update" >&2
+        exit 1
+    fi
+fi
 stamp="$(date -u +%Y%m%dT%H%M%S%NZ)"
 rollback_ref="mcp-lab:rollback"
 backup_path="$state_root/upgrade-backup-$stamp"
@@ -79,6 +143,9 @@ baseline_tagged=false
 snapshot_ready=false
 stop_attempted=false
 core_stopped=false
+broker_stop_attempted=false
+broker_stopped=false
+broker_db_backup="$backup_path-broker"
 broker_backup_path="$state_root/broker-backup-$stamp"
 broker_source="$root/src/mcp_lab"
 broker_target="/var/lib/mcp-lab/broker/src/mcp_lab"
@@ -191,6 +258,9 @@ record = {
     "baseline_image_id": sys.argv[2],
     "candidate_image_id": sys.argv[3],
     "backup": sys.argv[4],
+    "requested_git_sha": sys.argv[6] or None,
+    "verified_git_sha": sys.argv[6] if sys.argv[1] == "updated" and sys.argv[6] else None,
+    "broker_backup": sys.argv[4] + "-broker" if sys.argv[7] == "true" else None,
 }
 fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
 try:
@@ -203,7 +273,7 @@ try:
 finally:
     if fd >= 0:
         os.close(fd)
-' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl"
+' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl" "$EXPECTED_HEAD" "$sidecar"
 }
 
 stop_core() {
@@ -219,9 +289,124 @@ stop_core() {
     done
 }
 
+# Both services must be stopped before snapshot or restore.
+broker_database() {
+    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -c '
+import hashlib, os, shutil, sqlite3, stat, sys, tempfile
+from contextlib import closing
+from pathlib import Path
+action, destination, stamp = sys.argv[1:]
+root = Path(os.environ["MCP_LAB_STATE_DIR"]).parent
+bundle = Path(destination)
+data = root / "broker"
+db = data / "broker.sqlite3"
+if bundle.parent != root or data.is_symlink() or not data.is_dir():
+    raise ValueError("unexpected Broker state root")
+def regular(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        raise ValueError("unsafe Broker state file: " + path.name)
+def digest(path):
+    regular(path)
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+def check(path):
+    regular(path)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        if conn.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise ValueError("Broker SQLite integrity check failed")
+        if conn.execute("SELECT COUNT(*) FROM broker_reservations").fetchone()[0]:
+            raise ValueError("Broker still has active reservations")
+        if conn.execute("SELECT COUNT(*) FROM broker_intents WHERE state = ?", ("running",)).fetchone()[0]:
+            raise ValueError("Broker still has running intents")
+if action == "backup":
+    regular(db)
+    if bundle.exists() or bundle.is_symlink():
+        raise ValueError("Broker backup already exists")
+    with tempfile.TemporaryDirectory(dir=root) as temporary:
+        stage = Path(temporary) / "bundle"
+        stage.mkdir(mode=0o700)
+        target = stage / "broker.sqlite3"
+        target.touch(mode=0o600)
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as source, closing(sqlite3.connect(target)) as target_db:
+            source.backup(target_db)
+        check(target)
+        receipt = stage / "sha256"
+        receipt.touch(mode=0o600)
+        receipt.write_text(digest(target), encoding="ascii")
+        stage.rename(bundle)
+elif action == "restore":
+    if bundle.is_symlink() or not bundle.is_dir():
+        raise ValueError("missing Broker backup")
+    receipt = bundle / "sha256"
+    regular(receipt)
+    snapshot = bundle / "broker.sqlite3"
+    if receipt.read_text(encoding="ascii") != digest(snapshot):
+        raise ValueError("Broker backup checksum mismatch")
+    check(snapshot)
+    failed = root / ("broker-candidate-failed-" + stamp)
+    paths = [data / name for name in ("broker.sqlite3", "broker.sqlite3-wal", "broker.sqlite3-shm", "broker.sqlite3-journal")]
+    for path in paths:
+        if path.exists() or path.is_symlink():
+            regular(path)
+    with tempfile.TemporaryDirectory(dir=data) as temporary:
+        restored = Path(temporary) / "broker.sqlite3"
+        restored.touch(mode=0o600)
+        shutil.copyfile(snapshot, restored)
+        check(restored)
+        failed.mkdir(mode=0o700)
+        for path in paths:
+            if path.exists():
+                path.rename(failed / path.name)
+        os.replace(restored, db)
+else:
+    raise ValueError("invalid Broker snapshot operation")
+' "$1" "$broker_db_backup" "$stamp"
+}
+
+stop_sidecar() {
+    local containers id status
+    "${compose[@]}" stop broker || return
+    containers="$("${compose[@]}" ps --all -q broker)" || return
+    for id in $containers; do
+        status="$(docker inspect --format '{{.State.Status}}' "$id")" || return
+        case "$status" in
+            created|exited|dead) ;;
+            *) echo "Broker is not stopped ($status); refusing state changes" >&2; return 1 ;;
+        esac
+    done
+}
+
+start_services() {
+    local expected="$1" service id
+    shift
+    if [[ "$sidecar" == true ]]; then
+        "${compose[@]}" up -d --no-deps "$@" --wait --wait-timeout 60 broker || return
+    fi
+    "${compose[@]}" up -d --no-deps "$@" mcp || return
+    if [[ "$sidecar" == true ]]; then
+        for service in mcp broker; do
+            id="$("${compose[@]}" ps --all -q "$service")" || return
+            [[ -n "$id" && "$(docker inspect --format '{{.Image}}' "$id")" == "$expected" ]] || return 1
+        done
+        "${compose[@]}" exec -T mcp /opt/mcp-lab/.venv/bin/python -c '
+from mcp_lab.broker import query_broker_capacity
+capacity = query_broker_capacity()
+if not capacity or capacity.get("status") != "ok":
+    raise SystemExit(1)
+' || return
+    fi
+}
+
 rollback_state() {
     stop_core || return
+    if [[ "$sidecar" == true ]]; then
+        stop_sidecar || return
+    fi
     docker tag "$baseline_id" "$image_ref" || return
+    if [[ "$sidecar" == true ]]; then
+        broker_database restore || return
+    fi
     "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh mcp -eu -c '
         backup=$2
         failed="${MCP_LAB_STATE_DIR}-candidate-failed-$1"
@@ -232,7 +417,7 @@ rollback_state() {
         mv "$MCP_LAB_STATE_DIR" "$failed"
         mcp-lab backup restore "$backup"
     ' sh "$stamp" "$backup_path" || return
-    "${compose[@]}" up -d --no-deps --force-recreate mcp || return
+    start_services "$baseline_id" --force-recreate || return
     "${compose[@]}" exec -T mcp mcp-lab status >/dev/null || return
     record_audit rolled_back || echo "warning: rollback succeeded but its local audit entry could not be written" >&2
     printf 'Restored baseline image %s and state snapshot %s\n' "$baseline_id" "$backup_path"
@@ -247,7 +432,11 @@ recover_on_error() {
         fi
     elif [[ "$baseline_tagged" == true ]]; then
         docker tag "$baseline_id" "$image_ref" || true
-        if [[ "$stop_attempted" != true || "$core_stopped" == true ]]; then
+        if [[ "$broker_stop_attempted" == true && "$broker_stopped" != true ]]; then
+            echo "Broker stop could not be verified; refusing automatic restart or state changes" >&2
+        elif [[ "$broker_stopped" == true ]]; then
+            start_services "$baseline_id" || echo "Baseline pair restart failed" >&2
+        elif [[ "$stop_attempted" != true || "$core_stopped" == true ]]; then
             "${compose[@]}" up -d --no-deps mcp || true
         else
             echo "Core stop could not be verified; refusing automatic restart or state changes" >&2
@@ -261,36 +450,84 @@ trap 'recover_on_error "$?"' ERR
 trap 'recover_on_error 130' INT
 trap 'recover_on_error 143' TERM
 
+# Recheck after deployment preflight, before retag/build.
+require_expected_head || exit 1
 docker tag "$baseline_id" "$rollback_ref"
 baseline_tagged=true
 # Stamp the candidate image with the checkout revision it is built from.
-export MCP_LAB_GIT_SHA="$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+export MCP_LAB_GIT_SHA="${EXPECTED_HEAD:-$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)}"
 "${compose[@]}" build mcp
 candidate_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
 if [[ "$candidate_id" == "$baseline_id" ]]; then
     echo "candidate image is identical to the installed image" >&2
     exit 1
 fi
+# Source drift before stop needs only tag restoration, not live rollback.
+guard_after_build() {
+    if ! require_expected_head; then
+        docker tag "$baseline_id" "$image_ref" ||
+            echo "Could not restore the original image tag; retained $rollback_ref" >&2
+        exit 1
+    fi
+}
+guard_after_build
 MCP_LAB_BASELINE_IMAGE="$baseline_id" \
 MCP_LAB_CANDIDATE_IMAGE="$candidate_id" \
     "$root/scripts/ci/accept_upgrade.sh"
+guard_after_build
 
 # A Compose one-shot uses the persistent named volume, so it remains mounted
 # even when the long-lived MCP service has no connected stdio client.
 stop_attempted=true
 stop_core
 core_stopped=true
+if [[ "$sidecar" == true ]]; then
+    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -c '
+from mcp_lab.broker import query_broker_capacity
+capacity = query_broker_capacity()
+if not capacity or capacity.get("status") != "ok" or capacity.get("current", {}).get("workers") != 0:
+    raise SystemExit(1)
+'
+    broker_stop_attempted=true
+    stop_sidecar
+    broker_stopped=true
+fi
 "${compose[@]}" run --rm --no-deps mcp backup create "$backup_path"
 "${compose[@]}" run --rm --no-deps mcp backup verify "$backup_path" >/dev/null
+if [[ "$sidecar" == true ]]; then
+    broker_database backup
+fi
 snapshot_ready=true
 
 # Update broker BEFORE updating Core (Core is stopped at this point,
 # broker is independent and can be safely restarted).
 update_broker
 
-"${compose[@]}" up -d --no-deps --force-recreate mcp
+start_services "$candidate_id" --force-recreate
 "${compose[@]}" exec -T mcp mcp-lab status >/dev/null
 "${compose[@]}" exec -T mcp mcp-lab components health >/dev/null
+
+if [[ -n "$EXPECTED_HEAD" ]]; then
+    # Verify the running container rather than trusting its tag or build argument.
+    "${compose[@]}" exec -T mcp /opt/mcp-lab/.venv/bin/python -c '
+import asyncio, sys
+from mcp import Client
+from mcp_lab.server import create_server
+from mcp_lab.status import lab_status_snapshot
+status = lab_status_snapshot()
+if (status.get("build_git_sha") != sys.argv[1] or status.get("core_status") != "ready"
+        or status.get("state_status") != "ready"):
+    raise SystemExit("deployed revision or readiness does not match the confirmed plan")
+async def verify_catalog():
+    required = {"dev_session_open", "dev_queue", "dev_publish_preview", "dev_submit_patch", "dev_review"}
+    for profile in ({}, {"read_only": True}, {"project_management": True}):
+        async with Client(create_server(**profile)) as client:
+            tools = {tool.name for tool in (await client.list_tools()).tools}
+            if not required.issubset(tools):
+                raise SystemExit("incomplete MCP developer catalog")
+asyncio.run(asyncio.wait_for(verify_catalog(), timeout=45))
+' "$EXPECTED_HEAD"
+fi
 
 record_audit updated || echo "warning: update succeeded but its local audit entry could not be written" >&2
 
@@ -300,6 +537,9 @@ if [[ "$INCLUDE_BROKER" == true ]]; then
     printf 'Updated Broker source: %s -> %s\n' "$broker_target" "$broker_source"
 fi
 printf 'Rollback image: %s\nState backup: %s\n' "$rollback_ref" "$backup_path"
+if [[ "$sidecar" == true ]]; then
+    printf 'Broker SQLite backup: %s\n' "$broker_db_backup"
+fi
 if [[ "$INCLUDE_BROKER" == true ]]; then
     printf 'Broker backup: %s\n' "$broker_backup_path"
 fi

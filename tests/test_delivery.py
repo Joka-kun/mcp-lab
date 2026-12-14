@@ -65,6 +65,72 @@ class DeliveryPreviewTests(unittest.TestCase):
         self.assertFalse(result["publication_started"])
 
 
+    def test_paged_preview_reconstructs_approved_patch_and_rejects_stale_pages(self):
+        tree = "b" * 40
+        run = {
+            "status": "verified", "workspace_id": "workspace-1",
+            "base_commit": "c" * 40, "attempts": [{"verified_tree": tree}],
+            "review": {"decision": "approved", "verified_tree": tree},
+        }
+        raw = ("+Русский текст 😀\n" * 2500).encode("utf-8")
+
+        @contextmanager
+        def locked(_run_id):
+            yield Path("/tmp/preview-run"), run
+
+        @contextmanager
+        def scratch(_directory):
+            yield Path("/tmp/preview-scratch")
+
+        with (
+            patch("mcp_lab.delivery._locked_run", locked),
+            patch("mcp_lab.delivery._workflow_scratch", scratch),
+            patch("mcp_lab.delivery._snapshot", return_value=(
+                Path("/tmp/checkout"), Path("/tmp/home"), Path("/tmp/patch"), tree,
+            )),
+            patch("mcp_lab.delivery._read_patch", return_value=raw) as read_patch,
+            patch("mcp_lab.delivery._git") as git,
+            patch("mcp_lab.delivery._save") as save,
+        ):
+            page = delivery.preview_run("a" * 32, page_offset=0)
+            digest = page["payload_sha256"]
+            chunks = []
+            while True:
+                self.assertEqual(page["format"], "patch-base64-v1")
+                self.assertEqual(page["base_commit"], run["base_commit"])
+                self.assertEqual(page["verified_tree"], tree)
+                self.assertEqual(page["payload_sha256"], digest)
+                self.assertEqual(page["total_bytes"], len(raw))
+                self.assertEqual(page["offset"], sum(map(len, chunks)))
+                chunk = base64.b64decode(page["data"], validate=True)
+                self.assertLessEqual(len(chunk), 8192)
+                chunks.append(chunk)
+                if page["next_offset"] is None:
+                    break
+                page = delivery.preview_run(
+                    "a" * 32, page_offset=page["next_offset"],
+                    expected_payload_sha256=digest,
+                )
+            self.assertEqual(b"".join(chunks), raw)
+            self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
+            for kwargs in (
+                {"page_offset": 1}, {"page_offset": 8192},
+                {"page_offset": 8192, "expected_payload_sha256": "0" * 64},
+                {"page_offset": 8192 * 100, "expected_payload_sha256": digest},
+            ):
+                with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                    delivery.preview_run("a" * 32, **kwargs)
+            read_patch.return_value = raw + b"x"
+            with self.assertRaisesRegex(ValueError, "payload changed"):
+                delivery.preview_run("a" * 32, page_offset=8192,
+                                     expected_payload_sha256=digest)
+            run["review"]["verified_tree"] = "d" * 40
+            with self.assertRaisesRegex(ValueError, "approved review"):
+                delivery.preview_run("a" * 32, page_offset=0)
+            git.assert_not_called()
+            save.assert_not_called()
+
+
 class DeliveryLocalPublishTests(unittest.TestCase):
     def test_local_publication_is_attempt_bound_and_receipt_idempotent(self):
         run_id = "a" * 32

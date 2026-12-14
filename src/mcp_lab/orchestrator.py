@@ -955,30 +955,79 @@ def _validate_slot_count(jobs: int) -> int:
     return jobs
 
 
-def _budgets_for(run_id: str) -> tuple[int, float]:
-    """The run's declared memory and CPU budgets, or the shared defaults.
+def _run_budgets(run: dict[str, Any]) -> tuple[int, float]:
+    memory = RUN_MEMORY_BYTES
+    declared = run.get("resource_memory_bytes")
+    if type(declared) is int and declared > 0:
+        memory = declared
+    cpus = float(RUN_CPUS)
+    declared_cpus = run.get("resource_cpus")
+    if type(declared_cpus) in (int, float) and declared_cpus > 0:
+        cpus = float(declared_cpus)
+    return memory, cpus
 
-    A single store read serves both budgets, so dispatching a candidate
-    run never pays two loads for the same record.
-    """
+
+def _budgets_for(run_id: str) -> tuple[int, float]:
+    """Load both budgets from the same run record."""
     try:
-        run = run_store.load(Path("runs") / run_id)
-        memory = RUN_MEMORY_BYTES
-        declared = run.get("resource_memory_bytes")
-        if isinstance(declared, int) and not isinstance(declared, bool) and declared > 0:
-            memory = declared
-        cpus = float(RUN_CPUS)
-        declared_cpus = run.get("resource_cpus")
-        if (
-            isinstance(declared_cpus, (int, float))
-            and not isinstance(declared_cpus, bool)
-            and declared_cpus > 0
-        ):
-            cpus = float(declared_cpus)
-        return memory, cpus
+        return _run_budgets(run_store.load(Path("runs") / run_id))
     except (OSError, ValueError, RuntimeError):
         return RUN_MEMORY_BYTES, float(RUN_CPUS)
 
+
+def _broker_hard_limits(snapshot: dict[str, Any] | None) -> tuple[float, int, int] | None:
+    if not isinstance(snapshot, dict) or snapshot.get("status") != "ok":
+        return None
+    limits = snapshot.get("limits")
+    if not isinstance(limits, dict):
+        return None
+    cpu, memory, pids = (limits.get(k) for k in (
+        "max_total_cpus", "max_total_memory_bytes", "max_total_pids",
+    ))
+    if (type(cpu) not in (int, float) or not 0 < cpu < float("inf")
+            or type(memory) is not int or memory <= 0
+            or type(pids) is not int or pids <= 0):
+        return None
+    return float(cpu), memory, pids
+
+
+def _impossible_budget(limits: tuple[float, int, int] | None, memory: int, cpus: float) -> str | None:
+    if limits is None:
+        return None
+    max_cpu, max_memory, max_pids = limits
+    if cpus > max_cpu:
+        return "CPU budget exceeds Broker maximum"
+    if memory > max_memory:
+        return "memory budget exceeds Broker maximum"
+    if RUN_PIDS_LIMIT > max_pids:
+        return "PID budget exceeds Broker maximum"
+    return None
+
+
+def _fail_impossible_queued(run_id: str) -> bool:
+    """Classify a queued request without launching a worker or using an advisory snapshot."""
+    from mcp_lab.broker import query_broker_capacity
+
+    with _locked_run(run_id) as (directory, run):
+        if run["status"] != "queued":
+            return False
+        previous_wait = run.get("dispatch_wait") or {}
+        if run.get("beads_admission") and _wait_for_beads(directory, run, defer=True):
+            return False
+        memory, cpus = _run_budgets(run)
+        reason = _impossible_budget(_broker_hard_limits(query_broker_capacity()), memory, cpus)
+        if reason is None:
+            return False
+        run["status"] = "failed"
+        run["error"] = f"resource request is impossible: {reason}"
+        # The existing admission marker selects the newer saved pending patch
+        # on explicit retry; keep it when no attempt has consumed that patch.
+        if previous_wait.get("reason") == "broker_admission":
+            run["dispatch_wait"] = previous_wait
+        else:
+            run.pop("dispatch_wait", None)
+        _save(directory, run)
+        return True
 
 
 def _broker_dispatch_budget(snapshot: dict[str, Any]) -> tuple[int, float, int] | None:
@@ -1167,7 +1216,11 @@ def work_queue(
                     # if the coordinator had 4 workers active and broker reported
                     # 4 available slots (total capacity 8), it would stop instead
                     # of dispatching 4 MORE workers that the broker can accept.
+                    hard_limits = _broker_hard_limits(snapshot)
+                    if once and not active and broker_slots == 0 and hard_limits is None:
+                        return int(failed)
                     dispatched_this_cycle = 0
+                    rejected: set[str] = set()
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
@@ -1175,7 +1228,10 @@ def work_queue(
                     while not stopping:
                         if len(active) >= fd_slots or (desired and len(active) >= desired):
                             break
-                        if broker_slots is not None and dispatched_this_cycle >= broker_slots:
+                        slots_exhausted = broker_slots is not None and dispatched_this_cycle >= broker_slots
+                        # Even with no free slots, a hard-impossible request can
+                        # be classified without reserving or starting a worker.
+                        if slots_exhausted and (active or hard_limits is None):
                             break
                         if deferred:
                             # Skipped runs regain priority before new ones,
@@ -1190,24 +1246,29 @@ def work_queue(
                                 break
                         else:
                             break
-                        if run_id in skipped or run_id in active:
+                        if run_id in skipped or run_id in active or run_id in rejected:
                             continue
                         budget, cpus = _budgets_for(run_id)
+                        if _impossible_budget(hard_limits, budget, cpus) is not None:
+                            try:
+                                if _fail_impossible_queued(run_id):
+                                    rejected.add(run_id)
+                                    failed = True
+                                    continue
+                            except RunBusyError:
+                                pass
+                            except (OSError, ValueError, RuntimeError) as exc:
+                                failed = True
+                                print(f"{run_id}: {exc}", file=sys.stderr)
+                            # Stale/unknown limits or a busy run: never bypass
+                            # the normal host and Broker admission gates.
+                            skipped[run_id] = None
+                            continue
                         fits_broker = (
-                            (broker_cpu is None or broker_cpu >= cpus)
+                            not slots_exhausted
+                            and (broker_cpu is None or broker_cpu >= cpus)
                             and (broker_memory is None or broker_memory >= budget)
                         )
-                        # Let the authoritative Broker classify permanently
-                        # impossible requests rather than deferring them forever.
-                        limits = snapshot.get("limits", {}) if isinstance(snapshot, dict) else {}
-                        if not fits_broker and isinstance(limits, dict):
-                            cpu_limit = limits.get("max_total_cpus")
-                            memory_limit = limits.get("max_total_memory_bytes")
-                            if (
-                                (type(cpu_limit) in (int, float) and cpus > cpu_limit)
-                                or (type(memory_limit) is int and budget > memory_limit)
-                            ):
-                                fits_broker = True
                         if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES and fits_broker:
                             active[run_id] = (
                                 budget, cpus, time.monotonic() + _REPORT_LAG_SECONDS,

@@ -70,6 +70,7 @@ _DEV_READ_TOOLS = {
     "dev_queue",
 }
 _DEV_WRITE_TOOLS = {
+    "dev_session_open",
     "dev_claim",
     "dev_submit_patch",
     "dev_review",
@@ -141,7 +142,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     status_data = unwrap_result(status)
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 9)
+                    self.assertEqual(status_data["mcp_interface_version"], 10)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)
@@ -177,6 +178,17 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(queue_data["running"], 0)
                     self.assertIsInstance(queue_data["worker_capacity"], int)
                     self.assertEqual(queue_data["recent_runs"], [])
+                    subprocess.run(["git", "init", "-q", workspace], check=True, timeout=10)
+                    subprocess.run(["git", "-C", workspace, "-c", "user.name=Lab", "-c",
+                                    "user.email=lab@example.org", "commit", "--allow-empty", "-qm", "base"],
+                                   check=True, timeout=10)
+                    scoped_queue = await client.call_tool(
+                        "dev_queue", {"workspace_id": workspace_data.id, "limit": 1},
+                    )
+                    scoped_data = unwrap_result(scoped_queue)
+                    self.assertEqual(scoped_data["workspace_id"], workspace_data.id)
+                    self.assertEqual(scoped_data["candidates"], [])
+                    self.assertIsNone(scoped_data["next_cursor"])
 
     async def test_local_project_attachment_is_idempotent_and_preserves_checkout(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as directory:
@@ -396,6 +408,63 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         {unwrap_result(result)["run_id"] for result in results}, {"r1", "r2"},
                     )
 
+    async def test_logical_sessions_are_distinct_and_thread_scoped(self):
+        from mcp_lab import developer
+
+        async with Client(create_server()) as client:
+            sessions = [
+                unwrap_result(result) for result in await asyncio.gather(*(
+                    client.call_tool("dev_session_open", {}) for _ in range(100)
+                ))
+            ]
+            self.assertEqual(len({item["session_id"] for item in sessions}), 100)
+            self.assertEqual(len({item["session_token"] for item in sessions}), 100)
+            first, second = sessions[:2]
+            legacy = developer.server_principal()
+
+            def observed(*args):
+                return {"principal": developer.server_principal()}
+
+            with patch("mcp_lab.developer.submit_patch", side_effect=observed):
+                async def submit(session):
+                    args = {"run_id": "r1", "attempt_id": "attempt", "patch": "diff --git a/x b/x"}
+                    if session is not None:
+                        args["session_token"] = session["session_token"]
+                    return unwrap_result(await client.call_tool("dev_submit_patch", args))
+
+                results = await asyncio.gather(submit(first), submit(second), submit(None))
+                self.assertEqual([item["principal"] for item in results],
+                                 [first["session_id"], second["session_id"], legacy])
+                bad = first["session_token"][:-1] + ("1" if first["session_token"][-1] == "0" else "0")
+                forged = await client.call_tool("dev_submit_patch", {
+                    "run_id": "r1", "attempt_id": "attempt", "patch": "diff --git a/x b/x",
+                    "session_token": bad,
+                })
+                self.assertTrue(forged.is_error)
+                self.assertNotIn(bad, str(forged.content))
+
+            run = {"beads_principal": first["session_id"], "beads_attempt": "attempt"}
+            with patch("mcp_lab.developer.get_run", return_value=run):
+                for session in (second, None):
+                    args = {"run_id": "a" * 32, "attempt_id": "attempt", "patch": "diff --git a/x b/x"}
+                    if session is not None:
+                        args["session_token"] = session["session_token"]
+                    self.assertTrue((await client.call_tool("dev_submit_patch", args)).is_error)
+            self.assertEqual(developer.server_principal(), legacy)
+
+        for profile in ({"read_only": True}, {"project_management": True}):
+            async with Client(create_server(**profile)) as client:
+                self.assertTrue((await client.call_tool("dev_session_open", {})).is_error)
+
+    async def test_session_token_is_invalid_after_process_key_changes(self):
+        from mcp_lab import developer
+
+        issued = developer.open_agent_session()
+        with patch.object(developer, "_SESSION_KEY", b"new-key" * 4):
+            with self.assertRaisesRegex(ValueError, "invalid or expired"):
+                with developer.session_scope(issued["session_token"]):
+                    self.fail("expired session accepted")
+
     async def test_dev_tools_delegate_to_the_developer_services(self):
         with tempfile.TemporaryDirectory() as state_dir:
             with patch.dict(
@@ -435,6 +504,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         claim.assert_called_once_with(
                             "t1", "w1", principal, "img", ["pytest"],
                             agent_id="agent-a", spec_change="my-change", project_id="proj",
+                            allow_same_owner=False,
                             memory_bytes=1024, timeout_seconds=None,
                         )
 
@@ -818,6 +888,10 @@ if eager:
                 denied_preview = await session.call_tool("dev_publish_preview", {
                     "run_id": "0" * 32,
                 })
+                denied_paged_preview = await session.call_tool("dev_publish_preview", {
+                    "run_id": "0" * 32, "page_offset": 0,
+                })
+                self.assertTrue(denied_paged_preview.is_error)
                 denied_export = await session.call_tool("dev_publish_export", {
                     "run_id": "0" * 32, "attempt_id": "0" * 32, "confirmed": True,
                 })

@@ -356,7 +356,7 @@ def logs(root: Path, service: str | None, tail: int, follow: bool) -> None:
         raise DeployError(f"`docker compose logs` failed ({completed.returncode})")
 
 
-def update(root: Path, *, include_broker: bool = False) -> None:
+def update(root: Path, *, include_broker: bool = False, expected_head: str | None = None) -> None:
     require_docker(root)
     script = root / "scripts" / "compose-update.sh"
     if not script.is_file():
@@ -364,6 +364,8 @@ def update(root: Path, *, include_broker: bool = False) -> None:
     argv = ["bash", str(script), "--confirm"]
     if include_broker:
         argv.append("--include-broker")
+    if expected_head is not None:
+        argv.extend(("--expected-head", expected_head))
     result = _run(root, argv, timeout=BUILD_TIMEOUT_SECONDS, check=False)
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
