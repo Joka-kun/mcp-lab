@@ -12,6 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _LEADER_EXIT_POLL_SECONDS = 0.05
+# Once the leader exits and the process group is stopped, draining the
+# leader's buffered output gets its own bounded budget instead of the
+# command deadline, so a slow group teardown cannot be misreported as a
+# command timeout under load.
+_STOP_PHASE_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +260,7 @@ def run_bounded_process(
     total_bytes = 0
     deadline = time.monotonic() + timeout_seconds
     group_terminated = False
+    stop_deadline: float | None = None
 
     try:
         for name, stream in streams.items():
@@ -280,20 +286,22 @@ def run_bounded_process(
         while selector.get_map():
             if cancel_fd is not None and len(selector.get_map()) == 1 and process.poll() is not None:
                 break
-            remaining = deadline - time.monotonic()
+            # Detect leader exit before the deadline check so a leader that
+            # exits at the deadline boundary is not misreported as a timeout.
+            if not group_terminated and process.poll() is not None:
+                _terminate_process_group(process)
+                group_terminated = True
+                stop_deadline = time.monotonic() + _STOP_PHASE_SECONDS
+                continue
+            # The command deadline bounds the leader's lifetime; after the
+            # group is stopped, draining uses the separate stop-phase budget.
+            effective_deadline = stop_deadline if stop_deadline is not None else deadline
+            remaining = effective_deadline - time.monotonic()
             if remaining <= 0:
                 raise ProcessRunnerError(
                     f"timed out after {timeout_seconds:g}s",
                     kind="timeout",
                 )
-
-            # A descendant may inherit stdout/stderr after the CLI leader exits.
-            # Do not wait for those pipes until the command deadline: stop the
-            # leftover process group, then drain the leader's buffered output.
-            if not group_terminated and process.poll() is not None:
-                _terminate_process_group(process)
-                group_terminated = True
-                continue
 
             for key, _ in selector.select(min(remaining, _LEADER_EXIT_POLL_SECONDS)):
                 name = key.data
@@ -340,12 +348,17 @@ def run_bounded_process(
                     truncated[name] = True
                     del output[name][:-max_stream_output_bytes]
 
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ProcessRunnerError(
-                f"timed out after {timeout_seconds:g}s",
-                kind="timeout",
-            )
+        if group_terminated:
+            # The leader exited and the group is stopped; reaping the leader
+            # is immediate and the drain is bounded by the stop phase.
+            remaining = max(0.0, (stop_deadline or deadline) - time.monotonic())
+        else:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ProcessRunnerError(
+                    f"timed out after {timeout_seconds:g}s",
+                    kind="timeout",
+                )
         try:
             returncode = process.wait(timeout=remaining)
         except subprocess.TimeoutExpired as exc:
