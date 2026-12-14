@@ -19,6 +19,9 @@ from mcp_lab.resources import (
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}")
 _ROOTLESS_USER = re.compile(r"[0-9]{1,5}:[0-9]{1,5}")
+# Variable names become both a staged file name and a --env key, so they must
+# be simple identifiers: no path separators, '=', whitespace or control chars.
+_VAR_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 
 _BOOT = """
 import os
@@ -117,6 +120,9 @@ def launch(
         raise ValueError("rootless worker supplementary groups must be numeric GIDs in the range 0..65535")
     if rootless_groups and not rootless:
         raise ValueError("supplementary rootless worker groups require a rootless Docker daemon")
+    for key in variables:
+        if not isinstance(key, str) or not _VAR_KEY.fullmatch(key):
+            raise ValueError("worker variable names must be simple identifiers")
     memory = RUN_MEMORY_BYTES if memory_bytes is None else memory_bytes
     if not isinstance(memory, int) or isinstance(memory, bool) or memory < 1024 * 1024:
         raise ValueError("the worker memory limit must be an integer of at least 1 MiB")

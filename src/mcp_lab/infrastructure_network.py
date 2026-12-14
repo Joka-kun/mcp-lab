@@ -13,10 +13,12 @@ the routing table instead of replaying an interrupted change.
 """
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
+from mcp_lab.infrastructure_executor import ERROR_NONZERO_EXIT
 from mcp_lab.infrastructure_operations import (
     _NETWORK_CIDR,
     InfrastructureOperationError,
@@ -155,11 +157,28 @@ class NetworkAdapter:
         """Whether the output contains a route whose destination is exactly the prefix.
 
         The comparison does not rely on iproute2 selector semantics: a covering
-        or more-specific route alone never counts as this change's effect.
+        or more-specific route alone never counts as this change's effect. Both
+        sides are normalized as IP networks, so a destination with host bits
+        (``10.0.0.5/8``) matches the normalized route ``10.0.0.0/8`` that
+        ``ip route show`` prints.
         """
+        try:
+            wanted = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            wanted = None
         for line in stdout.splitlines():
             fields = line.split(maxsplit=1)
-            if fields and fields[0] == destination:
+            if not fields:
+                continue
+            candidate = fields[0]
+            if wanted is not None:
+                try:
+                    if ipaddress.ip_network(candidate, strict=False) == wanted:
+                        return True
+                    continue
+                except ValueError:
+                    pass
+            if candidate == destination:
                 return True
         return False
 
@@ -183,8 +202,16 @@ class NetworkAdapter:
                 }
             reachable = result.returncode == 0
         else:
-            payload = self._remote().execute(target, "network.connectivity", normalized)
-            reachable = payload.get("returncode", 1) == 0
+            response = self._remote().run_operation(target, "network.connectivity", normalized)
+            if response.ok:
+                reachable = True
+            elif response.error_code == ERROR_NONZERO_EXIT:
+                # A failed ping is the observation, not a transport failure.
+                reachable = False
+            else:
+                raise NetworkOperationError(
+                    f"network.connectivity failed ({response.error_code}): {response.error}"
+                )
         return {"reachable": reachable, "address": address, "operation_id": "network.connectivity"}
 
     def _route_add(

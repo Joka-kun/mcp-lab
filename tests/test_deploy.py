@@ -253,9 +253,9 @@ class DeployTests(unittest.TestCase):
 
     def test_logs_builds_fixed_argv_without_a_shell(self) -> None:
         with patch("mcp_lab.deploy.require_docker"), \
-             patch("mcp_lab.deploy.subprocess.run", return_value=result()) as run:
+             patch("mcp_lab.deploy._run", return_value=result()) as run:
             deploy.logs(self.root, "broker", 50, follow=False)
-        argv = run.call_args.args[0]
+        argv = run.call_args.args[1]
         self.assertEqual(argv[:5], ["docker", "compose", "--project-directory", str(self.root), "logs"])
         self.assertIn("--tail", argv)
         self.assertIn("50", argv)

@@ -1046,7 +1046,12 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
         with developer.session_scope(session_token):
             profile = developer.resolve_claim_profile(task_id, workspace_id, profile_id)
-            destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
+            try:
+                destinations = json.loads(os.environ.get("MCP_LAB_DELIVERY_DESTINATIONS", "{}"))
+            except ValueError as exc:
+                raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS is not valid JSON") from exc
+            if not isinstance(destinations, dict):
+                raise ValueError("MCP_LAB_DELIVERY_DESTINATIONS must be a JSON object")
             destination = destinations.get(workspace_id)
             extra = {"mcp_workflow": {"destination": destination}} if destination is not None else {}
             if "cpus" in profile:

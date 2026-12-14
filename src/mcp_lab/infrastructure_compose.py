@@ -300,6 +300,17 @@ class ComposeAdapter:
         self._executable = executable
         self._runner = runner if runner is not None else run_bounded_process
 
+    @staticmethod
+    @staticmethod
+    def _require_local(target: InfrastructureTarget | None) -> None:
+        # Compose runs ``docker compose`` against the registered project root
+        # on the local Docker engine. An ssh target would silently execute on
+        # the control-plane host instead of the target, so refuse loudly.
+        if target is not None and target.endpoint != "local":
+            raise ComposeProjectError(
+                "compose operations execute on the local Docker engine; "
+                "a remote compose target is not supported"
+            )
     def _resolve_executable(self) -> str:
         if self._executable:
             return self._executable
@@ -330,6 +341,7 @@ class ComposeAdapter:
             raise ComposeProjectError(f"{operation_id} failed ({exc.kind}): {exc}") from exc
 
     def execute(self, target: InfrastructureTarget, operation_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        self._require_local(target)
         project = get_compose_project(str(arguments.get("project", "")))
         if project is None:
             raise ComposeProjectError("compose project is not registered")
@@ -347,6 +359,7 @@ class ComposeAdapter:
 
     def snapshot(self, target: InfrastructureTarget, project_id: str) -> dict[str, Any]:
         """Return the bounded effective configuration as a recovery artifact."""
+        self._require_local(target)
         project = get_compose_project(project_id)
         if project is None:
             raise ComposeProjectError("compose project is not registered")

@@ -107,7 +107,6 @@ FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS | _PROJECT_GIT_TOOLS
     | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
-READ_ONLY_TOOL_SET = FULL_TOOL_SET
 
 
 def unwrap_result(result):
