@@ -58,7 +58,7 @@ async def main() -> None:
                 "infrastructure_reconcile",
                 "dev_claim", "dev_submit_patch", "dev_review",
                 "dev_record_publication", "dev_publish_local", "dev_task_create", "dev_task_update",
-                "dev_task_dependency", "openspec_create_change",
+                "dev_task_dependency", "dev_task_complete", "openspec_create_change",
                 "openspec_write_artifact", "openspec_archive", "codebase_index",
                 "dev_heartbeat", "dev_resume", "dev_complete", "dev_read_file", "dev_publish_preview",
                 "project_git_inspect", "project_git_branches", "project_git_history",
