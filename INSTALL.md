@@ -71,10 +71,11 @@ For CLI-only use (local workspaces, components, workflow):
 ./mcp-lab server run
 ```
 
-The wrapper materialises the pinned runtime in a machine-local directory
-(`${XDG_DATA_HOME:-~/.local/share}/mcp-lab/venv`, override with `MCP_LAB_VENV`)
-and recreates it whenever its integrity probe fails, so the same checkout can
-be used from several hosts without sharing one environment.
+The wrapper materialises the pinned runtime in a per-install machine-local
+directory (`${XDG_DATA_HOME:-~/.local/share}/mcp-lab/venv/<checkout>-<hash>`,
+override with `MCP_LAB_VENV`) and recreates it whenever its integrity probe
+fails, so independent installations on one host and the same checkout on
+several hosts never share one environment.
 
 ### Shared or NFS-mounted checkout
 
