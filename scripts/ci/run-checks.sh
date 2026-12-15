@@ -38,7 +38,13 @@ state="${MCP_LAB_CI_STATE_DIR:-$(mktemp -d)}"
 receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
 export MCP_LAB_ROOT="$root"
-export MCP_LAB_STATE_DIR="${MCP_LAB_STATE_DIR:-$root/.state/registry}"
+# Every CI run gets a fresh registry: repeat runs in one checkout must be
+# comparable and must never inherit operator state. The registry lives under the
+# run's state directory; MCP_LAB_STATE_DIR overrides it for an isolated registry.
+registry="${MCP_LAB_STATE_DIR:-$state/registry}"
+mkdir -p "$registry"
+chmod 700 "$state" "$registry"
+export MCP_LAB_STATE_DIR="$registry"
 
 # Resolve the per-install runtime the same way the ./mcp-lab wrapper does, then
 # put it on PATH so `mcp-lab` and the smoke procedures resolve the pinned build.
@@ -128,12 +134,14 @@ OPENSPEC_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["b
 CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="codebase-memory"][0])')"
 export BEADS_BIN OPENSPEC_BIN CBM_BIN
 
-# Phase 3 — initialize the root state registry so the MCP inventory smoke
-# observes a ready state. MCP_LAB_STATE_DIR is pinned to $root/.state/registry
-# above, exactly where the smoke's MCP server reads it (default_state_dir()
-# otherwise falls back to a pre-existing legacy db on the CI runner).
+# Phase 3 — initialize the fresh registry so the MCP inventory smoke observes a
+# ready state. MCP_LAB_STATE_DIR points at this run's own registry, which is also
+# what the smoke's MCP server reads; default_state_dir() would otherwise fall back
+# to a pre-existing legacy database on the host.
+registry_status=missing
+if [ -d "$MCP_LAB_STATE_DIR" ]; then registry_status=present; fi
 "$py" -c 'from mcp_lab import state; state.private_state_dir()' > /dev/null || true
-echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$([ -d "$MCP_LAB_ROOT/.state/registry" ] && echo present || echo missing)"
+echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$MCP_LAB_STATE_DIR ($registry_status)"
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
 check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
