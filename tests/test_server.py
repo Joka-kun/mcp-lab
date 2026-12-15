@@ -140,6 +140,18 @@ def _clean_root_with_manifest():
         yield root
 
 class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_stale_graph_guidance_excludes_native_error_text(self):
+        from mcp_lab.codebase import CodebaseMemoryError
+        with patch("mcp_lab.codebase.query_graph", side_effect=CodebaseMemoryError("private diagnostic")):
+            async with Client(create_server()) as client:
+                for tool, param in (("codebase_search", "query"), ("codebase_trace", "function_name")):
+                    response = await client.call_tool(tool, {
+                        "workspace_id": "workspace", "coverage_paths": ["source.py"], param: "symbol",
+                    })
+                    self.assertTrue(response.is_error)
+                    self.assertIn("codebase_status", response.content[0].text)
+                    self.assertNotIn("private diagnostic", response.content[0].text)
+
     async def test_repair_tools_require_full_profile_and_show_workspace_label(self):
         with tempfile.TemporaryDirectory() as root:
             ws = register_workspace("Example", Path(root))
@@ -638,6 +650,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         workspace_id,
                         operation="search_graph",
                         query="main",
+                        offset=0,
                         limit=5,
                         coverage_paths=("src/main.py",),
                     )

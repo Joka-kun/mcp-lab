@@ -28,6 +28,8 @@ flowchart TD
 3. Read the Beads and OpenSpec sections. Each previews ten items and indicates more. Use `dev_tasks` for the native ready list and `openspec_list` for all changes. Inspect the selected requirements through `openspec_show`. Read-only OpenSpec may still be readable. An unavailable store or failed read gives no evidence that work is absent.
 4. For code dependencies pass exact relative paths in `coverage_paths`. Only use Scout on verified coverage. Locate symbols with `codebase_search`, inspect callers and callees with `codebase_trace`, then resolve paths and confirm behavior in source and tests. On a clean checkout with a missing or stale receipt, a full connection can call `codebase_index` with the observed `expected_head_sha`. Refresh context afterward. On a dirty checkout preserve changes and use authorized reads. No agent needs to initialize a store to inspect a project.
 
+Scout accepts up to 128 covered files at a time. Search returns at most 500 native results per page. Reuse `graph_result.next_offset` until null, including when the current page is empty after coverage filtering. Trace follows up to 15 levels and returns at most 5,000 nodes. All of these ranges are visible in the MCP schema.
+
 ## Follow real work
 
 Use `dev_task_search(workspace_id, limit=0, brief=true)` for a compact inventory including closed tasks. Positive counts have no application ceiling. The default page contains 20 rows. Keep query and mode fixed, add the number of returned rows to `offset` and stop at a short page. Restart if tasks change during traversal. Native process byte and time budgets still apply. For an oversized result use compact rows, narrow the query and fetch individual details.

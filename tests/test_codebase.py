@@ -388,6 +388,25 @@ class CodebaseReceiptTests(unittest.TestCase):
         self.assertEqual(graph_result["rows"][0][2], "src/mcp_lab/components.py")
         self.assertTrue(graph_result["verified_only"])
 
+    def test_graph_accepts_native_coverage_and_page_sizes(self):
+        paths = tuple(f"unit{i}.py" for i in range(12))
+        for path in paths:
+            (self.workspace / path).write_text("pass")
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._run", return_value="codebase-memory-mcp 0.12.1"),
+            patch("mcp_lab.codebase._cbm", side_effect=self.fake_call),
+            patch("mcp_lab.codebase._scout_query", side_effect=self.fake_scout_query) as scout,
+        ):
+            index_workspace(self.product, self.workspace_id, mode="fast", coverage_paths=paths)
+            query_graph(self.product, self.workspace_id, operation="search_graph",
+                        query="component", coverage_paths=paths, limit=500, offset=120)
+            self.assertEqual(scout.call_args.args[6]["offset"], 120)
+            query_graph(self.product, self.workspace_id, operation="trace_path",
+                        function_name="component", coverage_paths=paths, limit=5000, depth=15)
+            self.assertEqual(scout.call_args.args[6]["limit"], 5000)
+
     def test_graph_search_preserves_incomplete_pagination_after_path_filtering(self):
         self.index_once()
 
@@ -417,6 +436,7 @@ class CodebaseReceiptTests(unittest.TestCase):
         graph = result["graph_result"]
         self.assertEqual(graph["returned"], 1)
         self.assertEqual(graph["unfiltered_total"], 42)
+        self.assertEqual(graph["next_offset"], 2)
         self.assertTrue(graph["unfiltered_has_more"])
         self.assertTrue(graph["has_more"])
         self.assertTrue(graph["truncated"])

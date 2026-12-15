@@ -1390,21 +1390,31 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             return developer.queue_view()
         return developer.queue_view(workspace_id=workspace_id, cursor=cursor, limit=limit)
 
+    def graph_read(workspace_id: str, **arguments: Any) -> dict[str, Any]:
+        from mcp_lab.codebase import CodebaseMemoryError, query_graph
+
+        try:
+            return query_graph(current_project_root(), workspace_id, **arguments)
+        except CodebaseMemoryError as exc:
+            raise ToolError(
+                "codebase.query_unavailable: check codebase_status with the same workspace_id and "
+                "coverage_paths. If fresh, narrow the request. Preserve dirty worktrees."
+            ) from exc
+
     @server.tool()
     def codebase_search(
         workspace_id: str,
-        query: str,
-        coverage_paths: list[str],
-        limit: int = 20,
+        query: Annotated[str, Field(min_length=1, max_length=512)],
+        coverage_paths: Annotated[list[str], Field(min_length=1, max_length=128)],
+        limit: Annotated[int, Field(strict=True, ge=1, le=500)] = 20,
+        offset: Annotated[int, Field(strict=True, ge=0)] = 0,
     ) -> dict[str, Any]:
-        """Search the fresh Codebase Memory graph only within receipt-verified files."""
-        from mcp_lab.codebase import query_graph
-
-        return query_graph(
-            current_project_root(),
+        """Search verified files. Use graph_result.next_offset until null, even after an empty filtered page."""
+        return graph_read(
             workspace_id,
             operation="search_graph",
             query=query,
+            offset=offset,
             limit=limit,
             coverage_paths=tuple(coverage_paths),
         )
@@ -1412,17 +1422,14 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     def codebase_trace(
         workspace_id: str,
-        function_name: str,
-        coverage_paths: list[str],
-        direction: str = "both",
-        depth: int = 3,
-        limit: int = 20,
+        function_name: Annotated[str, Field(min_length=1, max_length=256)],
+        coverage_paths: Annotated[list[str], Field(min_length=1, max_length=128)],
+        direction: Literal["inbound", "outbound", "both"] = "both",
+        depth: Annotated[int, Field(strict=True, ge=1, le=15)] = 3,
+        limit: Annotated[int, Field(strict=True, ge=1, le=5000)] = 20,
     ) -> dict[str, Any]:
         """Trace graph relationships for navigation; resolve source paths with codebase_search before citing."""
-        from mcp_lab.codebase import query_graph
-
-        return query_graph(
-            current_project_root(),
+        return graph_read(
             workspace_id,
             operation="trace_path",
             function_name=function_name,

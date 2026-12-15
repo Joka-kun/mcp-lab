@@ -31,3 +31,10 @@ The MCP restore operation SHALL require full access, a specific backup reference
 #### Scenario: Missing consent
 - **WHEN** a restore request omits confirmation
 - **THEN** the live registry remains unchanged
+
+### Requirement: Scout navigation across verified files
+Graph tools SHALL support the pinned upstream query ranges and return a usable search continuation after filtering rows to verified files.
+
+#### Scenario: An agent searches a multi-module area
+- **WHEN** more than eight paths have verified coverage and the native search returns another page
+- **THEN** the agent can continue from the unfiltered offset even when all rows in the current page were excluded
