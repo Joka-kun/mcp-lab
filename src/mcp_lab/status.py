@@ -12,8 +12,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version 10 adds logical sessions, candidate inventory and paged integration previews.
-MCP_INTERFACE_VERSION = 12
+# Version 14 adds owner-only update status, preview, apply, rollback and history.
+MCP_INTERFACE_VERSION = 14
 
 
 def current_project_root() -> Path:

@@ -676,6 +676,56 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(second["status"], "verified")
         self.assertEqual(len(developer.run_results(run_id)["attempts"]), 2)
 
+    def test_expired_handoff(self):
+        def claim():
+            return developer.claim_task(
+                self.TASK, self.workspace, developer.server_principal(), "fixture",
+                ["/usr/local/bin/python", "-m", "pytest"],
+            )
+
+        with developer.session_scope(developer.open_agent_session()["session_token"]):
+            first = claim()
+            run_id, token = first["run_id"], first["attempt_id"]
+            draft = PATCH + "é" * 5000
+            saved = developer.handoff(run_id, token, "save", progress="Tests added",
+                                      next_step="Fix parser", patch=draft)
+            self.assertEqual(saved["revision"], 1)
+            with self.assertRaisesRegex(ValueError, "revision"):
+                developer.handoff(run_id, token, "save", progress="stale", next_step="retry")
+            with self.assertRaisesRegex(ValueError, "confirm"):
+                developer.handoff(run_id, token, "release", expected_revision=1)
+            self.assertNotIn("Fix parser", str(developer.run_context(run_id)))
+            with patch("mcp_lab.developer._save", side_effect=OSError("interrupted save")):
+                with self.assertRaises(OSError):
+                    developer.handoff(run_id, token, "save", expected_revision=1,
+                                      progress="Change", next_step="Test", patch=PATCH)
+            with self.assertRaisesRegex(ValueError, "credentials"):
+                developer.handoff(run_id, token, "save", expected_revision=1, progress=token, next_step="Test")
+        with developer.session_scope(developer.open_agent_session()["session_token"]):
+            with self.assertRaisesRegex(ValueError, "another session"):
+                developer.handoff(run_id, token, "read")
+            self.beads.lease_expired = True
+            second = claim()
+            self.assertEqual(second["run_id"], run_id)
+            self.assertEqual(second["checkpoint"]["next_step"], "Fix parser")
+            with self.assertRaisesRegex(ValueError, "no longer current"):
+                developer.handoff(run_id, token, "read")
+            current = second["attempt_id"]
+            restored = developer.handoff(run_id, current, "read")
+            self.assertEqual(restored["next_step"], "Fix parser")
+            page = restored["draft"]
+            with self.assertRaisesRegex(ValueError, "continuation"):
+                developer.handoff(run_id, current, "read", page_offset=page["next_offset"])
+            tail = developer.handoff(run_id, current, "read", page_offset=page["next_offset"],
+                                     expected_payload_sha256=page["payload_sha256"])["draft"]
+            import base64
+            self.assertEqual(base64.b64decode(page["data"]) + base64.b64decode(tail["data"]), draft.encode())
+            with patch("mcp_lab.beads.release", side_effect=ValueError("native conflict")):
+                with self.assertRaisesRegex(ValueError, "native conflict"):
+                    developer.handoff(run_id, current, "release", expected_revision=1, confirmed=True)
+            with self.assertRaisesRegex(ValueError, "no ownership token"):
+                developer.handoff(run_id, current, "read")
+
     def test_claim_without_inputs_awaits_an_external_candidate(self):
         first = developer.claim_task(
             self.TASK, self.workspace, "mcplab-session-a", "fixture",
@@ -852,6 +902,36 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(view["counts"], {"queued": 1})
         self.assertEqual([row["id"] for row in view["recent_runs"]], [prior])
         self.assertEqual(run_store.recent_runs(1)[0]["id"], other["id"])
+
+    def test_unfinished_queue_binds_cursor_and_filters_closed_and_foreign_work(self):
+        def save(index, **extra):
+            run_store.save({
+                "id": f"{index:032x}", "workspace_id": self.workspace,
+                "status": "failed", "base_commit": "a" * 40, "beads_task": f"test-{index}",
+                "attempts": [], "beads_attempt": "private-token", "checkpoint": {
+                    "revision": 3, "next_step": "private-step", "sha256": "a" * 64,
+                }, **extra,
+            })
+
+        save(1)
+        save(2, status="interrupted")
+        save(3, workspace_id="other")
+        save(4, status="cancelled")
+        save(5, status="verified", beads_outcome={"status": "closed"})
+        first = developer.queue_view(self.workspace, view="unfinished", limit=1)
+        self.assertNotIn("private-", json.dumps(first))
+        row, = first["runs"]
+        self.assertEqual(row["task_id"], "test-2")
+        self.assertTrue(row["stale_base"] and row["has_draft"])
+        cursor = first["next_cursor"]
+        with self.assertRaisesRegex(ValueError, "cursor"):
+            developer.queue_view(self.workspace, cursor)
+        second = developer.queue_view(self.workspace, cursor, view="unfinished")
+        self.assertEqual([r["task_id"] for r in second["runs"]], ["test-1"])
+        self.assertIsNone(second["next_cursor"])
+        save(1)
+        with self.assertRaisesRegex(ValueError, "restart paging"):
+            developer.queue_view(self.workspace, cursor, view="unfinished")
 
     def test_scoped_queue_is_verified_inventory_and_excludes_run_secrets(self):
         head = self.git("rev-parse", "HEAD")

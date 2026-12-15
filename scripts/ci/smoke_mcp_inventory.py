@@ -35,7 +35,9 @@ async def main() -> None:
 
     async with stdio_client(params, errlog=subprocess.DEVNULL) as (read, write):
         async with ClientSession(read, write) as session:
-            await session.initialize()
+            initialized = await session.initialize()
+            if "dev_workspace_context" not in (initialized.instructions or ""):
+                raise RuntimeError("MCP startup is missing workspace orientation")
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
@@ -45,13 +47,14 @@ async def main() -> None:
                 "openspec_list", "openspec_show", "openspec_instructions",
                 "openspec_read_artifact", "openspec_validate",
                 "developer_skills_list", "developer_skill_read",
-                "workspace_metadata_status", "dev_git_status", "dev_read_file", "dev_test_profiles",
+                "dev_workspace_context", "workspace_metadata_status", "dev_git_status", "dev_read_file", "dev_test_profiles",
                 "dev_publish_preview", "dev_publish_export", "dev_tasks", "dev_task_search",
                 "dev_context", "dev_results", "dev_queue",
                 "infrastructure_targets", "infrastructure_policy",
             }
             expected_tools.update({
-                "host_targets", "host_terminal", "host_sudo", "host_add", "host_remove",
+                "host_targets", "host_terminal", "host_sudo", "lab_update_status", "lab_update_preview", "lab_update_apply",
+                "lab_update_rollback", "lab_update_history", "host_add", "host_remove",
                 "workspace_unregister", "workspace_rename", "project_attach",
                 "workspace_repair_preview", "workspace_repair",
                 "workspace_store_migration_preview", "workspace_store_migrate",
@@ -59,7 +62,7 @@ async def main() -> None:
                 "infrastructure_plan", "infrastructure_confirm",
                 "infrastructure_recovery", "infrastructure_execute",
                 "infrastructure_reconcile",
-                "dev_claim", "dev_submit_patch", "dev_review",
+                "dev_claim", "dev_handoff", "dev_submit_patch", "dev_review",
                 "dev_record_publication", "dev_publish_local", "dev_task_create", "dev_task_update",
                 "dev_task_dependency", "dev_task_complete", "openspec_create_change",
                 "openspec_write_artifact", "openspec_archive", "codebase_index",

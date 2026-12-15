@@ -103,12 +103,13 @@ class ProjectTests(unittest.TestCase):
             code, project = self.cli("project", "attach", "Remote", "--repo", "Owner/Project")
             self.assertEqual(code, 0, project)
             request.assert_not_called()
-            request.return_value = [{"number": 7}, {"number": 8, "pull_request": {}}]
+            request.side_effect = [{"has_issues": True}, [{"number": 7}, {"number": 8, "pull_request": {}}]]
             with patch("mcp_lab.projects.shutil.which", return_value=sys.executable):
                 result, issues = self.cli("project", "github", project["id"], "--section", "issues")
             self.assertEqual(result, 0, issues)
             self.assertEqual(issues, [{"number": 7}])
             self.assertEqual(request.call_args.args[3:], ("--method", "GET", "repos/owner/project/issues", "-f", "per_page=20"))
+            request.side_effect = None
             request.return_value = {"full_name": "Owner/Project", "temp_clone_token": "credential"}
             with patch("mcp_lab.projects.shutil.which", return_value=sys.executable):
                 metadata_code, metadata = self.cli("project", "github", project["id"], "--section", "repository")
@@ -119,6 +120,21 @@ class ProjectTests(unittest.TestCase):
         code, error = self.start(project["id"])
         self.assertEqual(code, 1)
         self.assertIn("needs a local checkout", error)
+
+    def test_disabled_issues_do_not_block_actions(self):
+        _, project = self.cli("project", "attach", "Remote", "--repo", "owner/project")
+        with (
+            patch("mcp_lab.projects._github", side_effect=[
+                {"has_issues": False}, {"workflow_runs": [{"id": 97}]},
+            ]) as request,
+            patch("mcp_lab.projects.shutil.which", return_value=sys.executable),
+        ):
+            self.assertEqual(self.cli("project", "github", project["id"], "--section", "issues"),
+                             (0, {"status": "disabled", "issues": []}))
+            self.assertEqual(self.cli("project", "github", project["id"], "--section", "actions"),
+                             (0, [{"id": 97}]))
+            self.assertEqual([call.args[5] for call in request.call_args_list],
+                             ["repos/owner/project", "repos/owner/project/actions/runs"])
 
     def test_github_limits_rows_at_the_remote_request(self):
         _, project = self.cli("project", "attach", "Remote", "--repo", "owner/project")

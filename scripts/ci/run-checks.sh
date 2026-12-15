@@ -96,13 +96,13 @@ check() {
 }
 
 maybe() {
-    # Run a check only when a precondition command succeeds; otherwise SKIP.
-    local name="$1" precondition="$2"; shift 2
+    # Optional checks require an installed executable.
+    local name="$1"; shift
     if is_skipped "$name"; then
         echo "SKIP $name (requested)"; results+=("$name skip 0"); skip=$((skip + 1)); return 0
     fi
     local started=$SECONDS
-    if ! eval "$precondition"; then
+    if ! command -v "$1" >/dev/null 2>&1; then
         echo "SKIP $name (precondition not met)"
         results+=("$name skip $((SECONDS - started))")
         skip=$((skip + 1))
@@ -161,7 +161,7 @@ check "private-metadata"    "$py" scripts/ci/smoke_private_metadata.py
 check "beads-lifecycle"     bash scripts/ci/smoke_beads.sh
 check "beads-bootstrap"     bash scripts/ci/smoke_beads_bootstrap.sh
 check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py
-maybe "gitleaks" "command -v gitleaks >/dev/null 2>&1" gitleaks detect --source "$root" --no-banner
+maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 
 # Write the qualification receipt binding the result to SHA, tree, config and env.
 "$py" - "$receipt" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "$SECONDS" "${results[@]}" <<'PY'

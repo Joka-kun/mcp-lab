@@ -1,5 +1,8 @@
 # MCP Lab
 
+[Update from a private MCP session using GitHub main or committed local HEAD](docs/self-update.md).
+
+
 MCP Lab is a standalone self-hosted AI developer and infrastructure platform. It replaces the previous Home Lab control plane rather than extending it, while keeping domain logic and data ownership in mature upstream projects.
 
 ## Quick Start
@@ -19,6 +22,14 @@ Documentation: [Quick Start](QUICKSTART.md) · [Installation](INSTALL.md) ·
 [Configuration](CONFIGURATION.md) · [Upgrade](UPGRADE.md) ·
 [Backup and Restore](BACKUP_RESTORE.md) · [Troubleshooting](TROUBLESHOOTING.md) ·
 [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+## Connecting an agent
+
+Select a workspace with `workspace_list`, then call `dev_workspace_context` with its full ID.
+Check `unfinished` before starting new work. [Resume work across chats](docs/agent-navigation.md#resume-work-across-chats) with the same Beads task, a fresh session and a private checkpoint.
+The response gives the current revision, entry points, ready tasks, active requirements,
+index status and the tools relevant to your access profile. Follow the
+[agent navigation guide](docs/agent-navigation.md) for native task links, code dependencies and delivery.
 
 ## Product domains
 
@@ -42,7 +53,7 @@ MCP Lab includes:
 - Explicit workspace add on the CLI and catalog attachment in MCP, with workspace listing in both, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-Interface v12 serves one stable tool catalog across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v9, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
+Interface v13 serves one stable tool catalog across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v9, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then publish it either as a local Git branch or, with a GitHub binding, as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 

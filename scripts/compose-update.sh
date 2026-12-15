@@ -5,10 +5,22 @@ set -Eeuo pipefail
 INCLUDE_BROKER=false
 CONFIRM=false
 EXPECTED_HEAD=""
+PREPARED_IMAGE=""
+EXPECTED_BASELINE=""
+RELEASE_SHA=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --confirm) CONFIRM=true ;;
         --include-broker) INCLUDE_BROKER=true ;;
+        --prepared-image|--expected-baseline|--release-sha)
+            [[ $# -ge 2 && -n "$2" ]] || exit 2
+            case "$1" in
+                --prepared-image) PREPARED_IMAGE="$2" ;;
+                --expected-baseline) EXPECTED_BASELINE="$2" ;;
+                --release-sha) RELEASE_SHA="$2" ;;
+            esac
+            shift
+            ;;
         --expected-head)
             if [[ $# -lt 2 || -n "$EXPECTED_HEAD" || ! "$2" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
                 echo "--expected-head requires one full Git commit SHA" >&2
@@ -28,6 +40,12 @@ if [[ "${CONFIRM:-}" != true ]]; then
     exit 2
 fi
 
+if [[ -n "$PREPARED_IMAGE$EXPECTED_BASELINE$RELEASE_SHA" ]]; then
+    [[ -n "$EXPECTED_HEAD" && "$RELEASE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ &&
+       "$PREPARED_IMAGE" =~ ^sha256:[0-9a-f]{64}$ && "$EXPECTED_BASELINE" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+else
+    RELEASE_SHA="$EXPECTED_HEAD"
+fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 image_ref="${MCP_LAB_IMAGE:-mcp-lab:local}"
 if [[ ! "$image_ref" =~ ^[A-Za-z0-9._/:@-]+$ || "$image_ref" == -* ]]; then
@@ -100,6 +118,10 @@ if [[ -n "$container" ]]; then
     baseline_id="$(docker inspect --format '{{.Image}}' "$container")"
 else
     baseline_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
+fi
+if [[ -n "$PREPARED_IMAGE" ]]; then
+    [[ -n "$container" && "$baseline_id" == "$EXPECTED_BASELINE" ]] || exit 1
+    [[ "$(docker image inspect --format '{{.Id}}' "$PREPARED_IMAGE")" == "$PREPARED_IMAGE" ]] || exit 1
 fi
 # The Compose sidecar shares the immutable Core image. Never run the legacy
 # host-systemd update against this topology or proceed from a mismatched pair.
@@ -273,7 +295,7 @@ try:
 finally:
     if fd >= 0:
         os.close(fd)
-' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl" "$EXPECTED_HEAD" "$sidecar"
+' "$outcome" "$baseline_id" "$candidate_id" "$backup_path" "$state_root/update-history.jsonl" "$RELEASE_SHA" "$sidecar"
 }
 
 stop_core() {
@@ -456,8 +478,16 @@ docker tag "$baseline_id" "$rollback_ref"
 baseline_tagged=true
 # Stamp the candidate image with the checkout revision it is built from.
 export MCP_LAB_GIT_SHA="${EXPECTED_HEAD:-$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)}"
-"${compose[@]}" build mcp
+if [[ -n "$PREPARED_IMAGE" ]]; then
+    docker tag "$PREPARED_IMAGE" "$image_ref"
+else
+    "${compose[@]}" build mcp
+fi
 candidate_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
+if [[ -n "$PREPARED_IMAGE" && "$candidate_id" != "$PREPARED_IMAGE" ]]; then
+    echo "Prepared image identity mismatch" >&2
+    exit 1
+fi
 if [[ "$candidate_id" == "$baseline_id" ]]; then
     echo "candidate image is identical to the installed image" >&2
     exit 1
@@ -526,7 +556,7 @@ async def verify_catalog():
             if not required.issubset(tools):
                 raise SystemExit("incomplete MCP developer catalog")
 asyncio.run(asyncio.wait_for(verify_catalog(), timeout=45))
-' "$EXPECTED_HEAD"
+' "$RELEASE_SHA"
 fi
 
 record_audit updated || echo "warning: update succeeded but its local audit entry could not be written" >&2

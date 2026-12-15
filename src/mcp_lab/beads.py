@@ -17,7 +17,7 @@ from mcp_lab._process import ProcessRunnerError, run_bounded_process
 from mcp_lab.state import default_state_dir, guarded_operation, maintenance_lock, private_state_dir, resolve_workspace
 
 TASK_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")
-_TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count")
+_TASK_FIELDS = ("id", "title", "status", "priority", "issue_type", "assignee", "dependency_count", "dependent_count")
 
 
 class BeadsReadError(ValueError):
@@ -528,8 +528,11 @@ def _ready(read: Callable[..., Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def _exact_task(read: Callable[..., Any], task_id: str) -> dict[str, Any]:
-    records = read("show", task_id, "--json", "--brief-deps")
+def _exact_task(
+    read: Callable[..., Any], task_id: str, *, include_dependents: bool = False,
+) -> dict[str, Any]:
+    extra = ("--include-dependents",) if include_dependents else ()
+    records = read("show", task_id, "--json", "--brief-deps", *extra)
     if (
         not isinstance(records, list) or len(records) != 1
         or not isinstance(records[0], dict) or records[0].get("id") != task_id
@@ -609,8 +612,10 @@ def inspect_task(
     if not TASK_ID.fullmatch(task_id):
         raise ValueError("use a valid Beads task ID")
     with _reader(project_root, workspace_id, manifest_path) as read:
-        entry = _exact_task(read, task_id)
+        entry = _exact_task(read, task_id, include_dependents=True)
     task = _task_projection(entry, detailed=True)
+    for direction in ("dependencies", "dependents"):
+        task.setdefault(direction, [])
     text = None
     if text_field is not None:
         text = _task_text(entry, text_field, text_offset, text_limit)
@@ -727,7 +732,8 @@ def claim(
                     return {"status": "reclaimed", "owner": principal}
         issue = _owned_issue(run, task_id)
         if issue.get("status") == "in_progress" and issue.get("assignee"):
-            return {"status": "claimed_by_agent", "owner": str(issue["assignee"])}
+            return {"status": "claimed_by_agent", "owner": str(issue["assignee"]),
+                    "lease_expires_at": issue.get("lease_expires_at")}
         raise OwnershipError(f"Beads task {task_id} is missing or not ready")
 
 
@@ -739,6 +745,19 @@ def heartbeat(
     with _writer(project_root, workspace_id, manifest_path) as run:
         code, _, _ = run("--actor", principal, "heartbeat", task_id, "--json")
         return code == 0
+
+
+def release(
+    project_root: Path, workspace_id: str, task_id: str, principal: str, *,
+    manifest_path: Path | None = None,
+) -> None:
+    """Release only this actor's claim. Never override another native owner."""
+    if not TASK_ID.fullmatch(task_id) or not principal:
+        raise ValueError("use a valid task and owner")
+    with _writer(project_root, workspace_id, manifest_path, exclusive=True) as run:
+        code, _, _ = run("--actor", principal, "unclaim", task_id, "--if-assignee", principal, "--json")
+        if code:
+            raise OwnershipError("native release failed after fencing the attempt; retry dev_claim")
 
 
 def owner_of(
@@ -864,8 +883,17 @@ def _task_text(task: dict[str, Any], field: str, offset: int, limit: int) -> dic
 
 
 def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
-    fields = (*_TASK_FIELDS, "dependencies")
-    result = {field: task[field] for field in fields if field in task}
+    result = {field: task[field] for field in _TASK_FIELDS if field in task}
+    for direction in ("dependencies", "dependents"):
+        if direction not in task:
+            continue
+        links = task[direction]
+        if not isinstance(links, list) or not all(isinstance(link, dict) for link in links):
+            raise BeadsReadError("Invalid task relationships", code="invalid_output")
+        # A native list can contain edge records, while show returns linked issues.
+        allowed = ("id", "title", "status", "priority", "issue_type", "dependency_type",
+                   "issue_id", "depends_on_id", "type")
+        result[direction] = [{key: link[key] for key in allowed if key in link} for link in links]
     for field in ("description", "notes") if detailed else ("description",):
         if not detailed and field not in task:
             continue
@@ -883,19 +911,27 @@ def search_tasks(
     query: str = "",
     *,
     limit: int = 20,
+    offset: int = 0,
+    brief: bool = False,
     manifest_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Search native Beads title/ID and description indexes for task deduplication."""
     if not isinstance(query, str) or len(query) > 256 or any(ord(c) < 32 for c in query):
         raise ValueError("task search query must be at most 256 printable characters")
-    if type(limit) is not int or not 1 <= limit <= 50:
-        raise ValueError("task search limit must be an integer from 1 to 50")
+    if type(limit) is not int or limit < 0 or type(offset) is not int or offset < 0:
+        raise ValueError("task search limit and offset must be nonnegative integers")
+    # Embedded bd only supports --offset with a proxy. Read a prefix and slice
+    # after deduplication. Use bd's unlimited mode for counts beyond native int.
+    stop = offset + limit if limit else 0
+    count = str(stop if stop < 2**63 else 0)
+    flags = ("--brief",) if brief else ()
     with _reader(project_root, workspace_id, manifest_path) as read:
         if query.strip():
-            title_rows = read("search", query.strip(), "--status", "all", "--json", "--limit", str(limit))
+            # An explicit flag keeps a search string starting with "-" as data.
+            title_rows = read("search", "--query", query.strip(), "--status", "all", "--json", "--limit", count)
             description_rows = read(
                 "list", "--all", "--desc-contains", query.strip(),
-                "--json", "--flat", "--limit", str(limit),
+                "--json", "--flat", *flags, "--limit", count,
             )
             if any(
                 not isinstance(result, list)
@@ -910,10 +946,9 @@ def search_tasks(
                     rows_by_id[task_id] = row
             rows = list(rows_by_id.values())
         else:
-            rows = read("list", "--all", "--json", "--flat", "--limit", str(limit))
+            rows = read("list", "--all", "--json", "--flat", *flags, "--limit", count)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise BeadsReadError("Beads did not return a valid task list", code="invalid_output")
-    needle = query.casefold().strip()
     selected = []
     for row in rows:
         task_id = row.get("id")
@@ -922,10 +957,10 @@ def search_tasks(
             raise ValueError("Beads returned an invalid task ID")
         if not isinstance(title, str):
             continue
-        selected.append(_task_projection(row))
-        if len(selected) >= limit:
+        selected.append({key: row[key] for key in _TASK_FIELDS if key in row} if brief else _task_projection(row))
+        if stop and len(selected) >= stop:
             break
-    return selected
+    return selected[offset:]
 
 
 def create_task(

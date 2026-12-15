@@ -145,6 +145,8 @@ The Core, CLI, wheel and standalone Compose runtime ship on `main`. The workspac
 
 ## Simplifying the client workflow
 
+[Workspace orientation and dependency navigation](agent-navigation.md) covers the initial read, module map, native edge directions and evidence boundaries.
+
 Start with `project_list` to identify a saved project and its workspace. Use `workspace_list` for unattached directories. Use `dev_queue` to locate a recent run, then `dev_context` with its ID to continue from recorded state. The handoff suggests inspection for running or closed work, review for a verified change and preview for a reviewed tree. A read never acquires the task, approves a command or publishes code. Use the existing claim operation to recover ownership when appropriate. Keep one MCP catalog across profiles and enforce permissions on every call.
 
 - Core handles MCP sessions and state. Broker alone controls Worker execution. Both use the same release. A separate Docker daemon may need its own copy of the Worker image.
@@ -154,7 +156,7 @@ Start with `project_list` to identify a saved project and its workspace. Use `wo
 
 ## 12. Development workflow
 
-[ORCH-001](https://github.com/Joka-kun/mcp-lab/issues/150) tracks the wider workflow. The implemented CLI records the operator's request and the registered project's committed Git revision. It can verify a patch supplied by the operator or a trusted local executable. It returns a patch with check evidence without a GitHub account.
+The implemented CLI records the operator's request and the registered project's committed Git revision. It can verify a patch supplied by the operator or a trusted local executable. It returns a patch with check evidence without a GitHub account.
 
 ```mermaid
 flowchart TD

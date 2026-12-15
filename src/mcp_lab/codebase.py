@@ -341,8 +341,8 @@ def _scout_query(
     """Validate coverage and run one graph operation in a scoped Scout session."""
     if operation not in {"search_graph", "trace_path"}:
         raise CodebaseMemoryError(f"unsupported Codebase Memory operation: {operation}")
-    if not coverage_paths or len(coverage_paths) > 8:
-        raise CodebaseMemoryError("one to eight verified coverage paths are required")
+    if not coverage_paths or len(coverage_paths) > 128:
+        raise CodebaseMemoryError("one to 128 verified coverage paths are required")
     coverage_arguments = {
         "project": project_id,
         "paths": list(coverage_paths),
@@ -920,21 +920,24 @@ def query_graph(
     direction: str = "both",
     depth: int = 3,
     limit: int = 20,
+    offset: int = 0,
 ) -> dict[str, Any]:
     """Run a bounded read-only Scout query against a fresh registered workspace."""
     product = _root(product_root)
     registered, workspace = _registered_workspace(workspace_id)
     paths = tuple(dict.fromkeys(_coverage_path(workspace, item) for item in coverage_paths))
-    if not paths or len(paths) > 8:
-        raise CodebaseMemoryError("one to eight verified coverage paths are required")
+    if not paths or len(paths) > 128:
+        raise CodebaseMemoryError("one to 128 verified coverage paths are required")
 
     if operation == "search_graph":
         if not isinstance(query, str) or not query.strip() or len(query) > 512:
             raise CodebaseMemoryError("search query must contain 1-512 characters")
         if any(ord(character) < 32 or ord(character) == 127 for character in query):
             raise CodebaseMemoryError("search query must not contain control characters")
-        if type(limit) is not int or not 1 <= limit <= 50:
-            raise CodebaseMemoryError("search limit must be an integer from 1 to 50")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise CodebaseMemoryError("search limit must be an integer from 1 to 500")
+        if type(offset) is not int or not 0 <= offset <= 2**63 - 1 - limit:
+            raise CodebaseMemoryError("invalid Scout page offset")
     elif operation == "trace_path":
         if not isinstance(function_name, str) or not function_name.strip() or len(function_name) > 256:
             raise CodebaseMemoryError("function name must contain 1-256 characters")
@@ -942,10 +945,12 @@ def query_graph(
             raise CodebaseMemoryError("function name must not contain control characters")
         if direction not in {"inbound", "outbound", "both"}:
             raise CodebaseMemoryError("trace direction must be inbound, outbound or both")
-        if type(depth) is not int or not 1 <= depth <= 5:
-            raise CodebaseMemoryError("trace depth must be an integer from 1 to 5")
-        if type(limit) is not int or not 1 <= limit <= 50:
-            raise CodebaseMemoryError("trace limit must be an integer from 1 to 50")
+        if offset != 0:
+            raise CodebaseMemoryError("offset applies only to graph search")
+        if type(depth) is not int or not 1 <= depth <= 15:
+            raise CodebaseMemoryError("trace depth must be an integer from 1 to 15")
+        if type(limit) is not int or not 1 <= limit <= 5000:
+            raise CodebaseMemoryError("trace limit must be an integer from 1 to 5000")
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
@@ -966,7 +971,7 @@ def query_graph(
 
     arguments: dict[str, Any] = {"project": receipt["project_id"], "format": "json"}
     if operation == "search_graph":
-        arguments.update({"query": query, "limit": limit})
+        arguments.update({"query": query, "limit": limit, "offset": offset})
     else:
         arguments.update({
             "function_name": function_name,
@@ -1018,6 +1023,9 @@ def query_graph(
                 relative = candidate.as_posix().removeprefix("./")
             if relative in allowed:
                 verified_rows.append(row)
+        if upstream_has_more and not rows:
+            raise CodebaseMemoryError("Codebase Memory returned a non-advancing page")
+        result["next_offset"] = offset + len(rows) if upstream_has_more else None
         result["unfiltered_total"] = result.get("total")
         result["unfiltered_has_more"] = upstream_has_more
         result["rows"] = verified_rows
@@ -1030,7 +1038,7 @@ def query_graph(
         result["has_more"] = upstream_has_more
         result["truncated"] = upstream_has_more
         result["verified_only"] = True
-        result["verified_results_complete"] = not upstream_has_more
+        result["verified_results_complete"] = offset == 0 and not upstream_has_more
     return {
         "workspace_id": registered.id,
         "workspace_name": registered.name,

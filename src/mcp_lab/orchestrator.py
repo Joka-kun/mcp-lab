@@ -492,6 +492,23 @@ def cancel_run(run_id: str) -> dict[str, Any]:
         return run
 
 
+def _stage_checkpoint(
+    directory: Path, run: dict[str, Any], progress: str, next_step: str, draft: bytes | None,
+) -> None:
+    """Stage private bytes before committing the new pointer with the next run save."""
+    previous = run.get("checkpoint") or {}
+    checkpoint = {
+        **previous, "revision": previous.get("revision", 0) + 1,
+        "saved_at": int(time.time()), "progress": progress, "next_step": next_step,
+    }
+    if draft is not None:
+        # Alternate slots so a failed SQLite commit leaves the prior draft readable.
+        slot = 1 - previous.get("slot", 0)
+        _write(directory / f"handoff-{slot}.patch", draft)
+        checkpoint.update(slot=slot, sha256=hashlib.sha256(draft).hexdigest())
+    run["checkpoint"] = checkpoint
+
+
 def _saved_candidate(directory: Path, run: dict[str, Any]) -> Path | None:
     # A deferred submission may be newer than the last completed attempt.
     if (run.get("dispatch_wait") or {}).get("reason") == "broker_admission":
@@ -735,6 +752,11 @@ def resume_run(
             "input": "patch" if candidate is not None else "executor",
         }
         attempts.append(attempt)
+        if patch_content is not None and require_beads_attempt is not None:
+            _stage_checkpoint(
+                directory, run, "Patch submitted for verification",
+                "Check dev_results and follow the current dev_context handoff.", patch_content,
+            )
         run.pop("review", None)
         run.pop("result_patch", None)
         run.pop("result_sha256", None)

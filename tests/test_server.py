@@ -45,7 +45,8 @@ _BASE_TOOLS = {
     "host_add",
     "host_remove",
     "host_terminal",
-    "host_sudo",
+    "host_sudo", "lab_update_status", "lab_update_preview", "lab_update_apply",
+    "lab_update_rollback", "lab_update_history",
     "docker_inventory",
     "codebase_search",
     "codebase_trace",
@@ -61,6 +62,7 @@ _BASE_TOOLS = {
 # The canonical catalog stays visible in every profile. Read-only calls
 # are gated at invocation when they expose source files or publication handoff.
 _DEV_READ_TOOLS = {
+    "dev_workspace_context",
     "dev_git_status",
     "workspace_metadata_status",
     "dev_read_file",
@@ -76,6 +78,7 @@ _DEV_READ_TOOLS = {
 _DEV_WRITE_TOOLS = {
     "dev_session_open",
     "dev_claim",
+    "dev_handoff",
     "dev_submit_patch",
     "dev_review",
     "dev_record_publication",
@@ -139,6 +142,18 @@ def _clean_root_with_manifest():
         yield root
 
 class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_stale_graph_guidance_excludes_native_error_text(self):
+        from mcp_lab.codebase import CodebaseMemoryError
+        with patch("mcp_lab.codebase.query_graph", side_effect=CodebaseMemoryError("private diagnostic")):
+            async with Client(create_server()) as client:
+                for tool, param in (("codebase_search", "query"), ("codebase_trace", "function_name")):
+                    response = await client.call_tool(tool, {
+                        "workspace_id": "workspace", "coverage_paths": ["source.py"], param: "symbol",
+                    })
+                    self.assertTrue(response.is_error)
+                    self.assertIn("codebase_status", response.content[0].text)
+                    self.assertNotIn("private diagnostic", response.content[0].text)
+
     async def test_repair_tools_require_full_profile_and_show_workspace_label(self):
         with tempfile.TemporaryDirectory() as root:
             ws = register_workspace("Example", Path(root))
@@ -174,7 +189,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status_data["access_profile"], "full")
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 12)
+                    self.assertEqual(status_data["mcp_interface_version"], 14)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)
@@ -637,6 +652,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         workspace_id,
                         operation="search_graph",
                         query="main",
+                        offset=0,
                         limit=5,
                         coverage_paths=("src/main.py",),
                     )
@@ -700,8 +716,12 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         "lab_backup", {"action": "verify", "reference": created_data["id"]}
                     )
                     self.assertFalse(verified.is_error)
+                    restore = {"action": "restore", "reference": created_data["id"]}
+                    for extra in ({}, {"confirmed": False}, {"confirmed": "true"}):
+                        denied = await client.call_tool("lab_backup", {**restore, **extra})
+                        self.assertTrue(denied.is_error)
                     restored = await client.call_tool(
-                        "lab_backup", {"action": "restore", "reference": created_data["id"]}
+                        "lab_backup", {**restore, "confirmed": True}
                     )
                     self.assertFalse(restored.is_error)
                     unknown = await client.call_tool("lab_backup", {"action": "bogus"})

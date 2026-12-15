@@ -305,12 +305,22 @@ async def verify_mcp_lab_gateway(
     async with Client(params) as client:
         listing = await asyncio.wait_for(client.list_tools(), timeout=90)
         names = {tool.name for tool in listing.tools}
-        required = {"workspace_list", "codebase_search", "codebase_trace"}
+        required = {"workspace_list", "dev_workspace_context", "codebase_search", "codebase_trace"}
         missing = required - names
         if missing:
             raise RuntimeError(f"MCP Lab graph gateway tools missing: {sorted(missing)}")
         if {"index_repository", "delete_project", "manage_adr", "ingest_traces"} & names:
             raise RuntimeError("MCP Lab exposed an upstream Codebase Memory maintenance tool")
+
+        paths = ["src/mcp_lab/components.py", "src/mcp_lab/server.py"]
+        context = await asyncio.wait_for(client.call_tool(
+            "dev_workspace_context", {"workspace_id": workspace_id, "coverage_paths": paths},
+        ), timeout=90)
+        data = context.structured_content or {}
+        if (context.is_error or data.get("git", {}).get("head_sha") != expected_head_sha
+                or data.get("codebase", {}).get("verified_coverage") != paths
+                or "codebase_trace" not in data.get("next_tools", [])):
+            raise RuntimeError("Agent orientation did not validate the current Scout coverage")
 
         search = await asyncio.wait_for(
             client.call_tool(
