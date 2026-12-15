@@ -193,8 +193,12 @@ def decode_request(raw: str | bytes) -> ExecutorRequest:
     return validate_request(payload)
 
 
+def _encode(obj: Any) -> str:
+    return json.dumps(obj.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def encode_request(request: ExecutorRequest) -> str:
-    return json.dumps(request.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return _encode(request)
 
 
 def validate_response(payload: Any) -> ExecutorResponse:
@@ -249,7 +253,7 @@ def decode_response(raw: str | bytes) -> ExecutorResponse:
 
 
 def encode_response(response: ExecutorResponse) -> str:
-    return json.dumps(response.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return _encode(response)
 
 
 def local_process_environment() -> dict[str, str]:
