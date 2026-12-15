@@ -13,7 +13,7 @@ from mcp_lab import __version__
 
 
 # Version 10 adds logical sessions, candidate inventory and paged integration previews.
-MCP_INTERFACE_VERSION = 11
+MCP_INTERFACE_VERSION = 12
 
 
 def current_project_root() -> Path:

@@ -218,6 +218,12 @@ def _parser() -> argparse.ArgumentParser:
     workspace_rename.add_argument("name", help="new workspace name")
     workspace_rename.add_argument("--confirm-name", required=True, help="exact current workspace name")
     workspace_rename.set_defaults(handler="workspace_rename")
+    repair = workspace_commands.add_parser("repair", help="preview or reconnect a missing workspace path")
+    repair.add_argument("workspace_id")
+    repair.add_argument("destination", help="replacement Git root in the project catalog")
+    repair.add_argument("--confirm-preview", metavar="SHA256", help="apply the reviewed preview")
+    repair.add_argument("--allow-unverified", action="store_true", help="accept missing Git identity evidence")
+    repair.set_defaults(handler="workspace_repair")
 
     workspace_remove = workspace_commands.add_parser(
         "remove", help="preview metadata-only unregister; pass --confirm-name to apply",
@@ -894,6 +900,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             from mcp_lab.state import register_workspace
 
             _print_json(asdict(register_workspace(args.name, args.path)))
+            return 0
+        if args.handler == "workspace_repair":
+            from mcp_lab.project_git import repair_preview, repair_workspace
+
+            if args.confirm_preview is None:
+                _print_json(repair_preview(args.workspace_id, args.destination))
+            else:
+                _print_json(repair_workspace(
+                    args.workspace_id, args.destination, args.confirm_preview,
+                    confirm=True, allow_unverified=args.allow_unverified,
+                ))
             return 0
         if args.handler == "workspace_rename":
             from mcp_lab.state import rename_workspace

@@ -516,11 +516,12 @@ class ProjectGitTests(unittest.TestCase):
         with self.assertRaises(ProjectGitError):
             project_git.import_repository("c", str(source), confirm=False)
 
-    def test_move_relocates_and_reregisters_the_project(self):
+    def test_move_relocates_without_replacing_registration(self):
         workspace_id, root = self.repository("move-me", {"f.txt": "a\n"})
         destination = self.catalog / "moved"
         result = project_git.move_project(workspace_id, str(destination), confirm=True)
         self.assertEqual(result["status"], "moved")
+        self.assertEqual(result["workspace_id"], workspace_id)
         self.assertTrue((destination / ".git").is_dir())
         self.assertFalse(root.exists())
         inspected = project_git.inspect_source(result["workspace_id"])
@@ -535,7 +536,7 @@ class ProjectGitTests(unittest.TestCase):
     def test_move_rolls_back_registration_when_move_fails(self):
         workspace_id, root = self.repository("move-fail", {"f.txt": "a\n"})
         destination = self.catalog / "moved"
-        with patch("mcp_lab.project_git.shutil.move", side_effect=OSError("disk gone")):
+        with patch.object(Path, "rename", side_effect=OSError("disk gone")):
             with self.assertRaisesRegex(ProjectGitError, "project move failed"):
                 project_git.move_project(workspace_id, str(destination), confirm=True)
         from mcp_lab.state import get_workspace

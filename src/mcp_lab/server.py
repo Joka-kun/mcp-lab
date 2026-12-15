@@ -80,6 +80,7 @@ class DeveloperComponent(BaseModel):
 
 class WorkspaceInfo(BaseModel):
     id: str
+    label: str
     name: str
     path: str
     created_at: str
@@ -177,6 +178,7 @@ class ReconciliationInfo(BaseModel):
 def _workspace_info(workspace: "Workspace") -> WorkspaceInfo:
     return WorkspaceInfo(
         id=workspace.id,
+        label=f"{workspace.name} [{workspace.id[:8]}]",
         name=workspace.name,
         path=workspace.path,
         created_at=workspace.created_at,
@@ -323,6 +325,10 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             "profiles enforce their permission ceilings at invocation. It owns its local state and workspace registry; it does not depend on an installed "
             "Home Lab or external project registry. Workspace registration is explicit: "
             "MCP Lab never scans the host or reads project files when registering a workspace. "
+            "Select by workspace_list label and path, then use its full workspace ID. "
+            "Never pass a project ID or display prefix as a workspace ID. "
+            "For a missing source path use workspace_repair_preview before workspace_repair. "
+            "Show the old and new paths and identity evidence before asking for confirmation. "
             "On shared channels open a private dev_session_open session per chat, retain the token for "
             "developer calls and never share it. Before starting duplicate work, consult dev_queue with "
             "workspace_id. Combine compatible approved runs with dev_publish_preview(combine_with=...). "
@@ -629,6 +635,28 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return WorkspaceUnregisterPreviewInfo(**asdict(preview_workspace_unregister(workspace_id)))
 
     @server.tool()
+    @_structured_errors
+    def workspace_repair_preview(workspace_id: str, destination: str) -> dict[str, Any]:
+        """Preview a missing workspace's replacement Git checkout in the catalog. Full access only."""
+        require_write()
+        from mcp_lab.project_git import repair_preview
+
+        return repair_preview(workspace_id, destination)
+
+    @server.tool()
+    @_structured_errors
+    def workspace_repair(
+        workspace_id: str, destination: str, preview_sha256: str,
+        confirmed: StrictBool = False, allow_unverified: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Reconnect the exact preview after confirmation. Unverified identity needs separate consent."""
+        require_write()
+        from mcp_lab.project_git import repair_workspace
+
+        return repair_workspace(workspace_id, destination, preview_sha256,
+                                confirm=confirmed, allow_unverified=allow_unverified)
+
+    @server.tool()
     def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
         """Rename a registered workspace and its matching project label. Confirm the exact current name."""
         require_write()
@@ -735,7 +763,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     @server.tool()
     def project_move(workspace_id: str, destination: str, confirmed: bool = False) -> dict[str, Any]:
-        """Move a registered project to a new catalog path and re-register it."""
+        """Move a registered project within a filesystem, keeping its IDs and history."""
         require_write()
         from mcp_lab.project_git import move_project
 
