@@ -27,7 +27,9 @@ binaries and exports the environment the smoke procedures expect. It runs:
 
 Every run writes a qualification receipt binding the result to the exact Git
 SHA, tree, state directory, runtime and per-check outcome
-(`MCP_LAB_CI_RECEIPT`, default `<state>/ci-receipt.json`).
+(`MCP_LAB_CI_RECEIPT`, default `<state>/ci-receipt.json`). Each check's full
+output is also kept under `<state>/logs/<check>.log`; a failing check prints the
+tail of its own log, so a one-off failure stays attributable after the run.
 
 ## Local mode
 

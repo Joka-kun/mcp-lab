@@ -47,6 +47,9 @@ registry="${MCP_LAB_STATE_DIR:-$state/run-$$.registry/registry}"
 mkdir -p "$registry"
 chmod 700 "$state" "$registry"
 export MCP_LAB_STATE_DIR="$registry"
+# Full output of every check is kept here; failures print their tail to stderr.
+logs="$state/logs"
+mkdir -p "$logs"
 
 # Resolve the per-install runtime the same way the ./mcp-lab wrapper does, then
 # put it on PATH so `mcp-lab` and the smoke procedures resolve the pinned build.
@@ -76,13 +79,17 @@ check() {
         skip=$((skip + 1))
         return 0
     fi
+    # Stream the check and keep its full output on disk, so a transient failure
+    # stays attributable after the run instead of being lost in the console tail.
+    local log="$logs/$name.log"
     local started=$SECONDS
-    if "$@"; then
+    if "$@" 2>&1 | tee "$log"; then
         echo "PASS $name ($((SECONDS - started))s)"
         results+=("$name pass $((SECONDS - started))")
         pass=$((pass + 1))
     else
-        echo "FAIL $name ($((SECONDS - started))s)" >&2
+        echo "FAIL $name ($((SECONDS - started))s): tail of $log" >&2
+        tail -n 40 "$log" >&2
         results+=("$name fail $((SECONDS - started))")
         fail=$((fail + 1))
     fi
@@ -185,5 +192,5 @@ with open(path, "w", encoding="utf-8") as handle:
     handle.write("\n")
 PY
 echo "== qualification receipt: $receipt =="
-echo "== $pass passed, $fail failed, $skip skipped @ $sha =="
+echo "== $pass passed, $fail failed, $skip skipped @ $sha (check logs: $logs) =="
 [ "$fail" -eq 0 ]
