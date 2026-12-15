@@ -639,10 +639,10 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(unknown.is_error)
 
     def test_status_snapshot_preserves_independent_fallback(self):
-        with tempfile.TemporaryDirectory() as state_dir:
+        with tempfile.TemporaryDirectory() as state_dir, _clean_root_with_manifest() as root:
             with patch.dict(
                 os.environ,
-                {"MCP_LAB_ROOT": str(ROOT), "MCP_LAB_STATE_DIR": state_dir},
+                {"MCP_LAB_ROOT": str(root), "MCP_LAB_STATE_DIR": state_dir},
                 clear=False,
             ):
                 with patch("mcp_lab.artifacts.component_snapshot", side_effect=OSError("report unavailable")), patch("mcp_lab.artifacts.component_inventory", return_value=[
@@ -653,9 +653,9 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     }
                 ]) as inventory:
                     status = lab_status_snapshot()
-            inventory.assert_called_once_with(ROOT, verify_integrity=False)
+            inventory.assert_called_once_with(root, verify_integrity=False)
             # The integrity aggregate runs independently of the patched inventory:
-            # with nothing installed under the repository root it reports partial.
+            # with nothing installed under the disposable root it reports partial.
             self.assertEqual(status.component_integrity_status, "partial")
 
     def test_server_initialize_and_tools_list_defer_domain_adapter_imports(self):
