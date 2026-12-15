@@ -70,11 +70,11 @@ check() {
     fi
     local started=$SECONDS
     if "$@"; then
-        echo "PASS $name (${SECONDS - started}s)"
+        echo "PASS $name (${SECONDS-started}s)"
         results+=("$name pass $((SECONDS - started))")
         pass=$((pass + 1))
     else
-        echo "FAIL $name (${SECONDS - started}s)" >&2
+        echo "FAIL $name (${SECONDS-started}s)" >&2
         results+=("$name fail $((SECONDS - started))")
         fail=$((fail + 1))
     fi
