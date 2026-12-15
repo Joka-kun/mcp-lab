@@ -100,6 +100,25 @@ its `workspace_id`. Renaming or moving the checkout keeps both identities.
 New projects keep Beads and OpenSpec under private state by workspace ID.
 No manual setup of either directory in source is needed.
 
+An older checkout that still keeps `.beads` or `openspec` inside the source can
+be relocated without changing its identity. Preview first, then confirm with the
+digest; the originals are moved aside into quarantine, never deleted.
+
+~~~sh
+mcp-lab workspace store-migrate WORKSPACE_ID
+mcp-lab workspace store-migrate WORKSPACE_ID --confirm-preview REVIEWED_SHA256
+mcp-lab workspace store-status WORKSPACE_ID
+mcp-lab workspace store-rollback WORKSPACE_ID --confirm
+~~~
+
+The MCP equivalents are `workspace_store_migration_preview`,
+`workspace_store_migrate`, `workspace_migration_status` and
+`workspace_migration_rollback`. A preview records the workspace UUID, project
+association and Git anchor; a stale digest, a competing store or an existing
+migration blocks the apply. Rollback restores the originals and the recorded
+binding only while the private copy and the quarantined directory are unchanged
+since the migration.
+
 When a registered path disappears, keep the registration. Select an existing
 ordinary Git checkout inside the configured catalog. Leave any broken copy
 somewhere safe outside the original path. Preview the replacement first.

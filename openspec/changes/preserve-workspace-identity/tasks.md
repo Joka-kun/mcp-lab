@@ -9,4 +9,6 @@
 
 ## 3. Delivery
 - [x] 3.1 Update documentation, run strict validation and unittest discovery.
-- [ ] 3.2 Review publication separately. Qualify multi-workspace native Beads exports, workflow snapshot binding and existing-data migration before rollout.
+- [x] 3.2 Qualify multi-workspace native Beads exports: every initialized store is captured through `bd backup sync`, the recorded remote is enforced without rewriting live stores, and restore stages only the selected workspace.
+- [x] 3.3 Qualify existing-data migration: preview digest, explicit confirmation, quarantine of originals, private relocation, receipt binding, status, and rollback that verifies both private and quarantined digests.
+- [ ] 3.4 Review publication separately and obtain rollout confirmation before deploying to the live stack.

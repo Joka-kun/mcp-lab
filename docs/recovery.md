@@ -71,6 +71,28 @@ For a bundle made with an existing native export using
 verifying the bundle. Keep both stores quiesced between the native export
 and bundle capture.
 
+To capture every registered workspace in one bundle, point each store's native
+backup remote at its own subdirectory of one private export root and pass that
+root:
+
+```sh
+mcp-lab backup create /absolute/new-bundle \
+  --beads-all /absolute/private-beads-export --beads-quiesced
+```
+
+MCP Lab syncs each initialized store under the exclusive maintenance lock and
+refuses a store whose configured remote is not `EXPORT_ROOT/WORKSPACE_ID`; it
+never rewrites a live store's remote, so the refusal names the exact URI to set.
+Workspaces without an initialized store are reported in the manifest. Restoring
+such a bundle uses the same `backup restore-beads` command and stages only the
+selected workspace from `bundle/beads/`.
+
+To move legacy workspace-local `.beads` and `openspec` trees into private state,
+use `mcp-lab workspace store-migrate` and its rollback; see the workspace section
+in [README](../README.md). Quarantine and receipt paths are recorded before the
+move, and rollback requires both the private copy and the quarantine to be
+unchanged.
+
 The [Docker host acceptance script](../scripts/ci/accept_workflow.sh) exercises
 these recovery checks in disposable Local and Hybrid repositories.
 

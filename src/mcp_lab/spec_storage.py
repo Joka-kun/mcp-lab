@@ -70,8 +70,9 @@ def select(workspace_id: str, source: Path) -> Path | None:
 
 
 def scaffold(root: Path) -> None:
+    """Create the OpenSpec folders; an existing tree is left as it is."""
     for folder in ("changes", "specs"):
-        (root / "openspec" / folder).mkdir(parents=True, mode=0o700)
+        (root / "openspec" / folder).mkdir(parents=True, mode=0o700, exist_ok=True)
 
 
 def snapshot(root: Path, *, initialize: bool = False) -> str:

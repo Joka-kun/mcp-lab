@@ -107,8 +107,15 @@ _PROJECT_GIT_TOOLS = {
     "workspace_repair_preview",
     "workspace_repair",
 }
+_WORKSPACE_STORE_TOOLS = {
+    "workspace_store_migration_preview",
+    "workspace_store_migrate",
+    "workspace_migration_rollback",
+    "workspace_migration_status",
+}
 FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS | _PROJECT_GIT_TOOLS
+    | _WORKSPACE_STORE_TOOLS
     | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
 

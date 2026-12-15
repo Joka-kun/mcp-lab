@@ -657,6 +657,43 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
                                 confirm=confirmed, allow_unverified=allow_unverified)
 
     @server.tool()
+    @_structured_errors
+    def workspace_store_migration_preview(workspace_id: str) -> dict[str, Any]:
+        """Preview moving workspace-local Beads and OpenSpec data into private storage. Full access only."""
+        require_write()
+        from mcp_lab.store_migration import preview
+
+        return preview(workspace_id)
+
+    @server.tool()
+    @_structured_errors
+    def workspace_store_migrate(
+        workspace_id: str, preview_sha256: str, confirmed: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Move the previewed legacy stores into private storage; originals are quarantined, never deleted."""
+        require_write()
+        from mcp_lab.store_migration import migrate
+
+        return migrate(workspace_id, preview_sha256, confirm=confirmed)
+
+    @server.tool()
+    @_structured_errors
+    def workspace_migration_rollback(workspace_id: str, confirmed: StrictBool = False) -> dict[str, Any]:
+        """Undo a recorded migration only while the private copy still matches its recorded snapshot."""
+        require_write()
+        from mcp_lab.store_migration import rollback
+
+        return rollback(workspace_id, confirm=confirmed)
+
+    @server.tool()
+    @_structured_errors
+    def workspace_migration_status(workspace_id: str) -> dict[str, Any]:
+        """Show the recorded migration receipt; this never changes state."""
+        from mcp_lab.store_migration import receipt
+
+        return receipt(workspace_id) or {"status": "not migrated", "workspace_id": workspace_id}
+
+    @server.tool()
     def workspace_rename(workspace_id: str, name: str, confirm_name: str) -> WorkspaceInfo:
         """Rename a registered workspace and its matching project label. Confirm the exact current name."""
         require_write()
