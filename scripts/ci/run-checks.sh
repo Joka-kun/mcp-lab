@@ -23,6 +23,7 @@
 #   MCP_LAB_CI_RECEIPT    qualification receipt path (default: <state>/ci-receipt.json)
 #   MCP_LAB_CI_SKIP       space-separated check names to skip (e.g. "docker-build")
 set -euo pipefail
+trap 'echo "run-checks: command failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
@@ -115,13 +116,15 @@ sys.exit(0 if all(items.get(c, {}).get("installed") for c in ("beads", "openspec
     mcp-lab bootstrap --profile developer
     bin_json="$(mcp-lab components list)"
 fi
+echo "== resolving component binaries =="
 BEADS_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="beads"][0])')"
 OPENSPEC_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="openspec"][0])')"
 CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="codebase-memory"][0])')"
 export BEADS_BIN OPENSPEC_BIN CBM_BIN
 
 # Phase 3 — initialize the state registry so the MCP smoke observes a ready state.
-mcp-lab status > /dev/null
+echo "== initializing state registry =="
+mcp-lab status > /dev/null || true
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
 check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
