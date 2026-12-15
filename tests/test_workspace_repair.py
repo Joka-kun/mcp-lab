@@ -173,6 +173,28 @@ class RepairTests(unittest.TestCase):
             project_git.move_project(self.wid, str(self.new), confirm=True)
         self.assertTrue(self.old.is_dir())
 
+    def test_repair_checks_private_spec_history_and_revision(self):
+        from mcp_lab import spec_storage
+        store = self.root / "state" / "specs" / self.wid
+        store.parent.mkdir(mode=0o700)
+        store.mkdir(mode=0o700)
+        spec_storage.scaffold(store)
+        doc = store / "openspec/specs/fixture.md"
+        doc.write_text("before")
+        spec_storage.snapshot(store, initialize=True)
+        with state._database() as db:
+            db.execute("UPDATE workspace_bindings SET private_specs=1 WHERE workspace_id=?", (self.wid,))
+        self.old.rename(self.new)
+        plan = self.preview()
+        doc.write_text("after")
+        spec_storage.snapshot(store)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.apply(plan)
+        (store / ".git/refs/heads/main").unlink()
+        with self.assertRaisesRegex(ValueError, "history"):
+            self.preview()
+        self.assertEqual(state.get_workspace(self.wid).path, str(self.old))
+
     def test_failed_registration_rolls_back_physical_move(self):
         import sqlite3
         with patch.object(project_git, "_update_binding", side_effect=sqlite3.OperationalError("busy")):

@@ -119,6 +119,12 @@ class PrivateSpecTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "OpenSpec"):
             backup.create_backup()
 
+    def test_backup_rejects_uncommitted_spec_loss(self):
+        self.create()
+        (self.external / "openspec/changes/feature/.openspec.yaml").unlink()
+        with self.assertRaisesRegex(ValueError, "history"):
+            backup.create_backup()
+
     def test_legacy_run_cannot_bypass_new_private_history(self):
         self.create()
         with self.assertRaisesRegex(ValueError, "OpenSpec"):

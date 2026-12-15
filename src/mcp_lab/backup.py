@@ -101,12 +101,8 @@ def _check_spec_bindings(registry: Path) -> None:
             for path in (store / ".git" / "HEAD", store / "openspec" / "changes", store / "openspec" / "specs"):
                 if not (path.is_file() if path.name == "HEAD" else path.is_dir()):
                     raise ValueError("incomplete private OpenSpec backup")
-            from mcp_lab.git import run_git
-            try:
-                run_git(store, registry, "rev-parse", "--verify", "HEAD^{commit}")
-                run_git(store, registry, "fsck", "--full", "--no-dangling")
-            except (OSError, RuntimeError) as exc:
-                raise ValueError("private OpenSpec Git history failed verification") from exc
+            from mcp_lab.spec_storage import verify_history
+            verify_history(store, registry)
 
 
 def _check_database(path: Path) -> None:

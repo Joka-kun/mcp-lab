@@ -90,6 +90,22 @@ def snapshot(root: Path, *, initialize: bool = False) -> str:
     return git("rev-parse", "HEAD")
 
 
+def verify_history(root: Path, home: Path) -> str:
+    """Verify both the committed history and the files actually used by OpenSpec."""
+    def git(*args: str) -> str:
+        return run_git(root, home, "--no-optional-locks", "--no-replace-objects", *args,
+                       environment={"GIT_CONFIG_GLOBAL": os.devnull}, exact_text=True)
+
+    try:
+        revision = git("rev-parse", "--verify", "HEAD^{commit}").strip()
+        git("fsck", "--full", "--no-dangling")
+        if git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", "openspec"):
+            raise ValueError("private OpenSpec files differ from committed history")
+        return revision
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("private OpenSpec Git history failed verification") from exc
+
+
 def publish(workspace_id: str, source: Path, stage: Path) -> Path:
     parent = private_state_dir() / "specs"
     parent.mkdir(mode=0o700, exist_ok=True)

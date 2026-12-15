@@ -745,6 +745,8 @@ def _repair_plan(db: sqlite3.Connection, workspace_id: str, destination: str):
 
     specs = spec_storage.select(workspace_id, target)
     plan["specs"] = "local" if specs == target else ("external" if specs else "missing")
+    if specs and specs != target:
+        plan["spec_revision"] = spec_storage.verify_history(specs, private_state_dir())
     beads = workspace_metadata._beads(target, workspace_id)
     if beads["status"] not in ("ready", "missing", "read_only"):
         raise ValueError("unsafe or conflicting Beads metadata")
