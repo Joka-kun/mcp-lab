@@ -136,6 +136,24 @@ class RollbackTests(unittest.TestCase):
   run=subprocess.run([str(p/"scripts/compose-update.sh"),"--confirm","--expected-head","0"*len(head) if wrong else head],env=env,capture_output=True,text=True,timeout=30)
   log=[json.loads(line) for line in (p/"log").read_text().splitlines()] if (p/"log").exists() else []
   return run,log
+ def test_prepared_release_binds_baseline_and_checks_deployed_sha(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   p,env=self.setup(tmp)
+   baseline="sha256:"+"a"*64
+   image="sha256:"+"b"*64
+   fake=p/"bin/docker"
+   fake.write_text(DOCKER.replace("sha256:baseline",baseline).replace("sha256:candidate",image))
+   head=self.git_fixture(p)
+   command=[str(p/"scripts/compose-update.sh"),"--confirm","--expected-head",head,
+            "--release-sha","e"*64,"--prepared-image",image,"--expected-baseline"]
+   failed=subprocess.run([*command,image],env=env,capture_output=True,timeout=30)
+   self.assertNotEqual(failed.returncode,0)
+   self.assertFalse((p/"stop-count").exists())
+   run=subprocess.run([*command,baseline],env=env,capture_output=True,text=True,timeout=30)
+   self.assertEqual(run.returncode,0,run.stderr)
+   log=[json.loads(line) for line in (p/"log").read_text().splitlines()]
+   self.assertFalse(any("build" in e for e in log))
+   self.assertTrue(any("exec" in e and "verify_catalog" in e[-2] and e[-1]=="e"*64 for e in log))
  def test_guarded_update_accepts_exact_clean_checkout(self):
   run,log=self.guarded_scenario()
   self.assertEqual(run.returncode,0,run.stderr)

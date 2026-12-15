@@ -1,5 +1,8 @@
 # MCP Lab — Upgrade Guide
 
+[Update from a private MCP session using GitHub main or committed local HEAD](docs/self-update.md).
+
+
 ## One command
 
 ```bash

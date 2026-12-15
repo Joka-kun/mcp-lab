@@ -1,5 +1,8 @@
 # MCP Lab
 
+[Update from a private MCP session using GitHub main or committed local HEAD](docs/self-update.md).
+
+
 MCP Lab is a standalone self-hosted AI developer and infrastructure platform. It replaces the previous Home Lab control plane rather than extending it, while keeping domain logic and data ownership in mature upstream projects.
 
 ## Quick Start

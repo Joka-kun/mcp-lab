@@ -12,8 +12,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version 13 adds workspace orientation, task navigation and confirmed restore.
-MCP_INTERFACE_VERSION = 13
+# Version 14 adds owner-only update status, preview, apply, rollback and history.
+MCP_INTERFACE_VERSION = 14
 
 
 def current_project_root() -> Path:

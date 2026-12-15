@@ -41,6 +41,9 @@ class LocalWorkflowTests(unittest.TestCase):
         environment = patch.dict(os.environ, {
             "MCP_LAB_STATE_DIR": str(self.root / "state"),
             "MCP_LAB_EXECUTION_MODE": "direct",
+            # Child interpreters must exercise this same candidate, even when
+            # the worker image has a different MCP Lab version installed.
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
         })
         environment.start()
         self.addCleanup(environment.stop)
