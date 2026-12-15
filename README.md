@@ -42,7 +42,7 @@ MCP Lab includes:
 - Explicit workspace add on the CLI and catalog attachment in MCP, with workspace listing in both, plus read-only unregister preview and guarded metadata-only removal. Registration stores only a canonical path and metadata; it never scans the host or reads project files. Removal requires the exact ID and current name and refuses live dependencies; workspace files and execution history are preserved.
 - A bounded native OpenSpec CLI for list/show/strict validation and confirmed archive, scoped to registered workspace IDs and reusing the shared process runner.
 
-Interface v10 serves one stable tool catalog across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v8, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
+Interface v12 serves one stable tool catalog across full, read-only and project-management connections. Permission ceilings are enforced when a tool is called, not by hiding tools from the client. Read-only connections retain bounded workspace Git status and other non-content reads, but source-file reads and all mutations are denied. Project-management connections retain those metadata reads and may attach only catalog-approved projects; source-file reads and all other writes are denied. The catalog includes status/inventory, project discovery and attachment, Beads task search/context/results/queue and authoring, bounded workspace Git/file access, OpenSpec authoring and validation, pinned Superpowers skill reads, Codebase Memory status/indexing, isolated verification, independent review, exact-tree GitHub export/receipt, confirmed local Git branch publication, and typed infrastructure operations. Project registration remains CLI-controlled; MCP attachment is limited to explicitly selected projects discovered inside the configured catalog. Docker inventory requires `MCP_LAB_DOCKER_CONTEXT` naming a Docker context with an SSH endpoint. Without it, inventory is unavailable; MCP Lab never falls back to the local socket. Schema v9, internal target metadata and per-target operation grants, a typed Docker operation catalogue, and durable action preparation/confirmation are present. The canonical tool catalog is pinned by `tests/test_server.py`. The roadmap and OpenSpec track MCP Lab development.
 
 The [development workflow](docs/architecture.md#12-development-workflow) can verify and independently review a local patch without a GitHub account, then publish it either as a local Git branch or, with a GitHub binding, as a draft PR. See the [roadmap](ROADMAP.md) for what remains.
 
@@ -76,7 +76,7 @@ See the [roadmap](ROADMAP.md) for verified runs and remaining qualification.
 
 ## Local state and workspaces
 
-In a checkout, MCP Lab defaults to `.state/registry/state.sqlite3`. An existing XDG database remains in use until a local registry is present or you set `MCP_LAB_STATE_DIR` explicitly. Outside a checkout, the default is `$XDG_STATE_HOME/mcp-lab`, with `~/.local/state/mcp-lab` as fallback. The database stores workspaces, project bindings, workflow attempts and receipts; schema v8 adds infrastructure targets, per-target operation grants and operation-journal tables. SSH credential values remain outside SQLite. Git ignores the checkout's `.state` directory. Docker Compose stores runtime data in its `state` volume by default.
+In a checkout, MCP Lab defaults to `.state/registry/state.sqlite3`. An existing XDG database remains in use until a local registry is present or you set `MCP_LAB_STATE_DIR` explicitly. Outside a checkout, the default is `$XDG_STATE_HOME/mcp-lab`, with `~/.local/state/mcp-lab` as fallback. The database stores workspaces, project bindings, workflow attempts and receipts; schema v9 adds workspace Git anchors and private specification bindings. SSH credential values remain outside SQLite. Git ignores the checkout's `.state` directory. Docker Compose stores runtime data in its `state` volume by default.
 
 Register workspaces explicitly:
 
@@ -91,6 +91,37 @@ mcp-lab --root /path/to/mcp-lab codebase status <workspace-id> --coverage-path s
 ~~~
 
 For specification commands and archive confirmation, see the [OpenSpec CLI guide](docs/openspec.md). MCP Lab never automatically imports old project registrations or scans the filesystem to reconstruct them.
+
+### Keeping a project's identity
+
+Use the name, display prefix and path from `workspace_list` to select a workspace.
+Pass its full `id` to workspace tools. A project's own `id` is separate from
+its `workspace_id`. Renaming or moving the checkout keeps both identities.
+New projects keep Beads and OpenSpec under private state by workspace ID.
+No manual setup of either directory in source is needed.
+
+When a registered path disappears, keep the registration. Select an existing
+ordinary Git checkout inside the configured catalog. Leave any broken copy
+somewhere safe outside the original path. Preview the replacement first.
+
+~~~sh
+mcp-lab workspace repair WORKSPACE_ID NEW_CATALOG_PATH
+mcp-lab workspace repair WORKSPACE_ID NEW_CATALOG_PATH --confirm-preview REVIEWED_SHA256
+~~~
+
+The full MCP equivalents are `workspace_repair_preview` and `workspace_repair`.
+Review the old and new paths, name, full ID, Git commit and evidence before
+confirming. A different repository, a changed preview, a target registered
+elsewhere or active work blocks repair. If a legacy registration has neither
+a recorded commit nor a bound remote, separate approval is required through
+`--allow-unverified` or `allow_unverified=true`. This cannot override a mismatch.
+Repair updates the registry only. Reindex the new source location before
+using Codebase Memory. A lost registry requires a backup.
+
+Use `project move` for a present, writable checkout on the same filesystem.
+Linked worktrees and projects with nested registrations require separate
+handling. For read-only catalogs, relocate or recover the files on the host
+first and use the repair preview. Never unregister just to fix a path.
 
 ### Attach a Git project
 

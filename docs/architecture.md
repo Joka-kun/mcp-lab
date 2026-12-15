@@ -102,7 +102,8 @@ Every native CLI adapter must use a fixed executable and operation-to-argv mappi
 | Engineering tasks/dependencies in an attached project | One native Beads store per registered workspace; project-local when present, otherwise private external `BEADS_DIR` under MCP Lab state |
 | Tasks for developing MCP Lab itself | Repository-managed Beads registry, seeded from `.beads/bootstrap.jsonl` |
 | Orchestrator runs, attempts, leases and approval evidence | MCP Lab local SQLite execution journal |
-| Specs/change artifacts | OpenSpec files + Git |
+| Specs/change artifacts | Existing local OpenSpec files in source Git or private Git at `specs/<workspace-id>` under the registry |
+| Workspace identity | SQLite keeps the workspace UUID, current path, project link, available Git anchor and private OpenSpec binding. Confirmed repair retains IDs and prior execution evidence |
 | Code graph/index | Codebase Memory |
 | Agent methodology | Superpowers |
 | Source history | Git |
@@ -174,7 +175,7 @@ flowchart TD
 ### Local state and optional providers
 
 - **Work items:** Beads is the native task and dependency authority for local engineering. MCP Lab's SQLite journal stores execution attempts and logs, not a second task backlog. GitHub Issues is an optional external feedback and triage channel, not a second engineering task authority. The existing operator-side `project github PROJECT_ID --section issues` command reads bounded issue metadata through `gh`; the connected GitHub integration can handle external discussions. Neither is required by Core or Workers. Triage selected reports into Beads with their source URL; use the native GitHub PR closing reference where appropriate. No automatic import, bidirectional synchronization, new provider abstraction or webhook service is warranted by the current requirements.
-- **Specifications and context:** OpenSpec stores change specifications in the workspace; Codebase Memory provides verified context for the current Git revision. Small changes can use a short plan and targeted checks.
+- **Specifications and context:** OpenSpec stores change specifications by workspace identity; Codebase Memory provides verified context for the current Git revision. Small changes can use a short plan and targeted checks.
 - **Execution:** local agent adapters and test commands run inside an isolated workspace. The Core owns workspace, tool and privilege boundaries. A local Git worktree is one isolation option. GitHub integration is independent from model choice; fully offline operation also requires local models and available dependencies.
 - **Delivery:** the verified local artifact is a complete outcome. A local-only workspace can create a deterministic branch/commit through the fixed Host Execution Broker Git operation; it uses a temporary index and does not change the current worktree or real index. GitHub push, PR and CI are available through a configured integration. Publishing and deployment each have an operator approval gate.
 

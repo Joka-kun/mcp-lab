@@ -84,6 +84,9 @@ installs, dev checkouts) executes locally without delegation.
 ## What is backed up
 
 - Registry SQLite database and run artifacts.
+- Private OpenSpec stores, including their Git history. Backup and restore
+  verify the history. Restore refuses a bundle that omits an active private
+  specification store. The saved pre-restore registry includes previous versions.
 - Codebase Memory files, including cache and receipts, except runtime locks.
 - One optional native Beads export.
 

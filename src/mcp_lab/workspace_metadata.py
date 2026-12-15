@@ -6,7 +6,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from mcp_lab.state import default_state_dir, resolve_workspace
+from mcp_lab import spec_storage
+from mcp_lab.state import default_state_dir, guarded_operation, resolve_workspace
 
 
 def _probe_access(path: Path, *, directory: bool, write: bool) -> tuple[str, str]:
@@ -127,11 +128,19 @@ def _openspec(root: Path) -> dict[str, Any]:
     return result
 
 
+@guarded_operation
 def status(workspace_id: str) -> dict[str, Any]:
     """Return advisory access status, not proof of native CLI acceptance."""
     workspace, root = resolve_workspace(workspace_id)
+    try:
+        home = spec_storage.select(workspace.id, root)
+    except spec_storage.StorageError as exc:
+        spec = {"location": "unknown", "status": exc.status, "readable": False, "checks": {}}
+    else:
+        spec = _openspec(home or root)
+        spec["location"] = "workspace" if home == root else "external"
     return {
         "workspace_id": workspace.id,
         "beads": _beads(root, workspace.id),
-        "openspec": _openspec(root),
+        "openspec": spec,
     }

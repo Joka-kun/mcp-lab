@@ -425,7 +425,13 @@ class BeadsAuthoringTests(unittest.TestCase):
                 patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
                 patch("mcp_lab.beads.run_bounded_process", side_effect=process),
             ):
+                with patch("mcp_lab.openspec.check_spec_evidence", side_effect=ValueError("stale OpenSpec")):
+                    with self.assertRaisesRegex(ValueError, "stale OpenSpec"):
+                        beads.complete_run(run_id, require_beads_attempt=attempt_id)
+                self.assertFalse(closed)
                 result = beads.complete_run(run_id, require_beads_attempt=attempt_id)
+                with patch("mcp_lab.openspec.check_spec_evidence", side_effect=AssertionError("already closed")):
+                    beads.complete_run(run_id, require_beads_attempt=attempt_id)
 
         self.assertEqual(held, [])
         self.assertEqual(result["beads_outcome"]["reason"], expected_reason)

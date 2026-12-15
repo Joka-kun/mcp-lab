@@ -483,6 +483,9 @@ def complete_run(
                 else:
                     if previous is not None:
                         raise ValueError("the Beads task was reopened after the recorded outcome")
+                    from mcp_lab.openspec import check_spec_evidence
+
+                    check_spec_evidence(run)
                     if guarded:
                         result = run_bounded_process(
                             [

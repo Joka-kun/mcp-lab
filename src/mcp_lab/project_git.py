@@ -651,6 +651,32 @@ def _update_binding(db: sqlite3.Connection, row: sqlite3.Row, target: Path, head
     db.commit()
 
 
+def _identity_evidence(db: sqlite3.Connection, row: sqlite3.Row, target: Path) -> tuple[str, str | None, str]:
+    from mcp_lab.projects import _validate_remote
+
+    workspace_id = row["id"]
+    opts = ("-c", f"safe.directory={target}", "--no-replace-objects")
+    head = _sha(_checked(target, *opts, "rev-parse", "--verify", "HEAD^{commit}"))
+    evidence = "unverified"
+    if row["remote"]:
+        _validate_remote(target, row["repository"], row["remote"])
+        evidence = "remote"
+    anchor = row["git_anchor"]
+    if not anchor:
+        prior = db.execute(
+            """SELECT json_extract(payload,'$.base_commit') AS base FROM workflow_runs
+               WHERE json_valid(payload) AND json_extract(payload,'$.workspace_id')=?
+                 AND json_type(payload,'$.base_commit')='text' ORDER BY rowid DESC LIMIT 1""",
+            (workspace_id,),
+        ).fetchone()
+        anchor = prior["base"] if prior else None
+    if anchor:
+        if not _SHA.fullmatch(anchor) or _git(target, *opts, "merge-base", "--is-ancestor", anchor, head).returncode:
+            raise ValueError("candidate Git history does not contain the recorded commit")
+        evidence = "commit+remote" if row["remote"] else "commit"
+    return head, anchor, evidence
+
+
 def move_project(workspace_id: str, destination: str, *, confirm: bool = False) -> dict[str, Any]:
     """Move by rename while keeping the workspace row and linked project."""
     if confirm is not True:
@@ -664,7 +690,15 @@ def move_project(workspace_id: str, destination: str, *, confirm: bool = False) 
                 raise ValueError("move destination exists or is within the source")
             if private_state_dir().is_relative_to(root):
                 raise ValueError("cannot move a workspace containing active state")
-            head = _sha(_checked(root, "rev-parse", "HEAD"))
+            from mcp_lab.projects import _is_catalog_git_root
+
+            if not _is_catalog_git_root(root) or os.path.lexists(root / ".git" / "worktrees"):
+                raise ValueError("linked Git worktrees cannot be moved safely")
+            if db.execute(
+                "SELECT 1 FROM workspaces WHERE instr(root_path, ?) = 1 LIMIT 1", (str(root) + "/",),
+            ).fetchone():
+                raise ValueError("move would detach a nested registered workspace")
+            head, _, _ = _identity_evidence(db, row, root)
             target.parent.mkdir(exist_ok=True)
             if _canonical_workspace_path(target.parent) != target.parent:
                 raise ValueError("move destination changed")
@@ -688,7 +722,7 @@ def move_project(workspace_id: str, destination: str, *, confirm: bool = False) 
 
 
 def _repair_plan(db: sqlite3.Connection, workspace_id: str, destination: str):
-    from mcp_lab.projects import _is_catalog_git_root, _validate_remote, _verify_git_root
+    from mcp_lab.projects import _is_catalog_git_root, _verify_git_root
 
     row, target = _relocation_target(db, workspace_id, destination)
     try:
@@ -700,37 +734,21 @@ def _repair_plan(db: sqlite3.Connection, workspace_id: str, destination: str):
     if _canonical_workspace_path(target) != target or not _is_catalog_git_root(target):
         raise ValueError("repair requires an ordinary catalog Git root")
     _verify_git_root(target, trust_catalog_path=True)
-    opts = ("-c", f"safe.directory={target}", "--no-replace-objects")
-    head = _sha(_checked(target, *opts, "rev-parse", "--verify", "HEAD^{commit}"))
-    evidence = "unverified"
-    if row["remote"]:
-        _validate_remote(target, row["repository"], row["remote"])
-        evidence = "remote"
-    anchor = row["git_anchor"]
-    if not anchor:
-        prior = db.execute(
-            """SELECT json_extract(payload,'$.base_commit') AS base FROM workflow_runs
-               WHERE json_valid(payload) AND json_extract(payload,'$.workspace_id')=?
-                 AND json_type(payload,'$.base_commit')='text' ORDER BY rowid DESC LIMIT 1""",
-            (workspace_id,),
-        ).fetchone()
-        anchor = prior["base"] if prior else None
-    if anchor:
-        if not _SHA.fullmatch(anchor) or _git(target, *opts, "merge-base", "--is-ancestor", anchor, head).returncode:
-            raise ValueError("candidate Git history does not contain the recorded commit")
-        evidence = "commit+remote" if row["remote"] else "commit"
+    head, anchor, evidence = _identity_evidence(db, row, target)
     info = target.lstat()
     plan = {
         "workspace_id": workspace_id, "name": row["name"], "project_id": row["project_id"],
         "previous_path": row["root_path"], "path": str(target), "head": head,
         "recorded_commit": anchor, "repository": row["repository"], "evidence": evidence,
     }
-    for local, directory in ((".beads", "beads"), ("openspec", "specs")):
-        external = private_state_dir() / directory / workspace_id
-        existing = os.path.lexists(target / local)
-        if existing and (os.path.lexists(external) or (target / local).is_symlink()):
-            raise ValueError(f"conflicting or linked {local} metadata")
-        plan[directory] = "local" if existing else ("external" if os.path.lexists(external) else "missing")
+    from mcp_lab import spec_storage, workspace_metadata
+
+    specs = spec_storage.select(workspace_id, target)
+    plan["specs"] = "local" if specs == target else ("external" if specs else "missing")
+    beads = workspace_metadata._beads(target, workspace_id)
+    if beads["status"] not in ("ready", "missing", "read_only"):
+        raise ValueError("unsafe or conflicting Beads metadata")
+    plan["beads"] = "missing" if beads["status"] == "missing" else beads["location"]
     signature = json.dumps([plan, info.st_dev, info.st_ino, row["remote"]], sort_keys=True)
     plan["preview_sha256"] = hashlib.sha256(signature.encode()).hexdigest()
     return row, target, plan

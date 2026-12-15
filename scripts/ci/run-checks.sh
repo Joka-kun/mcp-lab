@@ -134,6 +134,7 @@ check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
 check "openspec-validate"   "$OPENSPEC_BIN" validate --all --strict --json --no-interactive
 check "openspec-archived"   "$OPENSPEC_BIN" validate --archived --strict --json --no-interactive
 check "openspec-lifecycle"  "$py" scripts/ci/smoke_openspec.py
+check "private-metadata"    "$py" scripts/ci/smoke_private_metadata.py
 check "beads-lifecycle"     bash scripts/ci/smoke_beads.sh
 check "beads-bootstrap"     bash scripts/ci/smoke_beads_bootstrap.sh
 check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py

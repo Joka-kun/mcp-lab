@@ -90,6 +90,25 @@ def _inventory(root: Path, *, hash_files: bool = True, owner_only: bool = True) 
     return records
 
 
+def _check_spec_bindings(registry: Path) -> None:
+    with closing(sqlite3.connect((registry / "state.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 9:
+            return
+        for (workspace_id,) in db.execute("SELECT workspace_id FROM workspace_bindings WHERE private_specs=1"):
+            if str(uuid.UUID(workspace_id)) != workspace_id:
+                raise ValueError("invalid private OpenSpec binding")
+            store = registry / "specs" / workspace_id
+            for path in (store / ".git" / "HEAD", store / "openspec" / "changes", store / "openspec" / "specs"):
+                if not (path.is_file() if path.name == "HEAD" else path.is_dir()):
+                    raise ValueError("incomplete private OpenSpec backup")
+            from mcp_lab.git import run_git
+            try:
+                run_git(store, registry, "rev-parse", "--verify", "HEAD^{commit}")
+                run_git(store, registry, "fsck", "--full", "--no-dangling")
+            except (OSError, RuntimeError) as exc:
+                raise ValueError("private OpenSpec Git history failed verification") from exc
+
+
 def _check_database(path: Path) -> None:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
@@ -125,12 +144,14 @@ def _copy_runs(source: Path, destination: Path, snapshot: Path) -> None:
     _clean_uncommitted_runs(destination, snapshot)
 
 
-def _copy_beads_backup(source: Path, destination: Path) -> None:
+def _copy_private_tree(source: Path, destination: Path, label: str = "Beads") -> None:
     _assert_owned_private(source, directory=True)
     for path in source.rglob("*"):
         info = path.lstat()
-        if info.st_uid != os.getuid() or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-            raise ValueError("Beads backup must contain only owned regular files and directories")
+        if info.st_uid != os.getuid() or not (
+            stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        ):
+            raise ValueError(f"{label} backup must contain only owned regular files and directories")
     shutil.copytree(source, destination)
     for path in destination.rglob("*"):
         path.chmod(0o700 if path.is_dir() else 0o600)
@@ -261,6 +282,10 @@ def create_backup(
         runs = source / "runs"
         if runs.exists() or runs.is_symlink():
             _copy_runs(runs, content / "runs", target_db)
+        specs = source / "specs"
+        if os.path.lexists(specs):
+            _copy_private_tree(specs, content / "specs", "OpenSpec")
+        _check_spec_bindings(content)
         # Codebase Memory receipts and state live beside the registry under the
         # shared .state root; capture them (minus the transient runtime locks)
         # so a restore rebuilds the freshness evidence, not just the registry.
@@ -278,7 +303,7 @@ def create_backup(
         if managed_beads is not None:
             manifest["beads_workspace"] = {"id": workspace_id, "path": str(workspace)}
         if beads_backup is not None:
-            _copy_beads_backup(beads_backup, bundle / "beads")
+            _copy_private_tree(beads_backup, bundle / "beads")
             manifest["beads_files"] = _inventory(bundle / "beads", owner_only=False)
             if not manifest["beads_files"]:
                 raise ValueError("the Beads backup directory is empty")
@@ -361,6 +386,7 @@ def verify_backup(reference: Path | str) -> dict:
     if _inventory(content) != manifest["files"]:
         raise ValueError("backup manifest or file checksums do not match")
     _check_database(content / "state.sqlite3")
+    _check_spec_bindings(content)
     if "codebase_memory_files" in manifest:
         cbm = (bundle / "codebase-memory").absolute()
         if _inventory(cbm, owner_only=False) != manifest["codebase_memory_files"]:
@@ -408,6 +434,12 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
         if _inventory(staged) != manifest["files"]:
             raise ValueError("backup manifest or file checksums do not match")
         _check_database(staged / "state.sqlite3")
+        _check_spec_bindings(staged)
+        live_specs = destination / "specs"
+        if os.path.lexists(live_specs):
+            _assert_owned_private(live_specs, directory=True)
+            if any(not (staged / "specs" / child.name).is_dir() for child in live_specs.iterdir()):
+                raise ValueError("backup omits live OpenSpec stores; preserve them before restoring")
         # Validate all captured data before moving any live directory.
         staged_cbm = None
         if has_cbm:
@@ -458,7 +490,7 @@ def restore_beads(bundle: Path, *, project_root: Path, workspace_id: str) -> Non
         if not manifest.get("beads_files"):
             raise ValueError("the bundle does not contain a Beads backup")
         staged = Path(temp) / "beads"
-        _copy_beads_backup(bundle / "beads", staged)
+        _copy_private_tree(bundle / "beads", staged)
         if _inventory(staged, owner_only=False) != manifest["beads_files"]:
             raise ValueError("Beads backup file checksums do not match")
         command = _beads_runner(project_root, workspace_id, workspace, temp, initialize=True)

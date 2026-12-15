@@ -139,3 +139,45 @@ class RepairTests(unittest.TestCase):
             project_git.move_project(self.wid, "link/escape", confirm=True)
         self.assertTrue(self.old.is_dir())
         self.assertFalse((self.root / "escape").exists())
+
+    def test_move_refuses_linked_worktrees_in_both_directions(self):
+        extra = self.catalog / "linked"
+        self.git(self.old, "worktree", "add", "-qb", "linked", str(extra))
+        linked_id = state.register_workspace("linked", extra).id
+        for wid in (self.wid, linked_id):
+            with self.subTest(wid=wid), self.assertRaisesRegex(project_git.ProjectGitError, "worktree"):
+                project_git.move_project(wid, str(self.new), confirm=True)
+            self.assertFalse(self.new.exists())
+            self.assertTrue(extra.exists())
+
+    def test_registered_child_prevents_move(self):
+        child = self.old / "child"
+        child.mkdir()
+        state.register_workspace("child", child)
+        with self.assertRaisesRegex(project_git.ProjectGitError, "nested"):
+            project_git.move_project(self.wid, str(self.new), confirm=True)
+        self.assertTrue(child.is_dir())
+
+    def test_repair_rejects_lost_private_specs(self):
+        self.old.rename(self.new)
+        with state._database() as db:
+            db.execute("UPDATE workspace_bindings SET private_specs=1 WHERE workspace_id=?", (self.wid,))
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.preview()
+        self.assertEqual(state.get_workspace(self.wid).path, str(self.old))
+
+    def test_move_refuses_unrelated_repository_at_same_path(self):
+        self.old.rename(self.root / "lost")
+        self.repo(self.old, "replacement")
+        with self.assertRaisesRegex(project_git.ProjectGitError, "history"):
+            project_git.move_project(self.wid, str(self.new), confirm=True)
+        self.assertTrue(self.old.is_dir())
+
+    def test_failed_registration_rolls_back_physical_move(self):
+        import sqlite3
+        with patch.object(project_git, "_update_binding", side_effect=sqlite3.OperationalError("busy")):
+            with self.assertRaisesRegex(project_git.ProjectGitError, "busy"):
+                project_git.move_project(self.wid, str(self.new), confirm=True)
+        self.assertFalse(self.new.exists())
+        self.assertTrue((self.old / ".git").is_dir())
+        self.assertEqual(projects.get_project(self.project.id).path, str(self.old))
