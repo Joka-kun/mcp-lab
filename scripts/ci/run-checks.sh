@@ -22,10 +22,10 @@
 #   MCP_LAB_CI_STATE_DIR  state root for the checks (default: fresh mktemp)
 #   MCP_LAB_CI_RECEIPT    qualification receipt path (default: <state>/ci-receipt.json)
 #   MCP_LAB_CI_SKIP       space-separated check names to skip (e.g. "docker-build")
-#   MCP_LAB_STATE_DIR     state registry used by the checks; defaults to the
-#                         checkout's own .state/registry so the run observes a
-#                         fresh registry, and is honored so CI can run against an
-#                         isolated registry inside a deployed checkout.
+#   MCP_LAB_STATE_DIR     state registry used by the checks; defaults to a
+#                         fresh run-scoped registry under the run's state
+#                         directory, and is honored so CI can run against an
+#                         explicitly isolated registry inside a deployed checkout.
 set -euo pipefail
 trap 'echo "run-checks: command failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
@@ -39,9 +39,11 @@ receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
 export MCP_LAB_ROOT="$root"
 # Every CI run gets a fresh registry: repeat runs in one checkout must be
-# comparable and must never inherit operator state. The registry lives under the
-# run's state directory; MCP_LAB_STATE_DIR overrides it for an isolated registry.
-registry="${MCP_LAB_STATE_DIR:-$state/registry}"
+# comparable and must never inherit operator state. The registry lives under a
+# run-scoped directory inside the run's state directory, so a reused
+# MCP_LAB_CI_STATE_DIR never carries a previous run's registrations forward.
+# MCP_LAB_STATE_DIR overrides it for an explicitly isolated registry.
+registry="${MCP_LAB_STATE_DIR:-$state/run-$$.registry/registry}"
 mkdir -p "$registry"
 chmod 700 "$state" "$registry"
 export MCP_LAB_STATE_DIR="$registry"
