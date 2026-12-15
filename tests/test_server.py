@@ -30,6 +30,7 @@ _INFRA_WRITE_TOOLS = {
 }
 _BASE_TOOLS = {
     "lab_status",
+    "lab_backup",
     "developer_components",
     "documents_collections",
     "documents_list",
@@ -657,6 +658,27 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
             # The integrity aggregate runs independently of the patched inventory:
             # with nothing installed under the disposable root it reports partial.
             self.assertEqual(status.component_integrity_status, "partial")
+
+    async def test_lab_backup_lifecycle(self):
+        with tempfile.TemporaryDirectory() as state_dir, _clean_root_with_manifest() as root:
+            with patch.dict(os.environ, {"MCP_LAB_ROOT": str(root), "MCP_LAB_STATE_DIR": state_dir}, clear=False):
+                async with Client(create_server()) as client:
+                    # Initialize the state registry so a backup has a database to snapshot.
+                    await client.call_tool("lab_status", {})
+                    created = await client.call_tool("lab_backup", {"action": "create"})
+                    self.assertFalse(created.is_error)
+                    created_data = unwrap_result(created)
+                    self.assertIn("id", created_data)
+                    verified = await client.call_tool(
+                        "lab_backup", {"action": "verify", "reference": created_data["id"]}
+                    )
+                    self.assertFalse(verified.is_error)
+                    restored = await client.call_tool(
+                        "lab_backup", {"action": "restore", "reference": created_data["id"]}
+                    )
+                    self.assertFalse(restored.is_error)
+                    unknown = await client.call_tool("lab_backup", {"action": "bogus"})
+                    self.assertTrue(unknown.is_error)
 
     def test_server_initialize_and_tools_list_defer_domain_adapter_imports(self):
         with tempfile.TemporaryDirectory() as state_dir:

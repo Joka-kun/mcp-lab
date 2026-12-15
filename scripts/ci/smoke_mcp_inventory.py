@@ -39,7 +39,7 @@ async def main() -> None:
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
-                "lab_status", "developer_components", "workspace_list", "project_list",
+                "lab_status", "lab_backup", "developer_components", "workspace_list", "project_list",
                 "project_discover", "workspace_unregister_preview", "host_diagnostics",
                 "docker_inventory", "codebase_search", "codebase_trace", "codebase_status",
                 "openspec_list", "openspec_show", "openspec_instructions",
