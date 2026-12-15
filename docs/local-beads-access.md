@@ -14,7 +14,11 @@ from a trusted, current workspace_list JSON snapshot:
 Use --format compose with the same arguments for the proposed Compose override.
 The planner makes no writes and refuses incomplete or unsafe local stores.
 Host mounts map the original owner to 65532:65532; the generated Core override
-retains read-only store metadata and writable embedded Dolt and two gate files.
+retains read-only store metadata and maps writable embedded Dolt, both Beads gates
+and the three native backup artifacts (`backup/`, `backup.lock`, `dolt-backup.json`).
+Native Beads backup is the only writer allowed inside the store root, so the operator
+must prepare those three paths owner-only beforehand; a store where only some of them
+exist is refused.
 
 Before rollout the operator must revalidate registry and source identities,
 prepare exact idmapped host mounts under a root-controlled access directory,

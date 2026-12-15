@@ -40,6 +40,11 @@ services:
         target: ${MCP_LAB_PROJECTS_ROOT}
         read_only: true
       # Embedded Dolt opens its data and both Beads gates even for ready-list reads.
+      # The store root stays read-only so Core cannot rewrite repo metadata
+      # (.gitignore, config.yaml, bootstrap.jsonl). Native Beads backup is the
+      # one writer inside that root: it needs the backup lock, the backup
+      # directory and the Dolt backup pointer. Those are operator-prepared
+      # owner-only paths and are mapped writable here; nothing else is writable.
       - type: bind
         source: /var/lib/mcp-lab/beads-access/store
         target: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}/.beads
@@ -54,6 +59,21 @@ services:
       - type: bind
         source: /var/lib/mcp-lab/beads-access/store/embeddeddolt.gate.lock
         target: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}/.beads/embeddeddolt.gate.lock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/backup
+        target: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}/.beads/backup
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/backup.lock
+        target: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}/.beads/backup.lock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/mcp-lab/beads-access/store/dolt-backup.json
+        target: ${MCP_LAB_PROJECTS_ROOT}/${MCP_LAB_REPO_NAME:-MCP_Lab}/.beads/dolt-backup.json
         bind:
           create_host_path: false
       - type: bind

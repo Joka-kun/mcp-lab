@@ -37,7 +37,7 @@ def plan_access(rows: list[dict], catalog: Path, access: Path, *,
     if any(type(n) is not int or n <= 0 for n in (uid, gid, mapped_uid, mapped_gid)):
         raise ValueError("non-root numeric identities required")
     seen_ids, seen_paths = set(), set()
-    mounts, volumes, skipped = [], [], []
+    mounts, volumes, skipped, planned = [], [], [], []
     for row in sorted(rows, key=lambda row: row["id"]):
         key = row["id"]
         if not isinstance(key, str) or str(UUID(key)) != key:
@@ -65,20 +65,40 @@ def plan_access(rows: list[dict], catalog: Path, access: Path, *,
         for path, is_dir in ((store, True), (db, True), (store / "config.yaml", False),
                              (db_gate, False), (gate, False)):
             check(path, is_dir, uid, gid)
+        # Native Beads backup is the only writer allowed inside the read-only
+        # store root. It needs its lock, its data directory and its Dolt
+        # pointer; the operator prepares those owner-only paths beforehand.
+        backup_paths = ((store / "backup", True), (store / "backup.lock", False),
+                        (store / "dolt-backup.json", False))
+        backup_ready = all(not path.is_symlink() and path.exists() for path, _ in backup_paths)
+        if any(path.exists() or path.is_symlink() for path, _ in backup_paths) and not backup_ready:
+            raise ValueError("native Beads backup artifacts are partially prepared: "
+                             + ", ".join(str(path) for path, _ in backup_paths))
+        if backup_ready:
+            for path, is_dir in backup_paths:
+                check(path, is_dir, uid, gid)
         mapped = access / "workspaces" / key
         for source, target in ((store, mapped / "store"), (gate, mapped / "gate")):
             mounts.append({"workspace_id": key, "source": str(source),
                            "target": str(target), "uid_map": f"{uid}:{mapped_uid}:1",
                            "gid_map": f"{gid}:{mapped_gid}:1"})
-        for source, target, read_only in (
+        mapped_mounts = [
             (mapped / "store", store, True),
             (mapped / "store" / "embeddeddolt", db, False),
             (mapped / "store" / "embeddeddolt.gate.lock", db_gate, False),
             (mapped / "gate", gate, False),
-        ):
+        ]
+        if backup_ready:
+            mapped_mounts.extend((
+                (mapped / "backup", store / "backup", False),
+                (mapped / "backup.lock", store / "backup.lock", False),
+                (mapped / "dolt-backup.json", store / "dolt-backup.json", False),
+            ))
+        for source, target, read_only in mapped_mounts:
             volumes.append({"type": "bind", "source": str(source), "target": str(target),
                             "read_only": read_only, "bind": {"create_host_path": False}})
-    return {"host_mounts": mounts, "skipped": skipped,
+        planned.append({"workspace_id": key, "backup_ready": backup_ready})
+    return {"host_mounts": mounts, "skipped": skipped, "workspaces": planned,
             "compose": {"services": {"mcp": {"volumes": volumes}}}}
 
 
