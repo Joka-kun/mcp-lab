@@ -905,6 +905,21 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             query.assert_not_called()
         self.assertEqual(get_run(run["id"])["status"], "cancelled")
 
+    def test_cancel_survives_a_lost_evidence_directory(self):
+        """SQLite owns the run; a lost evidence directory must not strand it."""
+        import shutil
+
+        from mcp_lab.orchestrator import cancel_run, get_run, _directory
+
+        run = start_run(self.workspace, "Lost evidence", ["/usr/bin/true"],
+                        patch=self.patch, worker_image="fixture", queue=True)
+        shutil.rmtree(_directory(run["id"]))
+        self.assertEqual(cancel_run(run["id"])["status"], "cancelled")
+        self.assertEqual(get_run(run["id"])["status"], "cancelled")
+        self.assertEqual(cancel_run(run["id"])["status"], "cancelled")
+        with self.assertRaisesRegex(ValueError, "unknown local run"):
+            cancel_run("0" * 32)
+
     def test_unknown_resources_admit_one_run_at_a_time(self):
         import time as _time
 

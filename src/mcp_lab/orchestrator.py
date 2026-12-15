@@ -455,7 +455,27 @@ def _workflow_scratch(directory: Path) -> Iterator[Path]:
 
 
 def cancel_run(run_id: str) -> dict[str, Any]:
-    """Cancel a waiting run while preserving its audit history."""
+    """Cancel a waiting run while preserving its audit history.
+
+    SQLite owns the run payload; the per-run directory only holds candidate
+    evidence. A run whose evidence directory was lost (interrupted staging
+    cleanup, or a state restore that returned directories without rows) still has
+    an authoritative row, and leaving it active would strand the workspace in
+    "active workflows" forever. Such a run is cancelled from its row: no evidence
+    file is read, and the transition is still recorded in the event history.
+    """
+    directory = _directory(run_id)
+    if not directory.is_dir():
+        with maintenance_lock():
+            run = run_store.load(directory)
+            if run["status"] == "cancelled":
+                return run
+            if run["status"] not in {"queued", "awaiting_candidate", "interrupted"}:
+                raise ValueError("only a waiting or interrupted workflow run can be cancelled")
+            run["status"] = "cancelled"
+            run.pop("dispatch_wait", None)
+            run_store.save(run)
+            return run
     with _locked_run(run_id) as (directory, run):
         if run["status"] == "cancelled":
             return run
