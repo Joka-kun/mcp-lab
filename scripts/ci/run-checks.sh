@@ -122,11 +122,7 @@ OPENSPEC_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["b
 CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="codebase-memory"][0])')"
 export BEADS_BIN OPENSPEC_BIN CBM_BIN
 
-# Phase 3 — initialize the state registry so the MCP smoke observes a ready state.
-echo "== initializing state registry =="
-mcp-lab status > /dev/null || true
-
-# Phase 4 — integration smokes against the bootstrapped ecosystem.
+# Phase 3 — integration smokes against the bootstrapped ecosystem.
 check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
 check "openspec-validate"   "$OPENSPEC_BIN" validate --all --strict --json --no-interactive
 check "openspec-archived"   "$OPENSPEC_BIN" validate --archived --strict --json --no-interactive
