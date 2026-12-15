@@ -265,6 +265,48 @@ def _restore_binding(workspace_id: str, recorded: dict[str, Any] | None) -> None
         db.commit()
 
 
+def _write_receipt(workspace_id: str, recorded: dict[str, Any]) -> Path:
+    """Record the receipt atomically, reusing an already-present private directory.
+
+    A rollback deletes the receipt file and a crashed run may leave its directory
+    behind, so the parent must be accepted when it exists rather than refused. It
+    still has to be a real, owner-only directory owned by this user.
+    """
+    path = _receipt_path(workspace_id)
+    parent = path.parent
+    if parent.exists() or parent.is_symlink():
+        _assert_owned_private(parent, directory=True)
+    else:
+        parent.mkdir(mode=0o700)
+    if path.exists() or path.is_symlink():
+        _assert_owned_private(path, directory=False)
+    handle, staged = tempfile.mkstemp(dir=parent, prefix="receipt-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(recorded, indent=2) + "\n")
+        os.replace(staged, path)
+    except OSError as exc:
+        Path(staged).unlink(missing_ok=True)
+        raise MigrationError(f"the migration receipt could not be written: {exc}") from exc
+    return path
+
+
+def _drop_receipt(workspace_id: str) -> None:
+    """Delete the receipt and, when nothing else lives in it, its directory.
+
+    Leaving the directory behind is the state a later migration must tolerate, but
+    an empty directory has no reason to survive a completed rollback.
+    """
+    path = _receipt_path(workspace_id)
+    path.unlink()
+    try:
+        path.parent.rmdir()
+    except OSError:
+        # A crashed run can leave staged scratch here; migration owns that cleanup
+        # and rollback must not delete files it did not create.
+        pass
+
+
 def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
     from mcp_lab import spec_storage
     from mcp_lab.beads import _external_store_is_valid, _write_external_store_ready_marker, workspace_store_path
@@ -338,30 +380,24 @@ def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
                         "target": str(published), "quarantine": str(moved),
                         "digest": _tree_digest(published), "snapshot": kind["digest"],
                     }
+            # The receipt is recorded inside the same barrier as the renames: if it
+            # cannot be written, every move is undone, so a workspace never ends up
+            # relocated without a receipt that rollback can act on.
+            recorded_receipt = {
+                "schema": RECEIPT_SCHEMA, "workspace_id": workspace_id,
+                "name": plan["name"], "path": str(root), "created_at": stamp,
+                "preview_sha256": plan["preview_sha256"], "kinds": kinds, "binding": binding,
+                "marker_added": marker_added,
+            }
+            path = _write_receipt(workspace_id, recorded_receipt)
         except (OSError, ValueError, sqlite3.Error) as exc:
             if marker_added:
                 _state_marker(workspace_id).unlink(missing_ok=True)
             _remove(stage)
             raise MigrationError(f"workspace migration failed: {exc}") from exc
-        # Every move is durable and every binding is consistent: nothing may undo it.
+        # Every move is durable and the receipt is recorded: nothing may undo it.
         undo.pop_all()
 
-    recorded_receipt = {
-        "schema": RECEIPT_SCHEMA, "workspace_id": workspace_id,
-        "name": plan["name"], "path": str(root), "created_at": stamp,
-        "preview_sha256": plan["preview_sha256"], "kinds": kinds, "binding": binding,
-        "marker_added": marker_added,
-    }
-    path = _receipt_path(workspace_id)
-    try:
-        path.parent.mkdir(mode=0o700)
-        path.touch(mode=0o600)
-        path.write_text(json.dumps(recorded_receipt, indent=2) + "\n", encoding="utf-8")
-    except OSError as exc:
-        raise MigrationError(
-            "the data is relocated but the migration receipt could not be written; "
-            "record the private store paths before continuing"
-        ) from exc
     _remove(stage)
     return {**plan, "status": "migrated", "kinds": kinds, "receipt": str(path)}
 
@@ -450,7 +486,7 @@ def rollback(workspace_id: str, *, confirm: bool = False) -> dict[str, Any]:
             for entry in kinds.values():
                 _remove(Path(entry["target"]))
             undo.pop_all()
-        _receipt_path(workspace_id).unlink()
+        _drop_receipt(workspace_id)
         if recorded.get("marker_added"):
             _state_marker(workspace_id).unlink(missing_ok=True)
     return {"status": "rolled back", "workspace_id": workspace_id, "restored": restored}

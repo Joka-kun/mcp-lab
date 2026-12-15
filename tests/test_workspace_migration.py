@@ -163,6 +163,73 @@ class WorkspaceMigrationTests(unittest.TestCase):
             preview(self.workspace.id)
         self.assertIsNotNone(receipt(self.workspace.id))
 
+    def test_migrate_preview_rollback_migrate_rollback_repeats_cleanly(self) -> None:
+        """A rollback must leave the workspace exactly as previewable as before.
+
+        The live sequence was preview, migrate, status, rollback, preview, migrate:
+        the receipt directory left behind by rollback used to make the second
+        migration fail mid-publish, after the data had already moved.
+        """
+        first = self.apply()
+        self.assertEqual(first["status"], "migrated")
+        rollback(self.workspace.id, confirm=True)
+
+        second = self.apply()
+        self.assertEqual(second["status"], "migrated")
+        recorded = receipt(self.workspace.id)
+        self.assertIsNotNone(recorded)
+        assert recorded is not None
+        self.assertEqual(
+            stat.S_IMODE((Path(recorded["kinds"]["specs"]["target"]) / "openspec" / "changes" / "feature" / "proposal.md").lstat().st_mode), 0o600,
+        )
+        self.assertEqual((self.private_specs() / "openspec" / "changes" / "feature" / "proposal.md").read_text(), "# before\n")
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.private_specs())
+        self.assertEqual(self._staged_leftovers(), [])
+
+        rollback(self.workspace.id, confirm=True)
+        self.assertIsNone(receipt(self.workspace.id))
+        # A completed rollback leaves no receipt directory to collide with later work.
+        self.assertFalse((self.state / RECEIPT_DIRNAME / self.workspace.id).exists())
+        self.assertEqual(sorted(entry.name for entry in self.source.iterdir()), [".beads", "openspec"])
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.source)
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+
+    def test_migration_reuses_a_receipt_directory_left_by_a_crashed_run(self) -> None:
+        (self.state / RECEIPT_DIRNAME).mkdir(mode=0o700)
+        orphan = self.state / RECEIPT_DIRNAME / self.workspace.id
+        orphan.mkdir(mode=0o700)
+
+        result = self.apply()
+        self.assertEqual(result["receipt"], str(orphan / "receipt.json"))
+        self.assertTrue(receipt(self.workspace.id)["kinds"])
+
+    def test_a_receipt_write_failure_leaves_nothing_relocated(self) -> None:
+        plan = preview(self.workspace.id)
+        with patch("mcp_lab.store_migration._write_receipt", side_effect=OSError("receipt write failed")):
+            with self.assertRaisesRegex(MigrationError, "workspace migration failed: receipt write failed"):
+                migrate(self.workspace.id, plan["preview_sha256"], confirm=True)
+
+        # The renames are undone in the same barrier that records the receipt, so
+        # the workspace cannot end up relocated without something to roll it back.
+        self.assertEqual(sorted(entry.name for entry in self.source.iterdir()), [".beads", "openspec"])
+        self.assertFalse(self.private_beads().exists())
+        self.assertFalse(self.private_specs().exists())
+        self.assertIsNone(receipt(self.workspace.id))
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.source)
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+        self.assertEqual(self._staged_leftovers(), [])
+
+    def test_a_receipt_directory_shared_with_another_user_is_refused(self) -> None:
+        (self.state / RECEIPT_DIRNAME).mkdir(mode=0o700)
+        orphan = self.state / RECEIPT_DIRNAME / self.workspace.id
+        orphan.mkdir(mode=0o755)
+
+        with self.assertRaisesRegex(MigrationError, "workspace migration failed"):
+            self.apply()
+        self.assertTrue((self.source / "openspec").is_dir())
+        self.assertFalse(self.private_specs().exists())
+        self.assertIsNone(receipt(self.workspace.id))
+
     def test_rollback_restores_both_original_paths(self) -> None:
         self.apply()
         restored = rollback(self.workspace.id, confirm=True)
