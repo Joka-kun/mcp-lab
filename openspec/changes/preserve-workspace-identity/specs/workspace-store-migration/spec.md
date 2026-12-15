@@ -79,6 +79,22 @@ quarantined original are still byte-identical to the digests recorded during mig
 - **WHEN** the quarantined original changed after migration
 - **THEN** rollback is refused and both paths remain for inspection
 
+#### Scenario: Only the ready marker the migration created is removed
+
+- **WHEN** rollback completes
+- **THEN** MCP Lab removes the Beads ready marker only when the migration created it
+- **AND** a marker that already existed is left untouched
+
+### Requirement: Quarantined stores stay out of Worker staging
+
+MCP Lab SHALL exclude quarantined Beads and OpenSpec directories from the source copy handed to a test Worker, so private task history and database state never reach the bounded Worker filesystem.
+
+#### Scenario: A Worker stages the sources only
+
+- **WHEN** a Worker stages a workspace that still holds migration quarantines
+- **THEN** the staged copy excludes every `.beads.migrated-*` and `openspec.migrated-*` directory
+- **AND** the live `.beads` directory is excluded exactly as before
+
 ### Requirement: Migration runs as the state owner
 
 MCP Lab SHALL perform workspace store migration through the ordinary CLI, delegating

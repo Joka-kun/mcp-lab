@@ -207,6 +207,48 @@ class BeadsExportTests(unittest.TestCase):
         self.assertEqual(captured["entries"], ["tasks.dolt"])
         self.assertEqual(captured["payload"], f"snapshot of {first}\n")
 
+    def test_export_root_may_not_overlap_the_bundle(self) -> None:
+        self.workspace_with_store("alpha")
+        with self.assertRaisesRegex(ValueError, "keep the Beads export and the bundle in separate directories"):
+            backup.create_backup(
+                self.export / "bundle",
+                beads_export=(self.project, self.export),
+            )
+        self.assertEqual(backup.list_backups(), [])
+
+    def test_restore_beads_targets_a_migrated_private_store(self) -> None:
+        from mcp_lab.beads import workspace_store_path
+        from mcp_lab.store_migration import migrate, preview
+
+        workspace_root = self.root / "ws-migrated"
+        workspace_root.mkdir()
+        workspace = register_workspace("migrated", workspace_root)
+        legacy = workspace_root / ".beads"
+        (legacy / "embeddeddolt").mkdir(parents=True)
+        (legacy / "config.yaml").write_text("issue-prefix: migrated\n", encoding="utf-8")
+
+        plan = preview(workspace.id)
+        migrate(workspace.id, plan["preview_sha256"], confirm=True)
+        self.assertFalse(legacy.exists())
+
+        bundle = self.create()
+        self.calls.clear()
+        self.restore_seen.clear()
+        with (
+            patch("mcp_lab.artifacts.component_install_status", return_value=Path("/usr/bin/bd")),
+            patch("mcp_lab.backup.run_bounded_process", side_effect=self.native()),
+            patch(
+                "mcp_lab.beads.ensure_workspace_store",
+                side_effect=lambda root, workspace_id: workspace_store_path(workspace_id),
+            ) as ensure,
+        ):
+            backup.restore_beads(bundle, project_root=self.project, workspace_id=workspace.id)
+
+        ensure.assert_called_once_with(self.project, workspace.id)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0]["beads_dir"], str(self.state / "beads" / workspace.id))
+        self.assertEqual(self.restore_seen[0]["payload"], f"snapshot of {workspace.id}\n")
+
     def test_restore_beads_requires_the_export_for_the_original_workspace(self) -> None:
         first, _ = self.workspace_with_store("alpha")
         bundle = self.create()

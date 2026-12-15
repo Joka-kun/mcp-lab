@@ -20,7 +20,7 @@ from unittest.mock import patch
 from mcp_lab import spec_storage
 from mcp_lab.beads import _external_store_is_valid, workspace_store_path
 from mcp_lab.cli import main
-from mcp_lab.state import private_state_dir, register_workspace
+from mcp_lab.state import _database, private_state_dir, register_workspace
 from mcp_lab.store_migration import (
     MigrationError, RECEIPT_DIRNAME, migrate, preview, receipt, rollback,
 )
@@ -229,6 +229,72 @@ class WorkspaceMigrationTests(unittest.TestCase):
         with self.assertRaisesRegex(MigrationError, "canonical registered workspace ID"):
             receipt("../../escape")
 
+    def test_apply_failure_restores_the_quarantine_and_leaves_no_private_copy(self) -> None:
+        plan = preview(self.workspace.id)
+        with patch("mcp_lab.spec_storage.publish", side_effect=OSError("publish failed")):
+            with self.assertRaisesRegex(MigrationError, "workspace migration failed: publish failed"):
+                migrate(self.workspace.id, plan["preview_sha256"], confirm=True)
+
+        # Beads moved first, so compensation must put it back and drop the private copy.
+        self.assertEqual(sorted(entry.name for entry in self.source.iterdir()), [".beads", "openspec"])
+        self.assertEqual(
+            (self.source / ".beads" / "embeddeddolt" / "tasks.dolt").read_text(), "legacy tasks\n",
+        )
+        self.assertFalse(self.private_beads().exists())
+        self.assertFalse(self.private_specs().exists())
+        self.assertIsNone(receipt(self.workspace.id))
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.source)
+        self.assertEqual(self._staged_leftovers(), [])
+
+    def test_staging_failure_leaves_no_scratch_copy(self) -> None:
+        plan = preview(self.workspace.id)
+        with patch("mcp_lab.spec_storage.snapshot", side_effect=OSError("snapshot failed")):
+            with self.assertRaisesRegex(MigrationError, "workspace migration failed: snapshot failed"):
+                migrate(self.workspace.id, plan["preview_sha256"], confirm=True)
+
+        self.assertEqual(sorted(entry.name for entry in self.source.iterdir()), [".beads", "openspec"])
+        self.assertFalse(self.private_beads().exists())
+        self.assertFalse(self.private_specs().exists())
+        self.assertIsNone(receipt(self.workspace.id))
+        self.assertEqual(self._staged_leftovers(), [])
+
+    def test_migration_and_rollback_keep_the_git_anchor(self) -> None:
+        anchor = "a" * 40
+        with _database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT INTO workspace_bindings (workspace_id, git_anchor) VALUES (?, ?) "
+                "ON CONFLICT(workspace_id) DO UPDATE SET git_anchor=excluded.git_anchor",
+                (self.workspace.id, anchor),
+            )
+            db.commit()
+
+        self.apply()
+        recorded = receipt(self.workspace.id)
+        assert recorded is not None
+        # The receipt stores the binding as it was before migration; publish() sets
+        # private_specs afterwards, and rollback must put the anchor back untouched.
+        self.assertEqual(recorded["binding"], {"exists": True, "private_specs": 0, "git_anchor": anchor})
+        self.assertEqual(recorded["marker_added"], True)
+
+        rollback(self.workspace.id, confirm=True)
+        with _database() as db:
+            row = db.execute(
+                "SELECT private_specs, git_anchor FROM workspace_bindings WHERE workspace_id=?",
+                (self.workspace.id,),
+            ).fetchone()
+        assert row is not None
+        self.assertEqual(int(row["private_specs"]), 0)
+        self.assertEqual(row["git_anchor"], anchor)
+        self.assertEqual(sorted(entry.name for entry in self.source.iterdir()), [".beads", "openspec"])
+
+    def _staged_leftovers(self) -> list[str]:
+        parent = self.state / RECEIPT_DIRNAME
+        if not parent.is_dir():
+            return []
+        return [entry.name for entry in parent.iterdir() if entry.name != self.workspace.id]
+
     def _quarantine(self, prefix: str) -> Path:
         return next(self.source.glob(f"{prefix}.migrated-*"))
 
@@ -284,6 +350,36 @@ class CliInventoryTests(unittest.TestCase):
         parser = self.parser()
         with self.assertRaises(SystemExit):
             parser.parse_args(["backup", "create", "--beads-all", "/tmp/export", "--sync-beads", "id", "/tmp/one"])
+
+
+class WorkerStagingIgnoresQuarantineTests(unittest.TestCase):
+    """A migration quarantine must never be copied into a bounded worker tmpfs."""
+
+    def skip(self) -> object:
+        import ast
+
+        from mcp_lab import docker_worker
+
+        tree = ast.parse(docker_worker._BOOT)
+        function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "skip_source_objects"
+        )
+        namespace: dict[str, object] = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "<worker-bootstrap>", "exec"), namespace)
+        return namespace["skip_source_objects"]
+
+    def test_quarantine_prefixes_are_skipped_and_sources_are_kept(self) -> None:
+        skip = self.skip()
+        names = [
+            ".beads", ".venv", "src", "tests",
+            ".beads.migrated-20261215T000000Z", "openspec.migrated-20261215T000000Z",
+        ]
+        self.assertEqual(
+            skip("/source", names),
+            {".beads", ".venv", ".beads.migrated-20261215T000000Z", "openspec.migrated-20261215T000000Z"},
+        )
+        self.assertEqual(skip("/source/.git", ["objects", "refs"]), {"objects"})
 
 
 if __name__ == "__main__":

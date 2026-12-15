@@ -168,10 +168,13 @@ def _staged_parent(workspace_id: str) -> Path:
 
 
 def _harden(root: Path) -> None:
-    """Make a staged copy owner-only without following the symlinks it carried over."""
-    os.chmod(root, 0o700, follow_symlinks=False)
+    """Make a staged copy owner-only; symlinks keep their own mode."""
+    os.chmod(root, 0o700)
     for path in root.rglob("*"):
-        os.chmod(path, 0o700 if path.is_dir() else 0o600, follow_symlinks=False)
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            continue
+        os.chmod(path, 0o700 if stat.S_ISDIR(info.st_mode) else 0o600)
 
 
 def _stage(workspace_id: str, plan: dict[str, Any]) -> Path:
@@ -181,24 +184,32 @@ def _stage(workspace_id: str, plan: dict[str, Any]) -> Path:
 
     stage = Path(tempfile.mkdtemp(dir=_staged_parent(workspace_id), prefix=f"{workspace_id}-"))
     os.chmod(stage, 0o700)
-    for kind in plan["kinds"]:
-        source = Path(kind["source"])
-        incoming = stage / kind["kind"]
-        if kind["kind"] == _BEADS_KIND:
-            shutil.copytree(source, incoming, symlinks=True)
-            payload = incoming
-            if not _external_store_is_valid(payload):
-                raise MigrationError("staged Beads store is not a valid embedded store")
-        else:
-            # The private store holds openspec/ inside <state>/specs/<id>, the layout select() reads.
-            incoming.mkdir(mode=0o700)
-            shutil.copytree(source, incoming / "openspec", symlinks=True)
-            payload = incoming / "openspec"
-            spec_storage.scaffold(incoming)
-            spec_storage.snapshot(incoming, initialize=True)
-        _harden(payload)
-        if _tree_digest(payload) != kind["digest"]:
-            raise MigrationError(f"{kind['kind']} changed while staging")
+    try:
+        for kind in plan["kinds"]:
+            source = Path(kind["source"])
+            incoming = stage / kind["kind"]
+            if kind["kind"] == _BEADS_KIND:
+                shutil.copytree(source, incoming, symlinks=True)
+                payload = incoming
+                if not _external_store_is_valid(payload):
+                    raise MigrationError("staged Beads store is not a valid embedded store")
+            else:
+                # The private store holds openspec/ inside <state>/specs/<id>, the layout select() reads.
+                incoming.mkdir(mode=0o700)
+                shutil.copytree(source, incoming / "openspec", symlinks=True)
+                payload = incoming / "openspec"
+                spec_storage.scaffold(incoming)
+                spec_storage.snapshot(incoming, initialize=True)
+            _harden(payload)
+            if _tree_digest(payload) != kind["digest"]:
+                raise MigrationError(f"{kind['kind']} changed while staging")
+    except BaseException as exc:
+        # Nothing staged may survive a failed staging: it would compete with the
+        # still-present workspace-local tree.
+        _remove(stage)
+        if isinstance(exc, MigrationError):
+            raise
+        raise MigrationError(f"workspace migration failed: {exc}") from exc
     return stage
 
 
@@ -209,10 +220,11 @@ def _quarantine(root: Path, kind: str, stamp: str) -> Path:
     return target
 
 
-def _marker_created(workspace_id: str) -> bool:
-    from mcp_lab.beads import _external_store_ready_marker
+def _marker_present(workspace_id: str) -> bool:
+    """True only when the ready marker is one MCP Lab itself would accept."""
+    from mcp_lab.beads import _external_store_is_ready_marker_valid
 
-    return _external_store_ready_marker(workspace_id).is_file()
+    return _external_store_is_ready_marker_valid(workspace_id)
 
 
 def _state_marker(workspace_id: str) -> Path:
@@ -298,7 +310,7 @@ def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
                     undo.callback(_remove, target)
                     if not _external_store_is_valid(target):
                         raise MigrationError("migrated Beads store failed validation")
-                    if not _marker_created(workspace_id):
+                    if not _marker_present(workspace_id):
                         _write_external_store_ready_marker(workspace_id)
                         marker_added = True
                         undo.callback(lambda: _state_marker(workspace_id).unlink(missing_ok=True))
@@ -338,6 +350,7 @@ def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
         "schema": RECEIPT_SCHEMA, "workspace_id": workspace_id,
         "name": plan["name"], "path": str(root), "created_at": stamp,
         "preview_sha256": plan["preview_sha256"], "kinds": kinds, "binding": binding,
+        "marker_added": marker_added,
     }
     path = _receipt_path(workspace_id)
     try:
@@ -428,14 +441,18 @@ def rollback(workspace_id: str, *, confirm: bool = False) -> dict[str, Any]:
                 quarantine.rename(source)
                 undo.callback(source.rename, quarantine)
                 restored[kind] = str(source)
+            # Restore the registry binding before touching the private copies: a
+            # failed removal must never leave private_specs=1 pointing at a tree
+            # that is gone.
+            _restore_binding(workspace_id, recorded.get("binding"))
             # Both originals are back in place, and the private copies were verified
             # unchanged, so removing them cannot discard anything.
             for entry in kinds.values():
                 _remove(Path(entry["target"]))
-            _restore_binding(workspace_id, recorded.get("binding"))
             undo.pop_all()
         _receipt_path(workspace_id).unlink()
-        _state_marker(workspace_id).unlink(missing_ok=True)
+        if recorded.get("marker_added"):
+            _state_marker(workspace_id).unlink(missing_ok=True)
     return {"status": "rolled back", "workspace_id": workspace_id, "restored": restored}
 
 

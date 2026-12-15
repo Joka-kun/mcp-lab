@@ -33,10 +33,17 @@ from pathlib import Path
 
 def skip_source_objects(directory, names):
     if directory == '/source':
-        return {
+        skipped = {
             '.state', '.env', '.beads', '.beads.gate.lock',
             '.mcp-lab-rootless-broker.json', '.aws', '.venv', '.compose-update.lock',
-        }.intersection(names)
+        }
+        # A store migration quarantines the private database and the OpenSpec
+        # history beside the sources; they must never reach the bounded tmpfs.
+        quarantined = {
+            name for name in names
+            if name.startswith('.beads.migrated-') or name.startswith('openspec.migrated-')
+        }
+        return {name for name in names if name in skipped} | quarantined
     return {'objects'} if directory == '/source/.git' else set()
 
 

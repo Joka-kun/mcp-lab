@@ -967,8 +967,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print_json(rollback(args.workspace_id, confirm=args.confirm))
             return 0
         if args.handler == "workspace_store_status":
+            from mcp_lab import deploy
             from mcp_lab.store_migration import receipt
 
+            arguments = ["workspace", "store-status", args.workspace_id]
+            if _require_delegation(project_root):
+                return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=120))
             recorded = receipt(args.workspace_id)
             _print_json(recorded or {"status": "not migrated", "workspace_id": args.workspace_id})
             return 0
