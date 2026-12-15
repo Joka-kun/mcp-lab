@@ -394,6 +394,35 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             ))
         return result
 
+    @server.tool()
+    @_structured_errors
+    def lab_backup(action: str, reference: str | None = None) -> dict[str, Any]:
+        """Create, list, verify or restore an MCP Lab state backup.
+
+        create snapshots the active state root; list enumerates backups newest
+        first; verify checks one backup or the newest; restore replaces the
+        state root from a backup ID or absolute path. create and restore are
+        write operations and are refused on a read-only connection.
+        """
+        from pathlib import Path
+
+        from mcp_lab import backup
+
+        if action == "list":
+            return {"backups": backup.list_backups()}
+        if action == "verify":
+            return backup.verify_backup(reference) if reference else backup.verify_latest_backup()
+        require_write()
+        if action == "create":
+            path = backup.create_backup(None)
+            return {"id": path.name, "path": str(path)}
+        if action == "restore":
+            if not reference:
+                raise ValueError("restore requires a backup ID or absolute path")
+            path = backup.restore_backup(reference)
+            return {"id": Path(reference).name, "path": str(path)}
+        raise ValueError(f"unknown backup action: {action}")
+
     async def host_call(target: str | None, payload: dict[str, Any]) -> dict[str, Any]:
         require_write()
         from mcp_lab import host_terminal as host
