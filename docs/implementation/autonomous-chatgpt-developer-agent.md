@@ -1,6 +1,6 @@
 # Autonomous ChatGPT Developer Agent — implementation contract
 
-**Project:** Joka-kun/mcp-lab
+**Project:** MCP Lab
 **Implementation PR:** #179
 **Status:** source changes are in the PR branch; deployment and hosted acceptance are pending.
 

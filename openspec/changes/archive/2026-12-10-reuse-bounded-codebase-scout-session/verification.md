@@ -39,7 +39,7 @@ Systemd had no failed units. The overall host reboot marker remains pending from
 - Pre-update backup was verified by the update acceptance path at `/var/lib/mcp-lab/.state/upgrade-backup-20261209T041552102007129Z`. The rollback tag remains on baseline `sha256:bfb0f4a00b115615bf9f88729c6de781ce35e90b27dbe714ce7e1aa563fc0b0c`.
 - Post-update `mcp-lab status`: core/state ready; 2 workspaces; 0 queued and 0 running workflows; worker capacity 8; build SHA matches. Beads 1.3.4, OpenSpec 2.3.0 and Codebase Memory 0.12.1 are healthy. Docker CLI resolution through `os.defpath` returns `/bin/docker`; `systemctl --failed` is empty.
 - Read-only MCP stdio protocol initialize, tools/list and tools/call `lab_status` succeeded. The server exposed 14 tools including `codebase_search`, `codebase_trace`, and `lab_status`; returned runtime identity matches the deployed image.
-- The full host service inventory showed FCC catalog sync running/healthy and Hermes running; no other services were recreated by this rollout. Gemini was left untouched.
+- The full host service inventory showed FCC catalog sync running/healthy and another service running; no other services were recreated by this rollout. Gemini was left untouched.
 - The local System_Optimization Roadmap and session log record the deployed identity, health, backup and rollback evidence. The source checkout was clean at commit `d4671166be26d487ff1594f2447020e136094affcc1f243323f9305891cb8d8f` before this acceptance artifact update.
 
 ## 2026-12-10 catalog ownership regression

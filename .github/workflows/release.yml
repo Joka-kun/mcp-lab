@@ -26,6 +26,8 @@ jobs:
           python -m pip install --disable-pip-version-check --no-input uv==0.13.13
           uv sync --locked --no-dev
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Prepare release notes
+        run: python scripts/release_notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
       - name: Validate component pins
         run: python scripts/validate_components.py
       - name: Run the full test suite
@@ -42,7 +44,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
+          set -euo pipefail
+          {
+            cat "$RUNNER_TEMP/release-notes.md"
+            printf '\n## Artifacts\n\nWheel SHA-256\n\n```\n'
+            cat dist/SHA256SUMS
+            printf '```\n'
+          } > "$RUNNER_TEMP/published-notes.md"
+          gh release create "${GITHUB_REF_NAME}" --verify-tag \
             --title "MCP Lab ${GITHUB_REF_NAME}" \
-            --notes-file <(printf 'MCP Lab %s\n\nSee CHANGELOG.md for the full change list.\n\nWheel SHA-256:\n```\n' "$GITHUB_REF_NAME" && cat dist/SHA256SUMS && printf '```\n') \
+            --notes-file "$RUNNER_TEMP/published-notes.md" \
             dist/mcp_lab-*.whl dist/SHA256SUMS

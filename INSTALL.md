@@ -14,10 +14,12 @@ The image is multi-arch (amd64/arm64) and digest-pinned. Do not treat a
 platform as supported until you have run `./mcp-lab install` and
 `./mcp-lab status` on it.
 
+Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
+
 ## One-command installation
 
 ```bash
-git clone https://github.com/Joka-kun/mcp-lab.git
+git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
 ```

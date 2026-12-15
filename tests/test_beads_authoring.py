@@ -156,7 +156,7 @@ class BeadsAuthoringTests(unittest.TestCase):
         workspace.mkdir()
         state = root / "external-state"
         with patch.dict("os.environ", {"MCP_LAB_STATE_DIR": str(state)}):
-            workspace_id = register_workspace("Hermes Assist Studio", workspace)
+            workspace_id = register_workspace("Example Workspace", workspace)
             store = beads.workspace_store_path(workspace_id.id)
         self.assertEqual(store, state / "beads" / workspace_id.id)
         self.assertFalse((workspace / ".beads").exists())

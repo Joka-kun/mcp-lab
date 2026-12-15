@@ -35,7 +35,7 @@ class InfrastructureTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_only_ssh_contexts_are_used_and_response_fields_are_restricted(self):
-        endpoint = ProcessResult(0, json.dumps({"Host": "ssh://operator@mini-pc"}), "")
+        endpoint = ProcessResult(0, json.dumps({"Host": "ssh://operator@test-host"}), "")
         host = ProcessResult(0, "29.10.1\tLinux\tx86_64\t4\t4096\n", "")
         rows = ProcessResult(
             0,
@@ -44,13 +44,13 @@ class InfrastructureTests(unittest.TestCase):
         )
         networks = ProcessResult(0, f"{'b' * 64}\tbridge\tbridge\tlocal\tfalse\n", "")
         with (
-            patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "mini-pc"}, clear=False),
+            patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "test-host"}, clear=False),
             patch("mcp_lab.infrastructure.shutil.which", return_value="/usr/bin/docker"),
             patch("mcp_lab.infrastructure.run_bounded_process", side_effect=[endpoint, host, rows, networks]) as run,
         ):
-            result = docker_inventory("mini-pc")
+            result = docker_inventory("test-host")
         self.assertEqual(result["status"], "available")
-        self.assertEqual(result["context"], "mini-pc")
+        self.assertEqual(result["context"], "test-host")
         self.assertEqual(result["host"]["cpu_count"], 4)
         self.assertEqual(result["container_count"], 1)
         self.assertEqual(
@@ -65,7 +65,7 @@ class InfrastructureTests(unittest.TestCase):
             },
         )
         argv = run.call_args_list[2].args[0]
-        self.assertEqual(argv[0:4], ["/usr/bin/docker", "--context", "mini-pc", "ps"])
+        self.assertEqual(argv[0:4], ["/usr/bin/docker", "--context", "test-host", "ps"])
         self.assertNotIn("/var/run/docker.sock", " ".join(argv))
         self.assertNotIn(".Command", argv[-1])
         self.assertNotIn(".Labels", argv[-1])
@@ -85,21 +85,21 @@ class InfrastructureTests(unittest.TestCase):
         run.assert_called_once()
 
     def test_malformed_docker_rows_fail_closed(self):
-        endpoint = ProcessResult(0, json.dumps({"Host": "ssh://mini-pc"}), "")
+        endpoint = ProcessResult(0, json.dumps({"Host": "ssh://test-host"}), "")
         host = ProcessResult(0, "29.10.1\tLinux\tx86_64\t4\t4096\n", "")
         rows = ProcessResult(0, "not-an-id\timage\tname\trunning\tUp\t\n", "")
         with (
-            patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "mini-pc"}, clear=False),
+            patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "test-host"}, clear=False),
             patch("mcp_lab.infrastructure.shutil.which", return_value="/usr/bin/docker"),
             patch("mcp_lab.infrastructure.run_bounded_process", side_effect=[endpoint, host, rows]),
         ):
-            result = docker_inventory("mini-pc")
+            result = docker_inventory("test-host")
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["reason"], "docker_response_invalid")
 
     def test_inventory_rejects_contexts_that_are_not_configured(self):
         with (
-            patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "mini-pc,lab-nas"}, clear=False),
+            patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "test-host,lab-nas"}, clear=False),
             patch("mcp_lab.infrastructure.run_bounded_process") as run,
         ):
             result = docker_inventory("unknown")
@@ -108,8 +108,8 @@ class InfrastructureTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_multiple_configured_targets_require_explicit_selection(self):
-        with patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "mini-pc,lab-nas"}, clear=False):
-            self.assertEqual(configured_docker_contexts(), {"status": "available", "contexts": ["mini-pc", "lab-nas"]})
+        with patch.dict(os.environ, {"MCP_LAB_DOCKER_CONTEXTS": "test-host,lab-nas"}, clear=False):
+            self.assertEqual(configured_docker_contexts(), {"status": "available", "contexts": ["test-host", "lab-nas"]})
             result = docker_inventory()
         self.assertEqual(result["reason"], "ssh_context_required")
 

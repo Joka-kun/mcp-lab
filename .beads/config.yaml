@@ -3,5 +3,3 @@ import:
     path: bootstrap.jsonl
 export:
     auto: false
-sync:
-    remote: "git+https://github.com/Joka-kun/mcp-lab.git"
