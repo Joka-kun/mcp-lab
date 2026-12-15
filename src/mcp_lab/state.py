@@ -141,6 +141,18 @@ def remove_workflow_scratch(path: Path) -> None:
         shutil.rmtree(path)
 
 
+_BUSY_MESSAGE = "MCP Lab state is busy with maintenance or active operations"
+
+
+class StateBusy(RuntimeError):
+    """The registry is held by another process's exclusive maintenance operation.
+
+    A backup, restore or store migration legitimately holds the barrier for a
+    while, so callers that poll the state -- the Core worker loop and the MCP
+    tools -- retry instead of treating this as a fatal error.
+    """
+
+
 _LOCK_NESTING = threading.local()
 
 
@@ -154,6 +166,9 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
     a second flock on another descriptor would self-conflict with the
     existing hold (for example, the exclusive backup barrier around a state
     read). An exclusive request always takes the real path.
+
+    When another process holds the barrier, a request raises ``StateBusy``:
+    that is a retryable condition, not a lost operation.
     """
     configured = default_state_dir()
     configured.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -183,7 +198,7 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
             try:
                 fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise RuntimeError("MCP Lab state is busy with maintenance or active operations") from exc
+                raise StateBusy(_BUSY_MESSAGE) from exc
         else:
             deadline = time.monotonic() + timeout
             while True:
@@ -192,7 +207,7 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise RuntimeError("MCP Lab state is busy with maintenance or active operations")
+                        raise StateBusy(_BUSY_MESSAGE)
                     time.sleep(0.05)
         state = _ensure_private_state_dir(state)
         holds[canonical] = holds.get(canonical, 0) + 1

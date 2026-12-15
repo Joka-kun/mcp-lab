@@ -281,9 +281,24 @@ docker run --rm --user <core-uid>:<core-uid> \
   --sandbox backup init <export-dir>/<workspace-id>
 ```
 
-Run it once per initialized store with `BEADS_DIR` pointing at that store. Two conditions make
-the export fail closed and must be resolved on the deployment host rather than in MCP Lab code:
-a workspace whose store mount is read-only (its `backup.lock` cannot be created inside Core), and
-an export long enough to keep the exclusive maintenance barrier busy while Core checks readiness.
-The bundle records stores without an initialized store as skipped; a store with a store but the
+Run it once per initialized store with `BEADS_DIR` pointing at that store. The export still
+fails closed on a deployment-host condition MCP Lab code must not work around: a workspace
+whose store mount is read-only, because `backup.lock` cannot be created inside Core. The
+bundle records stores without an initialized store as skipped; a store with a store but the
 wrong remote aborts the backup instead of shipping a partial snapshot.
+
+## Busy maintenance barriers
+
+The registry maintenance barrier is held exclusively by a backup, restore or store migration
+for its whole duration. `backup create --beads-all` syncs the native Beads stores before
+taking that barrier, so a multi-workspace export never makes the registry unreadable.
+
+A busy barrier is a retryable condition (`mcp_lab.state.StateBusy`), not a lost operation:
+
+- the MCP tools report it as a tool error naming the busy state, and the session survives;
+- the Core worker queue waits and retries. Ending the queue on a busy barrier restarts the
+  Core container for the whole duration of a backup; a one-shot `workflow worker --once`
+  gives up after 30 waits and exits non-zero.
+
+`workflow worker --jobs 0` is the Core container's main process, so a busy barrier must never
+propagate out of its dispatch loop.

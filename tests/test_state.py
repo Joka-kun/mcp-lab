@@ -770,5 +770,39 @@ with maintenance_lock(exclusive=True):
             self.assertIn("resource_key", plan_columns)
 
 
+class MaintenanceBarrierTests(unittest.TestCase):
+    """A busy maintenance barrier is a retryable condition, not a lost operation."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="mcp-lab-barrier-")
+        self.addCleanup(temporary.cleanup)
+        state = Path(temporary.name)
+        os.chmod(state, 0o700)
+        self.enterContext(patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}, clear=False))
+
+    def test_busy_barrier_raises_state_busy(self) -> None:
+        import fcntl
+
+        from mcp_lab.state import StateBusy, private_state_dir
+
+        state_dir = private_state_dir()
+        descriptor = os.open(
+            str(state_dir.with_name(state_dir.name + ".maintenance.lock")),
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600,
+        )
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            with self.assertRaises(StateBusy) as raised:
+                private_state_dir()
+            with self.assertRaises(StateBusy):
+                with _database():
+                    pass
+            # Callers that only catch RuntimeError keep working unchanged.
+            self.assertIsInstance(raised.exception, RuntimeError)
+            self.assertIn("busy with maintenance", str(raised.exception))
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
 if __name__ == "__main__":
     unittest.main()
