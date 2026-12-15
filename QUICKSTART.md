@@ -12,10 +12,12 @@ ecosystem (Beads, OpenSpec, Superpowers, Codebase Memory) pinned by checksum.
 - `uv` for the first run only (the wrapper creates a project-local `.venv`;
   nothing is installed globally): `curl -LsSf https://astral.sh/uv/install.sh | sh`.
 
+Set `MCP_LAB_REPOSITORY_URL` to the URL of the repository or fork you trust.
+
 ## Install
 
 ```bash
-git clone https://github.com/Joka-kun/mcp-lab.git
+git clone "$MCP_LAB_REPOSITORY_URL" mcp-lab
 cd mcp-lab
 ./mcp-lab install
 ```

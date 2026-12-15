@@ -15,7 +15,7 @@
 
 Base `60edd118cc63d79eeabe5ef600d1dab1f10f44d854583a50cdcbd4f810dff598`. See Beads `mcplab-c417d8462d8cd9d3` and `mcplab-a08d797f3381a3ca`. The published change used run `691eb7524c4144ca8dfcedc401b70264` and passed python-unit. An earlier candidate encountered a failure starting sixteen independent clients. The revised candidate passed six isolated sixteen-client runs. See docs/performance.md. The completed verification and rollout are recorded below.
 
-[PR 197](https://github.com/Joka-kun/mcp-lab/pull/197) verified tree 4692c74f567edf4e18908c3005194493fc287f2d16b3de8cc88339e0c97130c9, 866 tests with 12 skipped. Owner confirmed host discovery, identity and disk access for both devices in ChatGPT after the official tunnel recovered. See ROADMAP.md for rollout evidence.
+PR 197 verified tree 4692c74f567edf4e18908c3005194493fc287f2d16b3de8cc88339e0c97130c9, 866 tests with 12 skipped. Owner confirmed host discovery, identity and disk access for both devices in ChatGPT after the official tunnel recovered. See ROADMAP.md for rollout evidence.
 
 ## 3. One-step device enrollment and real harness fixes
 

@@ -4,6 +4,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-16
+
+### Added
+- Interface 14 owner-controlled updates from GitHub main or committed local HEAD,
+  with a revision-bound preview, explicit confirmation, durable history and
+  software rollback.
+- Workspace context and dependency navigation, private session checkpoints,
+  cross-chat recovery and independently verified integration of compatible runs.
+- Opt-in Node, Rust and mixed-language verification profiles with pinned images.
+- Multilingual onboarding in English, Russian, Spanish and Simplified Chinese.
+- Release notes generated from the matching changelog entry and a public
+  metadata check for machine-specific paths and private addresses.
+
+### Changed
+- Redesigned the project overview and consolidated operational and developer
+  navigation. Detailed technical reference remains in English.
+- Removed installation-specific identities and paths from public configuration
+  and documentation. Operator settings remain private.
+- Release artifacts include the verified wheel and SHA-256 checksums.
+
+### Security
+- Production changes require a separate private owner connection and explicit
+  approval. Shared clients do not receive the owner socket.
+- The release workflow checks the tag against the package version and uses
+  the corresponding changelog section for release notes.
+
 ## [0.2.10] - 2026-12-15
 
 ### Added

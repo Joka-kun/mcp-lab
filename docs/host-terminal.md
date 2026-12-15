@@ -138,7 +138,7 @@ follows. Keep these settings private and preserve them when reinstalling.
 ```dotenv
 COMPOSE_FILE=/srv/mcp-lab/compose.yaml:/srv/mcp-lab/deploy/compose.hosts.yaml
 MCP_LAB_HOST_GATEWAY=/run/mcp-lab-hosts/local.sock
-MCP_LAB_HOST_SOCKET_DIR=/home/operator/.local/state/mcp-lab/hosts
+MCP_LAB_HOST_SOCKET_DIR=/srv/mcp-lab/hosts
 MCP_LAB_HOST_SOCKETS='{"Local":"/run/mcp-lab-hosts/local.sock"}'
 ```
 
@@ -168,7 +168,7 @@ absolute path on that device. A configured SSH alias also works.
 
 ```ini
 MCP_LAB_HOST_SSH_DESTINATION=operator@workstation
-MCP_LAB_HOST_REMOTE_SOCKET=/home/operator/.local/state/mcp-lab/hosts/local.sock
+MCP_LAB_HOST_REMOTE_SOCKET=/srv/mcp-lab/hosts/local.sock
 ```
 
 ```sh

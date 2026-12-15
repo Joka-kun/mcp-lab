@@ -179,15 +179,15 @@ class HostHelperTests(unittest.TestCase):
 
 class ParseEndpointTests(unittest.TestCase):
     def test_parses_user_host_port(self):
-        self.assertEqual(parse_endpoint("ssh://operator@mini-pc:2222"), ("operator", "mini-pc", 2222))
-        self.assertEqual(parse_endpoint("ssh://mini-pc"), ("", "mini-pc", None))
+        self.assertEqual(parse_endpoint("ssh://operator@test-host:2222"), ("operator", "test-host", 2222))
+        self.assertEqual(parse_endpoint("ssh://test-host"), ("", "test-host", None))
 
     def test_rejects_paths_passwords_and_non_ssh(self):
         for endpoint in (
-            "http://mini-pc",
-            "ssh://operator@mini-pc/path",
-            "ssh://operator:secret@mini-pc",
-            "ssh://mini-pc?proxy=x",
+            "http://test-host",
+            "ssh://operator@test-host/path",
+            "ssh://operator:secret@test-host",
+            "ssh://test-host?proxy=x",
         ):
             with self.subTest(endpoint=endpoint), self.assertRaises(InfrastructureOperationError):
                 parse_endpoint(endpoint)
@@ -205,9 +205,9 @@ class SshTransportTests(unittest.TestCase):
         self.target = register_target(
             "remote docker",
             "docker",
-            "ssh://operator@mini-pc:2222",
+            "ssh://operator@test-host:2222",
             host_key_sha256="a" * 64,
-            credential_ref="mini-pc-key",
+            credential_ref="test-host-key",
         )
 
     def _transport(self, mode: str, *, connect_timeout: int = 10) -> SshTransport:
@@ -234,16 +234,16 @@ class SshTransportTests(unittest.TestCase):
         self.assertIn("IdentitiesOnly=yes", argv)
         self.assertIn("-p", argv)
         self.assertIn("2222", argv)
-        self.assertIn("operator@mini-pc", argv)
+        self.assertIn("operator@test-host", argv)
         self.assertTrue(any(item.startswith("UserKnownHostsFile=") for item in argv))
         self.assertIn("-i", argv)
 
     def test_destination_cannot_be_parsed_as_an_option(self):
         from dataclasses import replace
 
-        target = replace(self.target, endpoint="ssh://-test@mini-pc:2222")
+        target = replace(self.target, endpoint="ssh://-test@test-host:2222")
         argv = self._transport("ok").build_argv(target)
-        self.assertEqual(argv[-2:], ["--", "-test@mini-pc"])
+        self.assertEqual(argv[-2:], ["--", "-test@test-host"])
         target = replace(self.target, endpoint="ssh://operator@[2001:db8::1]:2222")
         argv = self._transport("ok").build_argv(target)
         self.assertEqual(argv[-2:], ["--", "operator@2001:db8::1"])
@@ -297,9 +297,9 @@ class RemoteAdapterTests(unittest.TestCase):
         self.target = register_target(
             "remote docker",
             "docker",
-            "ssh://operator@mini-pc",
+            "ssh://operator@test-host",
             host_key_sha256="a" * 64,
-            credential_ref="mini-pc-key",
+            credential_ref="test-host-key",
         )
         set_target_permissions(self.target.id, ["docker.inventory"])
 
@@ -362,7 +362,7 @@ class PinnedHostKeyTests(unittest.TestCase):
         self.pin = "ab" * 32
         self.expected = "SHA256:" + base64.b64encode(bytes.fromhex(self.pin)).decode().rstrip("=")
         self.target = register_target(
-            "pinned host", "docker", "ssh://operator@mini-pc:2222",
+            "pinned host", "docker", "ssh://operator@test-host:2222",
             host_key_sha256=self.pin, credential_ref="k",
         )
         self.bin = self.root / "bin"
@@ -380,14 +380,14 @@ class PinnedHostKeyTests(unittest.TestCase):
 
     def test_matching_entry_for_target_host_passes(self):
         known = self.root / "known_hosts"
-        known.write_text("[mini-pc]:2222 ssh-ed25519 AAAA\n")
-        transport = self._transport(pattern="[mini-pc]:2222", fingerprint=self.expected, known_hosts=str(known))
+        known.write_text("[test-host]:2222 ssh-ed25519 AAAA\n")
+        transport = self._transport(pattern="[test-host]:2222", fingerprint=self.expected, known_hosts=str(known))
         self.assertIsNone(transport._verify_pinned_host_key(self.target))
 
     def test_mismatched_fingerprint_fails(self):
         known = self.root / "known_hosts"
-        known.write_text("[mini-pc]:2222 ssh-ed25519 AAAA\n")
-        transport = self._transport(pattern="[mini-pc]:2222", fingerprint="SHA256:wrong", known_hosts=str(known))
+        known.write_text("[test-host]:2222 ssh-ed25519 AAAA\n")
+        transport = self._transport(pattern="[test-host]:2222", fingerprint="SHA256:wrong", known_hosts=str(known))
         result = transport._verify_pinned_host_key(self.target)
         self.assertIsNotNone(result)
         self.assertIn("does not match", result)
@@ -404,13 +404,13 @@ class PinnedHostKeyTests(unittest.TestCase):
 
     def test_missing_known_hosts_file_is_left_to_ssh(self):
         transport = self._transport(
-            pattern="[mini-pc]:2222", fingerprint=self.expected,
+            pattern="[test-host]:2222", fingerprint=self.expected,
             known_hosts=str(self.root / "absent"),
         )
         self.assertIsNone(transport._verify_pinned_host_key(self.target))
 
     def test_pin_without_known_hosts_file_fails_loudly(self):
-        transport = self._transport(pattern="[mini-pc]:2222", fingerprint=self.expected, known_hosts=None)
+        transport = self._transport(pattern="[test-host]:2222", fingerprint=self.expected, known_hosts=None)
         result = transport._verify_pinned_host_key(self.target)
         self.assertIsNotNone(result)
         self.assertIn("no known-hosts file", result)

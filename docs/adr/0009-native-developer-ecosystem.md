@@ -2,7 +2,7 @@
 
 - **Status:** Superseded by [ADR 0024](0024-task-and-execution-state-ownership.md)
 - **Date:** 2026-12-05
-- **Task authority:** [GitHub coordination decision](https://github.com/Joka-kun/mcp-lab/issues/148)
+- **Task authority:** GitHub coordination decision
 
 ## Decision
 

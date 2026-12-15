@@ -2,7 +2,6 @@
   "schema_version": 1,
   "updated_at": "2026-12-06",
   "product": "MCP Lab",
-  "repository": "Joka-kun/mcp-lab",
   "policy": "Exact upstream candidates only. No component is installed or qualified until artifact verification and native workflow tests pass.",
   "components": [
     {

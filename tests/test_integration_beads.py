@@ -8,7 +8,7 @@ the lease is renewed through ``dev_heartbeat``, the exact tree is reviewed
 and previewed, and the task is CAS-closed through ``dev_complete``.
 
 Skipped unless ``MCP_LAB_TEST_BEADS_BIN`` points to the pinned ``bd``
-executable (installed on the mini-PC verification host), so the default
+executable (installed on the test-host verification host), so the default
 suite never depends on the native binary.
 """
 from __future__ import annotations

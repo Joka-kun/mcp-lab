@@ -101,14 +101,16 @@ for checkout in "$repo" "$hybrid"; do
     fi
     git -C "$checkout" rev-parse HEAD > "$root/$(basename "$checkout").head"
 done
-git -C "$hybrid" remote add origin https://github.com/joka-kun/mcp-lab.git
+accept_repository="${MCP_LAB_ACCEPT_GITHUB_REPOSITORY:-example/mcp-lab}"
+git -C "$hybrid" remote add origin "https://github.com/$accept_repository.git"
 local_id="$(cli project attach local --path "$repo" | field id)"
-hybrid_id="$(cli project attach hybrid --path "$hybrid" --repo joka-kun/mcp-lab | field id)"
+hybrid_id="$(cli project attach hybrid --path "$hybrid" --repo "$accept_repository" | field id)"
 for id in "$local_id" "$hybrid_id"; do
     workspace="$(cli project show "$id" | field workspace_id)"
     cli openspec validate recover-local-runs --workspace-id "$workspace" >/dev/null
 done
 if [[ "${MCP_LAB_ACCEPT_GITHUB_READ:-0}" == 1 ]]; then
+    : "${MCP_LAB_ACCEPT_GITHUB_REPOSITORY:?set a trusted repository for the GitHub read smoke}"
     cli project github "$hybrid_id" --section repository >/dev/null
     echo "PASS: authenticated read-only GitHub repository inspection"
 fi

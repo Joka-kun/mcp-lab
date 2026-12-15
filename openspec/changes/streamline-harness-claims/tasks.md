@@ -13,9 +13,9 @@
 
 Base `2435c04411e5c23b2a42dfcd2eca00af91b55e6337e58cc8c86ea356e54a8e4a`. Beads `mcplab-284c047e3171ef75`. Verify with python-unit and independent review.
 
-The project-selection and handoff slice passed Broker verification and independent review in run `d9639221992a4c8f8fc75307f45e4870` with tree `154071bb6c539085f0ed8c17b940fabc9c874f60aed86a2e4636f995121c9839`. CI and Gitleaks passed on main at `0140cb431bb40586204e0cd3e91eac9b7328864be57fa9f1e567c310103ce7e3`. A fresh production MCP session verified the deployed revision, Broker and the `python-unit` memory setting. [PR #195](https://github.com/Joka-kun/mcp-lab/pull/195)
+The project-selection and handoff slice passed Broker verification and independent review in run `d9639221992a4c8f8fc75307f45e4870` with tree `154071bb6c539085f0ed8c17b940fabc9c874f60aed86a2e4636f995121c9839`. CI and Gitleaks passed on main at `0140cb431bb40586204e0cd3e91eac9b7328864be57fa9f1e567c310103ce7e3`. A fresh production MCP session verified the deployed revision, Broker and the `python-unit` memory setting. PR #195
 
-[PR 196](https://github.com/Joka-kun/mcp-lab/pull/196) added bounded Worker summaries at `60edd118`. Follow-up run `51f17b019ce74aa8beb9f5155ccd80c9` verifies cross-client use at the base recorded in design.md.
+PR 196 added bounded Worker summaries at `60edd118`. Follow-up run `51f17b019ce74aa8beb9f5155ccd80c9` verifies cross-client use at the base recorded in design.md.
 
 - [x] Verify phase-aware handoff for fresh, busy, failed, reviewed, published and completed runs.
 - [ ] Measure first and subsequent status calls, retaining full integrity checks.

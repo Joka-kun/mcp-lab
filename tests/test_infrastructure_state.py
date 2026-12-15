@@ -29,7 +29,7 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
 
     def test_registration_is_explicit_stable_and_lists_no_credentials(self):
-        target = register_target("Olympus", "docker", "local", privilege_level="rootless")
+        target = register_target("Example Target", "docker", "local", privilege_level="rootless")
         self.assertTrue(target.id)
         self.assertEqual(target.endpoint, "local")
         self.assertEqual(target.privilege_level, "rootless")
@@ -47,34 +47,34 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
         self.assertNotIn("credential_ref", dataclasses.asdict(target))
 
     def test_target_names_are_unique_case_insensitively(self):
-        register_target("Mini PC", "linux", "local")
+        register_target("Example Host", "linux", "local")
         with self.assertRaisesRegex(InfrastructureTargetError, "already registered"):
-            register_target("mini pc", "linux", "local")
+            register_target("example host", "linux", "local")
 
     def test_remote_target_requires_pinned_host_key_and_credential_reference(self):
         fingerprint = "a" * 64
         target = register_target(
-            "remote", "docker", "ssh://operator@mini-pc:22",
-            host_key_sha256=fingerprint, credential_ref="mini-pc-key",
+            "remote", "docker", "ssh://operator@test-host:22",
+            host_key_sha256=fingerprint, credential_ref="test-host-key",
         )
         self.assertEqual(target.host_key_sha256, fingerprint)
-        self.assertNotIn("mini-pc-key", repr(target))
+        self.assertNotIn("test-host-key", repr(target))
         with sqlite3.connect(self.state / "state.sqlite3") as connection:
             self.assertEqual(
                 connection.execute("SELECT credential_ref FROM infrastructure_targets WHERE id = ?", (target.id,)).fetchone()[0],
-                "mini-pc-key",
+                "test-host-key",
             )
 
     def test_invalid_provider_endpoint_credentials_and_host_key_fail_closed(self):
         cases = [
             ("bad", "shell", "local", None, None),
-            ("bad", "docker", "ssh://operator@mini-pc", None, "key"),
-            ("bad", "docker", "ssh://operator@mini-pc", "a" * 64, None),
-            ("bad", "docker", "ssh://operator:password@mini-pc", "a" * 64, "key"),
-            ("bad", "docker", "ssh://operator@mini-pc?proxy=x", "a" * 64, "key"),
+            ("bad", "docker", "ssh://operator@test-host", None, "key"),
+            ("bad", "docker", "ssh://operator@test-host", "a" * 64, None),
+            ("bad", "docker", "ssh://operator:password@test-host", "a" * 64, "key"),
+            ("bad", "docker", "ssh://operator@test-host?proxy=x", "a" * 64, "key"),
             ("bad", "docker", "local", "a" * 64, "key"),
-            ("bad", "docker", "ssh://operator@mini-pc", "z" * 64, "key"),
-            ("bad", "docker", "ssh://operator@mini-pc", "a" * 64, "../key"),
+            ("bad", "docker", "ssh://operator@test-host", "z" * 64, "key"),
+            ("bad", "docker", "ssh://operator@test-host", "a" * 64, "../key"),
         ]
         for name, provider, endpoint, host_key, credential in cases:
             with self.subTest(endpoint=endpoint):
@@ -99,15 +99,15 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
     def test_remote_endpoint_and_credential_rotation_keeps_target_id(self):
         target = register_target("server", "linux", "local")
         updated = update_target_connection(
-            target.id, "ssh://operator@mini-pc:22", host_key_sha256="b" * 64,
+            target.id, "ssh://operator@test-host:22", host_key_sha256="b" * 64,
             credential_ref="rotated-key", privilege_level="rootless",
         )
         self.assertEqual(updated.id, target.id)
-        self.assertEqual(updated.endpoint, "ssh://operator@mini-pc:22")
+        self.assertEqual(updated.endpoint, "ssh://operator@test-host:22")
         self.assertEqual(updated.host_key_sha256, "b" * 64)
         self.assertEqual(updated.privilege_level, "rootless")
         rotated = update_target_connection(
-            target.id, "ssh://operator@mini-pc:22", host_key_sha256="c" * 64,
+            target.id, "ssh://operator@test-host:22", host_key_sha256="c" * 64,
             credential_ref="rotated-key",
         )
         self.assertEqual(rotated.privilege_level, "rootless")
@@ -117,7 +117,7 @@ class InfrastructureTargetRegistryTests(unittest.TestCase):
                 "rotated-key",
             )
         with self.assertRaises(InfrastructureTargetError):
-            update_target_connection(target.id, "ssh://operator@mini-pc", credential_ref="rotated-key")
+            update_target_connection(target.id, "ssh://operator@test-host", credential_ref="rotated-key")
         self.assertEqual(get_target(target.id), rotated)
 
     def test_allowed_operation_grants_are_typed_and_empty_by_default(self):

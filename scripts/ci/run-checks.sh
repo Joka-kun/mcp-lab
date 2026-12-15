@@ -153,6 +153,7 @@ if [ -d "$MCP_LAB_STATE_DIR" ]; then registry_status=present; fi
 echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$MCP_LAB_STATE_DIR ($registry_status)"
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
+check "public-metadata" "$py" scripts/check_public_metadata.py
 check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
 check "openspec-validate"   "$OPENSPEC_BIN" validate --all --strict --json --no-interactive
 check "openspec-archived"   "$OPENSPEC_BIN" validate --archived --strict --json --no-interactive

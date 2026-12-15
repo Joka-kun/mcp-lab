@@ -43,7 +43,7 @@ limitations: `test_integration_beads` (pinned `bd` not on PATH) and
 
 Date: 2026-12-12. A clean QEMU/KVM VM (Ubuntu 24.04 noble cloud image, 2.4 GiB
 root fs + a 30 GiB `vdb` used as the Docker data-root) installed **solely from
-the published GitHub `main`** (`git clone https://github.com/Joka-kun/mcp-lab.git`
+the published GitHub `main`** (`git clone https://github.com/OWNER/mcp-lab.git`
 then `./mcp-lab install`). The tiny root fs required relocating the uv cache,
 containerd state and the runtime state root onto `vdb`; the install itself is
 unchanged.
