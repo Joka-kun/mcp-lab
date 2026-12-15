@@ -542,12 +542,20 @@ def main() -> int:
     state = repo / ".state" / "codebase-memory"
     project_id = "mcp-lab-" + hashlib.sha256(os.fsencode(str(repo))).hexdigest()[:16]
 
+    # Each run owns its own registry. The checkout is reusable, so a workspace
+    # left behind by an earlier run would collide on name with the reindex
+    # fixture and strand the whole check. The graph state and revision receipts
+    # stay under the product root, which is what this smoke asserts.
+    registry_home = tempfile.TemporaryDirectory(prefix="mcp-lab-cbm-ci-")
+    registry = Path(registry_home.name) / "registry"
+    registry.mkdir(mode=0o700)
+
     env = os.environ.copy()
     env.update(_env(repo, repo))
     env["PATH"] = os.environ.get("PATH", os.defpath)
     env.update(
         {
-            "MCP_LAB_STATE_DIR": str(state / "registry"),
+            "MCP_LAB_STATE_DIR": str(registry),
             "MCP_LAB_ROOT": str(repo),
         }
     )
@@ -683,6 +691,7 @@ def main() -> int:
             timeout=30,
             check=False,
         )
+        registry_home.cleanup()
 
 
 if __name__ == "__main__":

@@ -92,6 +92,47 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(values["MCP_LAB_GIT_SHA"], "abc123")
         self.assertEqual(values["MCP_LAB_IMAGE"], "mcp-lab:local")
 
+    def test_invocation_state_root_honours_explicit_runtime_state(self) -> None:
+        """An unrelated deployment must not hijack a hermetic invocation."""
+        with tempfile.TemporaryDirectory() as runtime_state:
+            runtime = Path(runtime_state)
+            (self.root / ".env").write_text("MCP_LAB_STATE_ROOT=/var/lib/mcp-lab/.state\n", encoding="utf-8")
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(runtime)}):
+                self.assertEqual(deploy.invocation_state_root(self.root), runtime)
+                self.assertEqual(deploy.state_root_from_env(self.root), Path("/var/lib/mcp-lab/.state"))
+                self.assertFalse(
+                    deploy.container_owned_state(self.root, state_dir=deploy.invocation_state_root(self.root)),
+                )
+
+    def test_invocation_state_root_falls_back_to_the_deployment_root(self) -> None:
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": ""}):
+            self.assertEqual(
+                deploy.invocation_state_root(self.root), Path("/var/lib/mcp-lab/.state"),
+            )
+
+    def test_invocation_state_root_rejects_a_relative_runtime_state(self) -> None:
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": "relative/state"}):
+            with self.assertRaisesRegex(ValueError, "must be an absolute path"):
+                deploy.invocation_state_root(self.root)
+
+    def test_container_owned_state_can_target_the_invocation_registry(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            deployment_root = root / "deployment"
+            registry = deployment_root / "registry"
+            registry.mkdir(parents=True)
+            real_uid = os.getuid()
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(registry)}), \
+                 patch("mcp_lab.deploy.os.getuid", return_value=real_uid + 1):
+                self.assertTrue(
+                    deploy.container_owned_state(root, state_dir=deploy.invocation_state_root(root)),
+                )
+            with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(registry)}), \
+                 patch("mcp_lab.deploy.os.getuid", return_value=real_uid):
+                self.assertFalse(
+                    deploy.container_owned_state(root, state_dir=deploy.invocation_state_root(root)),
+                )
+
     def test_detect_docker_identity_honours_docker_host(self) -> None:
         with patch.dict(os.environ, {"DOCKER_HOST": "unix:///run/user/1000/docker.sock"}):
             socket_path, _ = deploy.detect_docker_identity()

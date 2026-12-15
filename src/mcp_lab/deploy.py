@@ -399,20 +399,44 @@ def uninstall(root: Path, *, purge: bool = False, confirmed: bool = False) -> No
         print(f"mcp-lab: removed state root {state_root}", flush=True)
 
 
+_STATE_ENV = "MCP_LAB_STATE_DIR"
+
+
 def state_root_from_env(root: Path) -> Path:
-    """The deployment state root recorded in the checkout .env."""
+    """The deployment state root recorded in the checkout .env.
+
+    This describes the installed stack, not the registry an individual command
+    happens to use; see ``invocation_state_root`` for that.
+    """
     return Path(read_env(root).get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT))
 
 
-def container_owned_state(root: Path) -> bool:
-    """True when the deployment state root is owned by the container identity.
+def invocation_state_root(root: Path) -> Path:
+    """The state directory this invocation operates on.
+
+    An explicit ``MCP_LAB_STATE_DIR`` is authoritative: a hermetic run must not
+    be steered by an unrelated deployment that owns the default root on the same
+    host. Without it, the deployment state root applies.
+    """
+    runtime = os.environ.get(_STATE_ENV)
+    if runtime:
+        path = Path(runtime).expanduser()
+        if not path.is_absolute():
+            raise ValueError(f"{_STATE_ENV} must be an absolute path")
+        return path
+    return state_root_from_env(root)
+
+
+def container_owned_state(root: Path, *, state_dir: Path | None = None) -> bool:
+    """True when the state directory is owned by the container identity.
 
     The host CLI cannot safely operate on such state directly (the ownership
     checks require the invoking user), so state operations are delegated to the
     Core container, which runs as that identity. Host-owned state returns False
-    and keeps executing locally.
+    and keeps executing locally. ``state_dir`` selects the directory to inspect;
+    it defaults to the deployment state root that ``status`` reports.
     """
-    state_root = state_root_from_env(root)
+    state_root = state_dir if state_dir is not None else state_root_from_env(root)
     if not state_root.exists():
         return False
     try:

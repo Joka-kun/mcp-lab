@@ -11,6 +11,7 @@
 #
 # Usage:
 #   scripts/ci/local-cicd.sh checks            run the shared check procedures
+#   scripts/ci/local-cicd.sh checks-fast       shared checks minus image build and secret scan
 #   scripts/ci/local-cicd.sh build             build the deployable image for HEAD
 #   scripts/ci/local-cicd.sh qualify           checks + persist a SHA-bound receipt
 #   scripts/ci/local-cicd.sh backup            create a state backup
@@ -28,6 +29,12 @@ if [ $# -gt 0 ]; then cmd="$1"; shift; fi
 case "$cmd" in
   checks)
     bash scripts/ci/run-checks.sh "$@"
+    ;;
+  checks-fast)
+    # Iteration-oriented run: the identical procedures, with the image build and
+    # the host secret scanner skipped. GitHub CI still executes the full set and
+    # remains the release gate. Override the skip set with MCP_LAB_CI_SKIP.
+    MCP_LAB_CI_SKIP="${MCP_LAB_CI_SKIP:-docker-build gitleaks}" bash scripts/ci/run-checks.sh "$@"
     ;;
   build)
     MCP_LAB_GIT_SHA="$sha" docker compose build
@@ -52,7 +59,7 @@ case "$cmd" in
     ;;
   *)
     echo "Unknown command: $cmd" >&2
-    echo "Usage: scripts/ci/local-cicd.sh {checks|build|qualify|backup|deploy|all}" >&2
+    echo "Usage: scripts/ci/local-cicd.sh {checks|checks-fast|build|qualify|backup|deploy|all}" >&2
     exit 2
     ;;
 esac

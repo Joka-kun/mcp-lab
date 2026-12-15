@@ -22,6 +22,10 @@
 #   MCP_LAB_CI_STATE_DIR  state root for the checks (default: fresh mktemp)
 #   MCP_LAB_CI_RECEIPT    qualification receipt path (default: <state>/ci-receipt.json)
 #   MCP_LAB_CI_SKIP       space-separated check names to skip (e.g. "docker-build")
+#   MCP_LAB_STATE_DIR     state registry used by the checks; defaults to a
+#                         fresh run-scoped registry under the run's state
+#                         directory, and is honored so CI can run against an
+#                         explicitly isolated registry inside a deployed checkout.
 set -euo pipefail
 trap 'echo "run-checks: command failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
@@ -34,7 +38,15 @@ state="${MCP_LAB_CI_STATE_DIR:-$(mktemp -d)}"
 receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
 export MCP_LAB_ROOT="$root"
-export MCP_LAB_STATE_DIR="$root/.state/registry"
+# Every CI run gets a fresh registry: repeat runs in one checkout must be
+# comparable and must never inherit operator state. The registry lives under a
+# run-scoped directory inside the run's state directory, so a reused
+# MCP_LAB_CI_STATE_DIR never carries a previous run's registrations forward.
+# MCP_LAB_STATE_DIR overrides it for an explicitly isolated registry.
+registry="${MCP_LAB_STATE_DIR:-$state/run-$$.registry/registry}"
+mkdir -p "$registry"
+chmod 700 "$state" "$registry"
+export MCP_LAB_STATE_DIR="$registry"
 
 # Resolve the per-install runtime the same way the ./mcp-lab wrapper does, then
 # put it on PATH so `mcp-lab` and the smoke procedures resolve the pinned build.
@@ -60,17 +72,18 @@ check() {
     local name="$1"; shift
     if is_skipped "$name"; then
         echo "SKIP $name (requested)"
-        results+=("$name skip")
+        results+=("$name skip 0")
         skip=$((skip + 1))
         return 0
     fi
+    local started=$SECONDS
     if "$@"; then
-        echo "PASS $name"
-        results+=("$name pass")
+        echo "PASS $name ($((SECONDS - started))s)"
+        results+=("$name pass $((SECONDS - started))")
         pass=$((pass + 1))
     else
-        echo "FAIL $name" >&2
-        results+=("$name fail")
+        echo "FAIL $name ($((SECONDS - started))s)" >&2
+        results+=("$name fail $((SECONDS - started))")
         fail=$((fail + 1))
     fi
 }
@@ -79,11 +92,12 @@ maybe() {
     # Run a check only when a precondition command succeeds; otherwise SKIP.
     local name="$1" precondition="$2"; shift 2
     if is_skipped "$name"; then
-        echo "SKIP $name (requested)"; results+=("$name skip"); skip=$((skip + 1)); return 0
+        echo "SKIP $name (requested)"; results+=("$name skip 0"); skip=$((skip + 1)); return 0
     fi
+    local started=$SECONDS
     if ! eval "$precondition"; then
         echo "SKIP $name (precondition not met)"
-        results+=("$name skip")
+        results+=("$name skip $((SECONDS - started))")
         skip=$((skip + 1))
         return 0
     fi
@@ -122,12 +136,14 @@ OPENSPEC_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["b
 CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary"] for i in json.load(sys.stdin) if i["id"]=="codebase-memory"][0])')"
 export BEADS_BIN OPENSPEC_BIN CBM_BIN
 
-# Phase 3 — initialize the root state registry so the MCP inventory smoke
-# observes a ready state. MCP_LAB_STATE_DIR is pinned to $root/.state/registry
-# above, exactly where the smoke's MCP server reads it (default_state_dir()
-# otherwise falls back to a pre-existing legacy db on the CI runner).
+# Phase 3 — initialize the fresh registry so the MCP inventory smoke observes a
+# ready state. MCP_LAB_STATE_DIR points at this run's own registry, which is also
+# what the smoke's MCP server reads; default_state_dir() would otherwise fall back
+# to a pre-existing legacy database on the host.
+registry_status=missing
+if [ -d "$MCP_LAB_STATE_DIR" ]; then registry_status=present; fi
 "$py" -c 'from mcp_lab import state; state.private_state_dir()' > /dev/null || true
-echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$([ -d "$MCP_LAB_ROOT/.state/registry" ] && echo present || echo missing)"
+echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$MCP_LAB_STATE_DIR ($registry_status)"
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
 check "mcp-inventory-smoke" "$py" scripts/ci/smoke_mcp_inventory.py
@@ -141,10 +157,16 @@ check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py
 maybe "gitleaks" "command -v gitleaks >/dev/null 2>&1" gitleaks detect --source "$root" --no-banner
 
 # Write the qualification receipt binding the result to SHA, tree, config and env.
-"$py" - "$receipt" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "${results[@]}" <<'PY'
+"$py" - "$receipt" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "$SECONDS" "${results[@]}" <<'PY'
 import json, sys, datetime
-path, sha, tree, state, venv, p, f, s = sys.argv[1:9]
-results = sys.argv[9:]
+path, sha, tree, state, venv, p, f, s, total = sys.argv[1:10]
+results = sys.argv[10:]
+checks = {}
+durations = {}
+for entry in results:
+    name, status, seconds = entry.split(" ", 2)
+    checks[name] = status
+    durations[name] = int(seconds)
 receipt = {
     "git_sha": sha,
     "git_tree": tree,
@@ -154,7 +176,9 @@ receipt = {
     "passed": int(p),
     "failed": int(f),
     "skipped": int(s),
-    "checks": dict(r.split(" ", 1) for r in results),
+    "total_seconds": int(total),
+    "checks": checks,
+    "durations_seconds": durations,
 }
 with open(path, "w", encoding="utf-8") as handle:
     json.dump(receipt, handle, indent=2, sort_keys=True)

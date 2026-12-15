@@ -43,12 +43,12 @@ def _parse_json_arguments(raw: str | None) -> dict[str, Any] | None:
 def _require_delegation(project_root: Path) -> bool:
     """True when state operations must run inside the Core container.
 
-    The state root is container-owned whenever the deployment installer gave it
-    to the container identity; the host CLI then delegates so the operation runs
-    as the owner. Host-owned state runs locally.
+    The decision is made against the registry this invocation actually operates
+    on, so an explicit host-owned ``MCP_LAB_STATE_DIR`` runs locally even when an
+    unrelated deployment on the host owns the default state root.
     """
     from mcp_lab import deploy
-    if not deploy.container_owned_state(project_root):
+    if not deploy.container_owned_state(project_root, state_dir=deploy.invocation_state_root(project_root)):
         return False
     if shutil.which("docker") is None:
         raise ValueError(

@@ -217,7 +217,8 @@ class DeploymentPresentTests(unittest.TestCase):
             state_root = Path(temporary) / ".state"
             state_root.mkdir()
             with patch("mcp_lab.infrastructure._container_scope", return_value=True), \
-                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root):
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root), \
+                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": ""}):
                 self.assertFalse(deployment_present(Path(temporary)))
 
     def test_host_with_state_root_reports_deployment_present(self):
@@ -226,15 +227,40 @@ class DeploymentPresentTests(unittest.TestCase):
             state_root = Path(temporary) / ".state"
             state_root.mkdir()
             with patch("mcp_lab.infrastructure._container_scope", return_value=False), \
-                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root):
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root), \
+                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": ""}):
+                self.assertTrue(deployment_present(Path(temporary)))
+
+    def test_registry_inside_the_deployment_root_reports_deployment_present(self):
+        from mcp_lab.status import deployment_present
+        with tempfile.TemporaryDirectory() as temporary:
+            state_root = Path(temporary) / ".state"
+            registry = state_root / "registry"
+            registry.mkdir(parents=True)
+            with patch("mcp_lab.infrastructure._container_scope", return_value=False), \
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=state_root), \
+                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(registry)}):
                 self.assertTrue(deployment_present(Path(temporary)))
 
     def test_host_without_state_root_reports_not_present(self):
         from mcp_lab.status import deployment_present
         with tempfile.TemporaryDirectory() as temporary:
             with patch("mcp_lab.infrastructure._container_scope", return_value=False), \
-                 patch("mcp_lab.deploy.state_root_from_env", return_value=Path(temporary) / "missing"):
+                 patch("mcp_lab.deploy.state_root_from_env", return_value=Path(temporary) / "missing"), \
+                 patch.dict(os.environ, {"MCP_LAB_STATE_DIR": ""}):
                 self.assertFalse(deployment_present(Path(temporary)))
+
+    def test_registry_outside_the_deployment_root_is_not_a_deployment(self):
+        """A hermetic run must not be mistaken for the deployed stack."""
+        from mcp_lab.status import deployment_present
+        with tempfile.TemporaryDirectory() as temporary:
+            state_root = Path(temporary) / ".state"
+            state_root.mkdir()
+            with tempfile.TemporaryDirectory() as hermetic:
+                with patch("mcp_lab.infrastructure._container_scope", return_value=False), \
+                     patch("mcp_lab.deploy.state_root_from_env", return_value=state_root), \
+                     patch.dict(os.environ, {"MCP_LAB_STATE_DIR": hermetic}):
+                    self.assertFalse(deployment_present(Path(temporary)))
 
 
 class CodebaseMemorySummaryTests(unittest.TestCase):
