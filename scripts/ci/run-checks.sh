@@ -22,6 +22,10 @@
 #   MCP_LAB_CI_STATE_DIR  state root for the checks (default: fresh mktemp)
 #   MCP_LAB_CI_RECEIPT    qualification receipt path (default: <state>/ci-receipt.json)
 #   MCP_LAB_CI_SKIP       space-separated check names to skip (e.g. "docker-build")
+#   MCP_LAB_STATE_DIR     state registry used by the checks; defaults to the
+#                         checkout's own .state/registry so the run observes a
+#                         fresh registry, and is honored so CI can run against an
+#                         isolated registry inside a deployed checkout.
 set -euo pipefail
 trap 'echo "run-checks: command failed at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
@@ -34,7 +38,7 @@ state="${MCP_LAB_CI_STATE_DIR:-$(mktemp -d)}"
 receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
 export MCP_LAB_ROOT="$root"
-export MCP_LAB_STATE_DIR="$root/.state/registry"
+export MCP_LAB_STATE_DIR="${MCP_LAB_STATE_DIR:-$root/.state/registry}"
 
 # Resolve the per-install runtime the same way the ./mcp-lab wrapper does, then
 # put it on PATH so `mcp-lab` and the smoke procedures resolve the pinned build.
@@ -60,17 +64,18 @@ check() {
     local name="$1"; shift
     if is_skipped "$name"; then
         echo "SKIP $name (requested)"
-        results+=("$name skip")
+        results+=("$name skip 0")
         skip=$((skip + 1))
         return 0
     fi
+    local started=$SECONDS
     if "$@"; then
-        echo "PASS $name"
-        results+=("$name pass")
+        echo "PASS $name (${SECONDS - started}s)"
+        results+=("$name pass $((SECONDS - started))")
         pass=$((pass + 1))
     else
-        echo "FAIL $name" >&2
-        results+=("$name fail")
+        echo "FAIL $name (${SECONDS - started}s)" >&2
+        results+=("$name fail $((SECONDS - started))")
         fail=$((fail + 1))
     fi
 }
@@ -79,11 +84,12 @@ maybe() {
     # Run a check only when a precondition command succeeds; otherwise SKIP.
     local name="$1" precondition="$2"; shift 2
     if is_skipped "$name"; then
-        echo "SKIP $name (requested)"; results+=("$name skip"); skip=$((skip + 1)); return 0
+        echo "SKIP $name (requested)"; results+=("$name skip 0"); skip=$((skip + 1)); return 0
     fi
+    local started=$SECONDS
     if ! eval "$precondition"; then
         echo "SKIP $name (precondition not met)"
-        results+=("$name skip")
+        results+=("$name skip $((SECONDS - started))")
         skip=$((skip + 1))
         return 0
     fi
@@ -141,10 +147,16 @@ check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py
 maybe "gitleaks" "command -v gitleaks >/dev/null 2>&1" gitleaks detect --source "$root" --no-banner
 
 # Write the qualification receipt binding the result to SHA, tree, config and env.
-"$py" - "$receipt" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "${results[@]}" <<'PY'
+"$py" - "$receipt" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "$SECONDS" "${results[@]}" <<'PY'
 import json, sys, datetime
-path, sha, tree, state, venv, p, f, s = sys.argv[1:9]
-results = sys.argv[9:]
+path, sha, tree, state, venv, p, f, s, total = sys.argv[1:10]
+results = sys.argv[10:]
+checks = {}
+durations = {}
+for entry in results:
+    name, status, seconds = entry.split(" ", 2)
+    checks[name] = status
+    durations[name] = int(seconds)
 receipt = {
     "git_sha": sha,
     "git_tree": tree,
@@ -154,7 +166,9 @@ receipt = {
     "passed": int(p),
     "failed": int(f),
     "skipped": int(s),
-    "checks": dict(r.split(" ", 1) for r in results),
+    "total_seconds": int(total),
+    "checks": checks,
+    "durations_seconds": durations,
 }
 with open(path, "w", encoding="utf-8") as handle:
     json.dump(receipt, handle, indent=2, sort_keys=True)

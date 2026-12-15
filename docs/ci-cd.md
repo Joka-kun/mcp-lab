@@ -52,6 +52,32 @@ through the MCP developer workflow (`dev_review`, the version bump,
 `dev_publish_local` / `dev_publish_export`); the Broker and Workers execute the
 task checks in a disposable checkout, exactly as for any other project.
 
+## Fast iteration on a local host
+
+Qualification is fastest where the checkout lives on local disk and the pinned
+runtime and Developer Ecosystem components are already materialised — typically
+the deployment host. Always run the checks in a **disposable checkout**, never in
+the deployed one, so an interrupted run cannot touch live state or the release tree:
+
+```bash
+git clone --branch <branch> <repository> <ci-checkout>
+cd <ci-checkout> && ./mcp-lab --version
+scripts/ci/local-cicd.sh checks        # the full procedure set
+scripts/ci/local-cicd.sh checks-fast   # same procedures, image build and scan skipped
+```
+
+Each check reports its own duration, and the receipt records `durations_seconds`
+per check plus `total_seconds`, so the slowest check is always visible. A checkout
+that already carries a deployment can be qualified against an isolated registry:
+
+```bash
+MCP_LAB_STATE_DIR=<isolated-state-dir> scripts/ci/local-cicd.sh checks-fast
+```
+
+A run pointed outside the deployment root behaves as a local run: it never inherits
+the deployed stack's state root, ownership decision, or Compose delegation. GitHub
+Actions stays the release gate for GitHub-bound workspaces.
+
 ## GitHub mode
 
 `.github/workflows/ci.yml` checks out the repository, installs the pinned

@@ -125,19 +125,25 @@ def lab_status_snapshot() -> dict[str, Any]:
 
 
 def deployment_present(project_root: Path) -> bool:
-    """True when a Compose deployment state root exists for this checkout.
+    """True when this invocation operates on a deployed stack's state root.
 
     Inside the Core container the state root is mounted but there is no
     checkout and no Docker socket, so the layered host view does not apply
     there; the runtime view is used instead. Detecting the container scope
-    keeps ``mcp-lab status`` honest on the host and inside the container.
+    keeps ``mcp-lab status`` honest on the host and inside the container. A
+    run pointed at a registry outside the deployment root is not a deployed
+    stack, even when one happens to exist on the same host.
     """
     from mcp_lab import deploy
     from mcp_lab.infrastructure import _container_scope
 
     if _container_scope():
         return False
-    return deploy.state_root_from_env(project_root).exists()
+    deployment_root = deploy.state_root_from_env(project_root)
+    if not deployment_root.exists():
+        return False
+    invocation = deploy.invocation_state_root(project_root).resolve()
+    return invocation == deployment_root.resolve() or deployment_root.resolve() in invocation.parents
 
 
 def _probe_core(project_root: Path, *, running: bool | None = None) -> dict[str, Any] | None:
