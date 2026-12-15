@@ -1096,5 +1096,28 @@ if eager:
                     reconciled = unwrap_result(await client.call_tool("infrastructure_reconcile", {}))
                     self.assertEqual(reconciled, [])
 
+    async def test_busy_maintenance_barrier_is_a_retryable_tool_error(self):
+        """A backup holding the barrier must not crash a tool or the Core session."""
+        import fcntl
+
+        state = Path(os.environ["MCP_LAB_STATE_DIR"])
+        descriptor = os.open(
+            str(state.with_name(state.name + ".maintenance.lock")),
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600,
+        )
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            async with Client(create_server()) as client:
+                busy = await client.call_tool("dev_queue", {})
+                self.assertTrue(busy.is_error)
+                self.assertIn("busy with maintenance", busy.content[0].text)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            # The same connection pattern succeeds as soon as the barrier frees.
+            async with Client(create_server()) as client:
+                self.assertFalse((await client.call_tool("dev_queue", {})).is_error)
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            os.close(descriptor)
+
 if __name__ == "__main__":
     unittest.main()

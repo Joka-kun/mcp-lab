@@ -1909,3 +1909,47 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(len(result["attempts"]), 1)
         self.assertNotIn("dispatch_wait", result)
+
+    def test_queue_waits_for_a_busy_maintenance_barrier(self):
+        """A backup or store migration must not end the queue or report it drained."""
+        from mcp_lab.orchestrator import StateBusy, work_queue
+        from mcp_lab.resources import ResourceReport
+
+        attempts = iter([StateBusy("MCP Lab state is busy"), StateBusy("MCP Lab state is busy"), iter(["run-1"])])
+
+        def scan():
+            value = next(attempts)
+            if isinstance(value, StateBusy):
+                raise value
+            return value
+
+        executed: list[str] = []
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", side_effect=scan),
+            patch("mcp_lab.orchestrator._budgets_for", return_value=(512 * 1024 ** 2, 1.0)),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=lambda run_id, *_a, **_k: (
+                executed.append(run_id) or {"status": "verified"}
+            )),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+            patch("mcp_lab.orchestrator.time.sleep") as sleeps,
+        ):
+            capacity = ResourceReport(cpu_slots=1, memory_bytes=1024 ** 3, disk_bytes=1024 ** 3)
+            self.assertEqual(work_queue(once=True, jobs=1, capacity=lambda: capacity), 0)
+
+        # Two busy cycles waited instead of returning an empty drain.
+        self.assertGreaterEqual(sleeps.call_count, 2)
+        self.assertEqual(executed, ["run-1"])
+
+    def test_one_shot_queue_gives_up_after_bounded_busy_waits(self):
+        from mcp_lab.orchestrator import StateBusy, work_queue
+
+        def scan():
+            raise StateBusy("MCP Lab state is busy")
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", side_effect=scan),
+            patch("mcp_lab.orchestrator.time.sleep"),
+            redirect_stderr(StringIO()),
+        ):
+            with self.assertRaises(StateBusy):
+                work_queue(once=True)

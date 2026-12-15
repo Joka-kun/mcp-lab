@@ -18,14 +18,23 @@ if TYPE_CHECKING:
 
 def _structured_errors(fn):
     """Convert domain ValueErrors (OwnershipError, WorkspaceResolutionError,
-    InfrastructureOperationError, ...) raised by a dev_* tool into a
-    structured MCP ToolError instead of an unexpected-exception result."""
+    InfrastructureOperationError, ...) and a busy maintenance barrier into a
+    structured MCP ToolError instead of an unexpected-exception result. The
+    busy barrier is retryable: a backup, restore or store migration legitimately
+    holds it while it runs.
+    """
+    # Deferred lookup: initialize and tools/list must stay import-light.
+    def retryable_types() -> tuple[type, ...]:
+        from mcp_lab.state import StateBusy
+
+        return (ValueError, StateBusy)
+
     if inspect.iscoroutinefunction(fn):
         @wraps(fn)
         async def async_wrapper(*args, **kwargs):
             try:
                 return await fn(*args, **kwargs)
-            except ValueError as exc:
+            except retryable_types() as exc:
                 raise ToolError(str(exc)) from exc
         return async_wrapper
 
@@ -33,7 +42,7 @@ def _structured_errors(fn):
     def wrapper(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except ValueError as exc:
+        except retryable_types() as exc:
             raise ToolError(str(exc)) from exc
     return wrapper
 

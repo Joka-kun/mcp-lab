@@ -29,7 +29,7 @@ from mcp_lab.resources import (
     report,
 )
 from mcp_lab.state import (
-    WORKFLOW_SCRATCH, _assert_owned_private, guarded_operation, maintenance_lock,
+    WORKFLOW_SCRATCH, StateBusy, _assert_owned_private, guarded_operation, maintenance_lock,
     private_state_dir, remove_workflow_scratch, resolve_workspace,
 )
 
@@ -46,6 +46,11 @@ _ADMISSION_RETRY_SECONDS = 10
 # Resource shortages are not failed attempts. Retry at a bounded interval
 # until resources return or the operator cancels the queued task.
 _MAX_ADMISSION_BACKOFF_SECONDS = 60
+# A backup, restore or store migration holds the registry maintenance barrier for
+# its whole duration. The queue waits and retries rather than treating that as fatal.
+_BUSY_RETRY_SECONDS = 1.0
+# A one-shot worker gives up after this many busy waits instead of spinning.
+_BUSY_RETRY_LIMIT = 30
 _SHELLS = {"ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"}
 
 
@@ -1137,6 +1142,51 @@ def work_queue(
     except ValueError:
         previous_handlers = {}
 
+    busy_cycles = 0
+    busy_reported = False
+
+    def _await_barrier(exc: StateBusy) -> None:
+        """Wait out another process's exclusive maintenance barrier.
+
+        A backup, restore or store migration holds the registry barrier for as
+        long as it runs. Ending the coordinator on a busy barrier restarts the
+        Core container for the whole duration of a backup, so the queue waits
+        and retries; a one-shot run gives up after a bounded number of waits.
+        """
+        nonlocal busy_cycles, busy_reported
+        busy_cycles += 1
+        if once and busy_cycles >= _BUSY_RETRY_LIMIT:
+            raise exc
+        if not busy_reported:
+            busy_reported = True
+            print(f"worker: {exc}; waiting for the maintenance barrier", file=sys.stderr)
+        time.sleep(_BUSY_RETRY_SECONDS)
+
+    def _queue_scan() -> tuple[str | None, Iterator[str]]:
+        """Take the recoverable queue scan, retrying through a busy barrier."""
+        while True:
+            try:
+                remaining = iter(run_store.recoverable_ids())
+                return next(remaining, None), remaining
+            except StateBusy as exc:
+                _await_barrier(exc)
+
+    def _capacity_report() -> ResourceReport:
+        """Read the resource report, retrying through a busy barrier."""
+        while True:
+            try:
+                return probe()
+            except StateBusy as exc:
+                _await_barrier(exc)
+
+    def _run_budgets(run_id: str) -> tuple[int, float]:
+        """Read one run's resource budgets, retrying through a busy barrier."""
+        while True:
+            try:
+                return _budgets_for(run_id)
+            except StateBusy as exc:
+                _await_barrier(exc)
+
     def execute(run_id: str) -> bool:
         try:
             run = resume_run(run_id, None, None, recover=True)
@@ -1168,6 +1218,7 @@ def work_queue(
     scan_done = False
     deferred: OrderedDict[str, None] = OrderedDict()  # skipped runs regain priority next cycle
     next_admission = 0.0
+    busy_cycle = False  # a busy maintenance barrier ended this cycle early
     try:
         with _exclusive_operation(
             private_state_dir() / "worker.lock", "the Docker queue already has a worker"
@@ -1187,13 +1238,14 @@ def work_queue(
 
                 # Refill the queue scan when exhausted.
                 if scan is None and not stopping and not (once and scan_done):
-                    remaining = iter(run_store.recoverable_ids())
-                    first = next(remaining, None)
+                    first, remaining = _queue_scan()
                     if first is None and admit is not None and time.monotonic() >= next_admission:
                         try:
                             admitted = admit()
                             if admitted is not None:
                                 first = admitted["id"]
+                        except StateBusy as exc:
+                            _await_barrier(exc)
                         except (OSError, ValueError, RuntimeError) as exc:
                             failed = True
                             print(f"Beads intake: {exc}", file=sys.stderr)
@@ -1207,7 +1259,7 @@ def work_queue(
                 # Dispatch as far as the available resources allow; deferred
                 # runs are reconsidered even when the queue scan is exhausted.
                 if not stopping and (scan is not None or deferred):
-                    current = probe()
+                    current = _capacity_report()
                     cpu = 1 if current.cpu_slots is None else max(0, current.cpu_slots)
                     memory = (
                         RUN_MEMORY_BYTES if current.memory_bytes is None
@@ -1280,6 +1332,14 @@ def work_queue(
                         elif scan is not None:
                             try:
                                 run_id = next(scan)
+                            except StateBusy as exc:
+                                # The queue scan is unreadable while another
+                                # process holds the barrier: retry this cycle,
+                                # never report the queue as drained.
+                                _await_barrier(exc)
+                                busy_cycle = True
+                                scan = None
+                                break
                             except StopIteration:
                                 scan = None
                                 scan_done = True
@@ -1288,13 +1348,18 @@ def work_queue(
                             break
                         if run_id in skipped or run_id in active or run_id in rejected:
                             continue
-                        budget, cpus = _budgets_for(run_id)
+                        budget, cpus = _run_budgets(run_id)
                         if _impossible_budget(hard_limits, budget, cpus) is not None:
                             try:
                                 if _fail_impossible_queued(run_id):
                                     rejected.add(run_id)
                                     failed = True
                                     continue
+                            except StateBusy as exc:
+                                _await_barrier(exc)
+                                busy_cycle = True
+                                scan = None
+                                break
                             except RunBusyError:
                                 pass
                             except (OSError, ValueError, RuntimeError) as exc:
@@ -1335,6 +1400,11 @@ def work_queue(
                     else:
                         deferred.update(skipped)
 
+                if busy_cycle:
+                    # A busy barrier is transient: retry the cycle rather than
+                    # deciding that the queue drained or nothing can be dispatched.
+                    busy_cycle = False
+                    continue
                 # Exit decisions.
                 if once and not active and (scan is None or deferred):
                     return int(failed)
@@ -1351,6 +1421,7 @@ def work_queue(
                         raise outcome
                     failed |= outcome
                 else:
+                    busy_reported = False
                     time.sleep(1)
     finally:
         for sig, handler in previous_handlers.items():

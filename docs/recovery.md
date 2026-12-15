@@ -266,3 +266,39 @@ Each scenario should verify:
 7. No orphan containers or reservation leaks
 
 The deployment script is safe to use in production once these fault injection tests pass in an isolated environment.
+
+## Configuring native Beads backup remotes
+
+`backup create --beads-all <export-dir> --beads-quiesced` only syncs a store whose native
+backup remote is exactly `<export-dir>/<workspace-id>`. MCP Lab never rewrites a live store's
+remote, so the operator configures it first, with the live stack stopped:
+
+```sh
+docker run --rm --user <core-uid>:<core-uid> \
+  -v <projects-root>:<projects-root>:rw \
+  -v <state-root>:<state-root>:rw \
+  --entrypoint <components-root>/components/beads/<version>/<platform>/bin/bd \
+  --sandbox backup init <export-dir>/<workspace-id>
+```
+
+Run it once per initialized store with `BEADS_DIR` pointing at that store. The export still
+fails closed on a deployment-host condition MCP Lab code must not work around: a workspace
+whose store mount is read-only, because `backup.lock` cannot be created inside Core. The
+bundle records stores without an initialized store as skipped; a store with a store but the
+wrong remote aborts the backup instead of shipping a partial snapshot.
+
+## Busy maintenance barriers
+
+The registry maintenance barrier is held exclusively by a backup, restore or store migration
+for its whole duration. `backup create --beads-all` syncs the native Beads stores before
+taking that barrier, so a multi-workspace export never makes the registry unreadable.
+
+A busy barrier is a retryable condition (`mcp_lab.state.StateBusy`), not a lost operation:
+
+- the MCP tools report it as a tool error naming the busy state, and the session survives;
+- the Core worker queue waits and retries. Ending the queue on a busy barrier restarts the
+  Core container for the whole duration of a backup; a one-shot `workflow worker --once`
+  gives up after 30 waits and exits non-zero.
+
+`workflow worker --jobs 0` is the Core container's main process, so a busy barrier must never
+propagate out of its dispatch loop.

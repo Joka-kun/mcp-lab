@@ -263,5 +263,30 @@ class BeadsExportTests(unittest.TestCase):
                 backup.restore_beads(bundle, project_root=self.project, workspace_id=late.id)
 
 
+    def test_export_sync_runs_outside_the_maintenance_barrier(self) -> None:
+        """A long native export must not leave the registry unreadable."""
+        from mcp_lab.state import maintenance_lock
+
+        self.workspace_with_store("alpha")
+        original = backup._sync_beads_export
+        observed: dict[str, bool] = {}
+
+        def sync(project_root, export_root, temporary):
+            # Shared readers (the Core worker and MCP tools) still get in, and
+            # no exclusive holder is present while the native stores sync.
+            with maintenance_lock(timeout=2.0):
+                observed["shared"] = True
+            with maintenance_lock(exclusive=True, timeout=2.0):
+                observed["exclusive_free"] = True
+            return original(project_root, export_root, temporary)
+
+        with patch("mcp_lab.backup._sync_beads_export", sync):
+            bundle = self.create()
+
+        self.assertEqual(observed, {"shared": True, "exclusive_free": True})
+        manifest = backup.verify_backup(bundle)
+        self.assertEqual(len(manifest["beads_stores"]), 1)
+        self.assertTrue(any(key.endswith("/tasks.dolt") for key in manifest["beads_files"]))
+
 if __name__ == "__main__":
     unittest.main()

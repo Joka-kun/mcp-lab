@@ -234,6 +234,9 @@ def _sync_beads_export(
     A store must already point at its own private export subdirectory. MCP Lab
     never rewrites a live store's backup remote, so an unconfigured store fails
     closed with the exact remote the operator needs to set.
+
+    Runs outside the exclusive maintenance barrier: it reads each workspace's own
+    Beads store and the private export root, never the registry.
     """
     targets, skipped = _beads_store_targets()
     if not targets:
@@ -313,6 +316,12 @@ def create_backup(
             workspace_root = Path(item.path)
             if export_root.is_relative_to(workspace_root) or workspace_root.is_relative_to(export_root):
                 raise ValueError("keep the Beads export outside every registered workspace")
+        # Native Beads sync talks to each workspace's store, not to the registry.
+        # Run it before the exclusive maintenance barrier so a multi-workspace
+        # export never leaves the Core worker and the MCP tools unable to read
+        # state for the whole sync.
+        with tempfile.TemporaryDirectory() as sync_home:
+            export_synced, export_skipped = _sync_beads_export(export_project_root, export_root, sync_home)
 
     cbm_source = source.parent / "codebase-memory"
 
@@ -330,8 +339,6 @@ def create_backup(
             synced = command("sync", "--json")
             if synced.get("synced") is not True:
                 raise ValueError("Beads did not confirm backup sync")
-        if beads_export is not None:
-            export_synced, export_skipped = _sync_beads_export(export_project_root, export_root, temp)
         # Only the optional native export goes into a bundle. Never walk live
         # Dolt databases to size a registry snapshot. Sync may grow the export.
         needed = _directory_size(source, skip="beads") + _DISK_HEADROOM_BYTES
