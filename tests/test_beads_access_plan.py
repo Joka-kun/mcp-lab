@@ -100,3 +100,37 @@ class AccessPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "owner"):
             plan_access([self.a], self.catalog, self.access,
                         uid=os.getuid()+1, gid=os.getgid())
+
+    def backup(self, store):
+        (store / "backup").mkdir(mode=0o700)
+        (store / "backup.lock").touch(mode=0o600)
+        (store / "dolt-backup.json").touch(mode=0o600)
+
+    def test_prepared_backup_artifacts_get_writable_mounts(self):
+        self.backup(self.store(self.a))
+        self.store(self.b)
+        result = self.plan([self.a, self.b])
+        volumes = result["compose"]["services"]["mcp"]["volumes"]
+        self.assertEqual(len(volumes), 11)
+        self.assertEqual(sum(not v["read_only"] for v in volumes), 9)
+        self.assertEqual({x["workspace_id"]: x["backup_ready"] for x in result["workspaces"]},
+                         {"00000000-0000-4000-8000-000000000001": True,
+                          "00000000-0000-4000-8000-000000000002": False})
+        backup_targets = {v["target"] for v in volumes
+                          if v["target"].endswith(("backup", "backup.lock", "dolt-backup.json"))}
+        self.assertEqual(len(backup_targets), 3)
+        self.assertTrue(all(not v["bind"]["create_host_path"] for v in volumes))
+
+    def test_reject_unsafe_or_symlinked_backup_artifacts(self):
+        store = self.store(self.a)
+        self.backup(store)
+        (store / "backup.lock").chmod(0o666)
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            self.plan([self.a])
+        (store / "backup.lock").chmod(0o600)
+        pointer = store.parent / "dolt.json"
+        pointer.touch(mode=0o600)
+        (store / "dolt-backup.json").unlink()
+        (store / "dolt-backup.json").symlink_to(pointer)
+        with self.assertRaises(ValueError):
+            self.plan([self.a])

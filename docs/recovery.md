@@ -281,11 +281,14 @@ docker run --rm --user <core-uid>:<core-uid> \
   --sandbox backup init <export-dir>/<workspace-id>
 ```
 
-Run it once per initialized store with `BEADS_DIR` pointing at that store. The export still
-fails closed on a deployment-host condition MCP Lab code must not work around: a workspace
-whose store mount is read-only, because `backup.lock` cannot be created inside Core. The
-bundle records stores without an initialized store as skipped; a store with a store but the
-wrong remote aborts the backup instead of shipping a partial snapshot.
+Run it once per initialized store with `BEADS_DIR` pointing at that store. A legacy store
+mounted read-only inside Core needs three more owner-only paths prepared by the operator and
+mapped writable: the backup directory, the backup lock and the Dolt backup pointer
+(`.beads/backup`, `.beads/backup.lock`, `.beads/dolt-backup.json`). The store root itself stays
+read-only, so Core cannot rewrite repo metadata; native backup is the only writer inside it.
+`scripts/plan_beads_access.py` plans those mounts and refuses a store whose artifacts are only
+partly prepared. The bundle records stores without an initialized store as skipped; a store
+with a store but the wrong remote aborts the backup instead of shipping a partial snapshot.
 
 ## Busy maintenance barriers
 
