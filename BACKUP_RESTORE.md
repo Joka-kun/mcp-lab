@@ -10,7 +10,7 @@ full-stack stop.
 ./mcp-lab backup create
 ```
 
-Captures the registry database, runs and Codebase Memory data
+Captures the registry database, runs, private OpenSpec history and Codebase Memory data
 under `<state-root>/backups/` with a stable sortable
 ID and prints the ID and path. The command is safe against a running stack: it
 takes the maintenance barrier, so active write operations briefly report that
@@ -85,7 +85,8 @@ installs, dev checkouts) executes locally without delegation.
 
 - Registry SQLite database and run artifacts.
 - Private OpenSpec stores, including their Git history. Backup and restore
-  verify the history. Restore refuses a bundle that omits an active private
+  verify the history and check the files against the committed revision.
+  Restore refuses a bundle that omits an active private
   specification store. The saved pre-restore registry includes previous versions.
 - Codebase Memory files, including cache and receipts, except runtime locks.
 - One optional native Beads export.

@@ -111,7 +111,8 @@ mcp-lab workspace repair WORKSPACE_ID NEW_CATALOG_PATH --confirm-preview REVIEWE
 
 The full MCP equivalents are `workspace_repair_preview` and `workspace_repair`.
 Review the old and new paths, name, full ID, Git commit and evidence before
-confirming. A different repository, a changed preview, a target registered
+confirming. Check `spec_revision` for private specifications. Any change to
+that revision requires a new preview. A conflicting Git history, a target registered
 elsewhere or active work blocks repair. If a legacy registration has neither
 a recorded commit nor a bound remote, separate approval is required through
 `--allow-unverified` or `allow_unverified=true`. This cannot override a mismatch.
