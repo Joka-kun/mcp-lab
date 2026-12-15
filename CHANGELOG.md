@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.10] - 2026-12-15
+
+### Added
+- Stable workspace identity: a move keeps both workspace and project IDs, and
+  `workspace repair` (CLI and MCP) reconnects a lost registration to another
+  ordinary Git checkout inside the catalog behind a preview digest, verifying
+  the commit, remote and evidence before the registry changes.
+- Private per-workspace OpenSpec stores keyed by workspace ID: lookup,
+  bootstrap, validation, authoring, history and archive resolve by ID, and the
+  stored specification revision is verified during repair, backup and review.
+- Full native Beads export in one bundle: `backup create --beads-all DIR
+  --beads-quiesced` captures every registered workspace with an initialized
+  store through `bd backup sync`, enforces each store's configured native
+  remote without rewriting it, and `backup restore-beads` stages exactly one
+  workspace from the bundle.
+- Workspace store migration: `workspace store-migrate|store-rollback|store-status`
+  and the matching MCP tools relocate workspace-local `.beads` and `openspec`
+  trees into private state behind a preview digest and explicit confirmation.
+  Originals are quarantined, never deleted, and rollback restores the recorded
+  binding only while both the private copy and the quarantine are unchanged.
+
+### Fixed
+- Migration rollback restores the registry binding before removing the private
+  copies, so a failed removal cannot leave a private-specs claim with no store.
+- `workspace store-status` delegates to the Core container on a container-owned
+  state root instead of failing on ownership checks.
+- Migration quarantines are excluded from the source copy staged into test
+  Workers, keeping embedded databases and specification history off the bounded
+  tmpfs.
+- Staging removes its scratch copy on any failure and reports non-domain errors
+  as migration errors; the Beads ready marker is validated and removed on
+  rollback only when the migration created it.
+
 ## [0.2.9] - 2026-12-15
 
 ### Added
