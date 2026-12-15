@@ -34,7 +34,7 @@ state="${MCP_LAB_CI_STATE_DIR:-$(mktemp -d)}"
 receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
 export MCP_LAB_ROOT="$root"
-export MCP_LAB_STATE_DIR="$state"
+export MCP_LAB_STATE_DIR="$root/.state/registry"
 
 # Resolve the per-install runtime the same way the ./mcp-lab wrapper does, then
 # put it on PATH so `mcp-lab` and the smoke procedures resolve the pinned build.
@@ -123,12 +123,10 @@ CBM_BIN="$(printf '%s' "$bin_json" | "$py" -c 'import json,sys; print([i["binary
 export BEADS_BIN OPENSPEC_BIN CBM_BIN
 
 # Phase 3 — initialize the root state registry so the MCP inventory smoke
-# observes a ready state. The MCP server resolves state from --root (.state),
-# not MCP_LAB_STATE_DIR, so unset it here to target the registry the smoke reads.
-env -u MCP_LAB_STATE_DIR mcp-lab status > /dev/null || true
-# Guarantee the registry exists where the smoke's MCP server reads it (--root/.state),
-# independent of whether `status` happened to initialize it in this environment.
-env -u MCP_LAB_STATE_DIR "$py" -c 'from mcp_lab import state; print("init:", state.private_state_dir())' || echo "init: FAILED"
+# observes a ready state. MCP_LAB_STATE_DIR is pinned to $root/.state/registry
+# above, exactly where the smoke's MCP server reads it (default_state_dir()
+# otherwise falls back to a pre-existing legacy db on the CI runner).
+"$py" -c 'from mcp_lab import state; state.private_state_dir()' > /dev/null || true
 echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$([ -d "$MCP_LAB_ROOT/.state/registry" ] && echo present || echo missing)"
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
