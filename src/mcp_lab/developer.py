@@ -32,6 +32,8 @@ from mcp_lab.language_workers import language_profiles
 from mcp_lab.orchestrator import (
     RunBusyError,
     _locked_run,
+    _read_patch,
+    _stage_checkpoint,
     _save,
     get_run,
     retry_run,
@@ -521,6 +523,7 @@ def claim_task(
             "run_id": record["id"] if record else None,
             "task_id": task_id,
             "agent_id": ownership["owner"],
+            "lease_expires_at": ownership.get("lease_expires_at"),
             "attempt_id": None,
             "run_status": record["status"] if record else None,
             "workspace_id": workspace_id,
@@ -542,7 +545,7 @@ def claim_task(
     deadline = time.monotonic() + _CLAIM_LOCK_TIMEOUT_SECONDS
     while True:
         try:
-            status, owner, run_status, attempt_id = _record_ownership(
+            status, owner, run_status, attempt_id, checkpoint = _record_ownership(
                 run_id, principal, agent_id, ownership["status"], ownership["owner"],
             )
             break
@@ -555,6 +558,7 @@ def claim_task(
         "run_id": run_id,
         "task_id": task_id,
         "agent_id": owner,
+        **({"checkpoint": checkpoint} if checkpoint else {}),
         "attempt_id": attempt_id,
         "run_status": run_status,
         "workspace_id": workspace_id,
@@ -564,10 +568,12 @@ def claim_task(
 def _record_ownership(
     run_id: str, principal: str, agent_id: str | None,
     status: str, owner: str,
-) -> tuple[str, str, str, str | None]:
+) -> tuple[str, str, str, str | None, dict[str, Any] | None]:
     """Persist the native ownership on the run under its exclusive lock."""
     with _locked_run(run_id) as (directory, stored):
         if status in {"claimed", "reclaimed"}:
+            if stored.get("checkpoint"):
+                _require_native_owner(stored, principal)
             previous_principal = stored.get("beads_principal")
             stored["beads_principal"] = principal
             stored["beads_attempt"] = uuid.uuid4().hex
@@ -577,8 +583,15 @@ def _record_ownership(
                 stored.pop("beads_label", None)
             _save(directory, stored)
         run_status = stored["status"]
+        checkpoint = None
+        if stored.get("checkpoint") and status in {"claimed", "reclaimed"}:
+            try:
+                checkpoint = _checkpoint_page(directory, stored, 0, None)
+            except (OSError, ValueError):
+                # Ownership is already committed. Never lose its token on a damaged draft.
+                checkpoint = {"revision": stored["checkpoint"]["revision"], "error": "draft_unavailable"}
     attempt = stored.get("beads_attempt")
-    return status, owner, run_status, attempt if isinstance(attempt, str) else None
+    return status, owner, run_status, attempt if isinstance(attempt, str) else None, checkpoint
 
 
 def _bounded_attempt(attempt: dict[str, Any]) -> dict[str, Any]:
@@ -775,6 +788,10 @@ def run_context(
             "check_excerpt": _check_excerpt(run_id, run),
             "handoff": {
                 "tool": _handoff_tool(run, principal),
+                **({"checkpoint": {"revision": run["checkpoint"]["revision"],
+                                    "has_draft": "sha256" in run["checkpoint"],
+                                    "saved_at": run["checkpoint"]["saved_at"]}}
+                   if run.get("checkpoint") else {}),
                 "run_id": run_id,
                 "task_id": run.get("beads_task"),
                 "workspace_id": run.get("workspace_id"),
@@ -852,6 +869,15 @@ def submit_patch(
     _validate_run(run_id)
     run = get_run(run_id)
     token = _require_attempt(run, attempt_id, server_principal())
+    payload = _patch_bytes(patch_content)
+    _reject_credentials(token, patch_content)
+    return submit_result(
+        run_id, patch_content=payload, principal=server_principal(),
+        attempt_id=token,
+    )
+
+
+def _patch_bytes(patch_content: str) -> bytes:
     if not isinstance(patch_content, str):
         raise ValueError("patch must be UTF-8 unified diff text")
     try:
@@ -862,10 +888,92 @@ def submit_patch(
         raise ValueError("patch must contain 1 byte to 2 MiB of UTF-8 text without NUL")
     if not (payload.startswith(b"diff --git ") or payload.startswith(b"--- ")):
         raise ValueError("patch must use unified diff format")
-    return submit_result(
-        run_id, patch_content=payload, principal=server_principal(),
-        attempt_id=token,
-    )
+    return payload
+
+
+def _reject_credentials(attempt_id: str, *fields: str) -> None:
+    if any(attempt_id in s or re.search(r"[0-9a-f]{32}\.[0-9a-f]{64}", s) for s in fields):
+        raise ValueError("omit ownership credentials from checkpoints")
+
+
+def _require_native_owner(run: dict[str, Any], principal: str) -> None:
+    if beads_service.owner_of(
+        _project_root(), run["workspace_id"], run["beads_task"], manifest_path=_manifest_path(),
+    ) != principal:
+        raise ValueError("task ownership transferred; retry dev_claim")
+
+
+def _checkpoint_page(
+    directory: Path, run: dict[str, Any], offset: int, expected: str | None,
+) -> dict[str, Any]:
+    from mcp_lab.delivery import _payload_page, _validate_export_page
+
+    _validate_export_page(offset, expected)
+    checkpoint = run["checkpoint"]
+    result = {key: checkpoint[key] for key in ("revision", "progress", "next_step", "saved_at")}
+    result.update(run_id=run["id"], base_commit=run["base_commit"], draft=None)
+    if "sha256" in checkpoint:
+        slot = checkpoint["slot"]
+        if type(slot) is not int or slot not in (0, 1):
+            raise ValueError("invalid checkpoint slot")
+        raw = _read_patch(directory / f"handoff-{slot}.patch")
+        result["draft"] = _payload_page(
+            raw, offset, checkpoint["sha256"], format_name="diff-utf8-base64-v1",
+            label="checkpoint", identity={"run_id": run["id"]},
+        )
+        if expected is not None and expected != checkpoint["sha256"]:
+            raise ValueError("draft changed; restart from page_offset=0")
+    elif offset or expected:
+        raise ValueError("no draft to page")
+    return result
+
+
+def handoff(
+    run_id: str, attempt_id: str, action: str, *, progress: str = "", next_step: str = "",
+    patch: str | None = None, expected_revision: int = 0, confirmed: bool = False,
+    page_offset: int = 0, expected_payload_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Maintain one versioned checkpoint on the existing task submission."""
+    _validate_run(run_id)
+    principal = server_principal()
+    with _locked_run(run_id) as (directory, run):
+        _require_attempt(run, attempt_id, principal)
+        if run.get("beads_outcome") or run["status"] == "cancelled":
+            raise ValueError("task run is finished")
+        checkpoint = run.get("checkpoint") or {}
+        revision = checkpoint.get("revision", 0)
+        if action == "read":
+            if not checkpoint:
+                raise ValueError("no checkpoint saved")
+            _require_native_owner(run, principal)
+            return _checkpoint_page(directory, run, page_offset, expected_payload_sha256)
+        if type(expected_revision) is not int or revision != expected_revision:
+            raise ValueError("checkpoint revision changed; refresh dev_context")
+        if run["status"] not in ("awaiting_candidate", "failed", "interrupted", "verified"):
+            raise ValueError("wait for the active verification")
+        if action == "release":
+            if confirmed is not True or not checkpoint:
+                raise ValueError("release requires a saved checkpoint and explicit agent confirmation")
+            _require_native_owner(run, principal)
+            # Fence first. A failed native CAS must never resurrect the previous token.
+            run.pop("beads_attempt", None)
+            run.pop("beads_principal", None)
+            run.pop("beads_label", None)
+            _save(directory, run)
+            beads_service.release(_project_root(), run["workspace_id"], run["beads_task"], principal,
+                                  manifest_path=_manifest_path())
+            return {"run_id": run_id, "revision": revision, "released": True}
+        if action != "save":
+            raise ValueError("choose save, read or release")
+        if any(not isinstance(s, str) or not s.strip() or len(s) > 2000 or "\0" in s
+               for s in (progress, next_step)):
+            raise ValueError("progress and next_step each require 1 to 2000 characters")
+        draft = _patch_bytes(patch) if patch is not None else None
+        _reject_credentials(attempt_id, progress, next_step, patch or "")
+        heartbeat_work(run_id, principal=principal, attempt_id=attempt_id)
+        _stage_checkpoint(directory, run, progress, next_step, draft)
+        _save(directory, run)
+        return {"run_id": run_id, "revision": revision + 1, "has_draft": "sha256" in run["checkpoint"]}
 
 
 def review_work(run_id: str, attempt_id: str) -> dict[str, Any]:
@@ -1033,13 +1141,16 @@ def run_results(
 _QUEUE_CURSOR_LIMIT = 512
 
 
-def _candidate_queue(workspace_id: str, cursor: str | None, limit: int) -> dict[str, Any]:
+def _workspace_queue(workspace_id: str, cursor: str | None, limit: int, view: str) -> dict[str, Any]:
     from mcp_lab.workspace_files import _workspace
 
     workspace, _, head_sha, _ = _workspace(workspace_id)
     workspace_id = workspace.id
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer from 1 to 100")
+    scope = {"workspace_id": workspace_id, "head_sha": head_sha}
+    if view == "unfinished":
+        scope["view"] = view
     offset = 0
     expected_sequence = None
     if cursor is not None:
@@ -1050,16 +1161,25 @@ def _candidate_queue(workspace_id: str, cursor: str | None, limit: int) -> dict[
             token = json.loads(raw)
         except (ValueError, json.JSONDecodeError) as exc:
             raise ValueError("invalid queue cursor") from exc
-        if (not isinstance(token, dict) or set(token) != {"workspace_id", "head_sha", "sequence", "offset"}
-                or token["workspace_id"] != workspace_id or token["head_sha"] != head_sha
+        if (not isinstance(token, dict) or set(token) != {*scope, "sequence", "offset"}
+                or any(token[key] != value for key, value in scope.items())
                 or type(token["sequence"]) is not int or token["sequence"] < 0
                 or type(token["offset"]) is not int or not 0 <= token["offset"] <= 2**63 - 1):
             raise ValueError("queue cursor does not match this workspace and HEAD")
         expected_sequence, offset = token["sequence"], token["offset"]
 
-    sequence, rows = run_store.candidate_page(workspace_id, expected_sequence, offset, limit)
+    reader = run_store.unfinished_page if view == "unfinished" else run_store.candidate_page
+    sequence, rows = reader(workspace_id, expected_sequence, offset, limit)
     page = []
     for row in rows[:limit]:
+        if view == "unfinished":
+            page.append({
+                "run_id": row["id"], "task_id": row["task"], "status": row["status"],
+                "base_sha": row["base"], "stale_base": row["base"] != head_sha,
+                "revision": row["revision"] or 0, "saved_at": row["saved_at"],
+                "has_draft": bool(row["has_draft"]), "tool": "dev_context",
+            })
+            continue
         conflict = bool(row["mismatch"] or (row["approved"] and row["opposed"]))
         page.append({
             "run_id": row["id"], "base_sha": row["base"], "tree_sha": row["tree"],
@@ -1074,21 +1194,24 @@ def _candidate_queue(workspace_id: str, cursor: str | None, limit: int) -> dict[
     next_offset = offset + len(page)
     next_cursor = None
     if len(rows) > limit:
-        encoded = json.dumps({"workspace_id": workspace_id, "head_sha": head_sha,
+        encoded = json.dumps({**scope,
                               "sequence": sequence, "offset": next_offset}, separators=(",", ":")).encode()
         next_cursor = base64.urlsafe_b64encode(encoded).decode().rstrip("=")
-    return {"workspace_id": workspace_id, "head_sha": head_sha, "candidates": page,
-            "next_cursor": next_cursor}
+    key = "runs" if view == "unfinished" else "candidates"
+    return {**scope, key: page, "next_cursor": next_cursor}
 
 
 def queue_view(
     workspace_id: str | None = None, cursor: str | None = None, limit: int = 20,
+    *, view: str = "candidates",
 ) -> dict[str, Any]:
-    """Queue depth, active workers, capacity and recent runs; workspace mode is candidate-only."""
+    """Queue depth, active workers, capacity and recent runs, or a scoped inventory."""
+    if view not in ("candidates", "unfinished") or (view == "unfinished" and workspace_id is None):
+        raise ValueError("choose a workspace_id and a valid queue view")
     if workspace_id is not None:
         if not isinstance(workspace_id, str) or not workspace_id.strip():
             raise ValueError("workspace_id must identify a registered workspace")
-        return _candidate_queue(workspace_id, cursor, limit)
+        return _workspace_queue(workspace_id, cursor, limit, view)
     if cursor is not None or limit != 20:
         raise ValueError("cursor and limit require workspace_id")
     counts, failure_counts, recent = run_store.queue_snapshot(RECENT_RUN_LIMIT)

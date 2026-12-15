@@ -14,3 +14,7 @@ Expose a workspace orientation read and explicit task relationships, remove the 
 ## Impact
 
 MCP interface v13, native Beads reads, operator GitHub CLI adapter, backup restore, instructions and local CI. Existing task lists keep their list shape.
+
+## Continuity across chats
+
+A conversation can stop before it submits a candidate. Make unfinished work discoverable, persist explicit progress checkpoints and let another session resume the same task. Reuse the existing integration preview for combining independent reviewed tasks.

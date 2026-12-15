@@ -77,6 +77,7 @@ _DEV_READ_TOOLS = {
 _DEV_WRITE_TOOLS = {
     "dev_session_open",
     "dev_claim",
+    "dev_handoff",
     "dev_submit_patch",
     "dev_review",
     "dev_record_publication",

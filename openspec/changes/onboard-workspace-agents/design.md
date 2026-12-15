@@ -9,3 +9,9 @@ Keep initialization cheap. After explicit selection, compose existing Git, metad
 ## Risks and verification
 
 Workspace data can change between calls. Treat orientation as a snapshot and repeat authorization and readiness checks at claim. Verify with hermetic unit and MCP clients, native adapter smoke tests, strict OpenSpec validation and the project CI driver in a disposable checkout. No production recovery exercise.
+
+## Durable handoff
+
+Extend local revision 65fef55f1d0ad33ddc3f8b7b50fdfb1745b4cbf730062fba35164c9d9adc7f40. Beads retains ownership and dependencies. SQLite stores versioned checkpoint metadata on the existing run. Private run files hold optional unverified patch bytes. Discovery exposes identifiers and progress flags, never tokens or draft contents. Only the current owner with the matching attempt can retrieve or replace a draft. Fence the attempt before conditional native unclaim. A crash uses normal lease expiry and claim, never a forced takeover. A changed base requires reconciliation. Combine separately reviewed candidates with the existing preview and fresh verification.
+
+No human transfer is required. Agents checkpoint during work and release on a planned stop. Every admitted MCP patch also stages a checkpoint before verification. A successful claim returns the checkpoint automatically. A live lease blocks competitors. A replacement agent can retry the same claim after expiry. Text still inside a disconnected model cannot be recovered.

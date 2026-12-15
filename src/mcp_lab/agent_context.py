@@ -82,6 +82,7 @@ def workspace_context(
     if full:
         result["entry_points"] = workspace_files.entry_points(workspace_id, git["head_sha"])
         tools.insert(0, "dev_read_file")
+    result["unfinished"] = developer.queue_view(workspace_id, limit=5, view="unfinished")
     tools.extend(("dev_queue", "codebase_status"))
     try:
         index = codebase.index_status(current_project_root(), workspace_id, coverage_paths=coverage_paths)

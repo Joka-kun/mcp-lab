@@ -13,6 +13,7 @@ suite never depends on the native binary.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -234,6 +235,47 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ))
             self.assertIn(task_id, {item["id"] for item in listed})
 
+            # Hand off an unsubmitted draft between two independent chats.
+            one, two = [unwrap(await client.call_tool("dev_session_open", {}))["session_token"]
+                        for _ in range(2)]
+            task = {"task_id": agent_task_id, "workspace_id": workspace_id,
+                    "profile_id": "python-tests", "project_id": project.id}
+            owner = unwrap(await client.call_tool("dev_claim", {**task, "session_token": one}))
+            auth = {"run_id": owner["run_id"], "attempt_id": owner["attempt_id"], "session_token": one}
+            saved = unwrap(await client.call_tool("dev_handoff", {
+                **auth, "action": "save", "progress": "Draft only", "next_step": "Run tests", "patch": PATCH,
+            }))
+            busy = unwrap(await client.call_tool("dev_claim", {**task, "session_token": two}))
+            self.assertEqual(busy["status"], "claimed_by_agent")
+            self.assertTrue(busy["lease_expires_at"])
+            self.assertNotIn("checkpoint", busy)
+            queue = unwrap(await client.call_tool("dev_queue", {
+                "workspace_id": workspace_id, "view": "unfinished",
+            }))
+            orientation = unwrap(await client.call_tool("dev_workspace_context", {"workspace_id": workspace_id}))
+            self.assertEqual(orientation["unfinished"]["runs"], queue["runs"])
+            self.assertEqual(queue["runs"][0]["run_id"], owner["run_id"])
+            self.assertNotIn("Draft only", str(queue))
+            self.assertNotIn(owner["attempt_id"], str(queue))
+            self.assertTrue((await client.call_tool("dev_handoff", {
+                **auth, "session_token": two, "action": "read",
+            })).is_error)
+            released = unwrap(await client.call_tool("dev_handoff", {
+                **auth, "action": "release", "confirmed": True, "expected_revision": saved["revision"],
+            }))
+            self.assertTrue(released["released"])
+            self.assertIsNone(beads.owner_of(root, workspace_id, agent_task_id))
+            resumed = unwrap(await client.call_tool("dev_claim", {**task, "session_token": two}))
+            self.assertEqual(resumed["run_id"], owner["run_id"])
+            self.assertNotEqual(resumed["attempt_id"], owner["attempt_id"])
+            self.assertEqual(resumed["checkpoint"]["next_step"], "Run tests")
+            self.assertEqual(base64.b64decode(resumed["checkpoint"]["draft"]["data"]), PATCH.encode())
+            self.assertTrue((await client.call_tool("dev_handoff", {**auth, "action": "read"})).is_error)
+            draft = unwrap(await client.call_tool("dev_handoff", {
+                **auth, "session_token": two, "attempt_id": resumed["attempt_id"], "action": "read",
+            }))
+            self.assertEqual(base64.b64decode(draft["draft"]["data"]), PATCH.encode())
+
             bd("update", task_id, "--append-notes", "Prior engineering evidence", "--json")
             claimed = unwrap(await client.call_tool("dev_claim", {
                 "task_id": task_id, "workspace_id": workspace_id,
@@ -257,6 +299,10 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "patch": PATCH,
                 }))
             self.assertEqual(submitted["status"], "verified", submitted)
+            automatic = unwrap(await client.call_tool("dev_handoff", {
+                "run_id": run_id, "attempt_id": token, "action": "read",
+            }))
+            self.assertEqual(base64.b64decode(automatic["draft"]["data"]), PATCH.encode())
 
             renewed = unwrap(await client.call_tool("dev_heartbeat", {
                 "run_id": run_id, "attempt_id": token,

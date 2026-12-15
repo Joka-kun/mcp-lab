@@ -38,3 +38,20 @@ Graph tools SHALL support the pinned upstream query ranges and return a usable s
 #### Scenario: An agent searches a multi-module area
 - **WHEN** more than eight paths have verified coverage and the native search returns another page
 - **THEN** the agent can continue from the unfiltered offset even when all rows in the current page were excluded
+
+### Requirement: Durable cross-chat handoff
+MCP Lab SHALL expose unfinished runs within their registered workspace and allow the current attempt owner to persist progress and an optional private draft independently of the chat.
+
+#### Scenario: Another session continues the task
+- **WHEN** a session saves a checkpoint and releases its task or its lease expires
+- **THEN** a new session can discover the run, claim the same task, read the saved next step and recover the exact saved draft with a new attempt
+- **AND** the superseded attempt cannot access or change the draft
+
+#### Scenario: Work is combined
+- **WHEN** an agent needs several independent candidates together
+- **THEN** the agent is directed to preview compatible reviewed runs and verify the combined tree separately before publication
+
+#### Scenario: No manual handoff
+- **WHEN** a chat disappears without releasing its task
+- **THEN** a subsequent successful claim SHALL return the saved checkpoint automatically without requiring a user to copy state, tokens or instructions
+- **AND** submitted MCP patches SHALL become recoverable before verification starts

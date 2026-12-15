@@ -23,6 +23,7 @@ Documentation: [Quick Start](QUICKSTART.md) · [Installation](INSTALL.md) ·
 ## Connecting an agent
 
 Select a workspace with `workspace_list`, then call `dev_workspace_context` with its full ID.
+Check `unfinished` before starting new work. [Resume work across chats](docs/agent-navigation.md#resume-work-across-chats) with the same Beads task, a fresh session and a private checkpoint.
 The response gives the current revision, entry points, ready tasks, active requirements,
 index status and the tools relevant to your access profile. Follow the
 [agent navigation guide](docs/agent-navigation.md) for native task links, code dependencies and delivery.

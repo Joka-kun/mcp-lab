@@ -732,7 +732,8 @@ def claim(
                     return {"status": "reclaimed", "owner": principal}
         issue = _owned_issue(run, task_id)
         if issue.get("status") == "in_progress" and issue.get("assignee"):
-            return {"status": "claimed_by_agent", "owner": str(issue["assignee"])}
+            return {"status": "claimed_by_agent", "owner": str(issue["assignee"]),
+                    "lease_expires_at": issue.get("lease_expires_at")}
         raise OwnershipError(f"Beads task {task_id} is missing or not ready")
 
 
@@ -744,6 +745,19 @@ def heartbeat(
     with _writer(project_root, workspace_id, manifest_path) as run:
         code, _, _ = run("--actor", principal, "heartbeat", task_id, "--json")
         return code == 0
+
+
+def release(
+    project_root: Path, workspace_id: str, task_id: str, principal: str, *,
+    manifest_path: Path | None = None,
+) -> None:
+    """Release only this actor's claim. Never override another native owner."""
+    if not TASK_ID.fullmatch(task_id) or not principal:
+        raise ValueError("use a valid task and owner")
+    with _writer(project_root, workspace_id, manifest_path, exclusive=True) as run:
+        code, _, _ = run("--actor", principal, "unclaim", task_id, "--if-assignee", principal, "--json")
+        if code:
+            raise OwnershipError("native release failed after fencing the attempt; retry dev_claim")
 
 
 def owner_of(
