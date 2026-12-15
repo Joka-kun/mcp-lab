@@ -22,7 +22,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
 _ANY_COMPONENT_STATE = object()
@@ -433,6 +433,16 @@ def _open_database() -> sqlite3.Connection:
                 )
                 connection.execute("PRAGMA user_version = 8")
                 version = 8
+            if version == 8:
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS workspace_bindings (
+                        workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+                        git_anchor TEXT,
+                        private_specs INTEGER NOT NULL DEFAULT 0 CHECK (private_specs IN (0, 1))
+                    )"""
+                )
+                connection.execute("PRAGMA user_version = 9")
+                version = 9
             connection.commit()
         except Exception:
             connection.rollback()

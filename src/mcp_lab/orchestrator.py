@@ -177,6 +177,10 @@ def start_run(
     home = private_state_dir()
     if home.is_relative_to(root):
         raise ValueError("MCP Lab state for run attempts must be outside the registered worktree")
+    spec = {}
+    if spec_change:
+        from mcp_lab.openspec import spec_evidence
+        spec = spec_evidence(workspace_id, spec_change)
     if request_key is not None:
         identity = [
             project_id, request, check, worker_image, selected_executor,
@@ -185,6 +189,8 @@ def start_run(
         ]
         if spec_change is not None:
             identity.append(spec_change)
+            if spec:
+                identity.append(spec["spec_sha256"])
         if mcp_workflow:
             identity.append(mcp_workflow)
         fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
@@ -220,6 +226,7 @@ def start_run(
         }
     if spec_change is not None:
         run["spec_change"] = spec_change
+        run.update(spec)
     if project_id is not None:
         run["project_id"] = project_id
     if worker_image is not None:
@@ -711,8 +718,11 @@ def resume_run(
         watch = _LeaseWatchdog(run)
         watch.start()
         try:
+            from mcp_lab.openspec import check_spec_evidence
+            check_spec_evidence(run)
             with tempfile.TemporaryDirectory(prefix="checkout-", dir=attempt_dir) as scratch:
                 _verify(root, directory, attempt_dir, Path(scratch), run, attempt, candidate, selected_executor)
+            check_spec_evidence(run)
         except BrokerError as exc:
             watch.stop()
             if exc.code == "resource_impossible":
@@ -811,6 +821,8 @@ def _verified_patch(directory: Path, run: dict[str, Any]) -> bytes:
 def _snapshot(directory: Path, stage: Path, run: dict[str, Any]) -> tuple[Path, Path, Path, str]:
     if run["status"] != "verified":
         raise ValueError("the workflow must pass verification first")
+    from mcp_lab.openspec import check_spec_evidence
+    check_spec_evidence(run)
     _, root = resolve_workspace(run["workspace_id"])
     if str(root) != run["workspace_path"] or stage.is_relative_to(root):
         raise ValueError("registered workspace path changed after the run started")

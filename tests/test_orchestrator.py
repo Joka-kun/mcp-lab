@@ -377,7 +377,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         self.assertEqual(submit(), original)
         self.assertEqual(list(run_store.recoverable_ids()), [original["id"]])
         with sqlite3.connect(database) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 1)
 
     def test_queued_intake_is_atomic_and_deduplicates_concurrent_retries(self):

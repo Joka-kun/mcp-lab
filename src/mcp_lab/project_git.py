@@ -7,10 +7,12 @@ bounded process runner, and never accepts an arbitrary path or command string.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import time
 import uuid
@@ -20,7 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import ProcessResult, git_environment, run_bounded_process
-from mcp_lab.state import private_state_dir, resolve_workspace
+from mcp_lab.state import (
+    _canonical_workspace_path, _database, _workspace_unregister_preview,
+    maintenance_lock, private_state_dir, resolve_workspace,
+)
 
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$")
@@ -604,63 +609,173 @@ def import_repository(
     }
 
 
-def move_project(workspace_id: str, destination: str, *, confirm: bool = False) -> dict[str, Any]:
-    """Move a registered project to a new catalog path and re-register it."""
+def _relocation_target(db: sqlite3.Connection, workspace_id: str, destination: str):
     from mcp_lab.projects import _catalog_contains, _catalog_root
-    from mcp_lab.state import (
-        _canonical_workspace_path, get_workspace, register_workspace, unregister_workspace,
-    )
 
+    row = db.execute(
+        """SELECT w.*, p.id AS project_id, p.repository, p.remote, b.git_anchor
+           FROM workspaces w LEFT JOIN projects p ON p.workspace_id=w.id
+           LEFT JOIN workspace_bindings b ON b.workspace_id=w.id WHERE w.id=?""",
+        (workspace_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("a registered workspace ID is required")
+    preview = _workspace_unregister_preview(db, row)
+    if preview.queued_workflows or preview.running_workflows or preview.awaiting_candidate_workflows:
+        raise ValueError("workspace has active workflows")
+    catalog = _catalog_root()
+    target = catalog / destination
+    if not _catalog_contains(target, catalog) or target.resolve(strict=False) != target:
+        raise ValueError("destination must be a canonical path in the project catalog")
+    if target.parent != catalog and os.path.lexists(target.parent / ".git"):
+        raise ValueError("destination cannot be nested inside a Git project")
+    if db.execute("SELECT 1 FROM workspaces WHERE root_path=?", (str(target),)).fetchone():
+        raise ValueError("destination already registered")
+    if private_state_dir().is_relative_to(target) or target.is_relative_to(private_state_dir()):
+        raise ValueError("destination overlaps private state")
+    return row, target
+
+
+def _update_binding(db: sqlite3.Connection, row: sqlite3.Row, target: Path, head: str) -> None:
+    updated = db.execute(
+        "UPDATE workspaces SET root_path=? WHERE id=? AND root_path=?",
+        (str(target), row["id"], row["root_path"]),
+    )
+    if updated.rowcount != 1:
+        raise ValueError("workspace registration changed")
+    db.execute(
+        """INSERT INTO workspace_bindings (workspace_id, git_anchor) VALUES (?, ?)
+           ON CONFLICT(workspace_id) DO UPDATE SET git_anchor=excluded.git_anchor""",
+        (row["id"], head),
+    )
+    db.commit()
+
+
+def _identity_evidence(db: sqlite3.Connection, row: sqlite3.Row, target: Path) -> tuple[str, str | None, str]:
+    from mcp_lab.projects import _validate_remote
+
+    workspace_id = row["id"]
+    opts = ("-c", f"safe.directory={target}", "--no-replace-objects")
+    head = _sha(_checked(target, *opts, "rev-parse", "--verify", "HEAD^{commit}"))
+    evidence = "unverified"
+    if row["remote"]:
+        _validate_remote(target, row["repository"], row["remote"])
+        evidence = "remote"
+    anchor = row["git_anchor"]
+    if not anchor:
+        prior = db.execute(
+            """SELECT json_extract(payload,'$.base_commit') AS base FROM workflow_runs
+               WHERE json_valid(payload) AND json_extract(payload,'$.workspace_id')=?
+                 AND json_type(payload,'$.base_commit')='text' ORDER BY rowid DESC LIMIT 1""",
+            (workspace_id,),
+        ).fetchone()
+        anchor = prior["base"] if prior else None
+    if anchor:
+        if not _SHA.fullmatch(anchor) or _git(target, *opts, "merge-base", "--is-ancestor", anchor, head).returncode:
+            raise ValueError("candidate Git history does not contain the recorded commit")
+        evidence = "commit+remote" if row["remote"] else "commit"
+    return head, anchor, evidence
+
+
+def move_project(workspace_id: str, destination: str, *, confirm: bool = False) -> dict[str, Any]:
+    """Move by rename while keeping the workspace row and linked project."""
     if confirm is not True:
         raise ProjectGitError("project move requires explicit confirmation")
-    workspace = get_workspace(workspace_id)
-    if workspace is None:
-        raise ProjectGitError("project move requires a registered workspace")
-    _, root = _repository(workspace_id)
-    catalog = _catalog_root()
-    target = Path(destination)
-    if not target.is_absolute():
-        target = catalog / target
-    if not _catalog_contains(target, catalog):
-        raise ProjectGitError("move destination must be inside the project catalog")
-    if target.exists():
-        raise ProjectGitError("move destination already exists")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Move first: if the move fails the files stay at the original path and
-    # the registration is untouched, so no rollback is needed.
     try:
-        shutil.move(str(root), str(target))
-    except (OSError, shutil.Error) as exc:
+        with maintenance_lock(exclusive=True), _database() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row, target = _relocation_target(db, workspace_id, destination)
+            _, root = _repository(workspace_id)
+            if target.is_relative_to(root) or os.path.lexists(target):
+                raise ValueError("move destination exists or is within the source")
+            if private_state_dir().is_relative_to(root):
+                raise ValueError("cannot move a workspace containing active state")
+            from mcp_lab.projects import _is_catalog_git_root
+
+            if not _is_catalog_git_root(root) or os.path.lexists(root / ".git" / "worktrees"):
+                raise ValueError("linked Git worktrees cannot be moved safely")
+            if db.execute(
+                "SELECT 1 FROM workspaces WHERE instr(root_path, ?) = 1 LIMIT 1", (str(root) + "/",),
+            ).fetchone():
+                raise ValueError("move would detach a nested registered workspace")
+            head, _, _ = _identity_evidence(db, row, root)
+            target.parent.mkdir(exist_ok=True)
+            if _canonical_workspace_path(target.parent) != target.parent:
+                raise ValueError("move destination changed")
+            # Refuse cross-device copy/delete. A single rename can be undone.
+            root.rename(target)
+            try:
+                if _canonical_workspace_path(target) != target or _sha(_checked(target, "rev-parse", "HEAD")) != head:
+                    raise ValueError("moved repository changed identity")
+                moved_root = _root_commit(target)
+                if moved_root is None:
+                    raise ValueError("moved repository lost its history")
+                _update_binding(db, row, target, head)
+            except Exception:
+                if os.path.lexists(root):
+                    raise ProjectGitError("original path occupied during rollback; inspect both paths")
+                target.rename(root)
+                raise
+    except (ValueError, OSError, sqlite3.Error) as exc:
         raise ProjectGitError(f"project move failed: {exc}") from exc
-    target = _canonical_workspace_path(target)
-    moved_root = _root_commit(target)
-    if moved_root is None:
-        # The moved repository has no history; undo the move completely.
-        try:
-            shutil.move(str(target), str(root))
-        except (OSError, shutil.Error) as exc:
-            raise ProjectGitError(
-                f"moved repository lost its history and the undo failed: {exc}"
-            ) from exc
-        raise ProjectGitError("moved repository lost its history")
-    unregistered = False
+    return {"status": "moved", "workspace_id": workspace_id, "path": str(target), "root_commit": moved_root}
+
+
+def _repair_plan(db: sqlite3.Connection, workspace_id: str, destination: str):
+    from mcp_lab.projects import _is_catalog_git_root, _verify_git_root
+
+    row, target = _relocation_target(db, workspace_id, destination)
     try:
-        unregister_workspace(workspace_id, workspace.name)
-        unregistered = True
-        moved = register_workspace(workspace.name, target)
-    except Exception as exc:  # noqa: BLE001
-        # Registration failed after the move; put the files back and restore
-        # the registration so the workspace is not left broken.
-        try:
-            shutil.move(str(target), str(root))
-            if unregistered:
-                register_workspace(workspace.name, root)
-        except Exception as rollback_exc:  # noqa: BLE001
-            raise ProjectGitError(
-                f"project move registration failed and the rollback failed: {exc}; {rollback_exc}"
-            ) from exc
-        raise ProjectGitError(f"project move registration failed: {exc}") from exc
-    return {
-        "status": "moved", "workspace_id": moved.id, "path": str(target),
-        "root_commit": moved_root,
+        Path(row["root_path"]).lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("registered path still exists; use project move or retain the original separately")
+    if _canonical_workspace_path(target) != target or not _is_catalog_git_root(target):
+        raise ValueError("repair requires an ordinary catalog Git root")
+    _verify_git_root(target, trust_catalog_path=True)
+    head, anchor, evidence = _identity_evidence(db, row, target)
+    info = target.lstat()
+    plan = {
+        "workspace_id": workspace_id, "name": row["name"], "project_id": row["project_id"],
+        "previous_path": row["root_path"], "path": str(target), "head": head,
+        "recorded_commit": anchor, "repository": row["repository"], "evidence": evidence,
     }
+    from mcp_lab import spec_storage, workspace_metadata
+
+    specs = spec_storage.select(workspace_id, target)
+    plan["specs"] = "local" if specs == target else ("external" if specs else "missing")
+    if specs and specs != target:
+        plan["spec_revision"] = spec_storage.verify_history(specs, private_state_dir())
+    beads = workspace_metadata._beads(target, workspace_id)
+    if beads["status"] not in ("ready", "missing", "read_only"):
+        raise ValueError("unsafe or conflicting Beads metadata")
+    plan["beads"] = "missing" if beads["status"] == "missing" else beads["location"]
+    signature = json.dumps([plan, info.st_dev, info.st_ino, row["remote"]], sort_keys=True)
+    plan["preview_sha256"] = hashlib.sha256(signature.encode()).hexdigest()
+    return row, target, plan
+
+
+def repair_preview(workspace_id: str, destination: str) -> dict[str, Any]:
+    """Show the exact binding, evidence and digest without changing a path."""
+    with _database() as db:
+        db.execute("BEGIN")
+        return _repair_plan(db, workspace_id, destination)[2]
+
+
+def repair_workspace(
+    workspace_id: str, destination: str, preview_sha256: str, *,
+    confirm: bool = False, allow_unverified: bool = False,
+) -> dict[str, Any]:
+    """Reconnect a missing path without mutating either checkout."""
+    if confirm is not True:
+        raise ValueError("workspace repair requires explicit confirmation")
+    with maintenance_lock(exclusive=True), _database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row, target, plan = _repair_plan(db, workspace_id, destination)
+        if preview_sha256 != plan["preview_sha256"]:
+            raise ValueError("stale repair preview; preview the current binding again")
+        if plan["evidence"] == "unverified" and allow_unverified is not True:
+            raise ValueError("unverified local repository requires separate operator consent")
+        _update_binding(db, row, target, plan["head"])
+        return {**plan, "status": "repaired"}

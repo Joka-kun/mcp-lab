@@ -272,6 +272,7 @@ def preview_run(
                 "run_id": run_id,
                 "status": run["status"],
                 "workspace_id": run["workspace_id"],
+                **{key: run[key] for key in ("spec_change", "spec_revision", "spec_sha256") if key in run},
                 "base_commit": run["base_commit"],
                 "verified_tree": tree,
                 "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),

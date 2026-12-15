@@ -24,7 +24,8 @@ from mcp_lab import run_store
 from mcp_lab._process import run_bounded_process
 from mcp_lab.state import (
     WORKFLOW_SCRATCH, _SCHEMA_VERSION, _assert_owned_private, default_state_dir,
-    maintenance_lock, private_state_dir, remove_workflow_scratch, resolve_workspace,
+    list_workspaces, maintenance_lock, private_state_dir, remove_workflow_scratch,
+    resolve_workspace,
 )
 
 BACKUP_DIRNAME = "backups"
@@ -46,11 +47,15 @@ def new_backup_id() -> str:
     return f"{BACKUP_ID_PREFIX}{_utc_stamp()}-{uuid.uuid4().hex[:4]}"
 
 
-def _directory_size(root: Path) -> int:
+def _directory_size(root: Path, *, skip: str | None = None) -> int:
     total = 0
-    for path in root.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            total += path.stat().st_size
+    for parent, directories, files in root.walk():
+        if skip in directories and parent == root:
+            directories.remove(skip)
+        for name in files:
+            info = (parent / name).lstat()
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
     return total
 
 
@@ -84,6 +89,21 @@ def _inventory(root: Path, *, hash_files: bool = True, owner_only: bool = True) 
             with path.open("rb") as stream:
                 records[path.relative_to(root).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
     return records
+
+
+def _check_spec_bindings(registry: Path) -> None:
+    with closing(sqlite3.connect((registry / "state.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 9:
+            return
+        for (workspace_id,) in db.execute("SELECT workspace_id FROM workspace_bindings WHERE private_specs=1"):
+            if str(uuid.UUID(workspace_id)) != workspace_id:
+                raise ValueError("invalid private OpenSpec binding")
+            store = registry / "specs" / workspace_id
+            for path in (store / ".git" / "HEAD", store / "openspec" / "changes", store / "openspec" / "specs"):
+                if not (path.is_file() if path.name == "HEAD" else path.is_dir()):
+                    raise ValueError("incomplete private OpenSpec backup")
+            from mcp_lab.spec_storage import verify_history
+            verify_history(store, registry)
 
 
 def _check_database(path: Path) -> None:
@@ -121,12 +141,14 @@ def _copy_runs(source: Path, destination: Path, snapshot: Path) -> None:
     _clean_uncommitted_runs(destination, snapshot)
 
 
-def _copy_beads_backup(source: Path, destination: Path) -> None:
+def _copy_private_tree(source: Path, destination: Path, label: str = "Beads") -> None:
     _assert_owned_private(source, directory=True)
     for path in source.rglob("*"):
         info = path.lstat()
-        if info.st_uid != os.getuid() or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-            raise ValueError("Beads backup must contain only owned regular files and directories")
+        if info.st_uid != os.getuid() or not (
+            stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        ):
+            raise ValueError(f"{label} backup must contain only owned regular files and directories")
     shutil.copytree(source, destination)
     for path in destination.rglob("*"):
         path.chmod(0o700 if path.is_dir() else 0o600)
@@ -183,10 +205,66 @@ def _beads_runner(
 
     return command
 
+def _beads_store_targets() -> tuple[list[tuple[str, Path, Path]], list[dict[str, str]]]:
+    """Registered workspaces with an initialized Beads store, plus those without one.
+
+    Resolution goes through the registered workspace ID, so a workspace with
+    competing local and external stores fails closed here instead of exporting
+    from whichever store happened to resolve first.
+    """
+    from mcp_lab.beads import _external_store_is_valid, workspace_store_path
+
+    ready: list[tuple[str, Path, Path]] = []
+    skipped: list[dict[str, str]] = []
+    for workspace in list_workspaces():
+        _, root = resolve_workspace(workspace.id)
+        store = workspace_store_path(workspace.id, root)
+        if _external_store_is_valid(store):
+            ready.append((workspace.id, root, store))
+        else:
+            skipped.append({"id": workspace.id, "name": workspace.name, "store": str(store)})
+    return ready, skipped
+
+
+def _sync_beads_export(
+    project_root: Path, export_root: Path, temporary: str,
+) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
+    """Sync every registered workspace's native Beads backup into ``export_root``.
+
+    A store must already point at its own private export subdirectory. MCP Lab
+    never rewrites a live store's backup remote, so an unconfigured store fails
+    closed with the exact remote the operator needs to set.
+    """
+    targets, skipped = _beads_store_targets()
+    if not targets:
+        raise ValueError("no registered workspace has an initialized Beads store to export")
+    synced: dict[str, dict[str, str]] = {}
+    for workspace_id, workspace, _store in targets:
+        destination = export_root / workspace_id
+        if destination.exists() or destination.is_symlink():
+            _assert_owned_private(destination, directory=True)
+        else:
+            destination.mkdir(mode=0o700)
+        command = _beads_runner(project_root, workspace_id, workspace, temporary)
+        backup_uri = destination.as_uri()
+        dolt = command("status", "--json").get("dolt")
+        if not isinstance(dolt, dict) or dolt.get("backup_url") != backup_uri:
+            raise ValueError(
+                f"Beads backup for workspace {workspace_id} must point at {backup_uri}; "
+                "set that store's native backup remote before exporting"
+            )
+        if command("sync", "--json").get("synced") is not True:
+            raise ValueError(f"Beads did not confirm backup sync for workspace {workspace_id}")
+        synced[workspace_id] = {
+            "id": workspace_id, "path": str(workspace), "backup_uri": backup_uri,
+        }
+    return synced, skipped
+
 
 def create_backup(
     destination: Path | None = None, *, beads_backup: Path | None = None,
     managed_beads: tuple[Path, str, Path] | None = None,
+    beads_export: tuple[Path, Path] | None = None,
 ) -> Path:
     source = private_state_dir()
     if destination is None:
@@ -197,6 +275,11 @@ def create_backup(
         destination = destination.parent.resolve(strict=True) / destination.name
     if destination.is_relative_to(source) or destination.exists() or destination.is_symlink():
         raise ValueError("choose a new backup destination outside the active state directory")
+    if sum(item is not None for item in (beads_backup, managed_beads, beads_export)) > 1:
+        raise ValueError(
+            "choose one Beads source: an existing backup, one managed workspace, "
+            "or a multi-workspace export"
+        )
     if managed_beads is not None:
         if beads_backup is not None:
             raise ValueError("choose either managed Beads capture or an existing Beads backup")
@@ -214,16 +297,24 @@ def create_backup(
     if beads_backup is not None and destination.is_relative_to(beads_backup.resolve(strict=True)):
         raise ValueError("choose a destination outside the Beads backup directory")
 
+    export_project_root: Path | None = None
+    export_root: Path | None = None
+    export_synced: dict[str, dict[str, str]] = {}
+    export_skipped: list[dict[str, str]] = []
+    if beads_export is not None:
+        export_project_root, requested_export = beads_export
+        export_root = requested_export.parent.resolve(strict=True) / requested_export.name
+        _assert_owned_private(export_root, directory=True)
+        if export_root.is_relative_to(source) or source.is_relative_to(export_root):
+            raise ValueError("keep the Beads export outside the active state directory")
+        if destination.is_relative_to(export_root) or export_root.is_relative_to(destination):
+            raise ValueError("keep the Beads export and the bundle in separate directories")
+        for item in list_workspaces():
+            workspace_root = Path(item.path)
+            if export_root.is_relative_to(workspace_root) or workspace_root.is_relative_to(export_root):
+                raise ValueError("keep the Beads export outside every registered workspace")
+
     cbm_source = source.parent / "codebase-memory"
-    needed = _directory_size(source)
-    if cbm_source.is_dir():
-        needed += _directory_size(cbm_source)
-    free = shutil.disk_usage(destination.parent).free
-    if free < needed + _DISK_HEADROOM_BYTES:
-        raise ValueError(
-            f"not enough disk space for the backup: need about {needed + _DISK_HEADROOM_BYTES} bytes, "
-            f"have {free}"
-        )
 
     with maintenance_lock(exclusive=True, timeout=_LOCK_TIMEOUT_SECONDS), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         bundle = Path(temp) / "bundle"
@@ -239,6 +330,23 @@ def create_backup(
             synced = command("sync", "--json")
             if synced.get("synced") is not True:
                 raise ValueError("Beads did not confirm backup sync")
+        if beads_export is not None:
+            export_synced, export_skipped = _sync_beads_export(export_project_root, export_root, temp)
+        # Only the optional native export goes into a bundle. Never walk live
+        # Dolt databases to size a registry snapshot. Sync may grow the export.
+        needed = _directory_size(source, skip="beads") + _DISK_HEADROOM_BYTES
+        if cbm_source.is_dir():
+            needed += _directory_size(cbm_source)
+        if beads_backup is not None:
+            _assert_owned_private(beads_backup, directory=True)
+            needed += _directory_size(beads_backup)
+        if export_root is not None:
+            needed += _directory_size(export_root)
+        free = shutil.disk_usage(destination.parent).free
+        if free < needed:
+            raise ValueError(
+                f"not enough disk space for the backup: need about {needed} bytes, have {free}"
+            )
         source_db = source / "state.sqlite3"
         _assert_owned_private(source_db, directory=False)
         target_db = content / source_db.name
@@ -253,6 +361,10 @@ def create_backup(
         runs = source / "runs"
         if runs.exists() or runs.is_symlink():
             _copy_runs(runs, content / "runs", target_db)
+        specs = source / "specs"
+        if os.path.lexists(specs):
+            _copy_private_tree(specs, content / "specs", "OpenSpec")
+        _check_spec_bindings(content)
         # Codebase Memory receipts and state live beside the registry under the
         # shared .state root; capture them (minus the transient runtime locks)
         # so a restore rebuilds the freshness evidence, not just the registry.
@@ -270,10 +382,20 @@ def create_backup(
         if managed_beads is not None:
             manifest["beads_workspace"] = {"id": workspace_id, "path": str(workspace)}
         if beads_backup is not None:
-            _copy_beads_backup(beads_backup, bundle / "beads")
+            _copy_private_tree(beads_backup, bundle / "beads")
             manifest["beads_files"] = _inventory(bundle / "beads", owner_only=False)
             if not manifest["beads_files"]:
                 raise ValueError("the Beads backup directory is empty")
+        if export_root is not None:
+            bundled = bundle / "beads"
+            bundled.mkdir(mode=0o700)
+            for store_id in sorted(export_synced):
+                _copy_private_tree(export_root / store_id, bundled / store_id)
+            manifest["beads_stores"] = {key: export_synced[key] for key in sorted(export_synced)}
+            manifest["beads_files"] = _inventory(bundled, owner_only=False)
+            manifest["beads_export_skipped"] = export_skipped
+            if not manifest["beads_files"]:
+                raise ValueError("the Beads export contains no files")
         receipt = bundle / "manifest.json"
         receipt.touch(mode=0o600)
         receipt.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -299,11 +421,43 @@ def _read_manifest(bundle: Path) -> dict:
         or "state.sqlite3" not in manifest["files"]
     ):
         raise ValueError("backup manifest or file checksums do not match")
+    if os.path.lexists(bundle / "state" / "beads"):
+        raise ValueError("Beads data must be a separate native backup outside the registry")
     beads = bundle / "beads"
+    stores = _manifest_beads_stores(manifest)
+    if stores is not None:
+        if not beads.is_dir() or beads.is_symlink():
+            raise ValueError("the Beads export is missing from the bundle")
+        layout = {child.name for child in beads.iterdir()}
+        if layout != set(stores) or any(not child.is_dir() or child.is_symlink() for child in beads.iterdir()):
+            raise ValueError("the Beads export does not match the recorded workspace stores")
     if "beads_files" in manifest or beads.exists() or beads.is_symlink():
         if not isinstance(manifest.get("beads_files"), dict) or _inventory(beads, owner_only=False) != manifest["beads_files"]:
             raise ValueError("Beads backup file checksums do not match")
     return manifest
+
+
+def _manifest_beads_stores(manifest: dict) -> dict[str, dict[str, str]] | None:
+    """Validate the multi-workspace export section, if the manifest carries one."""
+    stores = manifest.get("beads_stores")
+    if stores is None:
+        return None
+    from mcp_lab.beads import _WORKSPACE_ID
+
+    if not isinstance(stores, dict) or not stores:
+        raise ValueError("Beads export manifest must map every workspace ID to its store")
+    for workspace_id, entry in stores.items():
+        if (
+            not _WORKSPACE_ID.fullmatch(workspace_id)
+            or not isinstance(entry, dict)
+            or set(entry) != {"id", "path", "backup_uri"}
+            or entry["id"] != workspace_id
+            or not isinstance(entry["path"], str)
+            or not isinstance(entry["backup_uri"], str)
+            or not entry["backup_uri"].startswith("file://")
+        ):
+            raise ValueError("Beads export manifest entry is invalid")
+    return stores
 
 
 def resolve_backup(reference: Path | str) -> Path:
@@ -338,7 +492,9 @@ def list_backups() -> list[dict]:
             "path": str(child),
             "created_at": manifest.get("created_at"),
             "state_dir": manifest.get("state_dir"),
+            "beads_stores": len(manifest.get("beads_stores") or {}),
             "file_count": len(manifest.get("files") or {}),
+            "beads_export_skipped": len(manifest.get("beads_export_skipped") or []),
         })
     items.sort(key=lambda item: str(item["id"]), reverse=True)
     return items
@@ -351,6 +507,7 @@ def verify_backup(reference: Path | str) -> dict:
     if _inventory(content) != manifest["files"]:
         raise ValueError("backup manifest or file checksums do not match")
     _check_database(content / "state.sqlite3")
+    _check_spec_bindings(content)
     if "codebase_memory_files" in manifest:
         cbm = (bundle / "codebase-memory").absolute()
         if _inventory(cbm, owner_only=False) != manifest["codebase_memory_files"]:
@@ -398,6 +555,12 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
         if _inventory(staged) != manifest["files"]:
             raise ValueError("backup manifest or file checksums do not match")
         _check_database(staged / "state.sqlite3")
+        _check_spec_bindings(staged)
+        live_specs = destination / "specs"
+        if os.path.lexists(live_specs):
+            _assert_owned_private(live_specs, directory=True)
+            if any(not (staged / "specs" / child.name).is_dir() for child in live_specs.iterdir()):
+                raise ValueError("backup omits live OpenSpec stores; preserve them before restoring")
         # Validate all captured data before moving any live directory.
         staged_cbm = None
         if has_cbm:
@@ -406,11 +569,21 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
             if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
                 raise ValueError("Codebase Memory backup checksums do not match")
 
+        # Registry restore must keep live external stores, even if an optional
+        # native export is present. Only restore_beads may roll back tasks.
+        stores = destination / "beads"
+        try:
+            _assert_owned_private(stores, directory=True)
+        except FileNotFoundError:
+            has_stores = False
+        else:
+            has_stores = True
+        saved_state = destination.parent / f"pre-restore-{stamp}"
         # Register compensation only after each successful rename. ExitStack
         # unwinds in reverse order, even when one compensation itself fails.
         with ExitStack() as rollback:
             for incoming, active, saved in (
-                (staged, destination, destination.parent / f"pre-restore-{stamp}"),
+                (staged, destination, saved_state),
                 (staged_cbm, cbm_destination, cbm_destination.parent / f"pre-restore-cbm-{stamp}"),
             ):
                 if incoming is None:
@@ -420,22 +593,52 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
                     rollback.callback(saved.rename, active)
                 incoming.rename(active)
                 rollback.callback(_remove, active)
+            # Last operation under the exclusive barrier. On rename failure
+            # the stores are still inside saved_state and roll back with it.
+            if has_stores:
+                (saved_state / "beads").rename(stores)
             rollback.pop_all()
     return destination
 
 
 def restore_beads(bundle: Path, *, project_root: Path, workspace_id: str) -> None:
+    """Restore one workspace's Beads store from a bundle.
+
+    A bundle carries either a legacy managed single-workspace backup or a
+    multi-workspace native export keyed by workspace UUID. Only the selected
+    workspace's export is staged and restored; other stores in the bundle are
+    restored by their own call.
+    """
     _, workspace = resolve_workspace(workspace_id)
     bundle = bundle.absolute()
     with maintenance_lock(exclusive=True, timeout=_LOCK_TIMEOUT_SECONDS), tempfile.TemporaryDirectory(dir=private_state_dir()) as temp:
         manifest = verify_backup(bundle)
-        if manifest.get("beads_workspace") != {"id": workspace_id, "path": str(workspace)}:
-            raise ValueError("Beads restore requires a managed backup for the original registered workspace")
-        if not manifest.get("beads_files"):
-            raise ValueError("the bundle does not contain a Beads backup")
+        stores = _manifest_beads_stores(manifest)
+        if stores is not None:
+            entry = stores.get(workspace_id)
+            if entry is None or entry["path"] != str(workspace):
+                raise ValueError(
+                    "Beads restore requires an export captured for the original registered workspace"
+                )
+            prefix = f"{workspace_id}/"
+            records = {
+                key.removeprefix(prefix): value
+                for key, value in (manifest.get("beads_files") or {}).items()
+                if key.startswith(prefix)
+            }
+            if not records:
+                raise ValueError("the bundle does not contain this workspace's Beads backup")
+            source = bundle / "beads" / workspace_id
+        else:
+            if manifest.get("beads_workspace") != {"id": workspace_id, "path": str(workspace)}:
+                raise ValueError("Beads restore requires a managed backup for the original registered workspace")
+            if not manifest.get("beads_files"):
+                raise ValueError("the bundle does not contain a Beads backup")
+            records = manifest["beads_files"]
+            source = bundle / "beads"
         staged = Path(temp) / "beads"
-        _copy_beads_backup(bundle / "beads", staged)
-        if _inventory(staged, owner_only=False) != manifest["beads_files"]:
+        _copy_private_tree(source, staged)
+        if _inventory(staged, owner_only=False) != records:
             raise ValueError("Beads backup file checksums do not match")
         command = _beads_runner(project_root, workspace_id, workspace, temp, initialize=True)
         command("restore", str(staged), "--force")

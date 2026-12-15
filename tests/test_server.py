@@ -104,9 +104,18 @@ _PROJECT_GIT_TOOLS = {
     "project_git_merge_apply",
     "project_import",
     "project_move",
+    "workspace_repair_preview",
+    "workspace_repair",
+}
+_WORKSPACE_STORE_TOOLS = {
+    "workspace_store_migration_preview",
+    "workspace_store_migrate",
+    "workspace_migration_rollback",
+    "workspace_migration_status",
 }
 FULL_TOOL_SET = (
     _BASE_TOOLS | _DEV_READ_TOOLS | _DEV_WRITE_TOOLS | _PROJECT_GIT_TOOLS
+    | _WORKSPACE_STORE_TOOLS
     | {"workspace_unregister", "workspace_rename", "project_attach"} | _INFRA_READ_TOOLS | _INFRA_WRITE_TOOLS
 )
 
@@ -130,6 +139,24 @@ def _clean_root_with_manifest():
         yield root
 
 class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_repair_tools_require_full_profile_and_show_workspace_label(self):
+        with tempfile.TemporaryDirectory() as root:
+            ws = register_workspace("Example", Path(root))
+            args = {"workspace_id": ws.id, "destination": "replacement"}
+            async with Client(create_server()) as client:
+                listing = unwrap_result(await client.call_tool("workspace_list", {}))
+                self.assertEqual(listing[0]["label"], f"Example [{ws.id[:8]}]")
+                with patch("mcp_lab.project_git.repair_preview", return_value={"evidence": "commit"}):
+                    result = await client.call_tool("workspace_repair_preview", args)
+                    self.assertEqual(unwrap_result(result)["evidence"], "commit")
+            for profile in ({"read_only": True}, {"project_management": True}):
+                async with Client(create_server(**profile)) as client:
+                    for tool, extra in (("workspace_repair_preview", {}),
+                                        ("workspace_repair", {"preview_sha256": "0"*64, "confirmed": True})):
+                        result = await client.call_tool(tool, {**args, **extra})
+                        self.assertTrue(result.is_error)
+                        self.assertIn("does not authorize", result.content[0].text)
+
     async def test_in_process_initialize_list_and_calls(self):
         with tempfile.TemporaryDirectory() as state_dir, tempfile.TemporaryDirectory() as workspace, _clean_root_with_manifest() as root:
             with patch.dict(os.environ, {"MCP_LAB_ROOT": str(root), "MCP_LAB_STATE_DIR": state_dir}, clear=False):
@@ -147,7 +174,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status_data["access_profile"], "full")
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 11)
+                    self.assertEqual(status_data["mcp_interface_version"], 12)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)

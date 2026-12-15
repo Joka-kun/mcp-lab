@@ -198,6 +198,14 @@ def attach_project(
         if remote is not None:
             _validate_remote(root, repository, remote)
 
+    # Attaching a Git project already checks Git. Plain workspace registration
+    # remains metadata-only. An unborn branch has no commit to record yet.
+    anchor = None
+    if root is not None:
+        options = ("-c", f"safe.directory={root}") if catalog_only else ()
+        head = _git(root, private_state_dir(), *options, "rev-parse", "--revs-only", "HEAD")
+        if re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", head):
+            anchor = head
     with _database() as connection:
         connection.execute("BEGIN IMMEDIATE")
         workspace_id = None
@@ -206,6 +214,12 @@ def attach_project(
                 "SELECT id FROM workspaces WHERE root_path = ?", (str(root),),
             ).fetchone()
             workspace_id = existing_workspace["id"] if existing_workspace else _register_workspace(connection, name, str(root)).id
+        if anchor:
+            connection.execute(
+                """INSERT INTO workspace_bindings (workspace_id, git_anchor) VALUES (?, ?)
+                   ON CONFLICT(workspace_id) DO UPDATE SET git_anchor = excluded.git_anchor
+                   WHERE git_anchor IS NULL""", (workspace_id, anchor),
+            )
         matches = connection.execute(
             _SELECT + " WHERE projects.repository = ? OR projects.workspace_id = ?", (repository, workspace_id),
         ).fetchall()

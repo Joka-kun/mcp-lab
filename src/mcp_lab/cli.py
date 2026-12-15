@@ -146,6 +146,10 @@ def _parser() -> argparse.ArgumentParser:
     options = create.add_mutually_exclusive_group()
     options.add_argument("--beads-backup", type=Path, help="include a quiesced backup produced by bd")
     options.add_argument("--sync-beads", nargs=2, metavar=("WORKSPACE_ID", "PRIVATE_BACKUP_DIR"))
+    options.add_argument(
+        "--beads-all", type=Path, metavar="PRIVATE_EXPORT_DIR",
+        help="sync every registered workspace's native Beads backup into a private export directory",
+    )
     create.add_argument("--beads-quiesced", action="store_true", help="confirm independent Beads writers are stopped")
     create.set_defaults(handler="backup")
     verify = backup_commands.add_parser("verify", help="verify a backup (default: the newest)")
@@ -218,6 +222,27 @@ def _parser() -> argparse.ArgumentParser:
     workspace_rename.add_argument("name", help="new workspace name")
     workspace_rename.add_argument("--confirm-name", required=True, help="exact current workspace name")
     workspace_rename.set_defaults(handler="workspace_rename")
+    repair = workspace_commands.add_parser("repair", help="preview or reconnect a missing workspace path")
+    repair.add_argument("workspace_id")
+    repair.add_argument("destination", help="replacement Git root in the project catalog")
+    repair.add_argument("--confirm-preview", metavar="SHA256", help="apply the reviewed preview")
+    repair.add_argument("--allow-unverified", action="store_true", help="accept missing Git identity evidence")
+    repair.set_defaults(handler="workspace_repair")
+    store_migrate = workspace_commands.add_parser(
+        "store-migrate", help="preview or move workspace-local Beads/OpenSpec data into private storage",
+    )
+    store_migrate.add_argument("workspace_id", help="registered workspace ID")
+    store_migrate.add_argument("--confirm-preview", metavar="SHA256", help="apply the reviewed preview")
+    store_migrate.set_defaults(handler="workspace_store_migrate")
+    store_rollback = workspace_commands.add_parser(
+        "store-rollback", help="undo a recorded migration while both copies are still unchanged",
+    )
+    store_rollback.add_argument("workspace_id", help="registered workspace ID")
+    store_rollback.add_argument("--confirm", action="store_true", help="confirm restoring the workspace paths")
+    store_rollback.set_defaults(handler="workspace_store_rollback")
+    store_status = workspace_commands.add_parser("store-status", help="show the recorded migration receipt")
+    store_status.add_argument("workspace_id", help="registered workspace ID")
+    store_status.set_defaults(handler="workspace_store_status")
 
     workspace_remove = workspace_commands.add_parser(
         "remove", help="preview metadata-only unregister; pass --confirm-name to apply",
@@ -519,11 +544,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             if args.backup_action == "create":
                 managed = None
+                export = None
                 if args.sync_beads:
                     if not args.beads_quiesced:
                         raise ValueError("stop independent Beads writers and pass --beads-quiesced")
                     workspace_id, directory = args.sync_beads
                     managed = (project_root, workspace_id, Path(directory))
+                if args.beads_all is not None:
+                    if not args.beads_quiesced:
+                        raise ValueError("stop independent Beads writers and pass --beads-quiesced")
+                    export = (project_root, args.beads_all)
                 if delegate:
                     arguments = ["backup", "create"]
                     if args.path is not None:
@@ -532,11 +562,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                         arguments += ["--beads-backup", str(args.beads_backup)]
                     if managed is not None:
                         arguments += ["--sync-beads", managed[1], str(managed[2])]
+                    if export is not None:
+                        arguments += ["--beads-all", str(export[1])]
                     if args.beads_quiesced:
                         arguments.append("--beads-quiesced")
                     return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=900))
                 from mcp_lab.backup import create_backup
-                path = create_backup(args.path, beads_backup=args.beads_backup, managed_beads=managed)
+                path = create_backup(
+                    args.path, beads_backup=args.beads_backup, managed_beads=managed, beads_export=export,
+                )
                 _print_json({"id": path.name, "path": str(path)})
                 return 0
             if args.backup_action == "restore-beads":
@@ -894,6 +928,53 @@ def main(argv: Sequence[str] | None = None) -> int:
             from mcp_lab.state import register_workspace
 
             _print_json(asdict(register_workspace(args.name, args.path)))
+            return 0
+        if args.handler == "workspace_repair":
+            from mcp_lab.project_git import repair_preview, repair_workspace
+
+            if args.confirm_preview is None:
+                _print_json(repair_preview(args.workspace_id, args.destination))
+            else:
+                _print_json(repair_workspace(
+                    args.workspace_id, args.destination, args.confirm_preview,
+                    confirm=True, allow_unverified=args.allow_unverified,
+                ))
+            return 0
+        if args.handler == "workspace_store_migrate":
+            from mcp_lab import deploy
+            from mcp_lab.store_migration import migrate, preview
+
+            arguments = ["workspace", "store-migrate", args.workspace_id]
+            if args.confirm_preview is not None:
+                arguments += ["--confirm-preview", args.confirm_preview]
+            if _require_delegation(project_root):
+                timeout = 120 if args.confirm_preview is None else 600
+                return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=timeout))
+            if args.confirm_preview is None:
+                _print_json(preview(args.workspace_id))
+            else:
+                _print_json(migrate(args.workspace_id, args.confirm_preview, confirm=True))
+            return 0
+        if args.handler == "workspace_store_rollback":
+            from mcp_lab import deploy
+            from mcp_lab.store_migration import rollback
+
+            arguments = ["workspace", "store-rollback", args.workspace_id]
+            if args.confirm:
+                arguments.append("--confirm")
+            if _require_delegation(project_root):
+                return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=600))
+            _print_json(rollback(args.workspace_id, confirm=args.confirm))
+            return 0
+        if args.handler == "workspace_store_status":
+            from mcp_lab import deploy
+            from mcp_lab.store_migration import receipt
+
+            arguments = ["workspace", "store-status", args.workspace_id]
+            if _require_delegation(project_root):
+                return _emit_native_result(deploy.delegate_state_command(project_root, arguments, timeout=120))
+            recorded = receipt(args.workspace_id)
+            _print_json(recorded or {"status": "not migrated", "workspace_id": args.workspace_id})
             return 0
         if args.handler == "workspace_rename":
             from mcp_lab.state import rename_workspace

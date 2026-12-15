@@ -9,6 +9,10 @@ import re
 import stat
 from contextlib import contextmanager
 import secrets
+import tempfile
+
+from mcp_lab import spec_storage
+from mcp_lab.state import guarded_operation
 from typing import Sequence
 
 from mcp_lab._process import ProcessResult, ProcessRunnerError, run_bounded_process
@@ -37,11 +41,26 @@ def _validate_item_name(value: str) -> str:
     return value
 
 
-def _workspace_root(workspace_id: str) -> Path:
+def _source_root(workspace_id: str) -> Path:
     try:
         _, root = resolve_workspace(workspace_id)
     except WorkspaceResolutionError as exc:
         raise OpenSpecError(str(exc), code="workspace_unavailable") from exc
+    return root
+
+
+def _select(workspace_id: str, source: Path) -> Path | None:
+    try:
+        return spec_storage.select(workspace_id, source)
+    except spec_storage.StorageError as exc:
+        code = "metadata_inaccessible" if exc.status == "permission_denied" else "metadata_unsafe"
+        raise OpenSpecError(str(exc), code=code) from exc
+
+
+def _workspace_root(workspace_id: str) -> Path:
+    root = _select(workspace_id, _source_root(workspace_id))
+    if root is None:
+        raise OpenSpecError("OpenSpec is not initialized", code="metadata_missing")
     return root
 
 
@@ -246,6 +265,7 @@ def _workspace_identity(root: Path, *, required_change: str | None = None) -> tu
     return tuple(identities)
 
 
+@guarded_operation
 def _run(
     project_root: Path,
     workspace_id: str,
@@ -254,10 +274,11 @@ def _run(
     manifest_path: Path | None = None,
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
     required_change: str | None = None,
+    home: Path | None = None,
 ) -> ProcessResult:
     # Fingerprint the workspace and any archive merge targets on both sides
     # of binary lookup so replacement by another real directory/file is detected.
-    initial_root = _workspace_root(workspace_id)
+    initial_root = home or _workspace_root(workspace_id)
     initial_identity = _workspace_identity(initial_root, required_change=required_change)
     executable = component_install_status(
         project_root,
@@ -282,6 +303,7 @@ def _run(
     )
 
 
+@guarded_operation
 def list_items(
     project_root: Path,
     workspace_id: str,
@@ -292,10 +314,13 @@ def list_items(
 ) -> ProcessResult:
     if sort not in {"recent", "name"}:
         raise OpenSpecError("OpenSpec sort must be recent or name", code="invalid_argument")
+    home = _select(workspace_id, _source_root(workspace_id))
+    if home is None:
+        return ProcessResult(0, '{"specs":[]}' if specs else '{"changes":[]}', "")
     arguments = ["list", "--json", "--sort", sort]
     if specs:
         arguments.append("--specs")
-    return _run(project_root, workspace_id, arguments, manifest_path=manifest_path)
+    return _run(project_root, workspace_id, arguments, manifest_path=manifest_path, home=home)
 
 
 def show_item(
@@ -331,6 +356,7 @@ def validate_item(
     )
 
 
+@guarded_operation
 def archive_change(
     project_root: Path,
     workspace_id: str,
@@ -344,14 +370,18 @@ def archive_change(
             "archiving merges delta specs and moves the change; review the workspace and pass --confirm"
         )
     name = _validate_item_name(change)
-    return _run(
-        project_root,
-        workspace_id,
-        ["archive", name, "--yes"],
-        manifest_path=manifest_path,
-        timeout_seconds=_ARCHIVE_TIMEOUT_SECONDS,
-        required_change=name,
-    )
+    source = _source_root(workspace_id)
+    with _artifact_lock(source, "workspace"):
+        root = _select(workspace_id, source)
+        if root is None:
+            raise OpenSpecError("OpenSpec is not initialized", code="metadata_missing")
+        result = _run(
+            project_root, workspace_id, ["archive", name, "--yes"], home=root,
+            manifest_path=manifest_path, timeout_seconds=_ARCHIVE_TIMEOUT_SECONDS, required_change=name,
+        )
+        if result.returncode == 0 and root != source:
+            spec_storage.snapshot(root)
+        return result
 
 
 _MAX_ARTIFACT_BYTES = 256 * 1024
@@ -491,6 +521,7 @@ def _validate_change_directory(root: Path, change: str) -> None:
         os.close(parent_fd)
 
 
+@guarded_operation
 def read_artifact(
     workspace_id: str,
     change: str,
@@ -527,6 +558,7 @@ def read_artifact(
     }
 
 
+@guarded_operation
 def write_artifact(
     workspace_id: str,
     change: str,
@@ -537,7 +569,7 @@ def write_artifact(
     capability: str | None = None,
 ) -> dict[str, object]:
     """Atomically create/update one allowlisted artifact with SHA-256 compare-and-swap."""
-    root = _workspace_root(workspace_id)
+    source = _source_root(workspace_id)
     parts, filename, relative = _artifact_target(change, artifact, capability)
     if not isinstance(content, str) or not content.strip():
         raise OpenSpecError("OpenSpec artifact content must be non-empty UTF-8 text")
@@ -559,8 +591,11 @@ def write_artifact(
 
     # The change directory must already exist. Only the spec_delta subfolders
     # are created by this operation; it never scaffolds an unknown change.
-    _validate_change_directory(root, change)
-    with _artifact_lock(root, relative):
+    with _artifact_lock(source, "workspace"):
+        root = _select(workspace_id, source)
+        if root is None:
+            raise OpenSpecError("OpenSpec is not initialized", code="metadata_missing")
+        _validate_change_directory(root, change)
         parent_fd = _open_artifact_parent(
             root,
             parts,
@@ -612,7 +647,9 @@ def write_artifact(
             raise
         finally:
             os.close(parent_fd)
+        revision = spec_storage.snapshot(root) if root != source else None
     return {
+        **({"spec_revision": revision} if revision else {}),
         "workspace_id": workspace_id,
         "change": change,
         "artifact": artifact,
@@ -624,6 +661,7 @@ def write_artifact(
     }
 
 
+@guarded_operation
 def create_change(
     project_root: Path,
     workspace_id: str,
@@ -638,7 +676,28 @@ def create_change(
         raise OpenSpecError("change summary must contain 1-512 characters")
     if any(ord(character) < 32 and character not in "\n\r\t" for character in summary):
         raise OpenSpecError("change summary contains unsupported control characters")
-    root = _workspace_root(workspace_id)
+    source = _source_root(workspace_id)
+    with _artifact_lock(source, "workspace"):
+        root = _select(workspace_id, source)
+        if root is None:
+            with tempfile.TemporaryDirectory(dir=private_state_dir()) as temp:
+                stage = Path(temp) / "store"
+                stage.mkdir(mode=0o700)
+                spec_storage.scaffold(stage)
+                result = _create_at(stage, project_root, workspace_id, name, summary, manifest_path)
+                result["spec_revision"] = spec_storage.snapshot(stage, initialize=True)
+                spec_storage.publish(workspace_id, source, stage)
+                result["location"] = "external"
+                return result
+        result = _create_at(root, project_root, workspace_id, name, summary, manifest_path)
+        if root != source:
+            result["spec_revision"] = spec_storage.snapshot(root)
+            result["location"] = "external"
+        return result
+
+
+def _create_at(root: Path, project_root: Path, workspace_id: str, name: str,
+               summary: str, manifest_path: Path | None) -> dict[str, object]:
     change_dir = root / "openspec" / "changes" / name
     try:
         info = change_dir.lstat()
@@ -654,7 +713,7 @@ def create_change(
     result = _run(
         project_root,
         workspace_id,
-        ["new", "change", name, "--goal", summary.strip()],
+        ["new", "change", name, "--goal", summary.strip()], home=root,
         manifest_path=manifest_path,
     )
     if result.returncode:
@@ -674,6 +733,7 @@ def create_change(
     }
 
 
+@guarded_operation
 def instructions(
     project_root: Path,
     workspace_id: str,
@@ -692,4 +752,39 @@ def instructions(
         arguments.extend(["--change", _validate_item_name(change)])
     elif change is not None:
         raise OpenSpecError("the create instruction does not accept a change name")
+    elif _select(workspace_id, _source_root(workspace_id)) is None:
+        with tempfile.TemporaryDirectory(dir=private_state_dir()) as temp:
+            spec_storage.scaffold(Path(temp))
+            return _run(project_root, workspace_id, arguments, manifest_path=manifest_path, home=Path(temp))
     return _run(project_root, workspace_id, arguments, manifest_path=manifest_path)
+
+
+@guarded_operation
+def spec_evidence(workspace_id: str, change: str) -> dict[str, str]:
+    """Bind the selected change and live specs without pinning unrelated drafts."""
+    from mcp_lab.git import run_git
+
+    source = _source_root(workspace_id)
+    with _artifact_lock(source, "workspace"):
+        root = _select(workspace_id, source)
+        if root is None or root == source:
+            return {}
+        _validate_change_directory(root, _validate_item_name(change))
+        paths = (f"openspec/changes/{change}", "openspec/specs", "openspec/config.yaml", "openspec/config.yml")
+        def git(*args: str) -> str:
+            return run_git(root, private_state_dir(), *args, exact_text=True,
+                           environment={"GIT_CONFIG_GLOBAL": os.devnull}).strip()
+        if git("status", "--porcelain", "--untracked-files=normal", "--", *paths):
+            raise ValueError("uncommitted private OpenSpec data; reconcile the change first")
+        revision = git("rev-parse", "HEAD")
+        trees = git("ls-tree", revision, "--", *paths)
+        if not any(line.endswith("\t" + paths[0]) for line in trees.splitlines()):
+            raise ValueError("OpenSpec change is missing from private history")
+        return {"spec_revision": revision, "spec_sha256": hashlib.sha256(trees.encode()).hexdigest()}
+
+
+def check_spec_evidence(run: dict) -> None:
+    if run.get("spec_change"):
+        evidence = spec_evidence(run["workspace_id"], run["spec_change"])
+        if run.get("spec_sha256") != evidence.get("spec_sha256"):
+            raise ValueError("OpenSpec requirements changed; verify a new submission")

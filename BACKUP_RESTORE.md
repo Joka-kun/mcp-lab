@@ -10,8 +10,8 @@ full-stack stop.
 ./mcp-lab backup create
 ```
 
-Captures the state root (registry SQLite, component receipts, Broker data,
-Codebase Memory receipts) under `<state-root>/backups/` with a stable sortable
+Captures the registry database, runs, private OpenSpec history and Codebase Memory data
+under `<state-root>/backups/` with a stable sortable
 ID and prints the ID and path. The command is safe against a running stack: it
 takes the maintenance barrier, so active write operations briefly report that
 the state is busy rather than corrupting the snapshot. Pass an explicit
@@ -21,9 +21,10 @@ destination to choose your own path:
 ./mcp-lab backup create /path/to/backup
 ```
 
-Beads stores can be included with `--beads-backup`; a managed workspace store
-additionally requires `--sync-beads WORKSPACE_ID --beads-quiesced` after
-stopping independent Beads writers.
+The default bundle excludes live Beads databases. Include a quiesced native
+export with `--beads-backup PATH` or use
+`--sync-beads WORKSPACE_ID PRIVATE_BACKUP_DIR --beads-quiesced`
+after stopping independent Beads writers.
 
 ## List
 
@@ -50,21 +51,25 @@ restoring.
 ./mcp-lab restore <backup-id>
 ```
 
-Restores by ID (or absolute path). The restore is orchestrated and safe:
+Restore accepts an ID or absolute path. It checks manifest and schema
+compatibility, takes the exclusive maintenance barrier and verifies the
+staged files before moving live directories. It saves the previous registry
+under `<state-root>/pre-restore-<stamp>`, installs the staged registry, runs
+and any captured Codebase Memory data, then moves the existing external
+`registry/beads/` directory back into the active registry. A delegated
+restore starts the `mcp` service again on exit.
 
-1. verifies the archive and checksums before touching live data;
-2. rejects an incompatible manifest or schema version;
-3. saves the current state aside to `<state-root>/pre-restore-<stamp>` for
-   rollback;
-4. takes the exclusive maintenance barrier, coordinating active writes without
-   stopping the whole stack;
-5. restores registry, runs and Codebase Memory from the verified staging copy;
-6. in a deployed stack, restarts only the `mcp` service and probes Core, Broker
-   and the index state before confirming.
+If a directory swap or the final Beads rename fails, the saved directories
+are moved back. After success, `pre-restore-*` holds the previous registry
+and optionally the previous index. The live Beads directory stays with the
+active registry. Preserve it separately during a manual rollback.
 
-If any step fails, the saved state is moved back so the original data stays
-available. The previous state is retained under `pre-restore-*` until you
-remove it.
+Tasks remain at their current revision. Restoring an older registry can
+leave newer stores without a matching workspace ID. Keep those stores until
+the original registrations have been recovered. For a lost disk or an
+intentional rollback of tasks, use a separate native Beads backup. The
+`backup restore-beads` command requires a managed export, the original
+workspace ID and path, and quiesced writers.
 
 ## Container-owned state
 
@@ -78,15 +83,18 @@ installs, dev checkouts) executes locally without delegation.
 
 ## What is backed up
 
-- `registry/` — SQLite execution journal, workspace registry, component receipts.
-- `broker/` — Broker intents and audit trail.
-- `codebase-memory/` — index receipts (not the rebuildable cache).
-- Optional Beads stores.
+- Registry SQLite database and run artifacts.
+- Private OpenSpec stores, including their Git history. Backup and restore
+  verify the history and check the files against the committed revision.
+  Restore refuses a bundle that omits an active private
+  specification store. The saved pre-restore registry includes previous versions.
+- Codebase Memory files, including cache and receipts, except runtime locks.
+- One optional native Beads export.
 
 ## What is not
 
 - The checkout itself (Git owns source history).
-- Rebuildable caches (Codebase Memory index, `.venv`, Docker images).
+- Broker data outside the registry, live Dolt databases, `.venv` and Docker images.
 - User project data outside the state root.
 
 ## Scheduled backups

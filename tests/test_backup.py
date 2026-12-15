@@ -77,6 +77,91 @@ class BackupTestCase(unittest.TestCase):
             backup.restore_backup(bundle.name)
         self.assertTrue(before.exists())
 
+    def test_registry_restore_keeps_current_external_beads_stores(self):
+        workspace = self.register()
+        state = private_state_dir()
+        stores = state / "beads"
+        stores.mkdir(mode=0o700)
+        store = stores / workspace.id
+        store.mkdir(mode=0o700)
+        (store / "embeddeddolt").mkdir()
+        (store / "config.yaml").write_text("issue-prefix: fixture\n")
+        bundle = backup.create_backup()
+        task = store / "embeddeddolt" / "task"
+        task.write_text("created after backup")
+        inode = task.stat().st_ino
+
+        backup.restore_backup(bundle)
+
+        self.assertTrue(task.is_file())
+        self.assertEqual(task.stat().st_ino, inode)
+        self.assertEqual(task.read_text(), "created after backup")
+        self.assertEqual(list_workspaces(), [workspace])
+
+    def test_failed_beads_handoff_rolls_back_registry_and_index(self):
+        workspace = self.register()
+        cbm = self.root / "codebase-memory"
+        cbm.mkdir()
+        marker = cbm / "index"
+        marker.write_text("old")
+        bundle = backup.create_backup()
+        marker.write_text("current")
+        stores = private_state_dir() / "beads"
+        stores.mkdir(mode=0o700)
+        (stores / "data").write_text("live")
+        newer = self.root / "new"
+        newer.mkdir()
+        second = register_workspace("new", newer)
+        rename = Path.rename
+
+        def fail_handoff(source, target):
+            if target == stores:
+                raise OSError("Beads handoff failed")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", fail_handoff):
+            with self.assertRaisesRegex(OSError, "Beads handoff failed"):
+                backup.restore_backup(bundle)
+        self.assertEqual((stores / "data").read_text(), "live")
+        self.assertEqual(marker.read_text(), "current")
+        self.assertEqual({w.id for w in list_workspaces()}, {workspace.id, second.id})
+
+    def test_restore_rejects_linked_external_beads_root_before_swap(self):
+        self.register()
+        bundle = backup.create_backup()
+        stores = private_state_dir() / "beads"
+        stores.symlink_to(self.ws, target_is_directory=True)
+        with self.assertRaises(PermissionError):
+            backup.restore_backup(bundle)
+        self.assertTrue(stores.is_symlink())
+        self.assertFalse(list(self.root.glob("pre-restore-*")))
+
+    def test_registry_bundle_cannot_replace_external_beads(self):
+        self.register()
+        bundle = backup.create_backup()
+        # Empty directories have no file digest in a v1 manifest.
+        (bundle / "state" / "beads").mkdir(mode=0o700)
+        for operation in (backup.verify_backup, backup.restore_backup):
+            with self.subTest(operation=operation.__name__), self.assertRaisesRegex(ValueError, "Beads"):
+                operation(bundle)
+        self.assertFalse(list(self.root.glob("pre-restore-*")))
+
+    def test_space_estimate_excludes_live_dolt_and_counts_native_export(self):
+        self.register()
+        stores = private_state_dir() / "beads"
+        stores.mkdir(mode=0o700)
+        with (stores / "large").open("wb") as stream:
+            stream.truncate(8 << 20)
+        with patch("mcp_lab.backup.shutil.disk_usage") as usage:
+            usage.return_value.free = backup._DISK_HEADROOM_BYTES + (4 << 20)
+            bundle = backup.create_backup()
+            self.assertFalse((bundle / "state" / "beads").exists())
+            export = self.root / "export"
+            export.mkdir(mode=0o700)
+            (stores / "large").rename(export / "large")
+            with self.assertRaisesRegex(ValueError, "disk space"):
+                backup.create_backup(beads_backup=export)
+
     def test_restore_rejects_incompatible_schema_before_changing_data(self):
         self.register("schema ux")
         bundle = backup.create_backup()

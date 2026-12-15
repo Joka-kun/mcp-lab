@@ -53,6 +53,9 @@ async def main() -> None:
             expected_tools.update({
                 "host_targets", "host_terminal", "host_sudo", "host_add", "host_remove",
                 "workspace_unregister", "workspace_rename", "project_attach",
+                "workspace_repair_preview", "workspace_repair",
+                "workspace_store_migration_preview", "workspace_store_migrate",
+                "workspace_migration_rollback", "workspace_migration_status",
                 "infrastructure_plan", "infrastructure_confirm",
                 "infrastructure_recovery", "infrastructure_execute",
                 "infrastructure_reconcile",
