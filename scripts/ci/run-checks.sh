@@ -126,6 +126,9 @@ export BEADS_BIN OPENSPEC_BIN CBM_BIN
 # observes a ready state. The MCP server resolves state from --root (.state),
 # not MCP_LAB_STATE_DIR, so unset it here to target the registry the smoke reads.
 env -u MCP_LAB_STATE_DIR mcp-lab status > /dev/null || true
+# Guarantee the registry exists where the smoke's MCP server reads it (--root/.state),
+# independent of whether `status` happened to initialize it in this environment.
+env -u MCP_LAB_STATE_DIR "$py" -c 'from mcp_lab import state; state.private_state_dir()' > /dev/null || true
 echo "Phase 3 state: root=$MCP_LAB_ROOT registry=$([ -d "$MCP_LAB_ROOT/.state/registry" ] && echo present || echo missing)"
 
 # Phase 4 — integration smokes against the bootstrapped ecosystem.
