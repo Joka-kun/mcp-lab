@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.9] - 2026-12-15
+
+### Added
+- Unified CI/CD: `scripts/ci/run-checks.sh` is now the single source of check
+  procedures for Local, GitHub and Hybrid modes; `scripts/ci/local-cicd.sh`
+  drives checks/build/qualify/backup/deploy locally.
+- Self-hosting MCP tool `lab_backup` (create/list/verify/restore) plus
+  `docs/self-hosting.md` root-cause analysis and conventions.
+
+### Fixed
+- Inventory smoke now observes a ready state: CI pins `MCP_LAB_STATE_DIR` to
+  the checkout `.state/registry`, avoiding the runner's pre-existing legacy
+  state fallback that made the MCP server and the smoke read different paths.
+
+### Changed
+- Consolidated the duplicate `encode_request`/`encode_response` bodies in
+  `infrastructure_executor.py` into a shared `_encode` helper.
+
 ## [0.2.8] - 2026-12-14
 
 ### Changed
