@@ -1,5 +1,7 @@
 # MCP repository-to-review workflow
 
+Begin with [workspace orientation](agent-navigation.md) and check the returned profile, Git state and native dependencies.
+
 Keep the ownership `attempt_id` from `dev_claim` for every subsequent mutation. The `attempt.id` in the verification result identifies evidence only.
 
 Use the same authenticated stdio endpoint for all registered workspaces with `mcp-lab server run`. Configure the worker once in the trusted launch environment.

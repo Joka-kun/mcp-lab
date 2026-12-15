@@ -148,11 +148,11 @@ def list_ready_tasks(workspace_id: str) -> list[dict[str, Any]]:
 
 
 def search_tasks(
-    workspace_id: str, query: str = "", *, limit: int = 20,
+    workspace_id: str, query: str = "", *, limit: int = 20, offset: int = 0, brief: bool = False,
 ) -> list[dict[str, Any]]:
     """Search native Beads tasks for autonomous task deduplication."""
     return beads_service.search_tasks(
-        _project_root(), workspace_id, query, limit=limit,
+        _project_root(), workspace_id, query, limit=limit, offset=offset, brief=brief,
         manifest_path=_manifest_path(),
     )
 

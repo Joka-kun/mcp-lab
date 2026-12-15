@@ -47,6 +47,11 @@ restoring.
 
 ## Restore
 
+With MCP interface v13, use `lab_backup(action="verify", reference=...)` for the selected backup.
+Show the operator the exact reference and explain that restoring replaces the active registry.
+Only after explicit approval call `lab_backup(action="restore", reference=..., confirmed=true)`
+on a full connection. Restoring task databases is a separate operator action.
+
 ```bash
 ./mcp-lab restore <backup-id>
 ```
@@ -89,7 +94,7 @@ installs, dev checkouts) executes locally without delegation.
   Restore refuses a bundle that omits an active private
   specification store. The saved pre-restore registry includes previous versions.
 - Codebase Memory files, including cache and receipts, except runtime locks.
-- One optional native Beads export.
+- Optional native Beads exports. Use `backup create --beads-all DIR --beads-quiesced` for all initialized stores after stopping independent writers and configuring their backup remotes.
 
 ## What is not
 

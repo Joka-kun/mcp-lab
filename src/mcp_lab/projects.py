@@ -25,7 +25,7 @@ _SELECT = """
     FROM projects LEFT JOIN workspaces ON workspaces.id = projects.workspace_id
 """
 _GITHUB_FIELDS = {
-    "repository": ("id", "full_name", "description", "private", "default_branch", "html_url", "archived"),
+    "repository": ("id", "full_name", "description", "private", "default_branch", "html_url", "archived", "has_issues"),
     "issues": ("number", "title", "state", "html_url", "updated_at"),
     "pulls": ("number", "title", "state", "draft", "html_url", "updated_at"),
     "branches": ("name", "protected", "commit"),
@@ -290,8 +290,17 @@ def inspect_github_project(project_id: str, section: str, *, limit: int = 20) ->
     if section != "repository":
         endpoint += "/actions/runs" if section == "actions" else f"/{section}"
     with tempfile.TemporaryDirectory(prefix="github-", dir=private_state_dir()) as temporary:
+        environment = _github_environment(executable)
+        if section == "issues":
+            repository = _github(
+                executable, Path(temporary), environment, "--method", "GET", f"repos/{project.repository}",
+            )
+            if not isinstance(repository, dict) or type(repository.get("has_issues")) is not bool:
+                raise ValueError("GitHub repository did not report Issues availability")
+            if not repository["has_issues"]:
+                return {"status": "disabled", "issues": []}
         data = _github(
-            executable, Path(temporary), _github_environment(executable),
+            executable, Path(temporary), environment,
             "--method", "GET", endpoint, *(("-f", f"per_page={limit}") if section != "repository" else ()),
         )
     if section == "repository":

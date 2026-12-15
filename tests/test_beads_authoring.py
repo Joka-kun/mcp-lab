@@ -968,7 +968,7 @@ class BeadsAuthoringTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["id"], next(iter(self.fake.tasks)))
         self.assertEqual(calls, [
-            ("search", "autonomous", "--status", "all", "--json", "--limit", "10"),
+            ("search", "--query", "autonomous", "--status", "all", "--json", "--limit", "10"),
             ("list", "--all", "--desc-contains", "autonomous", "--json", "--flat", "--limit", "10"),
         ])
 

@@ -12,8 +12,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version 10 adds logical sessions, candidate inventory and paged integration previews.
-MCP_INTERFACE_VERSION = 12
+# Version 13 adds workspace orientation, task navigation and confirmed restore.
+MCP_INTERFACE_VERSION = 13
 
 
 def current_project_root() -> Path:

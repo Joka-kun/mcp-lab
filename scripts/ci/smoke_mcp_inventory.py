@@ -35,7 +35,9 @@ async def main() -> None:
 
     async with stdio_client(params, errlog=subprocess.DEVNULL) as (read, write):
         async with ClientSession(read, write) as session:
-            await session.initialize()
+            initialized = await session.initialize()
+            if "dev_workspace_context" not in (initialized.instructions or ""):
+                raise RuntimeError("MCP startup is missing workspace orientation")
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             expected_tools = {
@@ -45,7 +47,7 @@ async def main() -> None:
                 "openspec_list", "openspec_show", "openspec_instructions",
                 "openspec_read_artifact", "openspec_validate",
                 "developer_skills_list", "developer_skill_read",
-                "workspace_metadata_status", "dev_git_status", "dev_read_file", "dev_test_profiles",
+                "dev_workspace_context", "workspace_metadata_status", "dev_git_status", "dev_read_file", "dev_test_profiles",
                 "dev_publish_preview", "dev_publish_export", "dev_tasks", "dev_task_search",
                 "dev_context", "dev_results", "dev_queue",
                 "infrastructure_targets", "infrastructure_policy",

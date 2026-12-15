@@ -210,6 +210,14 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
             }))
             self.assertTrue(edge["changed"])
+            for source, direction, target in (
+                (agent_task_id, "dependencies", task_id),
+                (task_id, "dependents", agent_task_id),
+            ):
+                view = unwrap(await client.call_tool("dev_context", {
+                    "workspace_id": workspace_id, "target": source,
+                }))
+                self.assertIn(target, [row["id"] for row in view["task"][direction]])
             duplicate_edge = unwrap(await client.call_tool("dev_task_dependency", {
                 "workspace_id": workspace_id, "task_id": agent_task_id,
                 "depends_on": task_id, "operation": "add", "dependency_type": "blocks",

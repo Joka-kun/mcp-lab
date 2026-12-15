@@ -61,6 +61,7 @@ _BASE_TOOLS = {
 # The canonical catalog stays visible in every profile. Read-only calls
 # are gated at invocation when they expose source files or publication handoff.
 _DEV_READ_TOOLS = {
+    "dev_workspace_context",
     "dev_git_status",
     "workspace_metadata_status",
     "dev_read_file",
@@ -174,7 +175,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status_data["access_profile"], "full")
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 12)
+                    self.assertEqual(status_data["mcp_interface_version"], 13)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)
@@ -700,8 +701,12 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         "lab_backup", {"action": "verify", "reference": created_data["id"]}
                     )
                     self.assertFalse(verified.is_error)
+                    restore = {"action": "restore", "reference": created_data["id"]}
+                    for extra in ({}, {"confirmed": False}, {"confirmed": "true"}):
+                        denied = await client.call_tool("lab_backup", {**restore, **extra})
+                        self.assertTrue(denied.is_error)
                     restored = await client.call_tool(
-                        "lab_backup", {"action": "restore", "reference": created_data["id"]}
+                        "lab_backup", {**restore, "confirmed": True}
                     )
                     self.assertFalse(restored.is_error)
                     unknown = await client.call_tool("lab_backup", {"action": "bogus"})

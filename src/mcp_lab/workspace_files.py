@@ -276,3 +276,20 @@ def read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str,
         "size_bytes": len(data),
         "content": content,
     }
+
+
+def entry_points(workspace_id: str, expected_head: str) -> list[str]:
+    """Only regular files from this commit. No directory walk or file bodies."""
+    _, root, head, _ = _workspace(workspace_id)
+    if head != expected_head:
+        raise WorkspaceFileError("Git HEAD changed during orientation, refresh the workspace")
+    names = (
+        "AGENTS.md", "README.md", "ROADMAP.md", "CONTRIBUTING.md", "docs/architecture.md",
+        "docs/mcp-workflow.md", "pyproject.toml", "requirements.txt", "package.json",
+        "Cargo.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile",
+        "composer.json", "Makefile", "compose.yaml", "Dockerfile",
+    )
+    listing = _git(root, "ls-tree", "-z", head, "--", *names)
+    files = {row.partition("\t")[2] for row in listing.split("\0")
+             if row.startswith(("100644 blob ", "100755 blob "))}
+    return [name for name in names if name in files]
