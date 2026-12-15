@@ -46,11 +46,15 @@ def new_backup_id() -> str:
     return f"{BACKUP_ID_PREFIX}{_utc_stamp()}-{uuid.uuid4().hex[:4]}"
 
 
-def _directory_size(root: Path) -> int:
+def _directory_size(root: Path, *, skip: str | None = None) -> int:
     total = 0
-    for path in root.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            total += path.stat().st_size
+    for parent, directories, files in root.walk():
+        if skip in directories and parent == root:
+            directories.remove(skip)
+        for name in files:
+            info = (parent / name).lstat()
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
     return total
 
 
@@ -215,15 +219,6 @@ def create_backup(
         raise ValueError("choose a destination outside the Beads backup directory")
 
     cbm_source = source.parent / "codebase-memory"
-    needed = _directory_size(source)
-    if cbm_source.is_dir():
-        needed += _directory_size(cbm_source)
-    free = shutil.disk_usage(destination.parent).free
-    if free < needed + _DISK_HEADROOM_BYTES:
-        raise ValueError(
-            f"not enough disk space for the backup: need about {needed + _DISK_HEADROOM_BYTES} bytes, "
-            f"have {free}"
-        )
 
     with maintenance_lock(exclusive=True, timeout=_LOCK_TIMEOUT_SECONDS), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         bundle = Path(temp) / "bundle"
@@ -239,6 +234,19 @@ def create_backup(
             synced = command("sync", "--json")
             if synced.get("synced") is not True:
                 raise ValueError("Beads did not confirm backup sync")
+        # Only the optional native export goes into a bundle. Never walk live
+        # Dolt databases to size a registry snapshot. Sync may grow the export.
+        needed = _directory_size(source, skip="beads") + _DISK_HEADROOM_BYTES
+        if cbm_source.is_dir():
+            needed += _directory_size(cbm_source)
+        if beads_backup is not None:
+            _assert_owned_private(beads_backup, directory=True)
+            needed += _directory_size(beads_backup)
+        free = shutil.disk_usage(destination.parent).free
+        if free < needed:
+            raise ValueError(
+                f"not enough disk space for the backup: need about {needed} bytes, have {free}"
+            )
         source_db = source / "state.sqlite3"
         _assert_owned_private(source_db, directory=False)
         target_db = content / source_db.name
@@ -299,6 +307,8 @@ def _read_manifest(bundle: Path) -> dict:
         or "state.sqlite3" not in manifest["files"]
     ):
         raise ValueError("backup manifest or file checksums do not match")
+    if os.path.lexists(bundle / "state" / "beads"):
+        raise ValueError("Beads data must be a separate native backup outside the registry")
     beads = bundle / "beads"
     if "beads_files" in manifest or beads.exists() or beads.is_symlink():
         if not isinstance(manifest.get("beads_files"), dict) or _inventory(beads, owner_only=False) != manifest["beads_files"]:
@@ -406,11 +416,21 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
             if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
                 raise ValueError("Codebase Memory backup checksums do not match")
 
+        # Registry restore must keep live external stores, even if an optional
+        # native export is present. Only restore_beads may roll back tasks.
+        stores = destination / "beads"
+        try:
+            _assert_owned_private(stores, directory=True)
+        except FileNotFoundError:
+            has_stores = False
+        else:
+            has_stores = True
+        saved_state = destination.parent / f"pre-restore-{stamp}"
         # Register compensation only after each successful rename. ExitStack
         # unwinds in reverse order, even when one compensation itself fails.
         with ExitStack() as rollback:
             for incoming, active, saved in (
-                (staged, destination, destination.parent / f"pre-restore-{stamp}"),
+                (staged, destination, saved_state),
                 (staged_cbm, cbm_destination, cbm_destination.parent / f"pre-restore-cbm-{stamp}"),
             ):
                 if incoming is None:
@@ -420,6 +440,10 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
                     rollback.callback(saved.rename, active)
                 incoming.rename(active)
                 rollback.callback(_remove, active)
+            # Last operation under the exclusive barrier. On rename failure
+            # the stores are still inside saved_state and roll back with it.
+            if has_stores:
+                (saved_state / "beads").rename(stores)
             rollback.pop_all()
     return destination
 
