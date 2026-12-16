@@ -619,18 +619,20 @@ def queue_rebase(
     _clear_dispatch_wait(run)
     latest = attempts[-1] if attempts and not run.get("pending_input") else {}
     try:
+        # Bind the bytes this coordinator will actually recover after a restart.
+        # A legacy result.patch can be previewable even without a saved input.
+        saved = _saved_candidate(directory, run)
+        if saved is None:
+            raise ValueError("the candidate has no recoverable worker input")
+        candidate = _read_patch(saved)
         if run["status"] == "verified":
             old_tree = latest.get("verified_tree")
             if latest.get("status") != "verified" or not isinstance(old_tree, str) or not _COMMIT.fullmatch(old_tree):
                 raise ValueError("the latest verified tree cannot be proved")
-            candidate = _verified_patch(directory, run)
-            if run.get("result_sha256") != expected_candidate_sha256:
-                raise ValueError("the verified candidate digest changed or is unavailable")
-        else:
-            saved = _saved_candidate(directory, run)
-            if saved is None or checkpoint.get("sha256") != expected_candidate_sha256:
-                raise ValueError("the failed candidate is not bound to the exact saved draft")
-            candidate = _read_patch(saved)
+            if run.get("result_sha256") != expected_candidate_sha256 or candidate != _verified_patch(directory, run):
+                raise ValueError("the recoverable input does not match the verified candidate")
+        elif checkpoint.get("sha256") != expected_candidate_sha256:
+            raise ValueError("the failed candidate is not bound to the exact saved draft")
     except OSError:
         raise ValueError("the saved candidate is unavailable") from None
     if (

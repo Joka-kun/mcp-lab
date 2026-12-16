@@ -151,9 +151,9 @@ class RebaseTests(unittest.IsolatedAsyncioTestCase):
 
     def test_stale_dispatch_does_not_consume_attempt_or_reuse_old_verification(self):
         self.start()
-        self.commit("unrelated.txt", "first\n")
-        self.rebase()
-        self.commit("unrelated.txt", "second\n")
+        first_head = self.commit("unrelated.txt", "first\n")
+        first = self.rebase()
+        second_head = self.commit("unrelated.txt", "second\n")
         with patch("mcp_lab.orchestrator._launch") as launch:
             refused = resume_run(self.run_id, None, None, recover=True)
             launch.assert_not_called()
@@ -161,6 +161,14 @@ class RebaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(refused["attempts"]), 1)
         self.assertNotIn("result_sha256", refused)
         self.assertIn("preconditions changed", developer.run_results(self.run_id)["check_excerpt"])
+        with self.assertRaisesRegex(ValueError, "checkpoint changed"):
+            self.rebase(expected_base=first_head)
+        second = self.rebase(expected_base=first_head, expected_revision=first["checkpoint_revision"])
+        replay = get_run(self.run_id)
+        self.assertEqual(second["base_commit"], second_head)
+        self.assertEqual([row["to_base"] for row in replay["base_rebases"]], [first_head, second_head])
+        self.assertEqual(replay["attempts"][0]["base_commit"], self.base)
+        self.assertEqual(replay["rebase_check"]["candidate_sha256"], _PATCH_DIGEST)
 
     def test_head_moved_while_worker_was_running_does_not_verify(self):
         self.start()
@@ -245,6 +253,21 @@ class RebaseTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "unpublished and unfinished"):
             self.rebase()
         self.assertEqual(get_run(self.run_id), cancelled)
+
+    def test_legacy_preview_without_the_same_recoverable_input_does_not_queue(self):
+        prior = self.start()
+        directory = Path(prior["attempts"][0]["directory"]).parent
+        (directory / "result.patch").write_text(PATCH, encoding="utf-8")
+        prior["attempts"][0].pop("input")
+        run_store.save(prior)
+        self.commit("unrelated.txt", "new\n")
+        with self.assertRaisesRegex(ValueError, "no recoverable worker input"):
+            self.rebase()
+        self.assertEqual(get_run(self.run_id), prior)
+        (directory / "candidate.patch").write_text(PATCH.replace("+after", "+unverified"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "does not match the verified candidate"):
+            self.rebase()
+        self.assertEqual(get_run(self.run_id), prior)
 
     def test_unreproducible_original_patch_is_not_substituted(self):
         bad = PATCH.replace("-before", "-different")

@@ -71,8 +71,8 @@ Read `status` alongside the observed `head_sha`:
 - `overlapping_changes` or `unknown`: inspect manually. Partial matches, path
   collisions, missing history or insufficient evidence never authorize replay.
 
-To requeue a stale failed or verified run, claim the original Bead with a full
-connection. Check that the selected **clean named branch** is the intended
+With MCP interface 15 or later, claim the original Bead with a full
+connection to requeue an eligible stale failed or verified run. Check that the selected **clean named branch** is the intended
 target. For a GitHub project, verify the remote branch, SHA and publication
 history independently. Core only sees recorded receipts.
 Inspect the saved patch and verify its SHA-256 from the checkpoint draft or

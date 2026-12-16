@@ -81,6 +81,7 @@ async def main() -> None:
                 raise RuntimeError("lab_status failed over the canonical MCP endpoint")
             status = unwrap(status_result)
             expected_status = {
+                "mcp_interface_version": 15,
                 "core_status": "ready",
                 "state_status": "ready",
                 "developer_component_count": 4,

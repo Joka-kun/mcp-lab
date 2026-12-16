@@ -190,7 +190,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status_data["access_profile"], "full")
                     self.assertEqual(status_data["core_status"], "ready")
                     self.assertEqual(status_data["state_status"], "ready")
-                    self.assertEqual(status_data["mcp_interface_version"], 14)
+                    self.assertEqual(status_data["mcp_interface_version"], 15)
                     self.assertEqual(status_data["developer_component_count"], 4)
                     # Beads, OpenSpec, Codebase Memory and Superpowers are verified as qualified.
                     self.assertEqual(status_data["qualified_developer_component_count"], 4)
