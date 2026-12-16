@@ -18,6 +18,9 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Add an [isolated Rust worker dispatch experiment](openspec/changes/evaluate-rust-worker-dispatch/design.md)
+  for bounded reservation, graceful drain and exit outcome. The Python
+  dispatcher and resource policy are unchanged; runtime parity is not qualified.
 - [x] Add Beads 1.4.0 to the trusted Linux version catalog for opt-in staging.
   Keep 1.3.4 as the default until the operator qualifies the one-way store migration.
 - [x] Pin uv 0.13.16 for source installs, Docker, CI and releases without changing `uv.lock`.
