@@ -23,7 +23,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1356,11 +1356,81 @@ def _workspace_queue(workspace_id: str, cursor: str | None, limit: int, view: st
     return {**scope, key: page, "next_cursor": next_cursor}
 
 
+def _profile_capacity(workspace_id: str) -> dict[str, Any]:
+    """Estimate how many more Workers fit if all use the same profile."""
+    from fractions import Fraction
+
+    from mcp_lab.broker import query_broker_capacity
+    from mcp_lab.orchestrator import _broker_dispatch_budget
+    from mcp_lab.resources import RUN_CPUS, RUN_DISK_BYTES, ResourceReport
+    from mcp_lab.state import resolve_workspace
+
+    workspace, _ = resolve_workspace(workspace_id)
+    default_id, profiles = _load_test_profiles()
+    default_id = _workspace_profile_default(workspace.id, default_id, profiles)
+    sampled_at = datetime.now(UTC).isoformat()
+    try:
+        host = report(default_state_dir())
+    except (OSError, ValueError):
+        host = ResourceReport(None, None, None)
+    try:
+        health = query_broker_capacity(timeout=1.0)
+    except (OSError, ValueError):
+        health = None
+    if not isinstance(health, dict) or health.get("status") != "ok" or health.get("stale"):
+        health = {}
+    remaining = _broker_dispatch_budget(health)
+    current = health.get("current")
+    reserved = current.get("cpus") if isinstance(current, dict) else None
+    unknown = []
+    if None in (host.cpu_slots, host.memory_bytes, host.disk_bytes):
+        unknown.append("host")
+    if (remaining is None or "workers" not in health["available"]
+            or type(reserved) not in (int, float) or not 0 <= reserved < float("inf")):
+        unknown.append("broker")
+        reserved = 0
+
+    # Host CPU is a quota. Broker availability and host free memory/disk
+    # are already net. Keep fractional CPUs until the final division.
+    cpu = None
+    if host.cpu_slots is not None:
+        cpu = max(0, Fraction(str(host.cpu_slots)) - Fraction(str(reserved)))
+    memory = host.memory_bytes
+    caps = [] if host.disk_bytes is None else [host.disk_bytes // RUN_DISK_BYTES]
+    if remaining is not None:
+        slots, free_cpu, free_memory = remaining
+        caps.append(slots)  # includes the shared PID budget and optional Worker cap
+        broker_cpu = Fraction(str(free_cpu))
+        cpu = broker_cpu if cpu is None else min(cpu, broker_cpu)
+        memory = free_memory if memory is None else min(memory, free_memory)
+
+    def ceiling(profile: dict[str, Any]) -> int | None:
+        bounds = caps.copy()
+        if cpu is not None:
+            bounds.append(cpu // Fraction(str(profile.get("cpus", RUN_CPUS))))
+        if memory is not None:
+            bounds.append(memory // profile.get("memory_bytes", RUN_MEMORY_BYTES))
+        value = min(bounds, default=None)
+        # A known zero is conclusive even if another probe failed.
+        return None if unknown and value != 0 else value
+
+    return {
+        "workspace_id": workspace.id, "view": "capacity", "default_profile_id": default_id,
+        "advisory": True, "sampled_at": sampled_at, "unknown_sources": unknown,
+        "standard_worker_slots": ceiling({}),
+        "profile_slots": {name: ceiling(profiles[name]) for name in sorted(profiles)},
+    }
+
+
 def queue_view(
     workspace_id: str | None = None, cursor: str | None = None, limit: int = 20,
     *, view: str = "candidates",
 ) -> dict[str, Any]:
     """Queue depth, active workers, capacity and recent runs, or a scoped inventory."""
+    if view == "capacity":
+        if workspace_id is None or cursor is not None or limit != 20:
+            raise ValueError("capacity requires workspace_id and does not support paging")
+        return _profile_capacity(workspace_id)
     if view not in ("candidates", "unfinished") or (view == "unfinished" and workspace_id is None):
         raise ValueError("choose a workspace_id and a valid queue view")
     if workspace_id is not None:

@@ -72,6 +72,8 @@ private operator journal holds deployment receipts and rollback details.
   separately. Show first-task provisioning guidance on an empty workspace.
 - [x] Keep automatic worker CPU budgets within the detected quota, while
   allowing one standard worker when at least one CPU is available.
+- [x] Estimate additional Worker slots by approved profile in an optional
+  queue view, distinguishing missing observations from exhausted resources.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
 - [x] Reduce repeat reads in host diagnostics and receipt counts without

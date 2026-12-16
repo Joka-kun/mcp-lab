@@ -1529,9 +1529,12 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     def dev_queue(
         workspace_id: str | None = None, cursor: str | None = None,
         limit: Annotated[int, Field(strict=True, ge=1, le=100)] = 20,
-        view: Literal["candidates", "unfinished"] = "candidates",
+        view: Literal["candidates", "unfinished", "capacity"] = "candidates",
     ) -> dict[str, Any]:
-        """Queue overview. With workspace_id, page verified candidates or unfinished task runs using next_cursor."""
+        """Queue overview in standard Worker slots. With workspace_id, page candidates or unfinished runs.
+        Use view="capacity" without paging for independent profile slot ceilings from host and Broker
+        resources. Null means unknown; zero means exhausted. Estimates do not guarantee admission.
+        """
         from mcp_lab import developer
 
         if workspace_id is None and cursor is None and limit == 20 and view == "candidates":
