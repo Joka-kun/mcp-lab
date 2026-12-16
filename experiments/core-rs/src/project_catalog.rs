@@ -123,8 +123,8 @@ pub(super) fn fixture_git_command(
         "/tmp",
     ]);
     if let Some(worktree) = worktree {
-        // Only the literal visibility check in workspace_files mounts a
-        // worktree. Every other Git reader still receives just the .git FD.
+        // Only the literal visibility check and the explicitly opted-in
+        // status adapter may mount a worktree. Other readers get .git alone.
         command
             .arg("--ro-bind-fd")
             .arg(worktree.fd().as_raw_fd().to_string())
@@ -199,37 +199,14 @@ fn verify_git_root(
     timeout: Duration,
     worktree_visibility: bool,
 ) -> Result<Option<String>, Failure> {
-    if gitdir.lexists("commondir")? || gitdir.lexists("config.worktree")? {
-        return Err("only a self-contained synthetic Git directory is supported".into());
-    }
     let deadline = Instant::now() + timeout;
-    // Do not accept a symlink, hardlink or non-file as local Git config.
-    gitdir.open_file("config", PROJECT_READ_OUTPUT as u64)?;
+    let scope = if worktree_visibility {
+        ConfigScope::LiteralPath
+    } else {
+        ConfigScope::GitOnly
+    };
+    check_git_config(path, gitdir, timeout, scope)?;
     let fd = gitdir.fd();
-    // Reject config that depends on files outside the extracted .git mount.
-    // Ask Git's own config parser, with includes explicitly disabled.
-    let mut config = git_command(path, gitdir)?;
-    config.args([
-        "config",
-        "--no-includes",
-        "--file",
-        ".git/config",
-        "--null",
-        "--name-only",
-        "--list",
-    ]);
-    let result = bounded(&mut config, &[fd], timeout, GIT_OUTPUT)
-        .map_err(|_| "bounded fixture Git configuration check failed")?;
-    if result.returncode != 0
-        || result.stdout.split('\0').any(|key| {
-            key == "include.path"
-                || key.starts_with("includeif.")
-                || (worktree_visibility && matches!(key, "core.excludesfile" | "core.splitindex"))
-        })
-    {
-        return Err("expected a self-contained fixture Git configuration".into());
-    }
-
     let canonical = path.to_str().ok_or("fixture Git root is not UTF-8")?;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -261,6 +238,65 @@ fn verify_git_root(
         return Ok(Some(oid.into()));
     }
     Err("unexpected fixture Git output".into())
+}
+
+#[derive(Clone, Copy)]
+enum ConfigScope {
+    GitOnly,
+    LiteralPath,
+    WorktreeStatus,
+}
+
+fn check_git_config(
+    path: &Path,
+    gitdir: &Directory,
+    timeout: Duration,
+    scope: ConfigScope,
+) -> Result<(), Failure> {
+    if gitdir.lexists("commondir")? || gitdir.lexists("config.worktree")? {
+        return Err("only a self-contained synthetic Git directory is supported".into());
+    }
+    // Do not accept a symlink, hardlink or non-file as local Git config.
+    gitdir.open_file("config", PROJECT_READ_OUTPUT as u64)?;
+    let fd = gitdir.fd();
+    // Reject config that depends on files outside the extracted .git mount.
+    // Ask Git's own config parser, with includes explicitly disabled.
+    let mut config = git_command(path, gitdir)?;
+    config.args([
+        "config",
+        "--no-includes",
+        "--file",
+        ".git/config",
+        "--null",
+        "--name-only",
+        "--list",
+    ]);
+    let result = bounded(&mut config, &[fd], timeout, GIT_OUTPUT)
+        .map_err(|_| "bounded fixture Git configuration check failed")?;
+    if result.returncode != 0
+        || result.stdout.split('\0').any(|key| {
+            key == "include.path"
+                || key.starts_with("includeif.")
+                || (!matches!(scope, ConfigScope::GitOnly)
+                    && matches!(key, "core.excludesfile" | "core.splitindex"))
+                || (matches!(scope, ConfigScope::WorktreeStatus)
+                    && (matches!(
+                        key,
+                        "core.worktree"
+                            | "core.attributesfile"
+                            | "core.alternaterefscommand"
+                            | "extensions.worktreeconfig"
+                            | "extensions.partialclone"
+                            | "diff.external"
+                    ) || key.starts_with("filter.")
+                        || (key.starts_with("diff.") && key.ends_with(".command"))
+                        || (key.starts_with("remote.") && key.ends_with(".promisor"))))
+        })
+    {
+        return Err("expected a self-contained fixture Git configuration".into());
+    }
+
+    Ok(())
 }
 
 pub(super) fn git_oid(oid: &str) -> bool {
@@ -432,6 +468,15 @@ pub(super) struct RegisteredGit {
 }
 
 impl RegisteredGit {
+    pub(super) fn check_status_config(&self, timeout: Duration) -> Result<(), Failure> {
+        check_git_config(
+            &self.path,
+            &self.gitdir,
+            timeout,
+            ConfigScope::WorktreeStatus,
+        )
+    }
+
     pub(super) fn verified_head(
         &self,
         timeout: Duration,
@@ -442,14 +487,21 @@ impl RegisteredGit {
     }
 }
 
+pub(super) fn registered_path(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<(String, PathBuf), Failure> {
+    check_workspace_id(workspace_id).map_err(|_| "unknown or unavailable registered workspace")?;
+    let selected = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
+        .ok_or("unknown or unavailable registered workspace")?;
+    Ok((selected.id, PathBuf::from(checked_path(selected.path)?)))
+}
+
 pub(super) fn registered_git(
     fixture: &Fixture<'_>,
     workspace_id: &str,
 ) -> Result<RegisteredGit, Failure> {
-    check_workspace_id(workspace_id).map_err(|_| "unknown or unavailable registered workspace")?;
-    let selected = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
-        .ok_or("unknown or unavailable registered workspace")?;
-    let path = PathBuf::from(checked_path(selected.path)?);
+    let (workspace_id, path) = registered_path(fixture, workspace_id)?;
     let worktree = fixture_worktree(fixture, &path)?;
     let gitdir = ordinary_git_directory(&worktree)?;
     // History and tracking counts traverse commits: no shared object store,
@@ -460,7 +512,7 @@ pub(super) fn registered_git(
         return Err("expected a self-contained synthetic Git object store".into());
     }
     Ok(RegisteredGit {
-        workspace_id: selected.id,
+        workspace_id,
         path,
         worktree,
         gitdir,

@@ -70,6 +70,17 @@ pub(super) struct Selected {
     pub(super) workspace: PathBuf,
 }
 
+impl Selected {
+    pub(super) fn check_native_layout(&self) -> Result<(), StoreError> {
+        for name in ["changes", "specs"] {
+            self.openspec
+                .optional_stat_subdir(name, false)
+                .map_err(access_error)?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn registered(
     fixture: &Fixture<'_>,
     workspace_id: &str,

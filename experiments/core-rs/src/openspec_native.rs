@@ -7,7 +7,7 @@ use std::{
         fd::{AsFd, AsRawFd},
         unix::fs::MetadataExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
     time::Duration,
@@ -43,6 +43,7 @@ pub(super) enum Tool {
     List,
     Show,
     Validate,
+    Instructions,
 }
 
 impl Tool {
@@ -51,6 +52,7 @@ impl Tool {
             Self::List => matches!(key, "workspace_id" | "item_type" | "sort"),
             Self::Show => matches!(key, "workspace_id" | "item_type" | "item_name"),
             Self::Validate => matches!(key, "workspace_id" | "change"),
+            Self::Instructions => matches!(key, "workspace_id" | "artifact" | "change"),
         }
     }
 }
@@ -82,6 +84,13 @@ struct ShowArgs {
 struct ValidateArgs {
     workspace_id: String,
     change: String,
+}
+
+#[derive(Deserialize)]
+struct InstructionsArgs {
+    workspace_id: String,
+    artifact: String,
+    change: Option<String>,
 }
 
 #[derive(Debug)]
@@ -169,14 +178,19 @@ impl From<ProcessError> for ReadError {
     }
 }
 
+enum AbsentStore {
+    Empty(&'static str),
+    Scaffold,
+}
+
 struct Invocation {
     workspace: String,
     words: Vec<String>,
-    empty: Option<&'static str>,
+    absent: Option<AbsentStore>,
 }
 
 fn args(tool: Tool, arguments: serde_json::Value) -> Result<Invocation, ReadError> {
-    let (workspace, words, empty) = match tool {
+    let (workspace, words, absent) = match tool {
         Tool::List => {
             let args: ListArgs =
                 serde_json::from_value(arguments).map_err(|_| ReadError::Generic)?;
@@ -192,7 +206,7 @@ fn args(tool: Tool, arguments: serde_json::Value) -> Result<Invocation, ReadErro
             if args.item_type == "specs" {
                 words.push("--specs".into());
             }
-            (args.workspace_id, words, Some(empty))
+            (args.workspace_id, words, Some(AbsentStore::Empty(empty)))
         }
         Tool::Show => {
             let args: ShowArgs =
@@ -232,11 +246,29 @@ fn args(tool: Tool, arguments: serde_json::Value) -> Result<Invocation, ReadErro
                 None,
             )
         }
+        Tool::Instructions => {
+            let args: InstructionsArgs =
+                serde_json::from_value(arguments).map_err(|_| ReadError::Generic)?;
+            let absent = match (args.artifact.as_str(), args.change.as_deref()) {
+                ("create", None) => Some(AbsentStore::Scaffold),
+                ("proposal" | "specs" | "design" | "tasks" | "apply" | "archive", Some(change))
+                    if is_item(change) =>
+                {
+                    None
+                }
+                _ => return Err(ReadError::Generic),
+            };
+            let mut words = vec!["instructions".into(), args.artifact, "--json".into()];
+            if let Some(change) = args.change {
+                words.extend(["--change".into(), change]);
+            }
+            (args.workspace_id, words, absent)
+        }
     };
     Ok(Invocation {
         workspace,
         words,
-        empty,
+        absent,
     })
 }
 
@@ -325,10 +357,28 @@ fn system_library(name: &str) -> Result<std::path::PathBuf, ReadError> {
     .ok_or(ReadError::Start)
 }
 
-fn run(fixture: &Fixture<'_>, selected: Selected, words: &[String]) -> Result<Output, ReadError> {
+enum SandboxRoot {
+    Selected(Selected),
+    Scaffold(PathBuf),
+}
+
+fn disposable_root(fixture: &Fixture<'_>) -> Result<PathBuf, ReadError> {
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
+    let mut suffix = [0; 8];
+    getrandom::fill(&mut suffix).map_err(|_| ReadError::Start)?;
+    let mut leaf = String::from("tmp");
+    leaf.extend(suffix.map(|byte| char::from(ALPHABET[usize::from(byte) % ALPHABET.len()])));
+    Ok(fixture.path().join(leaf))
+}
+
+fn run(fixture: &Fixture<'_>, root: SandboxRoot, words: &[String]) -> Result<Output, ReadError> {
+    if let SandboxRoot::Selected(selected) = &root {
+        selected.check_native_layout()?;
+    }
     let mut state = NATIVE.try_lock().map_err(|_| ReadError::Operation)?;
     let binary = executable(fixture, &mut state)?;
-    let fd = selected.openspec.fd();
+    let mut passed = Vec::with_capacity(2);
+    passed.push(binary.as_fd());
     let mut command = Command::new("/usr/bin/bwrap");
     command
         .env_clear()
@@ -354,12 +404,37 @@ fn run(fixture: &Fixture<'_>, selected: Selected, words: &[String]) -> Result<Ou
             "--file",
         ])
         .arg(binary.as_raw_fd().to_string())
-        .arg(EXEC)
-        .arg("--ro-bind-fd")
-        .arg(fd.as_raw_fd().to_string())
-        .arg(selected.workspace.join("openspec"))
+        .arg(EXEC);
+    let workspace = match &root {
+        SandboxRoot::Selected(selected) => {
+            let fd = selected.openspec.fd();
+            command
+                .arg("--ro-bind-fd")
+                .arg(fd.as_raw_fd().to_string())
+                .arg(selected.workspace.join("openspec"));
+            passed.push(fd);
+            &selected.workspace
+        }
+        SandboxRoot::Scaffold(path) => {
+            // bwrap creates only these empty folders inside the existing
+            // private /tmp mount. No directory from the host is bound here.
+            let openspec = path.join("openspec");
+            command
+                .args(["--perms", "0700", "--dir"])
+                .arg(path)
+                .arg("--dir")
+                .arg(&openspec);
+            for name in ["changes", "specs"] {
+                command
+                    .args(["--perms", "0700", "--dir"])
+                    .arg(openspec.join(name));
+            }
+            path
+        }
+    };
+    command
         .arg("--chdir")
-        .arg(&selected.workspace)
+        .arg(workspace)
         .arg("--ro-bind")
         .arg(system_library(LOADER)?)
         .arg("/lib64/ld-linux-x86-64.so.2");
@@ -383,12 +458,7 @@ fn run(fixture: &Fixture<'_>, selected: Selected, words: &[String]) -> Result<Ou
         command.args(["--setenv", key, value]);
     }
     command.args(["--", EXEC]).args(words);
-    let output = bounded(
-        &mut command,
-        &[binary.as_fd(), fd],
-        DEADLINE,
-        COMBINED_BYTES,
-    )?;
+    let output = bounded(&mut command, &passed, DEADLINE, COMBINED_BYTES)?;
     if output.returncode != 0 && output.stderr.starts_with("bwrap:") {
         return Err(ReadError::Start);
     }
@@ -410,15 +480,24 @@ pub(super) fn call(
     let Invocation {
         workspace,
         words,
-        empty,
+        absent,
     } = args(tool, parameters)?;
-    let output = match select(fixture, &workspace).map_err(ReadError::from)? {
-        Some(selected) => run(fixture, selected, &words)?,
-        None => Output {
+    let output = match (
+        select(fixture, &workspace).map_err(ReadError::from)?,
+        absent,
+    ) {
+        (Some(selected), _) => run(fixture, SandboxRoot::Selected(selected), &words)?,
+        (None, Some(AbsentStore::Scaffold)) => run(
+            fixture,
+            SandboxRoot::Scaffold(disposable_root(fixture)?),
+            &words,
+        )?,
+        (None, Some(AbsentStore::Empty(stdout))) => Output {
             returncode: 0,
-            stdout: empty.ok_or(ReadError::Generic)?.into(),
+            stdout: stdout.into(),
             stderr: String::new(),
         },
+        (None, None) => return Err(ReadError::Generic.into()),
     };
     Payload::object(output)
 }
@@ -443,5 +522,39 @@ mod tests {
         assert!(Tool::Validate.permits("change"));
         assert!(!Tool::Validate.permits("item_name"));
         assert!(!Tool::Validate.permits("sort"));
+    }
+
+    #[test]
+    fn only_create_can_scaffold_and_never_takes_a_change() {
+        assert!(Tool::Instructions.permits("workspace_id"));
+        assert!(Tool::Instructions.permits("artifact"));
+        assert!(Tool::Instructions.permits("change"));
+        assert!(!Tool::Instructions.permits("args"));
+        let invocation = |artifact, change| {
+            args(
+                Tool::Instructions,
+                serde_json::json!({
+                    "workspace_id": "w", "artifact": artifact, "change": change,
+                }),
+            )
+        };
+        let create = invocation("create", None).unwrap();
+        assert!(matches!(create.absent, Some(AbsentStore::Scaffold)));
+        assert_eq!(create.words, ["instructions", "create", "--json"]);
+        let apply = invocation("apply", Some("change")).unwrap();
+        assert!(apply.absent.is_none());
+        assert_eq!(
+            apply.words,
+            ["instructions", "apply", "--json", "--change", "change"]
+        );
+        for (artifact, change) in [
+            ("create", Some("unexpected")),
+            ("apply", None),
+            ("archive", Some("--help")),
+            ("design", Some("../outside")),
+            ("--help", Some("change")),
+        ] {
+            assert!(invocation(artifact, change).is_err());
+        }
     }
 }

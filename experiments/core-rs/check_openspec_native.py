@@ -19,6 +19,8 @@ from check import CORE, ROOT, SNAPSHOT, call_params, server, successful_read
 from mcp_lab.state import register_workspace
 
 LIST, SHOW, VALIDATE = "openspec_list", "openspec_show", "openspec_validate"
+INSTRUCTIONS = "openspec_instructions"
+INSTRUCTIONS_ERROR = {"isError": True, "content": [{"type": "text", "text": f"Error executing tool {INSTRUCTIONS}"}]}
 UNKNOWN = {"isError": True, "content": [{"type": "text", "text": "Error executing tool openspec_show"}]}
 VALIDATE_ERROR = {"isError": True, "content": [{"type": "text", "text": "Error executing tool openspec_validate"}]}
 PLATFORM = "linux/amd64"
@@ -238,10 +240,6 @@ class NativeOpenSpec(unittest.TestCase):
                             self.assertEqual(grab(session, VALIDATE, malformed), VALIDATE_ERROR)
                         extra = session.rpc("tools/call", call_params(VALIDATE, {**local, "artifact": "create"}))
                         self.assertEqual(extra["error"]["code"], -32602)
-                        denied = session.rpc("tools/call", call_params("openspec_instructions", {
-                            "workspace_id": ids["uninitialized"], "artifact": "create",
-                        }))
-                        self.assertEqual(denied["error"]["code"], -32602)
                     self.assertEqual([self.normalize_validate_time(value) for value in actual],
                                      [self.normalize_validate_time(value) for value in expected])
                     output = [value["structuredContent"] for value in actual]
@@ -258,6 +256,127 @@ class NativeOpenSpec(unittest.TestCase):
                     self.assertEqual(missing["status"][0]["code"], "unknown_item")
             self.assertEqual(fixture_files(fixture), before)
             self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
+
+    @staticmethod
+    def _take_ephemeral_path(value, fixture):
+        output = value["structuredContent"]
+        path = Path(json.loads(output["stdout"])["root"]["path"])
+        if path.parent != fixture or re.fullmatch(r"tmp[a-z0-9_]{8}", path.name) is None:
+            raise AssertionError(f"non-private temporary OpenSpec root: {path}")
+        if path.exists() or path.is_symlink():
+            raise AssertionError(f"temporary OpenSpec root remains on host: {path}")
+        encoded = json.dumps(value)
+        if encoded.count(str(path)) != 2:
+            raise AssertionError("expected the one native root in both representations")
+        return json.loads(encoded.replace(str(path), "<ephemeral root>")), path
+
+    def test_real_instructions_and_scaffold_in_every_profile(self):
+        with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, external, _):
+            local = paths["local"] / "openspec"
+            marker = "owner fixture context marker"
+            (local / "config.yaml").write_text("schema: spec-driven\ncontext: |\n  " + marker + "\n")
+            blocked = local / "changes" / "blocked"
+            blocked.mkdir()
+            (blocked / ".openspec.yaml").write_text("schema: spec-driven\n")
+            done = local / "changes" / "done"
+            shutil.copytree(local / "changes" / "alpha", done)
+            (done / "tasks.md").write_text("## 1. Check\n\n- [x] 1.1 Synthetic check\n")
+
+            def request(place, artifact, **rest):
+                return {"workspace_id": ids[place], "artifact": artifact, **rest}
+
+            names = ("proposal", "specs", "design", "tasks", "apply", "archive")
+            cases = {artifact: request("local", artifact, change="alpha") for artifact in names}
+            cases.update(
+                create_local=request("local", "create"),
+                create_private=request("private", "create", change=None),
+                tasks_private=request("private", "tasks", change="zulu"),
+                blocked=request("local", "apply", change="blocked"),
+                done=request("local", "apply", change="done"),
+                unknown=request("local", "tasks", change="not-found"),
+            )
+            scaffolds = [request("uninitialized", "create"), request("uninitialized", "create", change=None)]
+            database = fixture / "state.sqlite3"
+            before = (fixture_files(fixture), database.read_bytes(), set(fixture.iterdir()))
+            for profile, flags in PROFILES.items():
+                with self.subTest(profile=profile):
+                    with server("core", env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (session, _):
+                        expected = {key: successful_read(session, INSTRUCTIONS, args) for key, args in cases.items()}
+                        python_temp = [successful_read(session, INSTRUCTIONS, args) for args in scaffolds]
+                    with server("rust", rust_env) as (session, _):
+                        actual = {key: successful_read(session, INSTRUCTIONS, args) for key, args in cases.items()}
+                        rust_temp = [successful_read(session, INSTRUCTIONS, args) for args in scaffolds]
+                    self.assertEqual(actual, expected)
+                    python_pairs = [self._take_ephemeral_path(value, fixture) for value in python_temp]
+                    rust_pairs = [self._take_ephemeral_path(value, fixture) for value in rust_temp]
+                    self.assertEqual([v for v, _ in python_pairs], [v for v, _ in rust_pairs])
+                    self.assertEqual(len({p for _, p in rust_pairs}), 2)
+                    payloads = {k: result["structuredContent"] for k, result in actual.items()}
+                    bodies = {k: json.loads(result["stdout"]) for k, result in payloads.items()}
+                    self.assertEqual(bodies["create_local"]["root"]["path"], str(paths["local"]))
+                    self.assertEqual(bodies["create_private"]["root"]["path"], str(external))
+                    self.assertEqual(bodies["tasks_private"]["root"]["path"], str(external))
+                    self.assertEqual(bodies["archive"]["changeName"], "alpha")
+                    self.assertIn(marker, payloads["proposal"]["stdout"])
+                    self.assertEqual([(bodies[k]["state"], bodies[k]["progress"]["remaining"])
+                                      for k in ("apply", "blocked", "done")],
+                                     [("ready", 1), ("blocked", 0), ("all_done", 0)])
+                    self.assertEqual(bodies["blocked"]["missingPrerequisites"],
+                                     ["proposal", "specs", "design", "tasks"])
+                    self.assertEqual([d["done"] for d in bodies["tasks"]["dependencies"]], [True, False])
+                    self.assertEqual(payloads["unknown"]["returncode"], 1)
+                    self.assertEqual(bodies["unknown"]["status"][0]["code"], "change_error")
+            self.assertEqual((fixture_files(fixture), database.read_bytes(), set(fixture.iterdir())), before)
+            self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
+
+    def test_instruction_validation_scope_and_absence_of_writer(self):
+        with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, _, _):
+            valid = {"workspace_id": ids["local"], "artifact": "tasks", "change": "alpha"}
+            create = {"workspace_id": ids["uninitialized"], "artifact": "create"}
+            extra = {**valid, "extra": "not-an-argument"}
+            invalid = [
+                {**valid, "artifact": "--help"},
+                {**valid, "artifact": "create"},
+                {**valid, "change": None},
+                {**valid, "change": "../alpha"},
+                {**valid, "change": "--help"},
+                {**valid, "workspace_id": ids["uninitialized"]},
+                {**create, "workspace_id": ids["conflict"]},
+                {**create, "workspace_id": "unknown-workspace"},
+            ]
+            malformed = [{"workspace_id": ids["local"]}, {**valid, "artifact": None}, {**valid, "change": 12}]
+            for profile, flags in PROFILES.items():
+                with self.subTest(profile=profile):
+                    with server("core", env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (session, _):
+                        self.assertEqual([grab(session, INSTRUCTIONS, x) for x in invalid],
+                                         [INSTRUCTIONS_ERROR] * len(invalid))
+                        self.assertEqual(grab(session, INSTRUCTIONS, extra), grab(session, INSTRUCTIONS, valid))
+                        for value in malformed:
+                            self.assertTrue(grab(session, INSTRUCTIONS, value)["isError"])
+                    with server("rust", rust_env) as (session, _):
+                        self.assertEqual([grab(session, INSTRUCTIONS, x) for x in invalid + malformed],
+                                         [INSTRUCTIONS_ERROR] * (len(invalid) + len(malformed)))
+                        self.assertEqual(grab(session, INSTRUCTIONS, {**create, "workspace_id": ids["outside"]}),
+                                         INSTRUCTIONS_ERROR)
+                        self.assertNotIn("openspec_archive", session.list_tools())
+                        rejection = session.rpc("tools/call", call_params(INSTRUCTIONS, extra))
+                        self.assertEqual(rejection["error"]["code"], -32602)
+            # Even an internal symlink to a readable directory must not stand
+            # in for the directory whose type Python checks before native use.
+            opened = paths["local"] / "openspec"
+            for name in ("changes", "specs"):
+                entry = opened / name
+                moved = opened / f"{name}-fixture"
+                entry.rename(moved)
+                entry.symlink_to(moved.name)
+                try:
+                    with server("core", env, CORE, stderr=subprocess.DEVNULL) as (session, _):
+                        self.assertEqual(grab(session, INSTRUCTIONS, valid), INSTRUCTIONS_ERROR)
+                    with server("rust", rust_env) as (session, _):
+                        self.assertEqual(grab(session, INSTRUCTIONS, valid), INSTRUCTIONS_ERROR)
+                finally:
+                    entry.unlink()
+                    moved.rename(entry)
 
     def test_native_validation_output_budget(self):
         with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, _, _):

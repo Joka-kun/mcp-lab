@@ -1,9 +1,9 @@
-# Rust: 23 инструмента MCP stdio на фикстуре
+# Rust: 27 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
-`workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`project_git_branches`, `project_git_history`, `project_git_remotes`, `project_git_validate`, `dev_test_profiles`, `workspace_metadata_status`, `dev_read_file`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`workspace_store_migration_preview`, `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
+`project_git_inspect`, `project_git_branches`, `project_git_history`, `project_git_remotes`, `project_git_validate`, `dev_test_profiles`, `workspace_metadata_status`, `dev_git_status`, `dev_read_file`, `openspec_list`, `openspec_show`, `openspec_instructions`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -44,6 +44,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 .venv/bin/python experiments/core-rs/check_project_git_history.py -v
 .venv/bin/python experiments/core-rs/check_project_git_remotes.py -v
 .venv/bin/python experiments/core-rs/check_project_git_validate.py -v
+.venv/bin/python experiments/core-rs/check_git_worktree.py -v
 .venv/bin/python experiments/core-rs/check_dev_read_file.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check.py --bench-concurrent
@@ -103,7 +104,7 @@ Compose cutover и восстановление реестра вместе с B
   Используется либо локальный `openspec/` зарегистрированного проекта внутри
   фикстуры, либо привязанная закрытая копия `specs/<id>` под корнем фикстуры.
   При конфликте, незавершённой привязке или пути вне фикстуры вызов отклоняется.
-- `openspec_list`, `openspec_show` и `openspec_validate` вызывают официальный ELF OpenSpec 2.3.0
+- `openspec_list`, `openspec_show`, `openspec_instructions` и `openspec_validate` вызывают официальный ELF OpenSpec 2.3.0
   на синтетической фикстуре. Тест сверяет архив с `versions/components.lock.json`;
   Rust отдельно сверяет размер и SHA-256 исполняемых байтов, запечатывает их в
   дескрипторе и передаёт тестовому rootless `bwrap`. Внутри только выбранное
@@ -117,9 +118,17 @@ Compose cutover и восстановление реестра вместе с B
   `openspec_validate` сохраняет результат `validate --strict --json --no-interactive`
   без изменений; только тест исключает разницу в `items[].durationMs`, сохраняя
   сравнение остального вывода и кода возврата.
-  `openspec_instructions` пока отсутствует: ветка `create` по умолчанию
-  для неинициализированного рабочего пространства строит временное дерево
-  в private state и возвращает его путь; этот срез ничего не инициализирует.
+  `openspec_instructions` пропускает только семь штатных видов инструкций.
+  Для `create` без инициализированного дерева CLI реально работает в одноразовом
+  scaffold `openspec/{changes,specs}` внутри tmpfs того же sandbox; registry и
+  workspace не создаются и не меняются. Python создаёт и удаляет временный
+  каталог в приватном registry на хосте. Здесь возвращённый самим CLI случайный
+  путь существует только внутри sandbox и после вызова недоступен. Остальные
+  пути, readiness и коды возврата не переписываются. Дополнительные аргументы
+  отклоняются как и у остальных нативных OpenSpec инструментов стенда
+  (Python игнорирует их); ошибочные типы не возвращают значения из запроса
+  в диагностике. Верхние `changes/` и `specs/`, если есть, должны быть
+  каталогами, а не ссылками.
 - Навыки проверяются на отдельной копии существующего vendored-пакета, вообще
   без базы. Пины берутся из `versions/components.lock.json` при сборке, а не
   из MCP-запроса или внешнего файла. Для каждого `SKILL.md` проверяются
@@ -173,8 +182,7 @@ Compose cutover и восстановление реестра вместе с B
   запрещены, вывод Git при отказе не передаётся по MCP. Действуют те же
   ограничения 60 секунд и 512 КиБ; unborn HEAD возвращает ошибку, а
   неизвестный путь внутри репозитория может вернуть пустую историю.
-  Показываются автор и subject из синтетических коммитов, не данные
-  remote; `project_git_remotes` не объявлен.
+  Показываются автор и subject из синтетических коммитов, не данные remote.
 - `project_git_remotes` читает только Git config в том же изолированном
   `.git`. Выводит до 64 имён и ссылки для отображения без userinfo,
   query и fragment; непрозрачный синтаксис скрывается. Вывод не гарантирует
@@ -190,6 +198,16 @@ Compose cutover и восстановление реестра вместе с B
   Проверка достижимости ограничена 120 с и 512 КиБ; диагностика синтетического
   Git ограничена 1000 символами. Рабочее дерево не открывается.
   Это не разрешение на откат и не команда изменения истории.
+- `project_git_inspect` и `dev_git_status` в трёх профилях читают реальное
+  состояние только при `MCP_LAB_SPIKE_WORKTREE_STATUS=1`. Это допуск к
+  закрытой синтетической копии, которую никто не меняет во время запроса,
+  не к рабочим checkout. До read-only mount один обход метаданных по FD
+  ограничен 4096 записями, глубиной 24 и суммой размеров файлов 32 МиБ.
+  Ссылки, submount, gitlink, внешние конфиги и фильтры отклоняются.
+  `inspect` возвращает dirty, историю, размер `.git` и прежний
+  credential-redacted remote display; `status` сохраняет переход
+  all → collapsed-untracked → tracked-only только при переполнении,
+  лимит 500 изменений, bounded diff stats и повторную проверку HEAD.
 - `dev_read_file` читает закрытый реестр v10 и один UTF-8 файл до 256 КиБ,
   только в `full`, даже если фикстура доступна только для чтения. Ограниченные
   профили получают отказ до разбора и I/O. Как в Python, защищённые имена и
@@ -384,16 +402,16 @@ Compose cutover и восстановление реестра вместе с B
 
 | Домен | Python | Rust на фикстуре | Осталось |
 | --- | ---: | ---: | ---: |
-| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 7 | 17 |
-| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 3 | 17 |
+| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 14 | 10 |
+| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 6 | 14 |
 | `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
-| `openspec_*`: нативные чтения, записи и валидация | 8 | 4 | 4 |
+| `openspec_*`: нативные чтения, записи и валидация | 8 | 5 | 3 |
 | `codebase_*`: индекс, подтверждение ревизии и границы покрытия | 4 | 0 | 4 |
 | `developer_*`: компоненты и закреплённые навыки | 3 | 2 | 1 |
 | `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
 | `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
 | `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **16** | **73** |
+| **Всего** | **89** | **27** | **62** |
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 

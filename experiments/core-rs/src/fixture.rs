@@ -15,7 +15,10 @@ use std::{
 use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use rustix::{
-    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, readlinkat, statat},
+    fs::{
+        AtFlags, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, open, openat, openat2,
+        readlinkat, statat,
+    },
     io::Errno,
     process::getuid,
 };
@@ -32,6 +35,9 @@ const SCHEMA: i32 = 10;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
 
 const BUSY_WAIT: Duration = Duration::from_secs(5);
+pub(super) const CLOSED_TREE: ResolveFlags = ResolveFlags::BENEATH
+    .union(ResolveFlags::NO_SYMLINKS)
+    .union(ResolveFlags::NO_XDEV);
 
 #[derive(Debug)]
 pub(super) enum FixtureSchemaError {
@@ -409,6 +415,18 @@ impl<'a> Fixture<'a> {
 pub(super) struct Directory(OwnedFd);
 
 impl Directory {
+    // The full-tree status fixture additionally prohibits mount transitions
+    // (including same-device bind mounts). No fallback on older kernels.
+    pub(super) fn closed_subdir(&self, path: &Path) -> Result<Self, Failure> {
+        Ok(Self(openat2(
+            &self.0,
+            path,
+            READ_DIRECTORY,
+            Mode::empty(),
+            CLOSED_TREE,
+        )?))
+    }
+
     pub(super) fn entry_fd(&self, name: &str) -> Result<OwnedFd, Failure> {
         Ok(openat(
             &self.0,

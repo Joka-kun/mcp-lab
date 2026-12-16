@@ -27,8 +27,8 @@ const MAX_LOOKUPS: usize = 16;
 const LOOKUP_BUDGET: Duration = Duration::from_secs(3);
 
 #[derive(Serialize)]
-struct Remote<'a> {
-    name: &'a str,
+pub(super) struct Remote {
+    name: String,
     fetch_url: String,
     push_url: String,
 }
@@ -173,11 +173,23 @@ struct Urls<'a> {
 }
 
 pub(super) fn read(
-    mut run: impl FnMut(&[&str], Duration) -> Result<Output, Failure>,
+    run: impl FnMut(&[&str], Duration) -> Result<Output, Failure>,
 ) -> Result<Payload, Failure> {
+    #[derive(Serialize)]
+    struct Remotes {
+        remotes: Vec<Remote>,
+    }
+    Payload::object(Remotes {
+        remotes: project(run)?,
+    })
+}
+
+pub(super) fn project(
+    mut run: impl FnMut(&[&str], Duration) -> Result<Output, Failure>,
+) -> Result<Vec<Remote>, Failure> {
     let config = run(CONFIG, Duration::from_secs(5))?;
     if config.returncode == 1 && config.stdout.is_empty() && config.stderr.is_empty() {
-        return Payload::object(serde_json::json!({"remotes": []}));
+        return Ok(Vec::new());
     }
     let data = config
         .stdout
@@ -228,7 +240,7 @@ pub(super) fn read(
             .and_then(|output| output.stdout.strip_suffix('\n').map(redact))
             .unwrap_or_else(|| REDACTED.into())
     };
-    let output: Vec<_> = remotes
+    Ok(remotes
         .into_iter()
         .take(MAX_REMOTES)
         .map(|(name, urls)| {
@@ -247,17 +259,12 @@ pub(super) fn read(
                     _ => (effective(name, false), effective(name, true)),
                 };
             Remote {
-                name,
+                name: name.into(),
                 fetch_url,
                 push_url,
             }
         })
-        .collect();
-    #[derive(Serialize)]
-    struct Remotes<'a> {
-        remotes: Vec<Remote<'a>>,
-    }
-    Payload::object(Remotes { remotes: output })
+        .collect())
 }
 
 #[cfg(test)]

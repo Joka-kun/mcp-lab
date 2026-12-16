@@ -5,6 +5,7 @@ mod broker_health;
 mod capacity;
 mod dev_queue;
 mod fixture;
+mod git_worktree;
 mod inventory;
 mod migration_receipt;
 mod native_process;
@@ -109,6 +110,7 @@ enum FixtureTool {
     OpenSpecNative(openspec_native::Tool),
     ProjectDiscover,
     ProjectAttach,
+    GitWorktree(git_worktree::View),
     ProjectGitBranches,
     ProjectGitHistory,
     ProjectGitRemotes,
@@ -124,7 +126,7 @@ enum FixtureTool {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 24] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 27] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -137,6 +139,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 24] = [
             read: inventory::workspace_unregister_preview,
         },
         "Error executing tool workspace_unregister_preview",
+    ),
+    (
+        include_str!("../workspace_store_migration_preview.json"),
+        FixtureTool::StoreMigrationPreview,
+        "Error executing tool workspace_store_migration_preview",
     ),
     (
         include_str!("../workspace_migration_status.json"),
@@ -165,6 +172,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 24] = [
         include_str!("../project_attach.json"),
         FixtureTool::ProjectAttach,
         "Error executing tool project_attach",
+    ),
+    (
+        include_str!("../project_git_inspect.json"),
+        FixtureTool::GitWorktree(git_worktree::View::Inspect),
+        "Error executing tool project_git_inspect",
     ),
     (
         include_str!("../project_git_branches.json"),
@@ -197,9 +209,9 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 24] = [
         "Error executing tool workspace_metadata_status",
     ),
     (
-        include_str!("../workspace_store_migration_preview.json"),
-        FixtureTool::StoreMigrationPreview,
-        "Error executing tool workspace_store_migration_preview",
+        include_str!("../dev_git_status.json"),
+        FixtureTool::GitWorktree(git_worktree::View::Status),
+        "Error executing tool dev_git_status",
     ),
     (
         include_str!("../dev_read_file.json"),
@@ -215,6 +227,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 24] = [
         include_str!("../openspec_show.json"),
         FixtureTool::OpenSpecNative(openspec_native::Tool::Show),
         "Error executing tool openspec_show",
+    ),
+    (
+        include_str!("../openspec_instructions.json"),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Instructions),
+        "Error executing tool openspec_instructions",
     ),
     (
         include_str!("../openspec_read_artifact.json"),
@@ -398,6 +415,7 @@ struct Spike {
     dir: PathBuf,
     writable: bool,
     queue_fixture: bool,
+    worktree_fixture: bool,
     profile: Profile,
     sessions: sessions::Sessions,
     blocking: Arc<Semaphore>,
@@ -463,13 +481,23 @@ impl ServerHandler for Spike {
         };
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
-            let message = if matches!(read, FixtureTool::DevSessionOpen | FixtureTool::DevReadFile)
-            {
+            let message = if matches!(
+                read,
+                FixtureTool::DevSessionOpen
+                    | FixtureTool::DevReadFile
+                    | FixtureTool::StoreMigrationPreview
+            ) {
                 format!("{unavailable}: this connection does not authorize the requested operation")
             } else {
                 unavailable.into()
             };
             return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
+        }
+        if matches!(read, FixtureTool::GitWorktree(_)) && !self.worktree_fixture {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "{unavailable}: closed synthetic worktree opt-in is required"
+            ))])
+            .into());
         }
         let dir = self.dir.clone();
         macro_rules! blocking {
@@ -535,6 +563,11 @@ impl ServerHandler for Spike {
                 let query = workspace_files::Query::parse(&args)?;
                 workspace_files::read(&Fixture::open_rollback_snapshot(&dir)?, workspace_id, query)
             }),
+            FixtureTool::GitWorktree(view) => blocking!(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = workspace_argument(&args)?;
+                git_worktree::query(&Fixture::open_rollback_snapshot(&dir)?, workspace_id, view)
+            }),
             FixtureTool::WorkspaceMetadata => blocking!(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
@@ -551,10 +584,15 @@ impl ServerHandler for Spike {
                     )])
                     .into());
                 };
-                let value = value.clone();
-                blocking!(move || {
-                    store_migration::preview(&Fixture::open(&dir, writable)?, &value)
-                })
+                match store_migration::validate_workspace_id(value) {
+                    Ok(()) => {
+                        let value = value.clone();
+                        blocking!(move || {
+                            store_migration::preview(&Fixture::open(&dir, writable)?, &value)
+                        })
+                    }
+                    Err(error) => Some(Err(error.into())),
+                }
             }
             FixtureTool::ProjectGitRemotes | FixtureTool::ProjectGitValidate => {
                 blocking!(move || {
@@ -710,8 +748,14 @@ impl ServerHandler for Spike {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<workspace_files::ReadError>() {
                     format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<git_worktree::StatusError>()
+                    && matches!(read, FixtureTool::GitWorktree(git_worktree::View::Status))
+                {
+                    format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {
+                    format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<store_migration::PreviewError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<workflow_runs::RunError>() {
                     format!("{unavailable}: {domain}")
@@ -753,6 +797,8 @@ async fn main() -> Result<(), Failure> {
             .into(),
         writable,
         queue_fixture: env::var_os("MCP_LAB_SPIKE_QUEUE").is_some_and(|value| value == "1"),
+        worktree_fixture: env::var_os("MCP_LAB_SPIKE_WORKTREE_STATUS")
+            .is_some_and(|value| value == "1"),
         profile,
         sessions: sessions::Sessions::new()?,
         blocking: Arc::new(Semaphore::new(
