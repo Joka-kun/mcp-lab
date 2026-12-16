@@ -741,6 +741,28 @@ with maintenance_lock(exclusive=True):
                 ).fetchone()
             )
 
+    def test_schema_nine_indexes_existing_runs_without_changing_queue_history(self):
+        from mcp_lab.run_store import save, unfinished_page
+
+        workspace = register_workspace("example", self.make_workspace())
+        run = {"id": uuid.uuid4().hex, "workspace_id": workspace.id, "beads_task": "task-1",
+               "status": "queued", "attempts": []}
+        save(run)
+        save({**run, "status": "running"})
+        with _database() as db:
+            db.execute("DROP INDEX workflow_runs_workspace")
+            db.execute("DROP INDEX workflow_events_run")
+            db.execute("PRAGMA user_version = 9")
+
+        sequence, rows = unfinished_page(workspace.id, None, 0, 10)
+        self.assertEqual(sequence, 2)
+        self.assertEqual([(row["id"], row["status"]) for row in rows], [(run["id"], "running")])
+        with _database() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+            indexes = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+            self.assertTrue({"workflow_runs_workspace", "workflow_events_run"} <= indexes)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 2)
+
     def test_schema_six_migrates_target_operation_allowlists(self):
         self.state_dir.mkdir(mode=0o700)
         database = self.state_dir / "state.sqlite3"

@@ -32,8 +32,9 @@ trap 'echo "run-checks: command failed at line ${LINENO}: ${BASH_COMMAND}" >&2' 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
-sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
-tree="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)"
+mode="${1:-checks}"
+sha="$(git rev-parse --verify 'HEAD^{commit}')"
+tree="$(git rev-parse --verify "$sha^{tree}")"
 state="${MCP_LAB_CI_STATE_DIR:-$(mktemp -d)}"
 receipt="${MCP_LAB_CI_RECEIPT:-$state/ci-receipt.json}"
 mkdir -p "$state" "$(dirname "$receipt")"
@@ -92,6 +93,7 @@ check() {
         tail -n 40 "$log" >&2
         results+=("$name fail $((SECONDS - started))")
         fail=$((fail + 1))
+        if [[ "$mode" == --all ]]; then exit 1; fi
     fi
 }
 
@@ -111,18 +113,129 @@ maybe() {
     check "$name" "$@"
 }
 
+# Keep failures attributable even when a precondition or bootstrap aborts the run.
+write_receipt() {
+    local status=$?
+    if [[ -n "$temporary_tag" ]]; then
+        docker image rm --no-prune "$temporary_tag" >/dev/null || echo "Could not remove CI tag $temporary_tag" >&2
+    fi
+    if (( status != 0 && fail == 0 )); then
+        results+=("qualification fail 0")
+        fail=1
+    fi
+    "$py" - "$pending" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "$SECONDS" "$worker_image" "${results[@]}" <<'PY'
+import json, sys, datetime
+path, sha, tree, state, venv, p, f, s, total = sys.argv[1:10]
+image = sys.argv[10]
+results = sys.argv[11:]
+checks = {}
+durations = {}
+for entry in results:
+    name, status, seconds = entry.split(" ", 2)
+    checks[name] = status
+    durations[name] = int(seconds)
+receipt = {
+    "git_sha": sha,
+    "git_tree": tree,
+    "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "state_dir": state,
+    "runtime": venv,
+    "passed": int(p),
+    "failed": int(f),
+    "skipped": int(s),
+    "total_seconds": int(total),
+    "checks": checks,
+    "durations_seconds": durations,
+}
+if image:
+    receipt["image_id"] = image
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(receipt, handle, indent=2, sort_keys=True)
+    handle.write("\n")
+PY
+    mv -f -- "$pending" "$receipt"
+    echo "== qualification receipt: $receipt =="
+    echo "== $pass passed, $fail failed, $skip skipped @ $sha (check logs: $logs) =="
+}
+
+require_clean() {
+    local changes
+    changes="$(git status --porcelain --untracked-files=normal --ignore-submodules=none)" || return
+    if [[ -n "$changes" || "$(git rev-parse --verify HEAD)" != "$sha" ]]; then
+        echo "Qualification requires an unchanged clean checkout of $sha" >&2
+        return 1
+    fi
+}
+
+# Have Compose resolve .env and overlays; never source them or log their contents.
+compose_image() {
+    MCP_LAB_GIT_SHA="$sha" docker compose config --format json | "$py" -c '
+import json, sys
+service = json.load(sys.stdin)["services"]["mcp"]
+if service["build"].get("tags") or not service["image"] or service["image"].startswith("-"):
+    sys.exit("Cannot isolate the configured Compose image")
+print(service["image"])
+'
+}
+
+# Reserve a writable file beside the receipt before any build or tag change.
+if [[ -L "$receipt" || ( -e "$receipt" && ( ! -f "$receipt" || ! -w "$receipt" ) ) ]]; then
+    echo "Expected a writable regular receipt path: $receipt" >&2
+    exit 1
+fi
+pending="$(mktemp "$receipt.tmp.XXXXXXXX")"
+worker_image=""
+temporary_tag=""
+trap write_receipt EXIT
+if [[ "$mode" == --qualify || "$mode" == --all ]]; then
+    [[ "${2:-}" == "$sha" ]] || { echo "Qualification HEAD changed" >&2; exit 1; }
+    require_clean
+fi
+if [[ "$mode" == --all && -n "$skipped" ]]; then
+    echo "Use checks-fast for partial checks; all cannot skip checks" >&2
+    exit 2
+fi
+
 echo "== MCP Lab CI checks @ $sha (tree $tree, state: $state) =="
 
 # Phase 1 — static checks and the unit suite, before any component is installed
 # so the suite's hermetic "nothing installed" assumption holds.
 check "component-pins"      "$py" scripts/validate_components.py
-check "unit-and-mcp-tests"  "$py" -m unittest discover -s tests
 check "compileall"          "$py" -m compileall -q src tests scripts
 check "json-manifest"       "$py" -m json.tool versions/components.lock.json
 check "dependency-lock"     env UV_PROJECT_ENVIRONMENT="$venv_dir" uv lock --check
 check "compose-config"      docker compose config --quiet
-check "compose-lifecycle"   bash -n scripts/compose-update.sh scripts/ci/accept_upgrade.sh
-check "docker-build"        docker build -q -t "mcp-lab:ci-$sha" .
+check "compose-lifecycle"   bash -n scripts/compose-update.sh
+check "accept-upgrade"      bash -n scripts/ci/accept_upgrade.sh
+
+candidate="mcp-lab:ci-$sha"
+if [[ "$mode" == --all ]]; then
+    # Test the candidate by immutable ID without touching the operator's tag.
+    candidate+="-$("$py" -c 'import secrets; print(secrets.token_hex(8))')"
+    target="$(compose_image)"
+    isolated="$(MCP_LAB_IMAGE="$candidate" compose_image)"
+    if [[ "$target" == "$candidate" || "$isolated" != "$candidate" ]]; then
+        echo "Compose must honour a separate MCP_LAB_IMAGE for qualification" >&2
+        exit 1
+    fi
+    check "docker-build" env MCP_LAB_IMAGE="$candidate" MCP_LAB_GIT_SHA="$sha" \
+        docker compose build --build-arg "MCP_LAB_GIT_SHA=$sha" mcp
+    temporary_tag="$candidate"
+    image_id="$(docker image inspect --format '{{.Id}}' "$candidate")"
+    [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid image ID" >&2; exit 1; }
+    worker_image="$image_id"
+    check "docker-stamp" docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+        --security-opt no-new-privileges --entrypoint /opt/mcp-lab/.venv/bin/python "$worker_image" -I -c '
+import sys
+from mcp_lab.build import stamp
+if stamp()["git_sha"] != sys.argv[1]:
+    sys.exit("Unexpected image build SHA")
+' "$sha"
+fi
+check "unit-and-mcp-tests" env MCP_LAB_CI_WORKER_IMAGE="$worker_image" "$py" -m unittest discover -s tests
+if [[ "$mode" != --all ]]; then
+    check "docker-build" docker build -q --build-arg "MCP_LAB_GIT_SHA=$sha" -t "$candidate" .
+fi
 check "whitespace"          git diff --check
 
 # Phase 2 — bootstrap the pinned Developer Ecosystem when something is missing,
@@ -164,34 +277,12 @@ check "beads-bootstrap"     bash scripts/ci/smoke_beads_bootstrap.sh
 check "codebase-memory"     "$py" scripts/ci/smoke_codebase_memory.py
 maybe "gitleaks" gitleaks git --log-opts=HEAD --redact --exit-code 1 --no-banner "$root"
 
-# Write the qualification receipt binding the result to SHA, tree, config and env.
-"$py" - "$receipt" "$sha" "$tree" "$state" "$venv_dir" "$pass" "$fail" "$skip" "$SECONDS" "${results[@]}" <<'PY'
-import json, sys, datetime
-path, sha, tree, state, venv, p, f, s, total = sys.argv[1:10]
-results = sys.argv[10:]
-checks = {}
-durations = {}
-for entry in results:
-    name, status, seconds = entry.split(" ", 2)
-    checks[name] = status
-    durations[name] = int(seconds)
-receipt = {
-    "git_sha": sha,
-    "git_tree": tree,
-    "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    "state_dir": state,
-    "runtime": venv,
-    "passed": int(p),
-    "failed": int(f),
-    "skipped": int(s),
-    "total_seconds": int(total),
-    "checks": checks,
-    "durations_seconds": durations,
-}
-with open(path, "w", encoding="utf-8") as handle:
-    json.dump(receipt, handle, indent=2, sort_keys=True)
-    handle.write("\n")
-PY
-echo "== qualification receipt: $receipt =="
-echo "== $pass passed, $fail failed, $skip skipped @ $sha (check logs: $logs) =="
+if [[ "$mode" == --qualify || "$mode" == --all ]]; then
+    require_clean
+fi
+if [[ "$mode" == --all ]]; then
+    current="$(compose_image)"
+    [[ "$current" == "$target" ]] || { echo "Compose target changed" >&2; exit 1; }
+    check "docker-tag" docker image tag "$worker_image" "$target"
+fi
 [ "$fail" -eq 0 ]

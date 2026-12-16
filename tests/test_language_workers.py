@@ -40,6 +40,19 @@ class LanguageWorkerConfigTests(unittest.TestCase):
             with patch.dict(os.environ, changed, clear=True), self.assertRaises(ValueError):
                 language_workers.language_profiles()
 
+    def test_profile_resolution_honours_rotated_and_revoked_language_images(self):
+        base = {"python": {"worker_image": "mcp-lab:local", "check": ["/usr/bin/python"]}}
+        with patch.dict(os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps(base)}, clear=True):
+            with patch.dict(os.environ, PINS):
+                developer.resolve_test_profile("python")["check"].append("-V")
+                self.assertEqual(developer.resolve_test_profile("python")["check"], base["python"]["check"])
+                self.assertEqual(developer.resolve_test_profile("node-test")["worker_image"],
+                                 PINS["MCP_LAB_NODE_WORKER_IMAGE"])
+                replacement = "sha256:" + "d" * 64
+                os.environ["MCP_LAB_NODE_WORKER_IMAGE"] = replacement
+                self.assertEqual(developer.resolve_test_profile("node-test")["worker_image"], replacement)
+            with self.assertRaisesRegex(ValueError, "allowlist"):
+                developer.resolve_test_profile("node-test")
 
     def test_optional_overlay_injects_only_operator_pins(self):
         overlay = Path(__file__).resolve().parents[1] / "deploy" / "compose.languages.yaml"

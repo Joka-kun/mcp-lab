@@ -107,9 +107,6 @@ PY
 SH
 
 FROM ${PYTHON_BASE_IMAGE} AS runtime
-# Immutable build identity: the Git SHA build argument is stamped into the
-# distribution; mcp_lab.build reports it without a Git subprocess.
-ARG MCP_LAB_GIT_SHA=unknown
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/* \
@@ -122,6 +119,9 @@ COPY --from=build /opt/mcp-lab/.venv /opt/mcp-lab/.venv
 RUN /opt/mcp-lab/.venv/bin/python -m compileall -q /usr/local/lib/python*/ /opt/mcp-lab/.venv/lib/
 COPY --from=native-components /bundle/components /opt/mcp-lab/components
 COPY --from=docker-cli /docker-bin/docker /usr/bin/docker
+# Immutable build identity: the Git SHA build argument is stamped into the
+# distribution; mcp_lab.build reports it without a Git subprocess.
+ARG MCP_LAB_GIT_SHA=unknown
 RUN printf '{"git_sha": "%s"}\n' "${MCP_LAB_GIT_SHA}" > /opt/mcp-lab/build.json
 # Independent reviewer for the developer workflow: dev_review launches it in
 # the isolated review checkout; it re-runs the unit suite and emits the verdict.

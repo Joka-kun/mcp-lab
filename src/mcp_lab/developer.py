@@ -267,14 +267,11 @@ def _require_attempt(run: dict[str, Any], attempt_id: str | None, principal: str
 _TEST_PROFILE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
 _TEST_PROFILE_KEYS = {"worker_image", "check"}
 _TEST_PROFILE_OPTIONAL_KEYS = {"memory_bytes", "cpus", "timeout_seconds"}
-_PROFILE_CACHE: dict[tuple[str, str | None], tuple[str | None, dict[str, dict[str, Any]]]] = {}
 
 
 def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
     """Load operator-owned worker/test profiles; model input never defines argv or image."""
     raw = os.environ.get("MCP_LAB_TEST_PROFILES_JSON", "")
-    default_env = os.environ.get("MCP_LAB_DEFAULT_TEST_PROFILE") or None
-    cache_key = (raw, default_env)
     if not raw or len(raw) > 32_768:
         raise ValueError("MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles")
     try:
@@ -351,10 +348,6 @@ def _load_test_profiles() -> tuple[str | None, dict[str, dict[str, Any]]]:
         not _TEST_PROFILE_ID.fullmatch(default_id) or default_id not in profiles
     ):
         raise ValueError("MCP_LAB_DEFAULT_TEST_PROFILE must name a configured profile")
-    cached = _PROFILE_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    _PROFILE_CACHE[cache_key] = (default_id, profiles)
     return default_id, profiles
 
 
