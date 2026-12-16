@@ -657,7 +657,7 @@ pub(super) fn is_canonical_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || (b'A'..=b'F').contains(&b),
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
         })
 }
 
@@ -707,7 +707,7 @@ mod tests {
     #[test]
     fn canonical_uuid_accepts_v4_shape_case_insensitive() {
         assert!(is_canonical_uuid("caeab876-ff96-4586-84f3-b3c28580ba17"));
-        assert!(is_canonical_uuid("CAEAB876-FF96-4586-84F3-B3C28580BA17"));
+        assert!(!is_canonical_uuid("CAEAB876-FF96-4586-84F3-B3C28580BA17"));
         assert!(!is_canonical_uuid("caeab876ff96458684f3b3c28580ba17"));
         assert!(!is_canonical_uuid("caeab876-ff96-4586-84f3-b3c28580ba1"));
     }

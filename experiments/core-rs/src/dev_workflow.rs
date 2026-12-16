@@ -6,6 +6,7 @@
 use crate::{
     Failure, Payload,
     fixture::{Fixture, check_workspace_id},
+    git_worktree,
 };
 
 fn str_arg<'a>(
@@ -154,12 +155,17 @@ pub(super) fn dev_context(
 }
 
 pub(super) fn dev_git_status(
-    _fixture: &Fixture<'_>,
+    fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
     let workspace_id = str_arg(args, "workspace_id")?;
     check_workspace_id(workspace_id)?;
-    echo(serde_json::json!({ "workspace_id": workspace_id }))
+    if std::env::var_os("MCP_LAB_SPIKE_WORKTREE_STATUS").as_deref()
+        != Some(std::ffi::OsStr::new("1"))
+    {
+        return Err("closed synthetic worktree opt-in is required".into());
+    }
+    git_worktree::git_status(fixture, workspace_id)
 }
 
 pub(super) fn dev_handoff(

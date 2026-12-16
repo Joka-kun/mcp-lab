@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-
 //! Isolated MCP stdio experiment on disposable fixtures. Never consult MCP_LAB_STATE_DIR.
 mod broker_health;
 mod capacity;
@@ -9,6 +8,7 @@ mod dev_tasks;
 mod dev_workflow;
 mod extras;
 mod fixture;
+mod git_worktree;
 mod infrastructure;
 mod inventory;
 mod lab;
@@ -89,6 +89,18 @@ fn reject_undeclared(
     message: &'static str,
 ) -> Result<(), ErrorData> {
     if args.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err(ErrorData::invalid_params(message, None));
+    }
+    Ok(())
+}
+
+/// Reject any missing required argument key with a fixed message.
+fn reject_missing_required(
+    args: &serde_json::Map<String, serde_json::Value>,
+    required: &[&str],
+    message: &'static str,
+) -> Result<(), ErrorData> {
+    if required.iter().any(|key| !args.contains_key(*key)) {
         return Err(ErrorData::invalid_params(message, None));
     }
     Ok(())
@@ -1528,6 +1540,11 @@ impl ServerHandler for Spike {
             }
             FixtureTool::OpenspecInstructions => {
                 let args = params.arguments.unwrap_or_default();
+                reject_undeclared(
+                    &args,
+                    &["workspace_id", "artifact", "change"],
+                    "openspec_instructions accepts only declared arguments",
+                )?;
                 let Ok(request) = serde_json::from_value::<extras::InstructionsRequest>(
                     serde_json::Value::Object(args),
                 ) else {
@@ -1631,6 +1648,16 @@ impl ServerHandler for Spike {
             }
             FixtureTool::WorkspaceStoreMigrate => {
                 let args = params.arguments.unwrap_or_default();
+                reject_undeclared(
+                    &args,
+                    &["workspace_id", "preview_sha256", "confirmed"],
+                    "workspace_store_migrate accepts only declared arguments",
+                )?;
+                reject_missing_required(
+                    &args,
+                    &["workspace_id", "preview_sha256"],
+                    "workspace_store_migrate requires workspace_id and preview_sha256",
+                )?;
                 let Ok(request) = serde_json::from_value::<extras::StoreMigrateRequest>(
                     serde_json::Value::Object(args),
                 ) else {
@@ -1642,6 +1669,16 @@ impl ServerHandler for Spike {
             }
             FixtureTool::WorkspaceMigrationRollback => blocking!(move || {
                 let args = params.arguments.unwrap_or_default();
+                reject_undeclared(
+                    &args,
+                    &["workspace_id", "confirmed"],
+                    "workspace_migration_rollback accepts only declared arguments",
+                )?;
+                reject_missing_required(
+                    &args,
+                    &["workspace_id"],
+                    "workspace_migration_rollback requires workspace_id",
+                )?;
                 let workspace_id = arg_string(&args, "workspace_id")?;
                 let confirmed = arg_bool(&args, "confirmed", false)?;
                 extras::workspace_migration_rollback(
@@ -1732,6 +1769,11 @@ impl ServerHandler for Spike {
                     error
                         .downcast_ref::<openspec_native::ReadError>()
                         .map_or_else(|| unavailable.into(), ToString::to_string)
+                } else if error.downcast_ref::<extras::ReceiptAbsent>().is_some() {
+                    return Err(ErrorData::invalid_params(
+                        "workspace_migration_rollback requires a recorded migration",
+                        None,
+                    ));
                 } else if let Some(domain) = error.downcast_ref::<dev_queue::QueueError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<test_profiles::ProfileError>() {
@@ -1742,6 +1784,8 @@ impl ServerHandler for Spike {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {
+                    format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<git_worktree::ReadError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<store_migration::PreviewError>() {
                     format!("{unavailable}: {domain}")

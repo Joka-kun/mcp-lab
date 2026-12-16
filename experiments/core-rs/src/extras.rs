@@ -4,6 +4,17 @@
 //! Each tool keeps the Python contract (fixed argv, bounded output, explicit
 //! confirmation, credential redaction) but reads and writes only the private
 //! fixture selected by the operator. No host state is consulted.
+
+#[derive(Debug)]
+pub(super) struct ReceiptAbsent;
+
+impl std::fmt::Display for ReceiptAbsent {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("this workspace has no recorded migration")
+    }
+}
+
+impl std::error::Error for ReceiptAbsent {}
 use std::{
     fmt::Write as _,
     fs,
@@ -2004,8 +2015,10 @@ pub(super) fn workspace_migration_rollback(
         .join("migrated")
         .join(workspace_id)
         .join("receipt.json");
-    let text = fs::read_to_string(&receipt_path)
-        .map_err(|_| "this workspace has no recorded migration")?;
+    let text = match fs::read_to_string(&receipt_path) {
+        Ok(text) => text,
+        Err(_) => return Err(ReceiptAbsent.into()),
+    };
     let recorded: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| "unsupported migration receipt schema")?;
     if recorded.get("schema").and_then(|v| v.as_i64()) != Some(1) {
