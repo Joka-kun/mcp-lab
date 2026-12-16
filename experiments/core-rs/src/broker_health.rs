@@ -411,3 +411,23 @@ fn matches_actual_broker_health() {
         Oracle::Error { error } => assert_eq!(result, Err(error)),
     }
 }
+
+#[cfg(test)]
+mod public_capacity_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ok_reply_with_slots_is_kept() {
+        let value = json!({"status": "ok", "effective_worker_slots": 4});
+        let kept = public_capacity(&value).unwrap();
+        assert_eq!(kept["status"], "ok");
+        assert_eq!(kept["effective_worker_slots"], 4);
+    }
+
+    #[test]
+    fn non_ok_or_bad_stale_is_dropped() {
+        assert!(public_capacity(&json!({"status": "degraded"})).is_none());
+        assert!(public_capacity(&json!({"status": "ok", "stale": 1})).is_none());
+    }
+}
