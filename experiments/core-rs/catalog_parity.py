@@ -26,7 +26,7 @@ PORTED_TOOLS = (
     "workspace_list", "workspace_unregister_preview", "workspace_migration_status", "workspace_rename",
     "project_list", "project_discover", "project_attach", "project_git_branches", "project_git_history",
     "project_git_remotes", "project_git_validate",
-    "dev_test_profiles", "workspace_metadata_status", "dev_read_file",
+    "dev_test_profiles", "workspace_metadata_status", "workspace_store_migration_preview", "dev_read_file",
     "openspec_list", "openspec_show", "openspec_read_artifact", "openspec_validate",
     "developer_skills_list", "developer_skill_read",
     "dev_session_open", "dev_results", "dev_queue",
