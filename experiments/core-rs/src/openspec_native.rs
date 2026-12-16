@@ -42,6 +42,7 @@ static NATIVE: Mutex<Option<Sealed>> = Mutex::new(None);
 pub(super) enum Tool {
     List,
     Show,
+    Validate,
 }
 
 impl Tool {
@@ -49,6 +50,7 @@ impl Tool {
         match self {
             Self::List => matches!(key, "workspace_id" | "item_type" | "sort"),
             Self::Show => matches!(key, "workspace_id" | "item_type" | "item_name"),
+            Self::Validate => matches!(key, "workspace_id" | "change"),
         }
     }
 }
@@ -74,6 +76,12 @@ struct ShowArgs {
     workspace_id: String,
     item_name: String,
     item_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ValidateArgs {
+    workspace_id: String,
+    change: String,
 }
 
 #[derive(Debug)]
@@ -202,6 +210,24 @@ fn args(tool: Tool, arguments: serde_json::Value) -> Result<Invocation, ReadErro
                 words.extend(["--type".into(), kind]);
             }
             (args.workspace_id, words, None)
+        }
+        Tool::Validate => {
+            let args: ValidateArgs =
+                serde_json::from_value(arguments).map_err(|_| ReadError::Generic)?;
+            if !is_item(&args.change) {
+                return Err(ReadError::Generic);
+            }
+            (
+                args.workspace_id,
+                vec![
+                    "validate".into(),
+                    args.change,
+                    "--strict".into(),
+                    "--json".into(),
+                    "--no-interactive".into(),
+                ],
+                None,
+            )
         }
     };
     Ok(Invocation {

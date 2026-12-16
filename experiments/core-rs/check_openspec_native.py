@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -17,8 +18,9 @@ from catalog_parity import PROFILES
 from check import CORE, ROOT, SNAPSHOT, call_params, server, successful_read
 from mcp_lab.state import register_workspace
 
-LIST, SHOW = "openspec_list", "openspec_show"
+LIST, SHOW, VALIDATE = "openspec_list", "openspec_show", "openspec_validate"
 UNKNOWN = {"isError": True, "content": [{"type": "text", "text": "Error executing tool openspec_show"}]}
+VALIDATE_ERROR = {"isError": True, "content": [{"type": "text", "text": "Error executing tool openspec_validate"}]}
 PLATFORM = "linux/amd64"
 REQ = """### Requirement: Saved label
 
@@ -186,6 +188,90 @@ class NativeOpenSpec(unittest.TestCase):
             self.assertEqual(fixture_files(fixture), before)
             self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
 
+    def normalize_validate_time(self, result):
+        self.assertFalse(result["isError"])
+        payload = result["structuredContent"]
+        self.assertEqual(set(payload), {"returncode", "stdout", "stderr"})
+        content = {field: payload[field] for field in ("returncode", "stdout", "stderr")}
+        # Show that the actual returned text preserves the exact native JSON,
+        # including its own independent measurement. Only the comparison
+        # removes the non-deterministic values, not the response.
+        self.assertEqual(result["content"], [
+            {"type": "text", "text": json.dumps(content, ensure_ascii=False, indent=2)},
+        ])
+        items = json.loads(payload["stdout"]).get("items", [])
+        for item in items:
+            self.assertIs(type(item["durationMs"]), int)
+            self.assertGreaterEqual(item["durationMs"], 0)
+        stdout, changes = re.subn(r'(?m)^([ \t]+"durationMs": )[0-9]+(?=,?$)', r'\g<1>0', payload["stdout"])
+        self.assertEqual(changes, len(items))
+        content["stdout"] = stdout
+        return {**result, "structuredContent": content, "content": [
+            {"type": "text", "text": json.dumps(content, ensure_ascii=False, indent=2)},
+        ]}
+
+    def test_strict_validation_in_three_python_profiles(self):
+        with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, external, _):
+            bad_delta = paths["local"] / "openspec" / "changes" / "zulu" / "specs" / "registry" / "spec.md"
+            bad_delta.write_text("## ADDED Requirements\n\n### Requirement: Missing scenario\n\nThe item SHALL be tested.\n")
+            requests = [{"workspace_id": ids[location], "change": change}
+                        for location, change in (("local", "alpha"), ("private", "zulu"), ("local", "zulu"),
+                                                 ("local", "registry"), ("local", "missing"))]
+            local = requests[0]
+            errors = [{"workspace_id": ids[key], "change": "alpha"} for key in ("uninitialized", "conflict")]
+            errors += [{"workspace_id": "not-registered", "change": "alpha"},
+                       {**local, "change": "--help"}, {**local, "change": "../alpha"}]
+            before = fixture_files(fixture)
+            for profile, flags in PROFILES.items():
+                with self.subTest(profile=profile):
+                    with server("core", env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (session, _):
+                        expected = [successful_read(session, VALIDATE, args) for args in requests]
+                        self.assertEqual([grab(session, VALIDATE, args) for args in errors],
+                                         [VALIDATE_ERROR] * len(errors))
+                    with server("rust", rust_env) as (session, _):
+                        actual = [successful_read(session, VALIDATE, args) for args in requests]
+                        self.assertEqual([grab(session, VALIDATE, args) for args in errors],
+                                         [VALIDATE_ERROR] * len(errors))
+                        self.assertEqual(grab(session, VALIDATE, {"workspace_id": ids["outside"], "change": "alpha"}),
+                                         VALIDATE_ERROR)
+                        for malformed in ({"workspace_id": ids["local"]}, {**local, "change": None}):
+                            self.assertEqual(grab(session, VALIDATE, malformed), VALIDATE_ERROR)
+                        extra = session.rpc("tools/call", call_params(VALIDATE, {**local, "artifact": "create"}))
+                        self.assertEqual(extra["error"]["code"], -32602)
+                        denied = session.rpc("tools/call", call_params("openspec_instructions", {
+                            "workspace_id": ids["uninitialized"], "artifact": "create",
+                        }))
+                        self.assertEqual(denied["error"]["code"], -32602)
+                    self.assertEqual([self.normalize_validate_time(value) for value in actual],
+                                     [self.normalize_validate_time(value) for value in expected])
+                    output = [value["structuredContent"] for value in actual]
+                    self.assertEqual([item["returncode"] for item in output], [0, 0, 1, 1, 1])
+                    alpha, private, invalid, strict, missing = [json.loads(item["stdout"]) for item in output]
+                    self.assertEqual(alpha["root"]["path"], str(paths["local"]))
+                    self.assertEqual(private["root"]["path"], str(external))
+                    self.assertTrue(alpha["items"][0]["valid"])
+                    self.assertTrue(private["items"][0]["valid"])
+                    self.assertFalse(invalid["items"][0]["valid"])
+                    self.assertEqual(invalid["items"][0]["issues"][0]["level"], "ERROR")
+                    self.assertFalse(strict["items"][0]["valid"])
+                    self.assertEqual(strict["items"][0]["issues"][0]["level"], "WARNING")
+                    self.assertEqual(missing["status"][0]["code"], "unknown_item")
+            self.assertEqual(fixture_files(fixture), before)
+            self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
+
+    def test_native_validation_output_budget(self):
+        with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, _, _):
+            delta = paths["local"] / "openspec" / "changes" / "alpha" / "specs" / "registry" / "spec.md"
+            delta.write_text("## ADDED Requirements\n\n### Requirement: " + "Q" * 1_100_000
+                             + "\n\nThe item SHALL be tested.\n")
+            before = fixture_files(fixture)
+            args = {"workspace_id": ids["local"], "change": "alpha"}
+            with server("core", env, stderr=subprocess.DEVNULL) as (session, _):
+                self.assertEqual(grab(session, VALIDATE, args), VALIDATE_ERROR)
+            with server("rust", rust_env) as (session, _):
+                self.assertEqual(grab(session, VALIDATE, args), VALIDATE_ERROR)
+            self.assertEqual(fixture_files(fixture), before)
+
     def test_errors_and_path_boundary(self):
         with native_fixture(None, None) as (env, rust_env, _, ids, _, _, _):
             requests = [
@@ -215,6 +301,8 @@ class NativeOpenSpec(unittest.TestCase):
                     "workspace_id": ids["local"], "item_name": "alpha", "executable": "unlisted",
                 }))
                 self.assertEqual(extra["error"]["code"], -32602)
+                self.assertEqual(grab(session, VALIDATE, {"workspace_id": ids["local"], "change": "alpha"}),
+                                 VALIDATE_ERROR)
 
     def test_cache_refuses_a_modified_executable(self):
         with native_fixture(self.binary, self.receipt) as (_, rust_env, _, ids, _, _, incoming):

@@ -91,6 +91,15 @@ def openspec_read_artifact(
     return read_artifact(workspace_id, change, artifact, capability=capability)
 
 
+@server.tool()
+def openspec_validate(workspace_id: str, change: str) -> dict[str, Any]:
+    """Run pinned strict native OpenSpec validation without mutating the workspace."""
+    from mcp_lab.openspec import validate_item
+
+    result = validate_item(HERE.parents[1], workspace_id, change)
+    return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+
 def configure_package_fixture():
     # The canonical Python reader normally locates assets next to its module.
     # Repoint only this test process to the same disposable assets as Rust.

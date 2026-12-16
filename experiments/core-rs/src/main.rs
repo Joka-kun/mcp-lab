@@ -36,7 +36,7 @@ enum ReadFixture {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 8] = [
+const DESCRIPTORS: [(&str, ReadFixture, &str); 9] = [
     (
         include_str!("../workspace_list.json"),
         ReadFixture::NoArgs(inventory::workspace_list),
@@ -69,6 +69,11 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 8] = [
         include_str!("../openspec_read_artifact.json"),
         ReadFixture::OpenSpecArtifact,
         "Error executing tool openspec_read_artifact",
+    ),
+    (
+        include_str!("../openspec_validate.json"),
+        ReadFixture::OpenSpecNative(openspec_native::Tool::Validate),
+        "Error executing tool openspec_validate",
     ),
     (
         include_str!("../developer_skills_list.json"),
