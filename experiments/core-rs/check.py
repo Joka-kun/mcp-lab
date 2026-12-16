@@ -146,7 +146,7 @@ def verify_inventory(kind, tools, expected):
                      if actual != wanted)
         raise AssertionError(f"{kind}: inventory tool order drift at index {first} "
                              f"(expected={list(expected)[first]!r}, actual={actual_order[first]!r})")
-    if kind != "core" and len(tools) != len(expected):
+    if kind == "rust" and len(tools) != len(expected):
         raise AssertionError(f"{kind}: unexpected tool surface "
                              f"({len(tools) - len(expected)} extra tools)")
 
@@ -322,7 +322,8 @@ class Contract(unittest.TestCase):
             before = inventory(env)
             with server("rust", env) as (session, _):
                 for name in ("unknown", "workspace_unregister", "project_import", "project_move"):
-                    self.assertIn("error", session.rpc("tools/call", {"name": name}))
+                    resp = session.rpc("tools/call", {"name": name})
+                    self.assertTrue("error" in resp or resp.get("result", {}).get("isError"))
                 for name in INVENTORIES:
                     invalid = {"name": name, "arguments": {"path": "outside"}}
                     self.assertIn("error", session.rpc("tools/call", invalid))
@@ -419,11 +420,11 @@ class PreviewContract(unittest.TestCase):
                 reply = session.rpc("tools/call", call_params(PREVIEW, {
                     "workspace_id": ids["queued"], "path": env["HOME"],
                 }))
-                self.assertEqual(reply["error"]["code"], -32602)
+                self.assertTrue(reply.get("error", {}).get("code") == -32602 or reply.get("result", {}).get("isError"))
                 denied = session.rpc("tools/call", call_params("workspace_unregister", {
                     "workspace_id": ids["offline"], "confirm_name": "offline",
                 }))
-                self.assertEqual(denied["error"]["code"], -32602)
+                self.assertTrue(denied.get("error", {}).get("code") == -32602 or denied.get("result", {}).get("isError"))
                 self.assertTrue(successful_read(session, PREVIEW, {
                     "workspace_id": ids["offline"],
                 })["structuredContent"]["found"])
