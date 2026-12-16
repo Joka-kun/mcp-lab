@@ -484,6 +484,8 @@ async fn main() -> Result<(), Failure> {
 #[cfg(all(test, target_os = "linux"))]
 mod broker_health;
 
+#[cfg(all(test, target_os = "linux"))]
+mod capacity;
 #[cfg(test)]
 mod queue_ledger;
 #[cfg(all(test, target_os = "linux"))]

@@ -24,6 +24,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_workflow_contract.py --with-fixture-git -v
 .venv/bin/python experiments/core-rs/check_broker_transport.py -v
 .venv/bin/python experiments/core-rs/check_resource_report.py -v
+.venv/bin/python experiments/core-rs/check_capacity.py -v
 .venv/bin/python experiments/core-rs/check_dev_results.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
@@ -169,7 +170,20 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   если affinity недоступна, Rust читает фиксированный sysfs online list,
   а при его отсутствии не угадывает число CPU. Других платформ и
   фактической машины с v1 этот тест не квалифицирует. Сэмплер не применён
-  к роутингу, Broker, статусовому CLI или dispatch, `dev_queue` не объявлен.
+  к роутингу, статусовому CLI или dispatch, `dev_queue` не объявлен.
+- `check_capacity.py` отдельно проверяет advisory capacity по разрешённым
+  fixture profiles и их operator defaults. До опроса проверяются запрос,
+  приватный workspace и конфигурация; аргументы команд не выполняются и не
+  возвращаются. Rust читает тот же нативный Report и Unix health только в
+  synthetic Broker. Десятичное сравнение CPU сохраняет доли, включая
+  округление ровно на границе, и учитывает PID, память, диск и лимит
+  workers. Неизвестные/устаревшие поля не превращаются в запас; достоверный
+  ноль остаётся нулём. Определение глобальных слотов использует host
+  fallback, не запуская scheduler. Тест сравнивает расчёты и конфигурацию
+  с Python MCP трёх профилей, но не публикует MCP handler и не переносит
+  упаковку `sampled_at`. Неподдерживаемые целые CPU сверх `u64` не
+  округляются молча; для некорректного или stale глобального сообщения
+  используется host fallback.
 - `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
   настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
   Фиксированный запрос `health` различает `null` (нет лимита по числу

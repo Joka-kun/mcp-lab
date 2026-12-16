@@ -28,7 +28,7 @@ const HEALTH_FRAME: usize = 16 * 1024;
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum HealthError {
+pub(super) enum HealthError {
     Missing,
     UnsafeEndpoint,
     WrongPeer,
@@ -86,29 +86,35 @@ struct Refusal {
 }
 
 #[derive(Deserialize)]
-struct Reply {
+struct Reply<T> {
     ok: bool,
-    result: Option<Health>,
+    result: Option<T>,
     error: Option<Refusal>,
 }
 
-fn decode(frame: &[u8]) -> Result<Health, HealthError> {
-    let reply: Reply = serde_json::from_slice(frame).map_err(|_| HealthError::Malformed)?;
+fn decode_reply<T: serde::de::DeserializeOwned>(frame: &[u8]) -> Result<T, HealthError> {
+    let reply: Reply<T> = serde_json::from_slice(frame).map_err(|_| HealthError::Malformed)?;
     match (reply.ok, reply.result, reply.error) {
-        (true, Some(h), None)
-            if h.status == "ok"
-                && [h.current.cpus, h.limits.max_total_cpus, h.available.cpus]
-                    .iter()
-                    .all(|v| v.is_finite() && *v >= 0.0) =>
-        {
-            Ok(h)
-        }
+        (true, Some(result), None) => Ok(result),
         (false, None, Some(error)) => Err(match error.code.as_str() {
             "admission" => HealthError::Busy,
             "forbidden" => HealthError::Forbidden,
             _ => HealthError::Rejected,
         }),
         _ => Err(HealthError::Malformed),
+    }
+}
+
+fn decode(frame: &[u8]) -> Result<Health, HealthError> {
+    let h: Health = decode_reply(frame)?;
+    if h.status == "ok"
+        && [h.current.cpus, h.limits.max_total_cpus, h.available.cpus]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0)
+    {
+        Ok(h)
+    } else {
+        Err(HealthError::Malformed)
     }
 }
 
@@ -239,11 +245,25 @@ fn read_frame(fd: &OwnedFd, deadline: Instant) -> Result<Vec<u8>, HealthError> {
     }
 }
 
-fn query(fixture: &Fixture<'_>, peer: Pid) -> Result<Health, HealthError> {
+fn exchange(fixture: &Fixture<'_>, peer: Pid) -> Result<Vec<u8>, HealthError> {
     let deadline = Instant::now() + Duration::from_secs(1);
     let fd = connect_fixture(fixture, peer, deadline)?;
     send_health(&fd, deadline)?;
-    decode(&read_frame(&fd, deadline)?)
+    read_frame(&fd, deadline)
+}
+
+fn query(fixture: &Fixture<'_>, peer: Pid) -> Result<Health, HealthError> {
+    decode(&exchange(fixture, peer)?)
+}
+
+// The capacity projection validates its fields independently: a partial
+// authenticated reply can still prove exhaustion. The strict health test
+// above continues to validate the entire canonical Broker response.
+pub(super) fn capacity_payload(
+    fixture: &Fixture<'_>,
+    peer: Pid,
+) -> Result<serde_json::Value, HealthError> {
+    decode_reply(&exchange(fixture, peer)?)
 }
 
 #[test]

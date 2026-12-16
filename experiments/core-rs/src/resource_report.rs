@@ -38,9 +38,9 @@ const READ: OFlags = OFlags::RDONLY
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
 pub(super) struct ResourceReport {
-    cpu_slots: Option<f64>,
-    memory_bytes: Option<u64>,
-    disk_bytes: Option<u64>,
+    pub(super) cpu_slots: Option<f64>,
+    pub(super) memory_bytes: Option<u64>,
+    pub(super) disk_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
