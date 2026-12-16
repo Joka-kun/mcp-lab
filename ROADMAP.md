@@ -79,6 +79,8 @@ private operator journal holds deployment receipts and rollback details.
   allowing one standard worker when at least one CPU is available.
 - [x] Estimate additional Worker slots by approved profile in an optional
   queue view, distinguishing missing observations from exhausted resources.
+- [x] Record validated limits and launcher timing in existing private Broker
+  audit rows without changing Worker admission or inferring resource usage.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
 - [x] Specify when a CPU-wide job can pause queue refills. The default of

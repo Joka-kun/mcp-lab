@@ -139,6 +139,26 @@ Threats and the controls that answer them:
   check-record-register sequence is atomic under the service lock, so two
   concurrent starts sharing a key can never both launch.
 
+## Worker launcher baseline
+
+When the Docker launcher returns a result for a new, non-cancelled Broker
+attempt, the existing private `worker.start` audit row includes a
+`worker_launcher_baseline` detail. It links the Worker ID to the verified
+staged Git HEAD and tree, validated limits passed to the launcher, and
+observed state and exit code. This records a launcher attempt, not proof
+that a container ran: the Docker CLI can fail before creating one.
+`launcher_elapsed_ms` is monotonic time around the launcher, including its
+own Docker setup and cleanup. It excludes Broker admission, checkout staging
+and persistence, which the existing request `duration_ms` still includes.
+Duplicate starts, refused requests, cancelled workers and launcher exceptions
+do not add timing samples. No commands, paths or Worker output are added to
+the sample, and the Broker and MCP responses are unchanged.
+
+The limits are requested bounds, not measured CPU or RAM usage or proof
+that a rootless daemon applied every controller. An exit code is not proof
+of an OOM kill or a timeout. This diagnostic adds no daemon calls or
+resource-selection policy.
+
 ## Rootless Docker re-qualification (2026-12-07) and the execution-model decision
 
 Rootless Docker was re-qualified on the verification host (Ubuntu 24.04,
