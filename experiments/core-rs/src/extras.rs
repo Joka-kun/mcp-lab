@@ -52,7 +52,7 @@ use crate::{
     inventory::{workspace_by_id_or_name, workspace_for_attachment},
     native_process::{Output, bounded},
     openspec::{is_item, select},
-    openspec_native::{ReadError, SandboxRoot, run as native_run},
+    openspec_native::{ReadError, SandboxRoot, disposable_root, run as native_run},
     project_catalog::{fixture_git_command, git_oid, python_git_lines},
     project_name::name,
 };
@@ -829,15 +829,16 @@ pub(super) fn openspec_instructions(
     } else if request.change.is_some() {
         return Err("the create instruction does not accept a change name".into());
     }
-    let output = native_run(
-        fixture,
-        SandboxRoot::Selected(
-            select(fixture, &request.workspace_id)
-                .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
-                .ok_or("OpenSpec is not initialized")?,
-        ),
-        &words,
-    )?;
+    let root = match select(fixture, &request.workspace_id)
+        .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+    {
+        Some(selected) => SandboxRoot::Selected(selected),
+        // Parity with the Python instructions path: an uninitialized
+        // workspace scaffolds a disposable private root for "create".
+        None if request.artifact == "create" => SandboxRoot::Scaffold(disposable_root(fixture)?),
+        None => return Err("OpenSpec is not initialized".into()),
+    };
+    let output = native_run(fixture, root, &words)?;
     Payload::object(output)
 }
 

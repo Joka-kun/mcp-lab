@@ -363,7 +363,7 @@ pub(super) enum SandboxRoot {
     Scaffold(PathBuf),
 }
 
-fn disposable_root(fixture: &Fixture<'_>) -> Result<PathBuf, ReadError> {
+pub(super) fn disposable_root(fixture: &Fixture<'_>) -> Result<PathBuf, ReadError> {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
     let mut suffix = [0; 8];
     getrandom::fill(&mut suffix).map_err(|_| ReadError::Start)?;
