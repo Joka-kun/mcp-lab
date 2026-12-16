@@ -772,19 +772,68 @@ class CodebaseReceiptTests(unittest.TestCase):
         })
         self.assertFalse((self.product / ".state").exists())
 
+    def remove_scout_reap_lock(self):
+        runtime = Path(_env(self.product, self.workspace)["CBM_RUNTIME_DIR"])
+        if not runtime.is_relative_to(self.product):
+            self.addCleanup(shutil.rmtree, runtime)
+        path = runtime / ".mcp-lab-reap.lock"
+        path.unlink()
+        return path
+
+    def test_receipt_only_status_leaves_scout_runtime_untouched(self):
+        receipt = self.index_once()
+        reap_lock = self.remove_scout_reap_lock()
+        daemon = reap_lock.parent / "cbm-daemon-fixture"
+        daemon.mkdir()
+        stale = daemon / "unused.lock"
+        stale.touch()
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()) as binary,
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot) as git,
+        ):
+            result = index_status(self.product, self.workspace_id)
+        self.assertTrue(result["fresh"])
+        self.assertEqual(result["receipt"], receipt)
+        binary.assert_called_once_with(self.product)
+        git.assert_called_once_with(self.workspace)
+        self.assertTrue(stale.exists())
+        self.assertFalse(reap_lock.exists())
+
     def test_unrecorded_coverage_path_is_stale(self):
         self.index_once()
         with (
             patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
             patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._env", side_effect=AssertionError("unrecorded path must not prepare Scout")),
             patch("mcp_lab.codebase._cbm", side_effect=AssertionError("unrecorded path must not query graph")),
         ):
             result = index_status(
                 self.product, self.workspace_id,
                 coverage_paths=("src/mcp_lab",),
             )
+            with self.assertRaisesRegex(CodebaseMemoryError, "coverage_not_recorded:src/mcp_lab"):
+                query_graph(self.product, self.workspace_id, operation="search_graph",
+                            query="component", coverage_paths=("src/mcp_lab",))
         self.assertFalse(result["fresh"])
         self.assertIn("coverage_not_recorded:src/mcp_lab", result["reasons"])
+
+    def test_covered_requests_reject_symlinked_scout_lock_before_native_call(self):
+        self.index_once()
+        self.remove_scout_reap_lock().symlink_to(self.binary)
+        paths = ("src/mcp_lab/components.py",)
+        with (
+            patch("mcp_lab.codebase._installed_binary", return_value=self.identity()),
+            patch("mcp_lab.codebase._git_snapshot", return_value=self.snapshot),
+            patch("mcp_lab.codebase._cbm") as cbm,
+            patch("mcp_lab.codebase._scout_query") as scout,
+        ):
+            with self.assertRaisesRegex(CodebaseMemoryError, "cannot safely open"):
+                index_status(self.product, self.workspace_id, coverage_paths=paths)
+            with self.assertRaisesRegex(CodebaseMemoryError, "cannot safely open"):
+                query_graph(self.product, self.workspace_id, operation="search_graph",
+                            query="component", coverage_paths=paths)
+        cbm.assert_not_called()
+        scout.assert_not_called()
 
     def test_receipt_is_scoped_to_workspace(self):
         self.index_once()
