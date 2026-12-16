@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 import threading
 import time
 from collections.abc import Iterator
@@ -10,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mcp_lab.state import _database
+from mcp_lab.state import _database, _read_database
 
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 SUBMISSION_PREFIX = ".submission-"
@@ -44,17 +46,44 @@ def _attempt_id(run: dict[str, Any]) -> str | None:
     return attempts[-1].get("id") if attempts else None
 
 
+def _legacy_run(directory: Path) -> dict[str, Any]:
+    try:
+        descriptor = os.open(directory / "run.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, encoding="utf-8") as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise ValueError("invalid legacy workflow receipt")
+            run = json.load(source)
+    except FileNotFoundError as exc:
+        raise ValueError("unknown local run") from exc
+    except OSError as exc:
+        raise ValueError("legacy workflow receipt is unavailable or unsafe") from exc
+    if not isinstance(run, dict) or run.get("id") != directory.name:
+        raise ValueError("legacy workflow ID does not match its directory")
+    attempts = run.get("attempts")
+    if not isinstance(run.get("status"), str) or not isinstance(attempts, list) or not all(
+        isinstance(attempt, dict) for attempt in attempts
+    ):
+        raise ValueError("invalid legacy workflow receipt")
+    return run
+
+
+def peek(directory: Path) -> dict[str, Any]:
+    """Prefer the SQLite record, or read its legacy receipt without importing it."""
+    with _read_database(directory.parent.parent) as db:
+        if db is not None:
+            row = db.execute("SELECT payload FROM workflow_runs WHERE id = ?", (directory.name,)).fetchone()
+            if row is not None:
+                return json.loads(row["payload"])
+    return _legacy_run(directory)
+
+
 def load(directory: Path) -> dict[str, Any]:
     with _database() as db:
         row = db.execute("SELECT payload FROM workflow_runs WHERE id = ?", (directory.name,)).fetchone()
         if row is not None:
             return json.loads(row["payload"])
-        try:
-            run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
-        except FileNotFoundError as exc:
-            raise ValueError("unknown local run") from exc
-        if run["id"] != directory.name:
-            raise ValueError("legacy workflow ID does not match its directory")
+        run = _legacy_run(directory)
         db.execute("BEGIN IMMEDIATE")
         inserted = db.execute(
             "INSERT OR IGNORE INTO workflow_runs VALUES (?, ?, ?, ?)",

@@ -1535,7 +1535,9 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         from mcp_lab import developer
 
         with developer.session_scope(session_token):
-            return developer.run_results(run_id, principal=developer.server_principal())
+            return developer.run_results(
+                run_id, principal=developer.server_principal(), can_write=access_profile == "full",
+            )
 
     @server.tool()
     @_structured_errors
