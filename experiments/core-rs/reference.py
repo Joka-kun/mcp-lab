@@ -11,8 +11,8 @@ from mcp.server import MCPServer
 
 from mcp_lab import superpowers
 from mcp_lab.projects import _project
-from mcp_lab.server import ProjectInfo, WorkspaceInfo, _workspace_info
-from mcp_lab.state import _from_row
+from mcp_lab.server import ProjectInfo, WorkspaceInfo, WorkspaceUnregisterPreviewInfo, _workspace_info
+from mcp_lab.state import _from_row, _workspace_unregister_preview
 
 server = MCPServer("MCP Lab isolated timing control")
 
@@ -35,6 +35,18 @@ def workspace_list() -> list[WorkspaceInfo]:
             "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path"
         )
         return [_workspace_info(_from_row(row)) for row in rows]
+
+
+@server.tool()
+def workspace_unregister_preview(workspace_id: str) -> WorkspaceUnregisterPreviewInfo:
+    """Preview workspace dependencies; this never changes registry or filesystem state."""
+    if not workspace_id.strip():
+        raise ValueError("workspace ID must be a non-empty string")
+    with snapshot_db() as db:
+        row = db.execute("SELECT id, name, root_path FROM workspaces WHERE id = ?", (workspace_id,)).fetchone()
+        if row is None:
+            return WorkspaceUnregisterPreviewInfo(id=workspace_id, found=False)
+        return WorkspaceUnregisterPreviewInfo(**asdict(_workspace_unregister_preview(db, row)))
 
 
 @server.tool()

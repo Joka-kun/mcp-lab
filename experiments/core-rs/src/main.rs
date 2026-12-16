@@ -24,15 +24,26 @@ type Failure = Box<dyn Error + Send + Sync>;
 #[derive(Clone, Copy)]
 enum ReadFixture {
     NoArgs(fn(&Fixture<'_>) -> Result<Payload, Failure>),
-    SkillBody,
+    OneString {
+        argument: &'static str,
+        read: fn(&Fixture<'_>, &str) -> Result<Payload, Failure>,
+    },
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 4] = [
+const DESCRIPTORS: [(&str, ReadFixture, &str); 5] = [
     (
         include_str!("../workspace_list.json"),
         ReadFixture::NoArgs(inventory::workspace_list),
         INVENTORY_ERROR,
+    ),
+    (
+        include_str!("../workspace_unregister_preview.json"),
+        ReadFixture::OneString {
+            argument: "workspace_id",
+            read: inventory::workspace_unregister_preview,
+        },
+        "Error executing tool workspace_unregister_preview",
     ),
     (
         include_str!("../project_list.json"),
@@ -46,7 +57,10 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 4] = [
     ),
     (
         include_str!("../developer_skill_read.json"),
-        ReadFixture::SkillBody,
+        ReadFixture::OneString {
+            argument: "skill_id",
+            read: skills::developer_skill_read,
+        },
         "Error executing tool developer_skill_read",
     ),
 ];
@@ -155,23 +169,22 @@ impl ServerHandler for Spike {
                 }
                 tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?))
             }
-            ReadFixture::SkillBody => {
+            ReadFixture::OneString { argument, read } => {
                 let mut args = params.arguments.unwrap_or_default();
-                if args.keys().any(|key| key != "skill_id") {
+                if args.keys().any(|key| key != argument) {
                     return Err(ErrorData::invalid_params(
-                        "developer_skill_read accepts only skill_id",
+                        format!("{} accepts only {argument}", params.name),
                         None,
                     ));
                 }
-                let Some(serde_json::Value::String(skill_id)) = args.remove("skill_id") else {
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(
-                        "developer_skill_read requires a string skill_id",
-                    )])
+                let Some(serde_json::Value::String(value)) = args.remove(argument) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                        "{} requires a string {argument}",
+                        params.name
+                    ))])
                     .into());
                 };
-                tokio::task::spawn_blocking(move || {
-                    skills::developer_skill_read(&Fixture::open(&dir)?, &skill_id)
-                })
+                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?, &value))
             }
         };
         let result = match task.await {

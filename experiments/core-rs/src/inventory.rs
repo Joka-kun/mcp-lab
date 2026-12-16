@@ -1,5 +1,7 @@
-//! Read-only projections of existing v10 workspace and project rows.
-use rusqlite::{Connection, Row};
+//! Read-only registry projections and dependency checks on v10 snapshots.
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
 
 use crate::{Failure, Payload, fixture::Fixture};
@@ -69,6 +71,88 @@ fn workspaces(db: &Connection) -> Result<Vec<WorkspaceInfo>, Failure> {
             })
         },
     )
+}
+
+#[derive(Default, Serialize)]
+struct WorkspaceUnregisterPreview<'a> {
+    id: &'a str,
+    found: bool,
+    name: Option<String>,
+    path: Option<String>,
+    path_available: Option<bool>,
+    project_references: i64,
+    queued_workflows: i64,
+    running_workflows: i64,
+    awaiting_candidate_workflows: i64,
+    can_unregister: bool,
+}
+
+pub(super) fn workspace_unregister_preview(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<Payload, Failure> {
+    if workspace_id
+        .chars()
+        .all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+    {
+        return Err("workspace ID must be a non-empty string".into());
+    }
+    let db = fixture.database()?;
+    let row = db
+        .query_row(
+            "SELECT name, root_path, (SELECT COUNT(*) FROM projects WHERE workspace_id = ?1)
+             FROM workspaces WHERE id = ?1",
+            [workspace_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((name, path, project_references)) = row else {
+        return Payload::object(WorkspaceUnregisterPreview {
+            id: workspace_id,
+            ..Default::default()
+        });
+    };
+    let path = checked_path(path)?;
+    let path_available = fixture.workspace_is_dir(Path::new(&path))?;
+    let mut preview = WorkspaceUnregisterPreview {
+        id: workspace_id,
+        found: true,
+        name: Some(name),
+        path: Some(path),
+        path_available: Some(path_available),
+        project_references,
+        ..Default::default()
+    };
+
+    // Both queries read the same operator-provided closed SQLite snapshot.
+    let mut query = db.prepare(
+        "SELECT status, COUNT(*) FROM workflow_runs
+         WHERE status IN ('queued', 'running', 'awaiting_candidate')
+           AND json_valid(payload) AND json_extract(payload, '$.workspace_id') = ?1
+         GROUP BY status",
+    )?;
+    let mut rows = query.query([workspace_id])?;
+    while let Some(row) = rows.next()? {
+        let status: String = row.get(0)?;
+        let count = row.get(1)?;
+        match status.as_str() {
+            "queued" => preview.queued_workflows = count,
+            "running" => preview.running_workflows = count,
+            "awaiting_candidate" => preview.awaiting_candidate_workflows = count,
+            _ => return Err("unexpected workflow status in snapshot".into()),
+        }
+    }
+    preview.can_unregister = preview.project_references == 0
+        && preview.queued_workflows == 0
+        && preview.running_workflows == 0
+        && preview.awaiting_candidate_workflows == 0;
+    Payload::object(preview)
 }
 
 #[derive(Serialize)]

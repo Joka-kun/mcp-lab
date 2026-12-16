@@ -50,6 +50,44 @@ impl<'a> Fixture<'a> {
         &self.root
     }
 
+    // Check exactly one registered child path, never scan or read its contents.
+    // Outside paths and links in intermediate components cannot be probed.
+    pub(super) fn workspace_is_dir(&self, path: &Path) -> Result<bool, Failure> {
+        let relative = path
+            .strip_prefix(self.path)
+            .map_err(|_| "workspace path is outside the private fixture")?;
+        let mut parts = relative.components().peekable();
+        let mut parent = None;
+        while let Some(Component::Normal(part)) = parts.next() {
+            let at = parent.as_ref().unwrap_or(&self.root.0);
+            if parts.peek().is_none() {
+                return Ok(
+                    statat(at, part, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|stat| {
+                        FileType::from_raw_mode(stat.st_mode) == FileType::Directory
+                    }),
+                );
+            }
+            // O_PATH does not read or block on a file and lets us identify a
+            // refused link without following it or probing its target.
+            let Ok(fd) = openat(
+                at,
+                part,
+                OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            ) else {
+                return Ok(false);
+            };
+            match FileType::from_raw_mode(fstat(&fd)?.st_mode) {
+                FileType::Directory => parent = Some(fd),
+                FileType::Symlink => {
+                    return Err("workspace path contains an intermediate link".into());
+                }
+                _ => return Ok(false),
+            }
+        }
+        Err("expected a registered workspace below the fixture root".into())
+    }
+
     pub(super) fn database(&self) -> Result<Connection, Failure> {
         let stat = statat(&self.root.0, DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;

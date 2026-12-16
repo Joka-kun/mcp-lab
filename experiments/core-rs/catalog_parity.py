@@ -20,7 +20,9 @@ from time import perf_counter, perf_counter_ns
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
-PORTED_TOOLS = ("workspace_list", "project_list", "developer_skills_list", "developer_skill_read")
+PORTED_TOOLS = (
+    "workspace_list", "workspace_unregister_preview", "project_list", "developer_skills_list", "developer_skill_read",
+)
 TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}
 MAX_FRAME = 1024 * 1024

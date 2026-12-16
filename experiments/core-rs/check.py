@@ -16,7 +16,7 @@ from statistics import median
 from time import perf_counter_ns
 from unittest.mock import patch
 
-from catalog_parity import PORTED_TOOLS, stdio
+from catalog_parity import PORTED_TOOLS, PROFILES, stdio
 
 from mcp_lab.projects import attach_project
 from mcp_lab.state import list_workspaces, register_workspace
@@ -27,8 +27,11 @@ RUST = HERE / "target/release/mcp-lab-core-spike"
 SNAPSHOT = "workspace-snapshot.sqlite3"
 INVENTORIES = ("workspace_list", "project_list")
 TOOLS = {name: json.loads((HERE / f"{name}.json").read_text()) for name in PORTED_TOOLS}
+CORE = [Path(sys.executable).with_name("mcp-lab"), "--root", ROOT, "server", "run"]
+PREVIEW = "workspace_unregister_preview"
+PREVIEW_ERROR = {"isError": True, "content": [{"text": f"Error executing tool {PREVIEW}", "type": "text"}]}
 COMMANDS = {
-    "core": [Path(sys.executable).with_name("mcp-lab"), "--root", ROOT, "server", "run", "--read-only"],
+    "core": [*CORE, *PROFILES["read_only"]],
     "python": [sys.executable, HERE / "reference.py"],
     "rust": [RUST],
 }
@@ -73,6 +76,60 @@ def fixture(populated=True):
         shutil.copy(source / "state.sqlite3", copy / SNAPSHOT)
         yield {"HOME": str(base), "PATH": os.defpath, "MCP_LAB_STATE_DIR": str(source),
                "MCP_LAB_SPIKE_DIR": str(copy)}
+
+
+# (path_available, project_references, queued, running, awaiting_candidate)
+PREVIEW_CASES = {
+    "Свободный": (True, 0, 0, 0, 0),
+    "attached": (True, 1, 0, 0, 0),
+    "queued": (True, 0, 2, 0, 0),
+    "running": (True, 0, 0, 1, 0),
+    "awaiting": (True, 0, 0, 0, 1),
+    "busy": (True, 1, 1, 1, 1),
+    "offline": (False, 0, 0, 0, 0),
+    "link": (False, 0, 0, 0, 0),
+    "file": (False, 0, 0, 0, 0),
+}
+
+
+@contextmanager
+def preview_fixture():
+    with tempfile.TemporaryDirectory(prefix="core-spike-preview-", dir="/tmp") as tmp:
+        base = Path(tmp).resolve()
+        source, copy = base / "registry", base / "fixture"
+        copy.mkdir(mode=0o700)
+        paths = {name: copy / "registered" / name for name in PREVIEW_CASES}
+        paths.update({"outside": base / "outside", "via-link": copy / "parent" / "nested"})
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(source)}):
+            ids = {}
+            for name, path in paths.items():
+                path.mkdir(parents=True)
+                ids[name] = register_workspace(name, path).id
+
+        paths["offline"].rmdir()
+        paths["link"].rmdir()
+        paths["link"].symlink_to(paths["Свободный"], target_is_directory=True)
+        paths["file"].rmdir()
+        paths["file"].write_text("only test data")
+        parent = paths["via-link"].parent
+        parent.rename(base / "moved-parent")
+        parent.symlink_to(base / "moved-parent", target_is_directory=True)
+        with closing(sqlite3.connect(source / "state.sqlite3")) as db:
+            db.executemany("INSERT INTO projects(id, name, workspace_id) VALUES (?, ?, ?)",
+                           [(f"fixture-{name}", name, ids[name]) for name in ("attached", "busy")])
+            rows = [
+                ("queued", "queued"), ("queued", "queued"), ("running", "running"),
+                ("awaiting", "awaiting_candidate"), ("busy", "queued"), ("busy", "running"),
+                ("busy", "awaiting_candidate"), ("Свободный", "verified"), ("Свободный", "interrupted"),
+            ]
+            db.executemany("INSERT INTO workflow_runs(id, status, payload) VALUES (?, ?, ?)",
+                           [(f"fake-{index}", status, json.dumps({"workspace_id": ids[name]}))
+                            for index, (name, status) in enumerate(rows)])
+            db.execute("INSERT INTO workflow_runs(id, status, payload) VALUES ('no-binding', 'queued', '{}')")
+            db.commit()
+        shutil.copy(source / "state.sqlite3", copy / SNAPSHOT)
+        yield {"HOME": str(base), "PATH": os.defpath, "MCP_LAB_STATE_DIR": str(source),
+               "MCP_LAB_SPIKE_DIR": str(copy)}, ids, paths
 
 
 @contextmanager
@@ -219,6 +276,68 @@ class Contract(unittest.TestCase):
                         self.assertTrue(failure["isError"])
                         self.assertNotIn(env["HOME"], json.dumps(failure))
                 self.assertEqual(inventory(env), before)
+
+
+class PreviewContract(unittest.TestCase):
+    def test_exact_preview_in_all_profiles(self):
+        with preview_fixture() as (env, ids, paths):
+            before = inventory(env)
+            rust_env = {**env, "MCP_LAB_STATE_DIR": str(Path(env["HOME"]) / "must-stay-missing")}
+            names = [*PREVIEW_CASES, "not-registered", f"queued [{ids['queued'][:8]}]"]
+            inputs = {name: {"workspace_id": ids.get(name, name)} for name in names}
+            for profile, flags in PROFILES.items():
+                with self.subTest(profile=profile):
+                    with server("core", env, [*CORE, *flags]) as (session, _):
+                        expected = {name: successful_read(session, PREVIEW, args) for name, args in inputs.items()}
+                    with server("rust", rust_env) as (session, _):
+                        for name, args in inputs.items():
+                            with self.subTest(workspace=name):
+                                result = successful_read(session, PREVIEW, args)
+                                self.assertEqual(result, expected[name])
+                                found = name in PREVIEW_CASES
+                                available, projects, queued, running, awaiting = PREVIEW_CASES.get(
+                                    name, (None, 0, 0, 0, 0))
+                                self.assertEqual(result["structuredContent"], {
+                                    "id": args["workspace_id"], "found": found,
+                                    "name": name if found else None, "path": str(paths[name]) if found else None,
+                                    "path_available": available, "project_references": projects,
+                                    "queued_workflows": queued, "running_workflows": running,
+                                    "awaiting_candidate_workflows": awaiting,
+                                    "can_unregister": found and not any((projects, queued, running, awaiting)),
+                                })
+            self.assertEqual(inventory(env), before)
+            self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
+
+    def test_preview_fails_closed_outside_the_fixture(self):
+        with preview_fixture() as (env, ids, _):
+            before = inventory(env)
+            outside = [{"workspace_id": ids[name]} for name in ("outside", "via-link")]
+            blank = {"workspace_id": " \x1c\t"}
+            with server("core", env, stderr=subprocess.DEVNULL) as (session, _):
+                for args in outside:
+                    self.assertTrue(successful_read(session, PREVIEW, args)["structuredContent"]["path_available"])
+                self.assertEqual(session.request("tools/call", call_params(PREVIEW, blank)), PREVIEW_ERROR)
+            with server("rust", env) as (session, _):
+                for args in [*outside, blank]:
+                    self.assertEqual(session.request("tools/call", call_params(PREVIEW, args)), PREVIEW_ERROR)
+                for args in ({}, {"workspace_id": 42}, {"workspace_id": None}):
+                    self.assertEqual(session.request("tools/call", call_params(PREVIEW, args)), {
+                        "isError": True, "content": [{
+                            "type": "text", "text": f"{PREVIEW} requires a string workspace_id",
+                        }],
+                    })
+                reply = session.rpc("tools/call", call_params(PREVIEW, {
+                    "workspace_id": ids["queued"], "path": env["HOME"],
+                }))
+                self.assertEqual(reply["error"]["code"], -32602)
+                denied = session.rpc("tools/call", call_params("workspace_unregister", {
+                    "workspace_id": ids["offline"], "confirm_name": "offline",
+                }))
+                self.assertEqual(denied["error"]["code"], -32602)
+                self.assertTrue(successful_read(session, PREVIEW, {
+                    "workspace_id": ids["offline"],
+                })["structuredContent"]["found"])
+            self.assertEqual(inventory(env), before)
 
 
 def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, core_command=None):
