@@ -41,23 +41,23 @@ use serde::Serialize;
 type Failure = Box<dyn Error + Send + Sync>;
 
 #[derive(Debug)]
-struct WorkspaceArgumentError(&'static str);
+struct ArgumentError(&'static str);
 
-impl std::fmt::Display for WorkspaceArgumentError {
+impl std::fmt::Display for ArgumentError {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str(self.0)
     }
 }
 
-impl std::error::Error for WorkspaceArgumentError {}
+impl std::error::Error for ArgumentError {}
 
 fn workspace_argument(
     args: &serde_json::Map<String, serde_json::Value>,
-) -> Result<&str, WorkspaceArgumentError> {
+) -> Result<&str, ArgumentError> {
     match args.get("workspace_id") {
         Some(serde_json::Value::String(id)) => Ok(id),
-        None => Err(WorkspaceArgumentError("workspace_id: Field required")),
-        _ => Err(WorkspaceArgumentError(
+        None => Err(ArgumentError("workspace_id: Field required")),
+        _ => Err(ArgumentError(
             "workspace_id: Input should be a valid string",
         )),
     }
@@ -74,6 +74,7 @@ enum FixtureTool {
     ProjectDiscover,
     ProjectAttach,
     ProjectGitBranches,
+    ProjectGitHistory,
     WorkspaceRename,
     DevSessionOpen,
     DevResults,
@@ -83,7 +84,7 @@ enum FixtureTool {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 19] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 20] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -129,6 +130,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 19] = [
         include_str!("../project_git_branches.json"),
         FixtureTool::ProjectGitBranches,
         "Error executing tool project_git_branches",
+    ),
+    (
+        include_str!("../project_git_history.json"),
+        FixtureTool::ProjectGitHistory,
+        "Error executing tool project_git_history",
     ),
     (
         include_str!("../dev_test_profiles.json"),
@@ -370,11 +376,25 @@ impl ServerHandler for Spike {
             FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
-            FixtureTool::ProjectGitBranches => tokio::task::spawn_blocking(move || {
-                let args = params.arguments.unwrap_or_default();
-                let workspace_id = workspace_argument(&args)?;
-                project_catalog::branches(&Fixture::open_rollback_snapshot(&dir)?, workspace_id)
-            }),
+            FixtureTool::ProjectGitBranches | FixtureTool::ProjectGitHistory => {
+                tokio::task::spawn_blocking(move || {
+                    let args = params.arguments.unwrap_or_default();
+                    let workspace_id = workspace_argument(&args)?;
+                    if matches!(read, FixtureTool::ProjectGitBranches) {
+                        project_catalog::branches(
+                            &Fixture::open_rollback_snapshot(&dir)?,
+                            workspace_id,
+                        )
+                    } else {
+                        let query = project_catalog::HistoryQuery::parse(&args)?;
+                        project_catalog::history(
+                            &Fixture::open_rollback_snapshot(&dir)?,
+                            workspace_id,
+                            query,
+                        )
+                    }
+                })
+            }
             FixtureTool::DevQueue | FixtureTool::DevTestProfiles => {
                 let queue_fixture = self.queue_fixture;
                 let args = params.arguments.unwrap_or_default();
@@ -503,7 +523,7 @@ impl ServerHandler for Spike {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<test_profiles::ProfileError>() {
                     format!("{unavailable}: {domain}")
-                } else if let Some(domain) = error.downcast_ref::<WorkspaceArgumentError>() {
+                } else if let Some(domain) = error.downcast_ref::<ArgumentError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {

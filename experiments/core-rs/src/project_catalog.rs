@@ -9,10 +9,11 @@ use std::{
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    Failure, Payload,
+    ArgumentError, Failure, Payload,
     fixture::{Directory, Fixture, check_workspace_id, checked_path},
     inventory::{
         project_for_workspace, projects, workspace_by_id_or_name, workspace_for_attachment,
@@ -25,6 +26,8 @@ const MAX_ENTRIES: usize = 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const GIT_OUTPUT: usize = 65_536;
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
+const PROJECT_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const PROJECT_READ_OUTPUT: usize = 512 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct Discover {
@@ -132,12 +135,15 @@ fn git_command(path: &Path, gitdir: &Directory) -> Result<Command, Failure> {
         .args([
             "--",
             "/usr/bin/git",
+            "--no-pager",
             "--no-optional-locks",
             "--no-lazy-fetch",
             "-c",
             "core.hooksPath=/dev/null",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "core.attributesFile=/dev/null",
             "-c",
         ])
         .arg(format!("safe.directory={canonical}"));
@@ -154,6 +160,8 @@ fn git_root(
         return Err("only a self-contained synthetic Git directory is supported".into());
     }
     let deadline = Instant::now() + timeout;
+    // Do not accept a symlink, hardlink or non-file as local Git config.
+    gitdir.open_file("config", PROJECT_READ_OUTPUT as u64)?;
     let fd = gitdir.fd();
     // Reject config that depends on files outside the extracted .git mount.
     // Ask Git's own config parser, with includes explicitly disabled.
@@ -205,15 +213,36 @@ fn git_root(
         return Ok(None);
     }
     let oid = tail.strip_suffix('\n').unwrap_or(tail);
-    if head
-        && matches!(oid.len(), 40 | 64)
-        && oid
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if head && git_oid(oid) {
         return Ok(Some(oid.into()));
     }
     Err("unexpected fixture Git output".into())
+}
+
+fn git_oid(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64)
+        && oid
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+// Git's legacy line projections are split using Python str.splitlines().
+fn python_git_lines(raw: &str) -> impl Iterator<Item = &str> {
+    raw.split(|c| matches!(c, '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
+        .filter(|line| {
+            !line
+                .trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+                .is_empty()
+        })
+}
+
+fn exact_git_fields<const N: usize>(line: &str, separator: char) -> Option<[&str; N]> {
+    let mut fields = line.split(separator);
+    let mut row = [""; N];
+    for field in &mut row {
+        *field = fields.next()?;
+    }
+    fields.next().is_none().then_some(row)
 }
 
 fn fixture_git_directory(fixture: &Fixture<'_>, path: &Path) -> Result<Directory, Failure> {
@@ -250,8 +279,6 @@ struct Branches<'a> {
 }
 
 const REF_FORMAT: &str = "%(refname)%09%(objectname)%09%(upstream:short)%09%(upstream:track)";
-const REF_TIMEOUT: Duration = Duration::from_secs(60);
-const REF_OUTPUT: usize = 512 * 1024;
 
 #[derive(Clone, Copy)]
 enum RefKind {
@@ -277,8 +304,13 @@ impl RefKind {
     fn read(self, path: &Path, gitdir: &Directory) -> Result<String, Failure> {
         let mut command = git_command(path, gitdir)?;
         command.args(["for-each-ref", "--format", REF_FORMAT, self.root()]);
-        let result = bounded(&mut command, &[gitdir.fd()], REF_TIMEOUT, REF_OUTPUT)
-            .map_err(|_| "bounded fixture Git ref inventory failed")?;
+        let result = bounded(
+            &mut command,
+            &[gitdir.fd()],
+            PROJECT_READ_TIMEOUT,
+            PROJECT_READ_OUTPUT,
+        )
+        .map_err(|_| "bounded fixture Git ref inventory failed")?;
         if result.returncode != 0 {
             return Err("fixture Git ref inventory failed".into());
         }
@@ -286,63 +318,213 @@ impl RefKind {
     }
 
     fn parse(self, raw: &str) -> Result<Vec<Branch<'_>>, Failure> {
-        // Match Python splitlines and whitespace for the native text protocol;
-        // a line separator embedded in a ref is not a valid projected row.
-        raw.split(
-            |c| matches!(c, '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'),
-        )
-        .filter(|line| {
-            !line
-                .trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-                .is_empty()
-        })
-        .map(|line| {
-            let mut fields = line.split('\t');
-            let (Some(reference), Some(commit), Some(upstream), Some(tracking), None) = (
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-            ) else {
-                return Err("invalid fixture Git ref inventory".into());
-            };
-            let name = reference
-                .strip_prefix(self.prefix())
-                .ok_or("invalid fixture Git ref namespace")?;
-            Ok(Branch {
-                reference,
-                name,
-                commit,
-                upstream: (!upstream.is_empty()).then_some(upstream),
-                tracking: (!tracking.is_empty()).then_some(tracking),
+        python_git_lines(raw)
+            .map(|line| {
+                let Some([reference, commit, upstream, tracking]) = exact_git_fields(line, '\t')
+                else {
+                    return Err("invalid fixture Git ref inventory".into());
+                };
+                let name = reference
+                    .strip_prefix(self.prefix())
+                    .ok_or("invalid fixture Git ref namespace")?;
+                Ok(Branch {
+                    reference,
+                    name,
+                    commit,
+                    upstream: (!upstream.is_empty()).then_some(upstream),
+                    tracking: (!tracking.is_empty()).then_some(tracking),
+                })
             })
-        })
-        .collect()
+            .collect()
     }
 }
 
-pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+fn registered_repository(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<(PathBuf, Directory), Failure> {
     check_workspace_id(workspace_id)?;
     let path = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
         .ok_or("unknown or unavailable registered workspace")?
         .path;
     let path = PathBuf::from(checked_path(path)?);
     let gitdir = fixture_git_directory(fixture, &path)?;
-    // Tracking counts traverse objects: no shared object store, even one
-    // named in an otherwise valid synthetic repository's alternates file.
+    // History and tracking counts traverse commits: no shared object store,
+    // even one named in an otherwise valid fixture's alternates file.
     if let Some(info) = gitdir.subdir("objects")?.optional_subdir("info")?
         && (info.lexists("alternates")? || info.lexists("http-alternates")?)
     {
         return Err("expected a self-contained synthetic Git object store".into());
     }
-    // A real unborn repository still has a Git top level and empty refs.
-    git_root(&path, &gitdir, false, REF_TIMEOUT)?;
+    // An unborn repository can still be a registered repository root.
+    git_root(&path, &gitdir, false, PROJECT_READ_TIMEOUT)?;
+    Ok((path, gitdir))
+}
+
+pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    let (path, gitdir) = registered_repository(fixture, workspace_id)?;
     let local = RefKind::Local.read(&path, &gitdir)?;
     let remote = RefKind::Remote.read(&path, &gitdir)?;
     Payload::object(Branches {
         local: RefKind::Local.parse(&local)?,
         remote: RefKind::Remote.parse(&remote)?,
+    })
+}
+
+const HISTORY_FORMAT: &str = "--format=%H%x1f%an%x1f%aI%x1f%s";
+const MAX_HISTORY: u16 = 200;
+
+#[derive(Serialize)]
+struct Commit<'a> {
+    sha: &'a str,
+    author: &'a str,
+    date: &'a str,
+    subject: &'a str,
+}
+
+#[derive(Serialize)]
+struct History<'a> {
+    commits: Vec<Commit<'a>>,
+    limit: u16,
+    path: Option<&'a str>,
+}
+
+pub(super) struct HistoryQuery<'a> {
+    limit: u16,
+    path: Option<&'a str>,
+}
+
+// FastMCP's Python int accepts e.g. "+010", "1_0", and "10.0".
+// Saturate only after checking grammar, so large inputs cannot wrap to an
+// allowed limit, and decimal strings with a fractional part cannot round in.
+fn string_integer(value: &str) -> Option<i16> {
+    let value = value.trim();
+    let (negative, unsigned) = match value.as_bytes().first() {
+        Some(b'-') => (true, &value[1..]),
+        Some(b'+') => (false, &value[1..]),
+        _ => (false, value),
+    };
+    let whole = if let Some((whole, fraction)) = unsigned.split_once('.') {
+        if fraction.is_empty() || fraction.bytes().any(|b| b != b'0') {
+            return None;
+        }
+        whole
+    } else {
+        unsigned
+    };
+    let mut total = 0i16;
+    for digits in whole.split('_') {
+        if digits.is_empty() {
+            return None;
+        }
+        for b in digits.bytes() {
+            if !b.is_ascii_digit() {
+                return None;
+            }
+            total = total.saturating_mul(10).saturating_add(i16::from(b - b'0'));
+        }
+    }
+    Some(if negative { -total } else { total })
+}
+
+impl<'a> HistoryQuery<'a> {
+    pub(super) fn parse(args: &'a Map<String, Value>) -> Result<Self, Failure> {
+        let path = match args.get("path") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(path)) => Some(path.as_str()),
+            _ => return Err(ArgumentError("path: Input should be a valid string").into()),
+        };
+        let limit = match args.get("limit") {
+            None => 20.,
+            Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+            Some(Value::Number(raw)) => raw
+                .as_f64()
+                .ok_or(ArgumentError("limit: Input should be a valid integer"))?,
+            Some(Value::String(raw)) => f64::from(
+                string_integer(raw)
+                    .ok_or(ArgumentError("limit: Input should be a valid integer"))?,
+            ),
+            _ => return Err(ArgumentError("limit: Input should be a valid integer").into()),
+        };
+        if limit.fract() != 0. {
+            return Err(ArgumentError("limit: Input should be a valid integer").into());
+        }
+        if !(1. ..=f64::from(MAX_HISTORY)).contains(&limit) {
+            return Err("limit must be between 1 and 200".into());
+        }
+        // Pathspec magic requiring worktree attributes isn't a query on
+        // closed commit data. Keep only the native path-only magic.
+        if path.is_some_and(|path| {
+            path.contains('\0')
+                || path.strip_prefix(":(").is_some_and(|magic| {
+                    magic.split_once(')').is_none_or(|(list, _)| {
+                        list.split(',').any(|item| {
+                            !matches!(item, "" | "top" | "literal" | "icase" | "glob" | "exclude")
+                        })
+                    })
+                })
+        }) {
+            return Err("invalid or worktree-dependent history path".into());
+        }
+        Ok(Self {
+            limit: limit as u16,
+            path,
+        })
+    }
+}
+
+pub(super) fn history(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    query: HistoryQuery<'_>,
+) -> Result<Payload, Failure> {
+    let (path, gitdir) = registered_repository(fixture, workspace_id)?;
+    let mut command = git_command(&path, &gitdir)?;
+    command
+        .args(["log", HISTORY_FORMAT, "--no-merges"])
+        .arg(format!("--max-count={}", query.limit))
+        // Observing history must not run a signature program, external diff,
+        // or a text-conversion filter from the fixture's configuration.
+        .args([
+            "--no-show-signature",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-notes",
+            "--no-use-mailmap",
+        ]);
+    if let Some(pathspec) = query.path.filter(|value| !value.is_empty()) {
+        command.args(["--", pathspec]);
+    }
+    let result = bounded(
+        &mut command,
+        &[gitdir.fd()],
+        PROJECT_READ_TIMEOUT,
+        PROJECT_READ_OUTPUT,
+    )
+    .map_err(|_| "bounded fixture Git history failed")?;
+    if result.returncode != 0 {
+        return Err("fixture Git history failed".into());
+    }
+    let commits = python_git_lines(&result.stdout)
+        .map(|line| {
+            let Some([sha, author, date, subject]) = exact_git_fields(line, '\x1f') else {
+                return Err("invalid fixture Git history");
+            };
+            if !git_oid(sha) {
+                return Err("invalid fixture Git history object ID");
+            }
+            Ok(Commit {
+                sha,
+                author,
+                date,
+                subject,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Payload::object(History {
+        commits,
+        limit: query.limit,
+        path: query.path,
     })
 }
 

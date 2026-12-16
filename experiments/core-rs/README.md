@@ -1,9 +1,9 @@
-# Rust: 19 инструментов MCP stdio на фикстуре
+# Rust: 20 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`project_git_branches`, `dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`project_git_branches`, `project_git_history`, `dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -38,6 +38,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 # Синтетический Git/SQLite, требуется тот же тестовый rootless bwrap:
 .venv/bin/python experiments/core-rs/check_project_catalog.py -v
 .venv/bin/python experiments/core-rs/check_project_git_branches.py -v
+.venv/bin/python experiments/core-rs/check_project_git_history.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
@@ -127,7 +128,18 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   нативный ответ: 512 КиБ и 60 секунд. Поддерживаются SHA-1/SHA-256,
   detached/unborn HEAD, сохранённые remote refs и upstream tracking;
   remote refs отражают только локальные данные, не текущие данные сервера.
-  Linked worktree, config includes и alternates не допускаются в фикстуре.
+  Linked worktree, config includes, внешние объекты и ссылки на config
+  не допускаются в фикстуре.
+- `project_git_history` через тот же зарегистрированный корень Git читает
+  историю текущего HEAD без merge-коммитов, по умолчанию 20, максимум 200.
+  Необязательный фильтр получает нативный pathspec по дереву коммитов
+  (включая glob и Unicode); рабочий checkout не монтируется, фильтр по
+  рабочим атрибутам отклоняется. Проверка подписей и внешние diff/textconv
+  запрещены, вывод Git при отказе не передаётся по MCP. Действуют те же
+  ограничения 60 секунд и 512 КиБ; unborn HEAD возвращает ошибку, а
+  неизвестный путь внутри репозитория может вернуть пустую историю.
+  Показываются автор и subject из синтетических коммитов, не данные
+  remote; `project_git_remotes` не объявлен.
 - `workspace_rename` доступен только в `full` на той же явно writable v10
   фикстуре. Отказ в `read_only`, `project_management` и без opt-in происходит
   до разбора аргументов и открытия фикстуры. Rename не читает путь workspace и

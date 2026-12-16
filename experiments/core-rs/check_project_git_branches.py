@@ -24,13 +24,13 @@ SECRET = "fixture-secret-not-a-ref"
 FORMAT = "%(refname)%09%(objectname)%09%(upstream:short)%09%(upstream:track)"
 
 
-def invoke_git(base, repo, *argv):
+def invoke_git(base, repo, *argv, input=None):
     return subprocess.run(
         ["git", "-C", repo, *argv], env={
             "HOME": str(base), "PATH": os.defpath, "LC_ALL": "C.UTF-8",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
         },
-        check=True, capture_output=True, timeout=10,
+        check=True, capture_output=True, timeout=10, input=input,
     ).stdout
 
 
@@ -73,15 +73,15 @@ def tracked_fixture(base, repo):
     return root, local, remote
 
 
-class GitBranchesParity(unittest.TestCase):
-    @contextmanager
-    def paired(self, python_env, rust_env, flags):
-        with (
-            server("core", python_env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (py, _),
-            server("rust", rust_env, [RUST, *flags], stderr=subprocess.DEVNULL) as (rs, _),
-        ):
-            yield py, rs
+@contextmanager
+def paired(python_env, rust_env, flags):
+    with (
+        server("core", python_env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (py, _),
+        server("rust", rust_env, [RUST, *flags], stderr=subprocess.DEVNULL) as (rs, _),
+    ):
+        yield py, rs
 
+class GitBranchesParity(unittest.TestCase):
     def pair(self, py, rs, **args):
         left = call(py, TOOL, args)
         right = call(rs, TOOL, args)
@@ -108,7 +108,7 @@ class GitBranchesParity(unittest.TestCase):
             before = path_footprint(base)
             database_bytes = [(p, p.read_bytes()) for p in (original, writable, snapshot)]
             for role, flags in PROFILES.items():
-                with self.subTest(role=role), self.paired(py_env, rust_env, flags) as (py, rs):
+                with self.subTest(role=role), paired(py_env, rust_env, flags) as (py, rs):
                     self.assertEqual(py.list_tools()[TOOL], rs.list_tools()[TOOL])
                     with observe_fixture_open(tracked / "do-not-read.txt") as opened:
                         result = self.pair(py, rs, workspace_id=vid, ignored_extra=SECRET)
@@ -184,7 +184,7 @@ class GitBranchesParity(unittest.TestCase):
             refresh(original, snapshot)
             before = path_footprint(base)
             for role, flags in PROFILES.items():
-                with self.subTest(role=role), self.paired(py_env, rust_env, flags) as (py, rs):
+                with self.subTest(role=role), paired(py_env, rust_env, flags) as (py, rs):
                     self.assertFalse(call(py, TOOL, {"workspace_id": no_scope})["isError"])
                     self.assertEqual(call(py, TOOL, {"workspace_id": no_git}), error(TOOL))
                     with observe_fixture_open(outside_config) as opened_config:
@@ -214,7 +214,7 @@ class GitBranchesParity(unittest.TestCase):
             invalid = register(py_env, "Non-portable ref text", malformed)
             refresh(original, snapshot)
             before = path_footprint(base)
-            with self.paired(py_env, rust_env, PROFILES["full"]) as (py, rs):
+            with paired(py_env, rust_env, PROFILES["full"]) as (py, rs):
                 for wid in (wid, invalid):
                     left, right = call(py, TOOL, {"workspace_id": wid}), call(rs, TOOL, {"workspace_id": wid})
                     self.assertEqual(left, right)
