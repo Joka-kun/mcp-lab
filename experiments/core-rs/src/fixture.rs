@@ -5,10 +5,10 @@ use std::{
     fs::File,
     io::Read,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
         unix::ffi::{OsStrExt, OsStringExt},
     },
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     time::Duration,
 };
 
@@ -276,6 +276,13 @@ impl<'a> Fixture<'a> {
         Ok(())
     }
 
+    // Keep SQLite anchored to the directory inode validated by open_scoped.
+    // Re-resolving self.path after statat would allow a parent rename/symlink
+    // swap to redirect SQLite to a different database between check and open.
+    fn sqlite_path(&self, name: &str) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}/{name}", self.root.0.as_raw_fd()))
+    }
+
     pub(super) fn database(&self) -> Result<Connection, Failure> {
         self.database_with_wait(BUSY_WAIT)
     }
@@ -304,13 +311,14 @@ impl<'a> Fixture<'a> {
         };
 
         const ESCAPE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC.remove(b'/');
-        let path = self.path.join(DATABASE);
+        let path = self.sqlite_path(DATABASE);
         let encoded = percent_encode(path.as_os_str().as_bytes(), ESCAPE);
         let db = Connection::open_with_flags(
             format!("file:{encoded}?{mode}"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_URI
-                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            // SQLITE_OPEN_NOFOLLOW also rejects the /proc/self/fd directory
+            // anchor. The anchor is an already-open no-follow directory FD;
+            // both it and the checked database are private to this UID.
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
         )?;
         let wait = if self.rollback_snapshot {
             busy_wait.min(Duration::from_millis(150))
@@ -373,10 +381,9 @@ impl<'a> Fixture<'a> {
         } else {
             OpenFlags::SQLITE_OPEN_READ_ONLY
         };
-        let db = Connection::open_with_flags(
-            self.path.join(WRITABLE_DATABASE),
-            mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        // As above, use the stable directory FD. The private directory and
+        // no-follow stat/openat checks are the trust boundary for this fixture.
+        let db = Connection::open_with_flags(self.sqlite_path(WRITABLE_DATABASE), mode)?;
         if write && db.is_readonly(c"main")? {
             return Err("the v10 write fixture is read-only".into());
         }
@@ -699,5 +706,89 @@ mod tests {
         assert!(is_canonical_uuid("CAEAB876-FF96-4586-84F3-B3C28580BA17"));
         assert!(!is_canonical_uuid("caeab876ff96458684f3b3c28580ba17"));
         assert!(!is_canonical_uuid("caeab876-ff96-4586-84f3-b3c28580ba1"));
+    }
+
+    use std::os::unix::fs::PermissionsExt;
+
+    fn private_directory(path: &Path) {
+        std::fs::create_dir(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn private_database(directory: &Path, name: &str, value: &str) {
+        let path = directory.join(name);
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "user_version", SCHEMA).unwrap();
+        db.execute_batch("CREATE TABLE identity(value TEXT NOT NULL);")
+            .unwrap();
+        db.execute("INSERT INTO identity(value) VALUES (?1)", [value])
+            .unwrap();
+        drop(db);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    fn temporary_parent() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("mcp-lab-fixture-{}", uuid::Uuid::new_v4()));
+        private_directory(&path);
+        path
+    }
+
+    #[test]
+    fn read_only_database_stays_on_the_validated_directory_after_path_replacement() {
+        let parent = temporary_parent();
+        let root = parent.join("fixture");
+        private_directory(&root);
+        private_database(&root, DATABASE, "original");
+
+        let fixture = Fixture::open(&root, false).unwrap();
+        let moved = parent.join("moved");
+        std::fs::rename(&root, &moved).unwrap();
+        private_directory(&root);
+        private_database(&root, DATABASE, "replacement");
+
+        let db = fixture.database().unwrap();
+        drop(fixture);
+        let value: String = db
+            .query_row("SELECT value FROM identity", [], |row| row.get(0))
+            .unwrap();
+        drop(db);
+        std::fs::remove_dir_all(&parent).unwrap();
+
+        assert_eq!(value, "original");
+    }
+
+    #[test]
+    fn writable_database_stays_on_the_validated_directory_after_path_replacement() {
+        let parent = temporary_parent();
+        let root = parent.join("fixture");
+        private_directory(&root);
+        private_database(&root, WRITABLE_DATABASE, "original");
+
+        let fixture = Fixture::open(&root, true).unwrap();
+        let moved = parent.join("moved");
+        std::fs::rename(&root, &moved).unwrap();
+        private_directory(&root);
+        private_database(&root, WRITABLE_DATABASE, "replacement");
+
+        fixture
+            .write(|tx| {
+                tx.execute("UPDATE identity SET value = 'updated'", [])?;
+                Ok(())
+            })
+            .unwrap();
+        drop(fixture);
+
+        let original: String = Connection::open(moved.join(WRITABLE_DATABASE))
+            .unwrap()
+            .query_row("SELECT value FROM identity", [], |row| row.get(0))
+            .unwrap();
+        let replacement: String = Connection::open(root.join(WRITABLE_DATABASE))
+            .unwrap()
+            .query_row("SELECT value FROM identity", [], |row| row.get(0))
+            .unwrap();
+        std::fs::remove_dir_all(&parent).unwrap();
+
+        assert_eq!(original, "updated");
+        assert_eq!(replacement, "replacement");
     }
 }
