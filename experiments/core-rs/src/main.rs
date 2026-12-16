@@ -221,15 +221,19 @@ impl Payload {
     }
 
     fn rows<T: Serialize>(rows: Vec<T>) -> Result<Self, Failure> {
-        Ok(Self {
-            text: rows
-                .iter()
-                .map(serde_json::to_string_pretty)
-                .collect::<Result<_, _>>()?,
-            structured: serde_json::json!({"result": rows}),
-        })
+        // Build the structured payload once and derive each pretty line from it.
+        let structured = serde_json::json!({"result": rows});
+        let text: Vec<String> = structured["result"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .map(serde_json::to_string_pretty)
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Self { text, structured })
     }
-
     fn into_result(self) -> CallToolResult {
         let mut result =
             CallToolResult::success(self.text.into_iter().map(ContentBlock::text).collect());
