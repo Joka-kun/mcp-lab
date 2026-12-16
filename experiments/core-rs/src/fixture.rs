@@ -661,6 +661,10 @@ pub(super) fn is_canonical_uuid(value: &str) -> bool {
         })
 }
 
+pub(super) fn is_lowercase_canonical_uuid(value: &str) -> bool {
+    is_canonical_uuid(value) && !value.bytes().any(|byte| byte.is_ascii_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,6 +759,16 @@ mod tests {
         std::fs::remove_dir_all(&parent).unwrap();
 
         assert_eq!(value, "original");
+    }
+
+    #[test]
+    fn lowercase_canonical_uuid_is_stricter_than_uuid_shape() {
+        assert!(is_lowercase_canonical_uuid(
+            "caeab876-ff96-4586-84f3-b3c28580ba17"
+        ));
+        assert!(!is_lowercase_canonical_uuid(
+            "CAEAB876-FF96-4586-84F3-B3C28580BA17"
+        ));
     }
 
     #[test]
