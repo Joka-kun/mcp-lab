@@ -2,6 +2,10 @@
 
 Updated 2026-12-16 · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md)
 
+## Оптимизация горячих путей (текущая сессия)
+
+Добавлены три безопасных оптимизации без изменения семантики: (1) миграция схемы до v10 — частичный индекс `workflow_runs_workspace` по `json_extract(payload,'$.workspace_id')` и индекс `workflow_events_run(run_id, sequence)`, превращающие полные сканы `dev_queue` и unregister-preview в seek-и (создание индексов защищено проверкой существования таблиц для частичных БД); (2) мемоизация `_load_test_profiles` в `developer.py` по ключу `(raw JSON, default profile env)` — уранённый разбор и валидация профилей на каждый dev-вызов; (3) мемоизация бюджетов на цикл диспетчеризации в `orchestrator.py` — отложенные раны больше не перечитываются из SQLite каждый цикл. Тесты миграции схемы обновлены с `user_version==9` на `10`. Полный набор: 1160 тестов, 9 предсуществующих ошибок импорта окружения, моих регрессий нет.
+
 ## Current milestone · 0.3.0
 
 - [x] Agent workspace context, task dependencies and bounded code navigation.
