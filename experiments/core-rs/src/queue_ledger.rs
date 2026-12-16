@@ -144,25 +144,55 @@ fn read_in(db: &Connection) -> Result<Snapshot, Error> {
     })
 }
 
+// Preserve the fast reverse walk for ordinary tails. If one run dominates
+// the tail, use the existing (run_id, sequence) index to skip duplicate events.
+const RECENT_EVENT_SCAN: usize = 1024;
+const DISTINCT_RECENT: &str = "WITH RECURSIVE ids(id) AS (
+    SELECT MIN(run_id) FROM workflow_events
+    UNION ALL
+    SELECT (SELECT run_id FROM workflow_events WHERE run_id > ids.id
+            ORDER BY run_id LIMIT 1) FROM ids WHERE id IS NOT NULL
+) SELECT id FROM ids WHERE id IS NOT NULL
+  ORDER BY (SELECT MAX(sequence) FROM workflow_events WHERE run_id=ids.id) DESC
+  LIMIT 10";
+
 fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
     let mut ids = Vec::with_capacity(RECENT_RUNS);
     let mut steps = 0;
-    for sql in [
+    let mut dense_tail = false;
+    for (phase, sql) in [
         "SELECT run_id FROM workflow_events ORDER BY sequence DESC",
+        DISTINCT_RECENT,
         "SELECT id FROM workflow_runs ORDER BY rowid DESC",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if phase == 1 {
+            if !dense_tail {
+                continue;
+            }
+            ids.clear();
+        }
         let mut query = db.prepare(sql)?;
         let mut rows = query.query([])?;
+        let mut scanned = 0;
         while ids.len() < RECENT_RUNS {
             let Some(row) = rows.next()? else { break };
             // Repeated events need no owned String. Only materialize IDs
             // entering the bounded result; row.get retains the type/UTF-8 checks.
-            if let ValueRef::Text(bytes) = row.get_ref(0)?
-                && ids.iter().any(|id: &String| id.as_bytes() == bytes)
-            {
-                continue;
+            let repeated = matches!(row.get_ref(0)?, ValueRef::Text(bytes)
+                if ids.iter().any(|id: &String| id.as_bytes() == bytes));
+            if !repeated {
+                ids.push(row.get(0)?);
             }
-            ids.push(row.get(0)?);
+            if phase == 0 {
+                scanned += 1;
+                if scanned == RECENT_EVENT_SCAN {
+                    dense_tail = true;
+                    break;
+                }
+            }
         }
         drop(rows);
         steps += query.get_status(StatementStatus::VmStep);
@@ -273,6 +303,7 @@ fn repeated_events_keep_unique_order_and_fallback_ids() {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(
         "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+         CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
          CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);
          INSERT INTO workflow_runs VALUES ('fallback-old'), ('a'), ('fallback-new'), ('b');
          INSERT INTO workflow_events(run_id) VALUES ('b'), ('a');
@@ -287,4 +318,33 @@ fn repeated_events_keep_unique_order_and_fallback_ids() {
     db.execute("INSERT INTO workflow_events(run_id) VALUES (x'ff')", [])
         .unwrap();
     assert!(latest_ids(&db).is_err());
+}
+
+#[test]
+fn dense_tail_skips_duplicates_and_preserves_receipt_fallback() {
+    fn cost(duplicates: u32) -> (Vec<String>, i32) {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+             CREATE INDEX workflow_events_run ON workflow_events(run_id, sequence);
+             CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);
+             INSERT INTO workflow_runs VALUES ('receipt-a'), ('receipt-b');
+             INSERT INTO workflow_events(run_id) VALUES ('old'), ('new'), ('old');",
+        )
+        .unwrap();
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO workflow_events(run_id) SELECT 'new' FROM n",
+            [duplicates],
+        )
+        .unwrap();
+        latest_ids(&db).unwrap()
+    }
+    let short = cost(4);
+    let dense = cost(24_000);
+    let larger = cost(120_000);
+    assert_eq!(short.0, ["new", "old", "receipt-b", "receipt-a"]);
+    assert_eq!(dense.0, short.0);
+    assert_eq!(larger, dense, "indexed fallback must skip repeated events");
+    assert!(dense.1 < 10_000);
 }
