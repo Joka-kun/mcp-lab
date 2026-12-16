@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
     Failure, Payload,
     fixture::{Directory, Fixture, checked_path},
-    inventory::{project_for_workspace, projects},
+    inventory::{project_for_workspace, projects, workspace_for_attachment},
     native_process::bounded,
     project_name::{fold, name, query},
 };
@@ -328,25 +328,7 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
         if !root.same_directory(&current)? || !gitdir.same_directory(&current.subdir(".git")?)? {
             return Err("fixture Git root changed during attachment".into());
         }
-        let existing: Option<String> = tx
-            .query_row(
-                "SELECT id FROM workspaces WHERE root_path = ?1",
-                [&path],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let workspace_id = match existing {
-            Some(id) => id,
-            None => {
-                let id = Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO workspaces(id, name, name_key, root_path, created_at)
-                     VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))",
-                    params![id, display_name, name_key, path],
-                )?;
-                id
-            }
-        };
+        let workspace_id = workspace_for_attachment(tx, &path, &display_name, &name_key)?.id;
         if let Some(anchor) = anchor {
             tx.execute(
                 "INSERT INTO workspace_bindings(workspace_id, git_anchor) VALUES (?1, ?2)

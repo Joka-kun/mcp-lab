@@ -1,8 +1,9 @@
 //! Workspace metadata and registry projections on private v10 fixtures.
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
     Failure, Payload,
@@ -58,16 +59,147 @@ fn workspace_label(id: &str, name: &str) -> String {
     format!("{name} [{id:.8}]")
 }
 
+#[derive(Serialize)]
+pub(super) struct Workspace {
+    // The operator CLI uses Python's sorted JSON, without an MCP label.
+    created_at: String,
+    pub(super) id: String,
+    name: String,
+    path: String,
+}
+
+fn workspace_record(row: &Row<'_>) -> rusqlite::Result<Workspace> {
+    Ok(Workspace {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        path: row.get(2)?,
+        created_at: row.get(3)?,
+    })
+}
+
 fn workspace_row(row: &Row<'_>) -> Result<WorkspaceInfo, Failure> {
-    let id: String = row.get(0)?;
-    let name: String = row.get(1)?;
+    let Workspace {
+        id,
+        name,
+        path,
+        created_at,
+    } = workspace_record(row)?;
     Ok(WorkspaceInfo {
         label: workspace_label(&id, &name),
         id,
         name,
-        path: checked_path(row.get(2)?)?,
-        created_at: row.get(3)?,
+        path: checked_path(path)?,
+        created_at,
     })
+}
+
+#[derive(Clone, Copy)]
+enum Registration {
+    Operator,
+    ProjectAttachment,
+}
+
+#[derive(Debug)]
+struct RegisterError(&'static str);
+
+impl std::fmt::Display for RegisterError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.0)
+    }
+}
+
+impl std::error::Error for RegisterError {}
+
+fn register(
+    tx: &Transaction<'_>,
+    path: &str,
+    display: &str,
+    name_key: &str,
+    caller: Registration,
+) -> Result<Workspace, Failure> {
+    if let Some(record) = tx
+        .query_row(
+            "SELECT id, name, root_path, created_at FROM workspaces WHERE root_path = ?1",
+            [path],
+            workspace_record,
+        )
+        .optional()?
+    {
+        if matches!(caller, Registration::Operator) && fold(&record.name) != name_key {
+            return Err(
+                RegisterError("workspace path is already registered under another name").into(),
+            );
+        }
+        // The MCP attachment may give its project a different name. It
+        // does not change or re-register the operator's workspace.
+        return Ok(record);
+    }
+    if tx
+        .query_row(
+            "SELECT 1 FROM workspaces WHERE name_key = ?1",
+            [name_key],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some()
+    {
+        return Err(RegisterError("workspace name is already in use").into());
+    }
+    Ok(tx.query_row(
+        "INSERT INTO workspaces(id, name, name_key, root_path, created_at)
+         VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))
+         RETURNING id, name, root_path, created_at",
+        params![Uuid::new_v4().to_string(), display, name_key, path],
+        workspace_record,
+    )?)
+}
+
+pub(super) fn workspace_for_attachment(
+    tx: &Transaction<'_>,
+    path: &str,
+    display: &str,
+    name_key: &str,
+) -> Result<Workspace, Failure> {
+    register(tx, path, display, name_key, Registration::ProjectAttachment)
+}
+
+pub(super) fn workspace_add(
+    fixture: &Fixture<'_>,
+    supplied_name: &str,
+    requested: &Path,
+) -> Result<Workspace, &'static str> {
+    let (canonical, directory) = fixture.operator_workspace(requested)?;
+    let (display, key) = name(supplied_name).map_err(|error| error.0)?;
+    fixture
+        .write(|tx| {
+            let changed = || RegisterError("workspace path changed before registration");
+            let current = fixture
+                .workspace_directory(Path::new(&canonical))
+                .map_err(|_| changed())?
+                .ok_or_else(changed)?;
+            if !directory.same_directory(&current)? {
+                return Err(changed().into());
+            }
+            register(tx, &canonical, &display, &key, Registration::Operator)
+        })
+        .map_err(|error| {
+            if let Some(error) = error.downcast_ref::<RegisterError>() {
+                error.0
+            } else if error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(rusqlite::Error::sqlite_error_code)
+                .is_some_and(|code| {
+                    matches!(
+                        code,
+                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                    )
+                })
+            {
+                "database is locked"
+            } else {
+                "workspace add requires a pre-created owner-only writable v10 fixture"
+            }
+        })
 }
 
 pub(super) const RENAME_ARGUMENTS: [&str; 3] = ["workspace_id", "name", "confirm_name"];

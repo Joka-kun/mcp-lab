@@ -1,11 +1,12 @@
 //! The one filesystem boundary for disposable operator-selected fixtures.
 use std::{
-    ffi::OsStr,
+    collections::VecDeque,
+    ffi::{OsStr, OsString},
     fs::File,
     io::Read,
     os::{
         fd::{AsFd, BorrowedFd, OwnedFd},
-        unix::ffi::OsStrExt,
+        unix::ffi::{OsStrExt, OsStringExt},
     },
     path::{Component, Path},
     time::Duration,
@@ -14,7 +15,7 @@ use std::{
 use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use rustix::{
-    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, statat},
+    fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, readlinkat, statat},
     io::Errno,
     process::getuid,
 };
@@ -159,6 +160,115 @@ impl<'a> Fixture<'a> {
         Ok(parent)
     }
 
+    // Only the operator CLI may resolve aliases. Read each chosen link
+    // through its O_PATH FD and interpret it relative to this fixture;
+    // a no-follow walk never opens a file or resolves a path outside it.
+    pub(super) fn operator_workspace(
+        &self,
+        requested: &Path,
+    ) -> Result<(String, Directory), &'static str> {
+        const SCOPE: &str = "workspace path must stay below the private fixture root";
+        const RESOLVE: &str = "workspace path must exist and resolve safely";
+        const MAX_LINKS: usize = 40;
+        const MAX_STEPS: usize = 512;
+        const MAX_PATH_BYTES: usize = 4096;
+
+        enum Step {
+            Up,
+            Down(String),
+        }
+        fn steps(path: &Path) -> Result<VecDeque<Step>, &'static str> {
+            path.components()
+                .filter_map(|part| match part {
+                    Component::Normal(name) => Some(
+                        name.to_str()
+                            .map(|name| Step::Down(name.to_owned()))
+                            .ok_or(RESOLVE),
+                    ),
+                    Component::ParentDir => Some(Ok(Step::Up)),
+                    Component::CurDir => None,
+                    _ => Some(Err(SCOPE)),
+                })
+                .collect()
+        }
+        if !requested.is_absolute() {
+            return Err("workspace path must be absolute");
+        }
+        if requested == Path::new("/") {
+            return Err("filesystem root cannot be registered as a workspace");
+        }
+        if requested.as_os_str().as_bytes().len() > MAX_PATH_BYTES {
+            return Err(RESOLVE);
+        }
+        let mut pending = steps(requested.strip_prefix(self.path).map_err(|_| SCOPE)?)?;
+        let mut visited = Vec::new();
+        let mut links = 0;
+        for _ in 0..MAX_STEPS {
+            let Some(step) = pending.pop_front() else {
+                let mut canonical = self.path.to_path_buf();
+                for (name, _) in &visited {
+                    canonical.push(name);
+                }
+                let (_, dir) = visited.pop().ok_or(SCOPE)?;
+                if canonical.as_os_str().as_bytes().len() > MAX_PATH_BYTES {
+                    return Err(RESOLVE);
+                }
+                return Ok((
+                    canonical
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| RESOLVE)?,
+                    dir,
+                ));
+            };
+            let Step::Down(name) = step else {
+                visited.pop().ok_or(SCOPE)?;
+                continue;
+            };
+            let parent = visited.last().map_or(&self.root, |(_, dir)| dir);
+            let fd = parent.entry_fd(&name).map_err(|_| RESOLVE)?;
+            let info = fstat(&fd).map_err(|_| RESOLVE)?;
+            match FileType::from_raw_mode(info.st_mode) {
+                FileType::Directory => visited.push((name, Directory(fd))),
+                FileType::Symlink if links < MAX_LINKS => {
+                    links += 1;
+                    let raw = readlinkat(&fd, "", Vec::new()).map_err(|_| RESOLVE)?;
+                    let bytes = raw.into_bytes();
+                    if bytes.len() > MAX_PATH_BYTES {
+                        return Err(RESOLVE);
+                    }
+                    let target = std::path::PathBuf::from(OsString::from_vec(bytes));
+                    let target = if target.is_absolute() {
+                        visited.clear();
+                        target.strip_prefix(self.path).map_err(|_| SCOPE)?
+                    } else {
+                        target.as_path()
+                    };
+                    let mut link = steps(target)?;
+                    link.append(&mut pending);
+                    pending = link;
+                }
+                FileType::Symlink => return Err(RESOLVE),
+                _ if pending.is_empty() => {
+                    return Err("workspace path must be an existing directory");
+                }
+                _ => return Err(RESOLVE),
+            }
+        }
+        Err(RESOLVE)
+    }
+
+    fn require_rollback_header(&self, name: &str) -> Result<(), Failure> {
+        let mut header = [0u8; 20];
+        self.root
+            .open_checked_file(name, MAX_SNAPSHOT, true)?
+            .read_exact(&mut header)?;
+        if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
+            return Err(FixtureSchemaError::Rollback.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn database(&self) -> Result<Connection, Failure> {
         self.database_with_wait(BUSY_WAIT)
     }
@@ -186,13 +296,7 @@ impl<'a> Fixture<'a> {
             // SQLite immutable mode ignores writers' locks. Queue reads
             // use a real read-only rollback reader, and reject a WAL header
             // even if its sidecars were removed (ro WAL can create sidecars).
-            let mut header = [0u8; 20];
-            self.root
-                .open_checked_file(DATABASE, MAX_SNAPSHOT, true)?
-                .read_exact(&mut header)?;
-            if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
-                return Err("expected a closed rollback snapshot".into());
-            }
+            self.require_rollback_header(DATABASE)?;
             "mode=ro"
         } else {
             // Older immutable tests do not change or replace their snapshots.
@@ -263,6 +367,9 @@ impl<'a> Fixture<'a> {
                 Err(error) => return Err(error.into()),
             }
         }
+        // Even a read-only SQLite connect could create WAL sidecars. Do not
+        // open a write adapter on a different journal format in the first place.
+        self.require_rollback_header(WRITABLE_DATABASE)?;
         let mode = if write {
             OpenFlags::SQLITE_OPEN_READ_WRITE
         } else {
@@ -272,6 +379,9 @@ impl<'a> Fixture<'a> {
             self.path.join(WRITABLE_DATABASE),
             mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        if write && db.is_readonly(c"main")? {
+            return Err("the v10 write fixture is read-only".into());
+        }
         db.busy_timeout(busy_wait)?;
         db.execute_batch(
             "PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;",

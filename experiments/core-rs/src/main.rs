@@ -20,6 +20,7 @@ mod skills;
 mod test_profiles;
 mod workflow_results;
 mod workflow_runs;
+mod workspace_cli;
 mod workspace_metadata;
 
 use std::{env, error::Error, path::PathBuf};
@@ -491,7 +492,11 @@ impl ServerHandler for Spike {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
     let mut args = env::args_os().skip(1);
-    let profile = match args.next() {
+    let first = args.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new("workspace")) {
+        std::process::exit(workspace_cli::run(args));
+    }
+    let profile = match first {
         None => Profile::Full,
         Some(flag) if flag == "--read-only" => Profile::ReadOnly,
         Some(flag) if flag == "--project-management" => Profile::ProjectManagement,

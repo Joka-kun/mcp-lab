@@ -85,13 +85,26 @@ pub(super) fn query(value: &str) -> Result<String, Failure> {
     Ok(fold(value.trim_matches(python_whitespace)))
 }
 
-pub(super) fn name(value: &str) -> Result<(String, String), Failure> {
+#[derive(Debug)]
+pub(super) struct NameError(pub(super) &'static str);
+
+impl std::fmt::Display for NameError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.0)
+    }
+}
+
+impl std::error::Error for NameError {}
+
+pub(super) fn name(value: &str) -> Result<(String, String), NameError> {
     let normalized = nfc(value.trim_matches(python_whitespace));
-    if normalized.is_empty()
-        || normalized.chars().count() > 80
-        || normalized.chars().any(|c| c.is_ascii_control())
-    {
-        return Err("invalid workspace name".into());
+    if normalized.is_empty() || normalized.chars().count() > 80 {
+        return Err(NameError("workspace name must contain 1-80 characters"));
+    }
+    if normalized.chars().any(|c| c.is_ascii_control()) {
+        return Err(NameError(
+            "workspace name must not contain control characters",
+        ));
     }
     let key = fold(&normalized);
     Ok((normalized, key))
