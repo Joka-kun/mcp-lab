@@ -88,6 +88,16 @@ intentional rollback of tasks, use a separate native Beads backup. The
 `backup restore-beads` command requires a managed export, the original
 workspace ID and path, and quiesced writers.
 
+After `backup restore-beads`, pinned Beads 1.3.4 points its next native backup
+at the temporary restore copy, which MCP Lab removes. Before backing up again,
+run the pinned `bd backup init <private-destination>` for the restored store
+as its owner. Run from the registered workspace and set `BEADS_DIR` to that
+workspace's actual store: its local `.beads` or `<registry>/beads/<workspace-id>`.
+For `--beads-all`, use `<export-root>/<workspace-id>` for each restored store.
+Never use a path inside the backup bundle as the destination. Check
+`bd backup status --json` for the expected `dolt.backup_url`, then create and
+verify a new managed backup.
+
 ### Interrupted restore
 
 An interrupted restore leaves an owner-only `<registry>.restore-pending` file
