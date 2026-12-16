@@ -220,11 +220,16 @@ fn row_value(view: View, row: &Row<'_>, head: &str) -> rusqlite::Result<Value> {
     Ok(match view {
         View::Unfinished => {
             let base: Option<String> = row.get(2)?;
+            // Native checkpoints use Unix seconds; retain legacy text values.
+            let saved_at = match row.get_ref(5)? {
+                rusqlite::types::ValueRef::Text(_) => json!(row.get::<_, String>(5)?),
+                _ => json!(row.get::<_, Option<i64>>(5)?),
+            };
             json!({
                 "run_id": row.get::<_, String>(0)?, "task_id": row.get::<_, String>(3)?,
                 "status": row.get::<_, String>(1)?, "base_sha": base,
                 "stale_base": base.as_deref() != Some(head), "revision": row.get::<_, Option<i64>>(4)?.unwrap_or(0),
-                "saved_at": row.get::<_, Option<String>>(5)?, "has_draft": row.get::<_, bool>(6)?, "tool": "dev_context",
+                "saved_at": saved_at, "has_draft": row.get::<_, bool>(6)?, "tool": "dev_context",
             })
         }
         View::Candidates => {
@@ -395,6 +400,31 @@ fn rejects_unscoped_or_unbounded_cursors() {
 #[cfg(test)]
 mod view_tests {
     use super::*;
+
+    #[test]
+    fn unfinished_checkpoint_preserves_native_and_legacy_timestamps() {
+        let db = Connection::open_in_memory().unwrap();
+        for (input, expected) in [
+            (
+                rusqlite::types::Value::Integer(1797405585),
+                json!(1797405585),
+            ),
+            (
+                rusqlite::types::Value::Text("2026-01-02T03:04:05Z".into()),
+                json!("2026-01-02T03:04:05Z"),
+            ),
+            (rusqlite::types::Value::Null, Value::Null),
+        ] {
+            let value = db
+                .query_row(
+                    "SELECT 'run', 'queued', 'base', 'task', 3, ?1, 1",
+                    [input],
+                    |row| row_value(View::Unfinished, row, "base"),
+                )
+                .unwrap();
+            assert_eq!(value["saved_at"], expected);
+        }
+    }
 
     #[test]
     fn unfinished_cursor_round_trips_with_view_key() {

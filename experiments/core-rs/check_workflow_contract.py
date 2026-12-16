@@ -125,7 +125,7 @@ def workflow_fixture(*, checkout_inside_registry=False):
                        "dispatch_wait": {"reason": "beads_not_ready", "retry_after": int(time.time()) + 600}}
             pending = {"id": PENDING, "workspace_id": first.id, "status": "awaiting_candidate", "attempts": [],
                        "base_commit": head, "beads_task": "fixture-pending",
-                       "checkpoint": {"revision": 3, "saved_at": "2026-01-02T03:04:05Z",
+                       "checkpoint": {"revision": 3, "saved_at": 1797405585,
                                       "sha256": "9" * 64, "progress": "private fixture checkpoint"}}
             verified = {"id": VERIFIED, "workspace_id": first.id, "status": "verified",
                         "base_commit": head, "beads_task": "fixture-verified", "beads_attempt": "fixture-private-token",
@@ -488,6 +488,7 @@ class WorkflowContract(unittest.TestCase):
                                  [FAILED, VERIFIED, PENDING, BLOCKED])
                 self.assertTrue(first["runs"][0]["stale_base"])
                 self.assertEqual(second["runs"][0]["revision"], 3)
+                self.assertEqual(second["runs"][0]["saved_at"], 1797405585)
                 self.assertTrue(second["runs"][0]["has_draft"])
                 self.assertNotIn("private fixture checkpoint", json.dumps(second))
                 self.assertIsNone(second["next_cursor"])
