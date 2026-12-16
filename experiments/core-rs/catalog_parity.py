@@ -20,7 +20,7 @@ from time import perf_counter, perf_counter_ns
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
-PORTED_TOOLS = {"workspace_list", "project_list", "developer_skills_list"}
+PORTED_TOOLS = ("workspace_list", "project_list", "developer_skills_list", "developer_skill_read")
 TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}
 MAX_FRAME = 1024 * 1024
@@ -112,7 +112,7 @@ class Session:
                 tools[name] = tool
             cursor = response.get("nextCursor")
             if cursor is None:
-                return dict(sorted(tools.items()))
+                return tools
             require(isinstance(cursor, str) and cursor and cursor not in cursors, "invalid or repeated tools/list cursor")
             cursors.add(cursor)
             params = {"cursor": cursor}
@@ -200,8 +200,10 @@ def main():
             reference, reference_caps = servers["full"]
             for profile in ("read_only", "project_management"):
                 label = f"Python {profile}"
-                require(canonical(servers[profile]) == canonical((reference, reference_caps)),
-                        "catalog or capabilities differ from the full-access profile")
+                tools, caps = servers[profile]
+                require(list(tools) == list(reference)
+                        and canonical((tools, caps)) == canonical((reference, reference_caps)),
+                        "catalog, order or capabilities differ from the full-access profile")
             descriptors = list(reference.values())
             if args.dump_python_catalog:
                 print(json.dumps({"tools": descriptors}, ensure_ascii=False, indent=2))
@@ -209,17 +211,21 @@ def main():
 
             label = "Rust spike"
             rust, rust_caps, rust_ms = probe([args.rust.resolve()], root / "rust", args.timeout)
-            expected = set(args.expect_tool) if args.expect_tool else PORTED_TOOLS
+            expected = set(args.expect_tool or PORTED_TOOLS)
             require(set(rust) == expected, f"unexpected tool set (missing: {sorted(expected - rust.keys())}; "
                     f"extra: {sorted(rust.keys() - expected)})")
             require(expected < reference.keys(), "not a strict subset of the Python catalog")
+            require(list(rust) == [name for name in reference if name in expected],
+                    "Rust tools/list order differs from the Python subset")
             require(canonical(rust_caps) == canonical(TOOL_CAPABILITIES),
                     "Rust announced capabilities outside its tools-only scope")
             drift = [name for name in rust if canonical(rust[name]) != canonical(reference[name])]
             require(not drift, f"tool descriptors differ from Python: {', '.join(drift)}")
         print(json.dumps({
             "protocol_version": PROTOCOL,
-            "python": {"tool_count": len(reference), "catalog_sha256": hashlib.sha256(canonical(descriptors)).hexdigest(),
+            # Keep the existing order-independent fingerprint for historical runs.
+            "python": {"tool_count": len(reference), "catalog_sha256": hashlib.sha256(
+                canonical([reference[name] for name in sorted(reference)])).hexdigest(),
                        "capabilities": reference_caps, "elapsed_ms_by_profile": python_ms},
             "rust": {"tools": list(rust), "capabilities": rust_caps, "elapsed_ms": rust_ms},
             "python_only_capabilities": sorted(reference_caps.keys() - rust_caps.keys()),

@@ -1,4 +1,4 @@
-//! Metadata of the pinned, inert Git skill assets; no state or transport.
+//! The pinned, inert Git skill assets; no state or transport.
 use std::{collections::HashSet, fmt::Write as _, sync::LazyLock};
 
 use serde::{Deserialize, Serialize};
@@ -154,13 +154,17 @@ struct SkillInventory<'a> {
     skills: Vec<SkillSummary<'a>>,
 }
 
-pub(super) fn developer_skills_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
-    let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
-    let dir = fixture
+fn skill_directory(fixture: &Fixture<'_>) -> Result<Directory, Failure> {
+    fixture
         .root()
         .subdir("_vendor")?
         .subdir("superpowers")?
-        .subdir("skills")?;
+        .subdir("skills")
+}
+
+pub(super) fn developer_skills_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
+    let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
+    let dir = skill_directory(fixture)?;
     let mut skills = Vec::with_capacity(bundle.skills.len());
     for pin in &bundle.skills {
         let content = read_pinned_skill(&dir, pin)?;
@@ -177,6 +181,41 @@ pub(super) fn developer_skills_list(fixture: &Fixture<'_>) -> Result<Payload, Fa
         version: &bundle.version,
         commit: &bundle.commit,
         skills,
+    })
+}
+
+#[derive(Serialize)]
+struct SkillBody<'a> {
+    id: &'a str,
+    version: &'a str,
+    commit: &'a str,
+    blob_sha: &'a str,
+    size_bytes: usize,
+    content: String,
+    executable: bool,
+}
+
+pub(super) fn developer_skill_read(
+    fixture: &Fixture<'_>,
+    skill_id: &str,
+) -> Result<Payload, Failure> {
+    let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
+    // Only the validated manifest can choose a directory. No path is taken
+    // from the request, and the other pinned files are not opened.
+    let pin = bundle
+        .skills
+        .iter()
+        .find(|pin| pin.id == skill_id)
+        .ok_or("skill ID not pinned")?;
+    let content = read_pinned_skill(&skill_directory(fixture)?, pin)?;
+    Payload::object(SkillBody {
+        id: &pin.id,
+        version: &bundle.version,
+        commit: &bundle.commit,
+        blob_sha: &pin.blob_sha,
+        size_bytes: content.len(),
+        content,
+        executable: false,
     })
 }
 

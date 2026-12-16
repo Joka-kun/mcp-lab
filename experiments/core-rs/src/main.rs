@@ -21,24 +21,33 @@ use rmcp::{
 use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
-type ReadFixture = fn(&Fixture<'_>) -> Result<Payload, Failure>;
+#[derive(Clone, Copy)]
+enum ReadFixture {
+    NoArgs(fn(&Fixture<'_>) -> Result<Payload, Failure>),
+    SkillBody,
+}
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 3] = [
+const DESCRIPTORS: [(&str, ReadFixture, &str); 4] = [
     (
         include_str!("../workspace_list.json"),
-        inventory::workspace_list,
+        ReadFixture::NoArgs(inventory::workspace_list),
         INVENTORY_ERROR,
     ),
     (
         include_str!("../project_list.json"),
-        inventory::project_list,
+        ReadFixture::NoArgs(inventory::project_list),
         INVENTORY_ERROR,
     ),
     (
         include_str!("../developer_skills_list.json"),
-        skills::developer_skills_list,
+        ReadFixture::NoArgs(skills::developer_skills_list),
         "Error executing tool developer_skills_list",
+    ),
+    (
+        include_str!("../developer_skill_read.json"),
+        ReadFixture::SkillBody,
+        "Error executing tool developer_skill_read",
     ),
 ];
 
@@ -104,7 +113,7 @@ impl ServerHandler for Spike {
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Experimental inventory on private read-only fixtures only.")
+        .with_instructions("Experimental reads on private read-only fixtures only.")
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -135,14 +144,37 @@ impl ServerHandler for Spike {
         } = *self
             .entry(&params.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        if params.arguments.is_some_and(|args| !args.is_empty()) {
-            return Err(ErrorData::invalid_params(
-                "inventory tools take no arguments",
-                None,
-            ));
-        }
         let dir = self.dir.clone();
-        let result = match tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?)).await {
+        let task = match read {
+            ReadFixture::NoArgs(read) => {
+                if params.arguments.is_some_and(|args| !args.is_empty()) {
+                    return Err(ErrorData::invalid_params(
+                        "inventory tools take no arguments",
+                        None,
+                    ));
+                }
+                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?))
+            }
+            ReadFixture::SkillBody => {
+                let mut args = params.arguments.unwrap_or_default();
+                if args.keys().any(|key| key != "skill_id") {
+                    return Err(ErrorData::invalid_params(
+                        "developer_skill_read accepts only skill_id",
+                        None,
+                    ));
+                }
+                let Some(serde_json::Value::String(skill_id)) = args.remove("skill_id") else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        "developer_skill_read requires a string skill_id",
+                    )])
+                    .into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    skills::developer_skill_read(&Fixture::open(&dir)?, &skill_id)
+                })
+            }
+        };
+        let result = match task.await {
             Ok(Ok(payload)) => payload.into_result(),
             _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
         };

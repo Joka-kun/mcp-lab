@@ -16,7 +16,7 @@ from statistics import median
 from time import perf_counter_ns
 from unittest.mock import patch
 
-from catalog_parity import stdio
+from catalog_parity import PORTED_TOOLS, stdio
 
 from mcp_lab.projects import attach_project
 from mcp_lab.state import list_workspaces, register_workspace
@@ -26,8 +26,7 @@ ROOT = HERE.parents[1]
 RUST = HERE / "target/release/mcp-lab-core-spike"
 SNAPSHOT = "workspace-snapshot.sqlite3"
 INVENTORIES = ("workspace_list", "project_list")
-TOOLS = {name: json.loads((HERE / f"{name}.json").read_text())
-         for name in (*INVENTORIES, "developer_skills_list")}
+TOOLS = {name: json.loads((HERE / f"{name}.json").read_text()) for name in PORTED_TOOLS}
 COMMANDS = {
     "core": [Path(sys.executable).with_name("mcp-lab"), "--root", ROOT, "server", "run", "--read-only"],
     "python": [sys.executable, HERE / "reference.py"],
@@ -35,8 +34,8 @@ COMMANDS = {
 }
 
 
-def call_params(name):
-    return {"name": name, "arguments": {}}
+def call_params(name, arguments=None):
+    return {"name": name, "arguments": {} if arguments is None else arguments}
 
 
 def git(base, work, *args):
@@ -86,6 +85,8 @@ def server(kind, env, command=None, *, stderr=None):
         listed = perf_counter_ns()
         if any(tools.get(name) != descriptor for name, descriptor in TOOLS.items()):
             raise AssertionError("inventory tool descriptor drift")
+        if [name for name in tools if name in TOOLS] != list(TOOLS):
+            raise AssertionError("inventory tool order drift")
         if kind != "core" and len(tools) != len(TOOLS):
             raise AssertionError("unexpected tool surface")
         if kind != "python" and not session.list_changed:
@@ -94,8 +95,8 @@ def server(kind, env, command=None, *, stderr=None):
                         "tools": len(tools)}
 
 
-def successful_read(session, name):
-    value = session.request("tools/call", call_params(name))
+def successful_read(session, name, arguments=None):
+    value = session.request("tools/call", call_params(name, arguments))
     if value["isError"]:
         raise AssertionError(f"{name} failed")
     return value

@@ -61,6 +61,12 @@ def developer_skills_list() -> dict[str, Any]:
     return superpowers.list_skills()
 
 
+@server.tool()
+def developer_skill_read(skill_id: str) -> dict[str, Any]:
+    """Read one pinned Superpowers skill as inert UTF-8 instructions; no code is executed."""
+    return superpowers.read_skill(skill_id)
+
+
 if __name__ == "__main__":
     configure_package_fixture()
     server.run(transport="stdio")
