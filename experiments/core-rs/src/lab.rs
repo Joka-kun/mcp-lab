@@ -443,6 +443,16 @@ fn list_backups(fixture: &Fixture<'_>) -> Result<Vec<Value>, Failure> {
     Ok(items)
 }
 
+fn backup_database(content: &OwnedFd) -> Result<OwnedFd, Failure> {
+    let database_name = ["workspace-fixture-write.sqlite3", "state.sqlite3"]
+        .into_iter()
+        .find(|name| {
+            rustix::fs::statat(content, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
+        })
+        .ok_or(LabError("backup manifest or file checksums do not match"))?;
+    Ok(open_regular(content, database_name)?.into())
+}
+
 fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, Value>, Failure> {
     let bundle = resolve_backup(fixture, reference)?;
     let manifest = read_manifest(&bundle)?;
@@ -455,12 +465,7 @@ fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, V
     if inventory(&content)? != *manifest.get("files").and_then(Value::as_object).unwrap() {
         return Err(LabError("backup manifest or file checksums do not match").into());
     }
-    let database = rustix::fs::openat(
-        &content,
-        "state.sqlite3",
-        OFlags::RDONLY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
+    let database = backup_database(&content)?;
     check_database(&database)?;
     Ok(manifest)
 }
@@ -529,18 +534,7 @@ fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, F
     }
     // The bundled registry database carries the fixture's write name; fall back
     // to the canonical snapshot name for read-only fixtures.
-    let database_name = ["workspace-fixture-write.sqlite3", "state.sqlite3"]
-        .into_iter()
-        .find(|name| {
-            rustix::fs::statat(&content, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
-        })
-        .ok_or(LabError("backup manifest or file checksums do not match"))?;
-    let database = rustix::fs::openat(
-        &content,
-        database_name,
-        OFlags::RDONLY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
+    let database = backup_database(&content)?;
     check_database(&database)?;
     // Replace the live registry database and runs from the bundle; live
     // migration receipts and Beads stores stay put, matching backup.py.
@@ -754,5 +748,40 @@ mod bounded_io_tests {
             assert!(copy_tree(&src_fd, &dst_fd, "").is_err());
         }
         std::fs::remove_dir_all(&path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn backup_can_be_verified(writable: bool, database_name: &str) {
+        let root = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let db_path = root.join(database_name);
+        let db = rusqlite::Connection::open(&db_path).unwrap();
+        db.pragma_update(None, "user_version", SCHEMA_VERSION)
+            .unwrap();
+        db.execute_batch("CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES (1);")
+            .unwrap();
+        drop(db);
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let fixture = Fixture::open(&root, writable).unwrap();
+        let result = create_backup(&fixture).and_then(|backup| verify_backup(&fixture, &backup.id));
+        drop(fixture);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn writable_backup_can_be_verified() {
+        backup_can_be_verified(true, "workspace-fixture-write.sqlite3");
+    }
+
+    #[test]
+    fn canonical_backup_can_be_verified() {
+        backup_can_be_verified(false, "state.sqlite3");
     }
 }
