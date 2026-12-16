@@ -306,13 +306,6 @@ enum RefKind {
 }
 
 impl RefKind {
-    fn root(self) -> &'static str {
-        match self {
-            Self::Local => "refs/heads",
-            Self::Remote => "refs/remotes",
-        }
-    }
-
     fn prefix(self) -> &'static str {
         match self {
             Self::Local => "refs/heads/",
@@ -320,9 +313,11 @@ impl RefKind {
         }
     }
 
-    fn read(self, path: &Path, gitdir: &Directory) -> Result<String, Failure> {
+    // One bounded ref inventory covers both namespaces; parse() filters by
+    // prefix instead of launching a second Git process per namespace.
+    fn read_all(path: &Path, gitdir: &Directory) -> Result<String, Failure> {
         let mut command = git_command(path, gitdir)?;
-        command.args(["for-each-ref", "--format", REF_FORMAT, self.root()]);
+        command.args(["for-each-ref", "--format", REF_FORMAT, "refs/"]);
         let result = bounded(
             &mut command,
             &[gitdir.fd()],
@@ -338,6 +333,7 @@ impl RefKind {
 
     fn parse(self, raw: &str) -> Result<Vec<Branch<'_>>, Failure> {
         python_git_lines(raw)
+            .filter(|line| line.starts_with(self.prefix()))
             .map(|line| {
                 let Some([reference, commit, upstream, tracking]) = exact_git_fields(line, '\t')
                 else {
@@ -381,11 +377,12 @@ fn registered_repository(
 
 pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
     let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
-    let local = RefKind::Local.read(&path, &gitdir)?;
-    let remote = RefKind::Remote.read(&path, &gitdir)?;
+    let raw = RefKind::read_all(&path, &gitdir)?;
+    let local = RefKind::Local.parse(&raw)?;
+    let remote = RefKind::Remote.parse(&raw)?;
     Payload::object(Branches {
-        local: RefKind::Local.parse(&local)?,
-        remote: RefKind::Remote.parse(&remote)?,
+        local,
+        remote,
     })
 }
 
