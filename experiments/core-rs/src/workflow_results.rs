@@ -197,6 +197,23 @@ fn logs_directory(
     directory?.optional_private_subdir(&leaf).ok()?
 }
 
+fn normalized_excerpt(text: &str) -> String {
+    let mut chars = text.chars().peekable();
+    let mut excerpt = String::with_capacity(text.len().min(EXCERPT));
+    for _ in 0..EXCERPT {
+        let Some(ch) = chars.next() else { break };
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            excerpt.push('\n');
+        } else {
+            excerpt.push(ch);
+        }
+    }
+    excerpt
+}
+
 fn read_log(directory: &Directory, name: &str, tail: bool) -> Option<String> {
     let mut file = directory.open_file(name, u64::MAX).ok()?;
     let info = file.metadata().ok()?;
@@ -214,11 +231,7 @@ fn read_log(directory: &Directory, name: &str, tail: bool) -> Option<String> {
     Some(if tail {
         text.into_owned()
     } else {
-        text.replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .chars()
-            .take(EXCERPT)
-            .collect()
+        normalized_excerpt(&text)
     })
 }
 
@@ -337,4 +350,30 @@ pub(super) fn results(
         return Err(RunError::PrivateEvidence.into());
     }
     Payload::object(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalized_excerpt_matches_two_pass_reference() {
+        let reference = |text: &str| {
+            text.replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .chars()
+                .take(EXCERPT)
+                .collect::<String>()
+        };
+        for text in ["", "a\r\nb\rc\n", "\r\r\n", "Я\r\n🙂"] {
+            assert_eq!(normalized_excerpt(text), reference(text));
+        }
+        for text in [
+            format!("{}\r\nЯ", "x".repeat(EXCERPT - 1)),
+            "🙂\r\nЯ\r".repeat(EXCERPT),
+            "x".repeat(EXCERPT * 4),
+        ] {
+            assert_eq!(normalized_excerpt(&text), reference(&text));
+        }
+    }
 }
