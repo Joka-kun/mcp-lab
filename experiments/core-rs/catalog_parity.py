@@ -13,13 +13,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
-PORTED_TOOLS = {"workspace_list", "project_list"}
+PORTED_TOOLS = {"workspace_list", "project_list", "developer_skills_list"}
 TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}
 MAX_FRAME = 1024 * 1024
@@ -39,12 +40,12 @@ class Session:
     def __init__(self, process):
         self.process = process
         self.seq = 0
-        self.initialized = False
+        self.list_changed = False
         self.changed = 0
 
     def send(self, method, params, **extra):
         msg = {"jsonrpc": "2.0", "method": method, "params": params, **extra}
-        self.process.stdin.write(canonical(msg) + b"\n")
+        self.process.stdin.write(json.dumps(msg).encode() + b"\n")
         self.process.stdin.flush()
 
     def read(self):
@@ -60,12 +61,12 @@ class Session:
         return msg
 
     def notice(self, msg):
-        require(self.initialized and "id" not in msg and msg.get("method") == "notifications/tools/list_changed",
+        require(self.list_changed and "id" not in msg and msg.get("method") == "notifications/tools/list_changed",
                 "unexpected stdio message")
         self.changed += 1
         require(self.changed == 1, "duplicate tools/list_changed notification")
 
-    def request(self, method, params):
+    def rpc(self, method, params):
         self.seq += 1
         self.send(method, params, id=self.seq)
         while True:
@@ -75,8 +76,25 @@ class Session:
                 self.notice(msg)
                 continue
             require(type(msg.get("id")) is int and msg["id"] == self.seq, f"wrong response ID for {method}")
-            require("error" not in msg and isinstance(msg.get("result"), dict), f"{method} failed on stdio")
-            return msg["result"]
+            require(("result" in msg) != ("error" in msg), f"invalid {method} response")
+            return msg
+
+    def request(self, method, params):
+        msg = self.rpc(method, params)
+        require(isinstance(msg.get("result"), dict), f"{method} failed on stdio")
+        return msg["result"]
+
+    def initialize(self, name):
+        info = self.request("initialize", {
+            "protocolVersion": PROTOCOL, "capabilities": {},
+            "clientInfo": {"name": name, "version": "1"},
+        })
+        require(info.get("protocolVersion") == PROTOCOL, "negotiated MCP protocol changed")
+        caps = info.get("capabilities")
+        require(isinstance(caps, dict), "invalid server capabilities")
+        tools = caps.get("tools")
+        self.list_changed = isinstance(tools, dict) and tools.get("listChanged") is True
+        return caps
 
     def list_tools(self):
         tools = {}
@@ -101,10 +119,41 @@ class Session:
         raise ValueError("tools/list exceeded its page budget")
 
 
-def probe(command, directory, seconds):
-    def on_timeout(_signum, _frame):
-        raise TimeoutError(f"stdio discovery exceeded {seconds} s")
+    def close(self, seconds):
+        self.process.stdin.close()
+        require(self.process.wait(timeout=seconds) == 0, "server did not shut down cleanly")
+        while (msg := self.read()) is not None:
+            self.notice(msg)
+        require(self.changed == int(self.list_changed), "missing tools/list_changed notification")
 
+
+@contextmanager
+def stdio(command, env, seconds, *, cwd=None, stderr=None, shutdown_seconds=2):
+    """Bound and reap one stdio child; yield its session and spawn timestamp."""
+    def on_timeout(_signum, _frame):
+        raise TimeoutError(f"stdio exchange exceeded {seconds} s")
+
+    handler = signal.signal(signal.SIGALRM, on_timeout)
+    signal.alarm(seconds)
+    try:
+        started = perf_counter_ns()
+        with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=stderr) as proc:
+            try:
+                session = Session(proc)
+                yield session, started
+                session.close(shutdown_seconds)
+            finally:
+                signal.alarm(0)
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, handler)
+
+
+def probe(command, directory, seconds):
     directory.mkdir(mode=0o700)
     env = {
         "HOME": str(directory),
@@ -115,37 +164,11 @@ def probe(command, directory, seconds):
         "MCP_LAB_SPIKE_DIR": str(directory),
     }
     started = perf_counter()
-    handler = signal.signal(signal.SIGALRM, on_timeout)
-    signal.alarm(seconds)
-    try:
-        with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-            try:
-                session = Session(proc)
-                info = session.request("initialize", {
-                    "protocolVersion": PROTOCOL, "capabilities": {},
-                    "clientInfo": {"name": "mcp-lab-catalog-parity", "version": "1"},
-                })
-                require(info.get("protocolVersion") == PROTOCOL, "negotiated MCP protocol changed")
-                caps = info.get("capabilities")
-                tools_cap = caps.get("tools") if isinstance(caps, dict) else None
-                require(isinstance(tools_cap, dict) and tools_cap.get("listChanged") is True,
-                        "missing tools.listChanged capability")
-                session.initialized = True
-                session.send("notifications/initialized", {})
-                tools = session.list_tools()
-                proc.stdin.close()
-                while (msg := session.read()) is not None:
-                    session.notice(msg)
-                require(proc.wait(timeout=2) == 0, "server did not shut down cleanly")
-                require(session.changed == 1, "missing tools/list_changed notification")
-            finally:
-                signal.alarm(0)
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=2)
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, handler)
+    with stdio(command, env, seconds, cwd=directory) as (session, _):
+        caps = session.initialize("mcp-lab-catalog-parity")
+        require(session.list_changed, "missing tools.listChanged capability")
+        session.send("notifications/initialized", {})
+        tools = session.list_tools()
     require(not any(directory.iterdir()), "discovery unexpectedly wrote state")
     return tools, caps, round((perf_counter() - started) * 1000, 2)
 
@@ -154,7 +177,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rust", type=Path, default=HERE / "target/release/mcp-lab-core-spike")
     parser.add_argument("--expect-tool", action="append", default=[], metavar="NAME",
-                        help="also expect this explicitly ported read tool (repeatable)")
+                        help="override the default Rust catalog; repeat for each expected tool")
     parser.add_argument("--timeout", type=int, default=10, metavar="SECONDS",
                         help="deadline for each stdio session, including startup and shutdown (default: 10)")
     parser.add_argument("--dump-python-catalog", action="store_true",
@@ -186,7 +209,7 @@ def main():
 
             label = "Rust spike"
             rust, rust_caps, rust_ms = probe([args.rust.resolve()], root / "rust", args.timeout)
-            expected = PORTED_TOOLS | set(args.expect_tool)
+            expected = set(args.expect_tool) if args.expect_tool else PORTED_TOOLS
             require(set(rust) == expected, f"unexpected tool set (missing: {sorted(expected - rust.keys())}; "
                     f"extra: {sorted(rust.keys() - expected)})")
             require(expected < reference.keys(), "not a strict subset of the Python catalog")

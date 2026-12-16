@@ -4,7 +4,6 @@ import json
 import math
 import os
 import shutil
-import signal
 import sqlite3
 import stat
 import subprocess
@@ -16,6 +15,8 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
 from unittest.mock import patch
+
+from catalog_parity import stdio
 
 from mcp_lab.projects import attach_project
 from mcp_lab.state import list_workspaces, register_workspace
@@ -32,7 +33,6 @@ COMMANDS = {
     "python": [sys.executable, HERE / "reference.py"],
     "rust": [RUST],
 }
-INIT = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
 
 
 def call_params(name):
@@ -76,76 +76,26 @@ def fixture(populated=True):
                "MCP_LAB_SPIKE_DIR": str(copy)}
 
 
-def deadline(*_):
-    raise TimeoutError("stdio exchange timed out")
-
-
-class Session:
-    def __init__(self, process):
-        self.proc = process
-        self.changed = 0
-        self.seq = 0
-
-    def send(self, method, params, **extra):
-        data = {"jsonrpc": "2.0", "method": method, "params": params, **extra}
-        self.proc.stdin.write(json.dumps(data).encode() + b"\n")
-        self.proc.stdin.flush()
-
-    def rpc(self, method, params):
-        self.seq += 1
-        self.send(method, params, id=self.seq)
-        while True:
-            msg = json.loads(self.proc.stdout.readline())
-            if msg.get("jsonrpc") != "2.0":
-                raise AssertionError("invalid JSON-RPC response")
-            if msg.get("method") == "notifications/tools/list_changed":
-                self.changed += 1
-                continue
-            if msg.get("id") != self.seq:
-                raise AssertionError("unexpected response id")
-            return msg
-
-
 @contextmanager
 def server(kind, env, command=None, *, stderr=None):
-    previous = signal.signal(signal.SIGALRM, deadline)
-    signal.alarm(12)
-    start = perf_counter_ns()
-    try:
-        with subprocess.Popen(command or COMMANDS[kind], env=env,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr) as proc:
-            try:
-                session = Session(proc)
-                info = session.rpc("initialize", INIT)["result"]
-                init = perf_counter_ns()
-                if info["protocolVersion"] != INIT["protocolVersion"]:
-                    raise AssertionError("protocol mismatch")
-                session.send("notifications/initialized", {})
-                tools = session.rpc("tools/list", {})["result"]["tools"]
-                listed = perf_counter_ns()
-                if {x["name"]: x for x in tools if x["name"] in TOOLS} != TOOLS:
-                    raise AssertionError("inventory tool descriptor drift")
-                if kind != "core" and len(tools) != len(TOOLS):
-                    raise AssertionError("unexpected tool surface")
-                if kind != "python" and not info["capabilities"]["tools"].get("listChanged"):
-                    raise AssertionError("missing listChanged capability")
-                yield session, {"init_ms": (init - start) / 1e6, "list_ms": (listed - init) / 1e6,
-                                "tools": len(tools)}
-                if kind != "python" and session.changed != 1:
-                    raise AssertionError("expected exactly one list_changed notification")
-                proc.stdin.close()
-                if proc.wait(timeout=3) != 0:
-                    raise AssertionError("unclean shutdown")
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
+    with stdio(command or COMMANDS[kind], env, 12, stderr=stderr, shutdown_seconds=3) as (session, start):
+        session.initialize("check")
+        init = perf_counter_ns()
+        session.send("notifications/initialized", {})
+        tools = session.list_tools()
+        listed = perf_counter_ns()
+        if any(tools.get(name) != descriptor for name, descriptor in TOOLS.items()):
+            raise AssertionError("inventory tool descriptor drift")
+        if kind != "core" and len(tools) != len(TOOLS):
+            raise AssertionError("unexpected tool surface")
+        if kind != "python" and not session.list_changed:
+            raise AssertionError("missing listChanged capability")
+        yield session, {"init_ms": (init - start) / 1e6, "list_ms": (listed - init) / 1e6,
+                        "tools": len(tools)}
 
 
 def successful_read(session, name):
-    value = session.rpc("tools/call", call_params(name))["result"]
+    value = session.request("tools/call", call_params(name))
     if value["isError"]:
         raise AssertionError(f"{name} failed")
     return value
@@ -156,7 +106,7 @@ def sample(kind, env, warm=0, *, name="project_list", command=None):
         start = perf_counter_ns()
         value = successful_read(session, name)
         metrics["first_ms"] = (perf_counter_ns() - start) / 1e6
-        rss = Path(f"/proc/{session.proc.pid}/status").read_text().split("VmRSS:")[1]
+        rss = Path(f"/proc/{session.process.pid}/status").read_text().split("VmRSS:")[1]
         metrics["rss_kib"] = int(rss.split()[0])
         metrics["warm_ms"] = []
         for _ in range(warm):
