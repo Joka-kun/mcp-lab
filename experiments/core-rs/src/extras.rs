@@ -1052,17 +1052,27 @@ pub(super) fn project_git_inspect(
         .next()
         .ok_or("Git did not return repository metadata")?;
     let branch = if branch == "HEAD" { None } else { Some(branch) };
-    let status = git_checked(
-        &repo.root,
-        &repo.gitdir,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=normal",
-        ],
-    )?;
+    // Parity with the Python oracle: status must see the worktree, not just
+    // .git, so untracked-only and ignored-tree changes report correctly.
+    let worktree = fixture
+        .workspace_directory(&repo.root)?
+        .ok_or("unknown or unavailable registered workspace")?;
+    let mut command = fixture_git_command(&repo.root, &repo.gitdir, Some(&worktree))?;
+    command.args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+    ]);
+    let output: Result<_, Failure> = bounded(
+        &mut command,
+        &[repo.gitdir.fd(), worktree.fd()],
+        GIT_TIMEOUT,
+        GIT_OUTPUT,
+    )
+    .map_err(|_| "bounded fixture Git operation failed".into());
+    let status = output?.stdout;
     let commits = git_checked(
         &repo.root,
         &repo.gitdir,

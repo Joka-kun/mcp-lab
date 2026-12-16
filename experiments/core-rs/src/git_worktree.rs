@@ -144,7 +144,13 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
     }
     // _workspace(workspace_id, include_branch=True): toplevel, HEAD, branch.
     repository.check_status_config(std::time::Duration::from_secs(60))?;
-    let index = git(&repository, &["ls-files", "--stage"], MAX_IDENTITY, false)?;
+    // A bounded overflow must not mask status detail: skip the gitlink probe
+    // rather than erroring, mirroring the Python oracle's git_status.
+    let index = match git(&repository, &["ls-files", "--stage"], MAX_IDENTITY, false) {
+        Ok(index) => index,
+        Err(ReadError(OUTPUT_LIMIT)) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
     if index.lines().any(|line| line.starts_with("160000 ")) {
         return Err(GIT_FAILED.into());
     }
