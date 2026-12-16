@@ -586,3 +586,35 @@ fn matches_actual_queue_capacity() {
         }
     }
 }
+
+#[cfg(test)]
+mod decimal_tests {
+    use super::*;
+
+    #[test]
+    fn from_float_preserves_shortest_decimal() {
+        let zero = Decimal::from_float(0.0).unwrap();
+        assert_eq!(zero.coefficient, 0);
+        let half = Decimal::from_float(0.5).unwrap();
+        assert_eq!(half.coefficient, 5);
+        assert_eq!(half.exponent, -1);
+        let big = Decimal::from_float(1234.0).unwrap();
+        assert_eq!(big.coefficient, 1234);
+        assert_eq!(big.exponent, 0);
+    }
+
+    #[test]
+    fn from_float_rejects_negative_and_infinite() {
+        assert!(Decimal::from_float(-1.0).is_none());
+        assert!(Decimal::from_float(f64::NAN).is_none());
+        assert!(Decimal::from_float(f64::INFINITY).is_none());
+    }
+
+    #[test]
+    fn scaled_multiplies_coefficient() {
+        let base = Decimal::whole(3);
+        let scaled = base.scaled(4);
+        assert_eq!(scaled.coefficient, 12);
+        assert_eq!(scaled.exponent, 0);
+    }
+}
