@@ -197,12 +197,12 @@ pub(super) fn bounded_bytes(
     let stdout = group.child.stdout.take().ok_or(ProcessError::Io)?;
     let stderr = group.child.stderr.take().ok_or(ProcessError::Io)?;
     let streams = [stdout.as_fd(), stderr.as_fd()];
-    let mut lanes = vec![0, 1];
-    let mut fds = Vec::with_capacity(2);
+    let mut lanes = [0, 1];
+    let mut active = streams.len();
+    let mut fds = streams.map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN));
     for fd in streams {
         let flags = fcntl_getfl(fd).map_err(|_| ProcessError::Io)?;
         fcntl_setfl(fd, flags | OFlags::NONBLOCK).map_err(|_| ProcessError::Io)?;
-        fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
     }
 
     let mut exit = None;
@@ -215,7 +215,7 @@ pub(super) fn bounded_bytes(
             exit = Some(group.stop().map_err(|_| ProcessError::Io)?);
             deadline = Instant::now() + STOP_DRAIN;
         }
-        if fds.is_empty()
+        if active == 0
             && let Some(status) = exit
         {
             let [stdout, stderr] = output;
@@ -235,13 +235,13 @@ pub(super) fn bounded_bytes(
             tv_sec: 0,
             tv_nsec: POLL.min(left).subsec_nanos().into(),
         };
-        match poll(&mut fds, Some(&slice)) {
+        match poll(&mut fds[..active], Some(&slice)) {
             Ok(0) | Err(Errno::INTR) => continue,
             Ok(_) => (),
             Err(_) => return Err(ProcessError::Io),
         }
         // Check the budget on each pipe so neither stream can separately use it all.
-        for index in (0..fds.len()).rev() {
+        for index in (0..active).rev() {
             if fds[index].revents().is_empty() {
                 continue;
             }
@@ -249,8 +249,9 @@ pub(super) fn bounded_bytes(
             let length = buffer.len().min(remaining.saturating_add(1));
             match read(streams[lane], &mut buffer[..length]) {
                 Ok(0) => {
-                    fds.swap_remove(index);
-                    lanes.swap_remove(index);
+                    active -= 1;
+                    fds.swap(index, active);
+                    lanes.swap(index, active);
                 }
                 Ok(n) if n > remaining => return Err(ProcessError::OutputLimit),
                 Ok(n) => {
@@ -318,6 +319,25 @@ mod tests {
             bounded_utf8(&mut python(script), &[], Duration::from_secs(3), 2),
             Err(ProcessError::Utf8)
         ));
+    }
+
+    #[test]
+    fn keeps_remaining_stream_after_either_pipe_closes() {
+        for (closed, open) in [(1, 2), (2, 1)] {
+            let script = format!(
+                "import os; os.close({closed}); data = b'x' * 131072; \nwhile data: data = data[os.write({open}, data):]"
+            );
+            let output = bounded_bytes(&mut python(&script), &[], Duration::from_secs(3), 131072)
+                .unwrap_or_else(|error| panic!("{error:?}"));
+            assert_eq!(output.returncode, 0);
+            let (empty, filled) = if closed == 1 {
+                (output.stdout, output.stderr)
+            } else {
+                (output.stderr, output.stdout)
+            };
+            assert!(empty.is_empty());
+            assert_eq!(filled, vec![b'x'; 131072]);
+        }
     }
 
     #[test]
