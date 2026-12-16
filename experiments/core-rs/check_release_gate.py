@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from catalog_parity import HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED
+from catalog_parity import HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, verify_descriptor_files
 
 
 CLI = [sys.executable, HERE / "catalog_parity.py"]
@@ -60,6 +60,48 @@ class ReleaseGate(unittest.TestCase):
         self.assertIs(report["release_ready"], False)
         self.assertEqual(set(report["stdio_by_profile"]), set(PROFILES))
         return report
+
+    def test_descriptor_preflight_does_not_need_rust(self):
+        result = self.execute("--check-descriptors", "--rust", "/not-a-test-binary")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        counts = json.loads(result.stdout)
+        self.assertEqual(counts["descriptor_count"], len(PORTED_TOOLS))
+        self.assertGreaterEqual(counts["python_tool_count"], counts["descriptor_count"])
+        narrowed = self.execute("--check-descriptors", "--expect-tool", PORTED_TOOLS[0])
+        self.assertEqual(narrowed.returncode, 2, narrowed.stderr)
+
+    def test_descriptor_preflight_refuses_drift(self):
+        reference = {"a": {"name": "a", "inputSchema": {}},
+                     "b": {"name": "b", "inputSchema": {}}}
+        for case, message in (("schema", "descriptor files differ from Python: a"),
+                              ("name", "descriptor files differ from Python: a"),
+                              ("order", "descriptor file order"),
+                              ("duplicate", "duplicate name"),
+                              ("missing", "descriptor files differ"),
+                              ("extra", "descriptor files differ"),
+                              ("unknown", "unknown Python tools")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                names = ("a", "b")
+                for name, descriptor in reference.items():
+                    (root / f"{name}.json").write_text(json.dumps(descriptor))
+                if case == "schema":
+                    (root / "a.json").write_text(json.dumps({"name": "a"}))
+                elif case == "name":
+                    (root / "a.json").write_text(json.dumps(reference["b"]))
+                elif case == "order":
+                    names = ("b", "a")
+                elif case == "duplicate":
+                    names = ("a", "a", "b")
+                elif case == "missing":
+                    (root / "a.json").unlink()
+                elif case == "extra":
+                    (root / "c.json").write_text("{}")
+                elif case == "unknown":
+                    (root / "b.json").rename(root / "c.json")
+                    names = ("a", "c")
+                with self.assertRaisesRegex(ValueError, message):
+                    verify_descriptor_files(reference, root, names)
 
     def test_existing_subset_and_real_candidate_release_refusal(self):
         default = self.execute()

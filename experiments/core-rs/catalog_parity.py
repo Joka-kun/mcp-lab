@@ -2,6 +2,7 @@
 
 Run with the repository's Python environment after the locked Rust release build.
 Use --dump-python-catalog to extract fresh descriptors without running Rust.
+Use --check-descriptors to catch checked-in catalog drift before compiling Rust.
 Subset mode only initializes/lists. --release-gate also exercises one
 process-local capability route in all three roles. No live state or credentials.
 """
@@ -274,6 +275,21 @@ def order_matches(reference, candidate):
     return [k for k in reference if k in candidate] == [k for k in candidate if k in reference]
 
 
+def verify_descriptor_files(reference, directory=HERE, names=PORTED_TOOLS):
+    """Check the ordered, checked-in Rust descriptors against the live Python catalog."""
+    require(len(names) == len(set(names)), "duplicate name in PORTED_TOOLS")
+    expected = set(names)
+    files = {path.stem for path in directory.glob("*.json")}
+    require(files == expected, f"descriptor files differ (missing: {sorted(expected - files)}; "
+            f"extra: {sorted(files - expected)})")
+    candidate = {name: json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+                 for name in names}
+    require(expected <= reference.keys(), f"unknown Python tools: {sorted(expected - reference.keys())}")
+    require(order_matches(reference, candidate), "descriptor file order differs from the Python subset")
+    drift = differences(reference, candidate)["changed"]
+    require(not drift, f"descriptor files differ from Python: {', '.join(drift)}")
+
+
 def expected_session_smoke(profile):
     return "issuance_verified" if profile == "full" else "denial_verified"
 
@@ -322,11 +338,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dump-python-catalog", action="store_true",
                       help="emit the canonical Python tools/list result as JSON and skip Rust")
+    mode.add_argument("--check-descriptors", action="store_true",
+                      help="verify checked-in descriptors against Python without compiling or running Rust")
     mode.add_argument("--release-gate", action="store_true",
                       help="report release blockers across all stdio roles; exit 3 if not qualified")
     args = parser.parse_args()
-    if args.release_gate and args.expect_tool:
-        parser.error("--expect-tool cannot narrow the release gate")
+    if (args.release_gate or args.check_descriptors) and args.expect_tool:
+        parser.error("--expect-tool cannot narrow the selected gate")
     if not 1 <= args.timeout <= 30:
         parser.error("--timeout must be between 1 and 30 seconds")
 
@@ -356,6 +374,12 @@ def main():
             descriptors = list(reference.values())
             if args.dump_python_catalog:
                 print(json.dumps({"tools": descriptors}, ensure_ascii=False, indent=2))
+                return 0
+
+            if args.check_descriptors:
+                label = "checked-in descriptors"
+                verify_descriptor_files(reference)
+                print(json.dumps({"descriptor_count": len(PORTED_TOOLS), "python_tool_count": len(reference)}))
                 return 0
 
             if args.release_gate:
