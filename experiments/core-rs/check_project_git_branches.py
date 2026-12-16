@@ -99,6 +99,15 @@ class GitBranchesParity(unittest.TestCase):
             vid = register(py_env, "Café Straße", tracked)
             sha256 = fixture / "sha256"
             oid256 = repo_at(base, sha256, object_format="sha256")
+            # Unrelated tags must not exhaust the branch-only output budget.
+            packed = sha256 / ".git" / "packed-refs"
+            packed.write_text("# pack-refs with: sorted\n" + "".join(
+                f"{oid256} refs/tags/tag-{i:05d}\n" for i in range(9000)
+            ), encoding="ascii")
+            self.assertGreater(len(invoke_git(base, sha256, "for-each-ref", "--format", FORMAT,
+                                              "refs/")), 512 * 1024)
+            self.assertLess(len(invoke_git(base, sha256, "for-each-ref", "--format", FORMAT,
+                                           "refs/heads/", "refs/remotes/")), 512 * 1024)
             oid_id = register(py_env, "SHA256 repository", sha256)
             unborn = fixture / "unborn"
             repo_at(base, unborn, commit=False)

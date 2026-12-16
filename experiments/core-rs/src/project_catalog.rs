@@ -317,7 +317,13 @@ impl RefKind {
     // prefix instead of launching a second Git process per namespace.
     fn read_all(path: &Path, gitdir: &Directory) -> Result<String, Failure> {
         let mut command = git_command(path, gitdir)?;
-        command.args(["for-each-ref", "--format", REF_FORMAT, "refs/"]);
+        command.args([
+            "for-each-ref",
+            "--format",
+            REF_FORMAT,
+            "refs/heads/",
+            "refs/remotes/",
+        ]);
         let result = bounded(
             &mut command,
             &[gitdir.fd()],
