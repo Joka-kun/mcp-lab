@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Failure, Payload,
-    fixture::{Fixture, is_canonical_uuid},
+    fixture::{Fixture, is_lowercase_canonical_uuid},
 };
 
 const MAX_RECEIPT: u64 = 128 * 1024;
@@ -28,7 +28,7 @@ impl fmt::Display for StatusError {
 impl std::error::Error for StatusError {}
 
 pub(super) fn status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
-    if !is_canonical_uuid(workspace_id) {
+    if !is_lowercase_canonical_uuid(workspace_id) {
         return Err(StatusError::InvalidId.into());
     }
     let missing =
