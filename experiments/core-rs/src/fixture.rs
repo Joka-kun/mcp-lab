@@ -591,3 +591,31 @@ pub(super) fn is_canonical_uuid(value: &str) -> bool {
             _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_path_accepts_absolute_clean_paths() {
+        assert!(checked_path("/tmp/fixture".into()).is_ok());
+        assert!(checked_path("/a/b/c".into()).is_ok());
+    }
+
+    #[test]
+    fn checked_path_rejects_relative_and_traversal() {
+        assert!(checked_path("tmp/fixture".into()).is_err());
+        assert!(checked_path("/a/../b".into()).is_err());
+        assert!(checked_path("/a/./b".into()).is_err());
+        assert!(checked_path("/a//b".into()).is_err());
+        assert!(checked_path("/a\0b".into()).is_err());
+    }
+
+    #[test]
+    fn canonical_uuid_accepts_lowercase_v4_shape() {
+        assert!(is_canonical_uuid("caeab876-ff96-4586-84f3-b3c28580ba17"));
+        assert!(!is_canonical_uuid("CAEAB876-FF96-4586-84F3-B3C28580BA17"));
+        assert!(!is_canonical_uuid("caeab876ff96458684f3b3c28580ba17"));
+        assert!(!is_canonical_uuid("caeab876-ff96-4586-84f3-b3c28580ba1"));
+    }
+}
