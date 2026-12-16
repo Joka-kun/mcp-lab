@@ -1,5 +1,5 @@
 //! One allowlisted artifact from a registered, disposable OpenSpec fixture.
-use std::{fmt::Write as _, path::PathBuf};
+use std::path::PathBuf;
 
 use rustix::io::Errno;
 
@@ -202,10 +202,7 @@ pub(super) fn read_artifact(
         return Err("artifact is not UTF-8 text".into());
     }
     let size_bytes = data.len();
-    let mut sha256 = String::with_capacity(64);
-    for byte in Sha256::digest(&data) {
-        write!(sha256, "{byte:02x}")?;
-    }
+    let sha256 = crate::lower_hex(&Sha256::digest(&data));
     Payload::object(Artifact {
         workspace_id: &request.workspace_id,
         change,

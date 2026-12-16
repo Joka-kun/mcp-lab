@@ -1,5 +1,5 @@
 //! The pinned, inert Git skill assets; no state or transport.
-use std::{collections::HashSet, fmt::Write as _, sync::LazyLock};
+use std::{collections::HashSet, sync::LazyLock};
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -78,10 +78,7 @@ fn read_pinned_skill(dir: &Directory, pin: &SkillPin) -> Result<String, Failure>
     let mut hash = Sha1::new();
     hash.update(format!("blob {}\0", data.len()));
     hash.update(&data);
-    let mut blob = String::with_capacity(40);
-    for byte in hash.finalize() {
-        write!(blob, "{byte:02x}")?;
-    }
+    let blob = crate::lower_hex(&hash.finalize());
     if blob != pin.blob_sha {
         return Err("skill does not match the pinned Git blob identity".into());
     }

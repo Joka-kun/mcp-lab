@@ -3,10 +3,9 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use sha2::Sha256;
 
-use crate::Failure;
+use crate::{Failure, lower_hex};
 
 const INVALID: &str = "invalid or expired logical session capability";
-const HEX: &[u8; 16] = b"0123456789abcdef";
 
 type Signer = Hmac<Sha256>;
 
@@ -19,15 +18,6 @@ pub(super) struct Sessions {
 pub(super) struct Issued {
     session_id: String,
     session_token: String,
-}
-
-fn encode_hex(bytes: &[u8]) -> String {
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        result.push(char::from(HEX[usize::from(byte >> 4)]));
-        result.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    result
 }
 
 fn lower_digit(byte: u8) -> Option<u8> {
@@ -71,11 +61,11 @@ impl Sessions {
     pub(super) fn issue(&self) -> Result<Issued, Failure> {
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|_| "fixture session randomness is unavailable")?;
-        let nonce = encode_hex(&bytes);
+        let nonce = lower_hex(&bytes);
         let tag = self.signer(&nonce).finalize().into_bytes();
         Ok(Issued {
             session_id: format!("mcplab-session-{nonce}"),
-            session_token: format!("{nonce}.{}", encode_hex(&tag)),
+            session_token: format!("{nonce}.{}", lower_hex(&tag)),
         })
     }
 
@@ -111,7 +101,7 @@ mod tests {
             default_principal: "fixture-process".into(),
         };
         assert_eq!(
-            encode_hex(&sessions.signer("Hi There").finalize().into_bytes()),
+            lower_hex(&sessions.signer("Hi There").finalize().into_bytes()),
             "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
         );
         let one = sessions.issue().unwrap();

@@ -1,6 +1,6 @@
 //! Experimental Linux x86-64 OpenSpec adapter. Fixture-only, no sandbox fallback.
 use std::{
-    fmt::{self, Write as _},
+    fmt,
     fs::{File, Metadata},
     io::{Read, Seek, Write},
     os::{
@@ -279,10 +279,7 @@ fn seal(source: File, before: Identity) -> Result<Sealed, Failure> {
         sha.update(&buffer[..n]);
         sealed.write_all(&buffer[..n])?;
     }
-    let mut digest = String::with_capacity(64);
-    for byte in sha.finalize() {
-        write!(digest, "{byte:02x}")?;
-    }
+    let digest = crate::lower_hex(&sha.finalize());
     if digest != BINARY_SHA || identity(source.get_ref().metadata()?) != before {
         return Err("OpenSpec binary did not match its pin".into());
     }

@@ -43,6 +43,26 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 
+// Lowercase hexadecimal identities share the same allocation-only encoder.
+fn lower_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        result.push(char::from(HEX[usize::from(byte >> 4)]));
+        result.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn lower_hex_matches_standard_format_for_all_bytes() {
+    let bytes: Vec<u8> = (0..=u8::MAX).collect();
+    let expected: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(lower_hex(&bytes), expected);
+    assert_eq!(lower_hex(&[]), "");
+}
+
 #[derive(Debug)]
 struct ArgumentError(&'static str);
 

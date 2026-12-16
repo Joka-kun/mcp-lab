@@ -421,11 +421,7 @@ pub(super) fn read(
         return Err(ReadError("file is binary or exceeds the 256 KiB text limit").into());
     }
     let content = std::str::from_utf8(&bytes).map_err(|_| ReadError("file is not UTF-8 text"))?;
-    let mut file_sha256 = String::with_capacity(64);
-    for byte in Sha256::digest(&bytes) {
-        use std::fmt::Write;
-        write!(&mut file_sha256, "{byte:02x}")?;
-    }
+    let file_sha256 = crate::lower_hex(&Sha256::digest(&bytes));
     Payload::object(ReadFile {
         workspace_id: &repository.workspace_id,
         path: query.path,
