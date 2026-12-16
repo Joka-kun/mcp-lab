@@ -19,6 +19,21 @@ as appropriate. A recorded PR leads to checking that PR and its CI on GitHub,
 not opening another PR or assuming a merge or deployment. `dev_queue`
 remains an execution diagnostic, not another task list.
 
+On MCP interface 16 or later, use `dev_queue(workspace_id=..., view="capacity")`
+without paging to estimate how many **additional** Workers fit. The overview's
+`worker_capacity` counts standard Workers, not arbitrary profiles. This view
+compares `standard_worker_slots` with `profile_slots` for the approved IDs,
+including the workspace default. Each count assumes only that profile runs;
+do not add them together.
+
+The estimate uses the host CPU quota, free memory and disk plus the Broker's
+remaining CPU, memory, PID and Worker budgets at `sampled_at`. A zero means
+a known constraint prevents a fit; `null` means a missing or stale observation
+(`unknown_sources`). Refresh before planning. The view reserves nothing and
+cannot see all staging reservations, coordinator settings or per-container
+limits. Actual admission may be lower. Interfaces 14 and 15 have only the
+standard estimate.
+
 Use the same authenticated stdio endpoint for all registered workspaces with `mcp-lab server run`. Configure the worker once in the trusted launch environment.
 
 | Variable | Example or requirement |

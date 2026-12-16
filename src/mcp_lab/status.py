@@ -13,8 +13,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version 15 adds stale candidate preflight and explicit same-Bead rebasing.
-MCP_INTERFACE_VERSION = 15
+# Version 16 adds the opt-in workspace queue view for profile capacity.
+MCP_INTERFACE_VERSION = 16
 
 
 def current_project_root() -> Path:
