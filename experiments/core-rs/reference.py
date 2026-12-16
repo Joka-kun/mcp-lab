@@ -1,30 +1,50 @@
-"""One-tool timing control. Not a replacement for the canonical Python server."""
+"""Two-tool timing control. Not a replacement for the canonical Python server."""
 
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from mcp.server import MCPServer
 
-from mcp_lab.server import WorkspaceInfo, _workspace_info
+from mcp_lab.projects import _project
+from mcp_lab.server import ProjectInfo, WorkspaceInfo, _workspace_info
 from mcp_lab.state import _from_row
 
-server = MCPServer("MCP Lab one-tool timing control")
+server = MCPServer("MCP Lab two-tool timing control")
 
 
-@server.tool()
-def workspace_list() -> list[WorkspaceInfo]:
-    """List explicitly registered MCP Lab workspaces; this does not scan the host."""
+@contextmanager
+def snapshot_db():
     snapshot = Path(os.environ["MCP_LAB_SPIKE_DIR"]) / "workspace-snapshot.sqlite3"
     with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.row_factory = sqlite3.Row
         if db.execute("PRAGMA user_version").fetchone()[0] != 10:
             raise ValueError("unsupported schema")
+        yield db
+
+
+@server.tool()
+def workspace_list() -> list[WorkspaceInfo]:
+    """List explicitly registered MCP Lab workspaces; this does not scan the host."""
+    with snapshot_db() as db:
         rows = db.execute(
             "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path"
         )
         return [_workspace_info(_from_row(row)) for row in rows]
+
+
+@server.tool()
+def project_list() -> list[ProjectInfo]:
+    """List saved project attachments from the existing registry; no filesystem scan or network access."""
+    with snapshot_db() as db:
+        rows = db.execute(
+            "SELECT p.id, p.name, p.workspace_id, w.root_path AS path, p.repository, p.remote "
+            "FROM projects AS p LEFT JOIN workspaces AS w ON w.id = p.workspace_id "
+            "ORDER BY p.name COLLATE NOCASE, p.id"
+        )
+        return [ProjectInfo(**asdict(_project(row))) for row in rows]
 
 
 if __name__ == "__main__":

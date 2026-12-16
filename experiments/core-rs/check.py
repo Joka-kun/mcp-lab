@@ -16,20 +16,29 @@ from statistics import median
 from time import perf_counter_ns
 from unittest.mock import patch
 
+from mcp_lab.projects import attach_project
 from mcp_lab.state import list_workspaces, register_workspace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RUST = HERE / "target/release/mcp-lab-core-spike"
 SNAPSHOT = "workspace-snapshot.sqlite3"
-TOOL = json.loads((HERE / "workspace_list.json").read_text())
+TOOLS = {name: json.loads((HERE / f"{name}.json").read_text()) for name in ("workspace_list", "project_list")}
 COMMANDS = {
     "core": [Path(sys.executable).with_name("mcp-lab"), "--root", ROOT, "server", "run", "--read-only"],
     "python": [sys.executable, HERE / "reference.py"],
     "rust": [RUST],
 }
 INIT = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
-CALL = {"name": "workspace_list", "arguments": {}}
+
+
+def call_params(name):
+    return {"name": name, "arguments": {}}
+
+
+def git(base, work, *args):
+    env = {"HOME": str(base), "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    subprocess.run(["git", "-C", work, *args], env=env, check=True, timeout=5)
 
 
 @contextmanager
@@ -42,12 +51,23 @@ def fixture(populated=True):
             if list_workspaces():
                 raise AssertionError("not a fresh registry")
             if populated:
+                paths = {}
                 for name in ['Зета "Ё"', "Beta", "alpha"]:
                     path = base / (name + " проект")
                     path.mkdir()
                     register_workspace(name, path)
-                # Reading a registry must also work if the project is no longer mounted.
-                path.rmdir()
+                    paths[name] = path
+
+                local = paths['Зета "Ё"']
+                linked = paths["Beta"]
+                for path in (local, linked):
+                    git(base, path, "init", "--quiet")
+                git(base, linked, "remote", "add", "upstream", "https://github.com/example/linked.git")
+                attach_project('Зета "Ё"', path=local, repository=None, remote=None)
+                attach_project("BETA", path=None, repository="example/Remote", remote=None)
+                attach_project("bEtA", path=linked, repository="example/Linked", remote="upstream")
+                # A detached checkout is still visible as stored registry metadata.
+                local.rename(base / "offline checkout")
         shutil.copy(source / "state.sqlite3", copy / SNAPSHOT)
         yield {"HOME": str(base), "PATH": os.defpath, "MCP_LAB_STATE_DIR": str(source),
                "MCP_LAB_SPIKE_DIR": str(copy)}
@@ -99,9 +119,9 @@ def server(kind, env):
                 session.send("notifications/initialized", {})
                 tools = session.rpc("tools/list", {})["result"]["tools"]
                 listed = perf_counter_ns()
-                if [x for x in tools if x["name"] == TOOL["name"]] != [TOOL]:
-                    raise AssertionError("workspace_list descriptor drift")
-                if kind != "core" and len(tools) != 1:
+                if {x["name"]: x for x in tools if x["name"] in TOOLS} != TOOLS:
+                    raise AssertionError("inventory tool descriptor drift")
+                if kind != "core" and len(tools) != len(TOOLS):
                     raise AssertionError("unexpected tool surface")
                 if kind != "python" and not info["capabilities"]["tools"].get("listChanged"):
                     raise AssertionError("missing listChanged capability")
@@ -120,19 +140,25 @@ def server(kind, env):
         signal.signal(signal.SIGALRM, previous)
 
 
+def successful_read(session, name):
+    value = session.rpc("tools/call", call_params(name))["result"]
+    if value["isError"]:
+        raise AssertionError(f"{name} failed")
+    return value
+
+
 def sample(kind, env, warm=0):
+    name = "project_list"
     with server(kind, env) as (session, metrics):
         start = perf_counter_ns()
-        value = session.rpc("tools/call", CALL)["result"]
+        value = successful_read(session, name)
         metrics["first_ms"] = (perf_counter_ns() - start) / 1e6
-        if value["isError"]:
-            raise AssertionError("workspace_list failed")
         rss = Path(f"/proc/{session.proc.pid}/status").read_text().split("VmRSS:")[1]
         metrics["rss_kib"] = int(rss.split()[0])
         metrics["warm_ms"] = []
         for _ in range(warm):
             start = perf_counter_ns()
-            reply = session.rpc("tools/call", CALL)["result"]
+            reply = successful_read(session, name)
             metrics["warm_ms"].append((perf_counter_ns() - start) / 1e6)
             if value != reply:
                 raise AssertionError("repeated read changed")
@@ -149,22 +175,52 @@ class Contract(unittest.TestCase):
         for populated in (False, True):
             with self.subTest(populated=populated), fixture(populated) as env:
                 before = inventory(env)
-                expected, _ = sample("core", env)
-                names = [row["name"] for row in expected["structuredContent"]["result"]]
-                self.assertEqual(names, ["alpha", "Beta", 'Зета "Ё"'] if populated else [])
+                with server("core", env) as (session, _):
+                    expected = {name: successful_read(session, name) for name in TOOLS}
+                workspaces = expected["workspace_list"]["structuredContent"]["result"]
+                projects = expected["project_list"]["structuredContent"]["result"]
+                self.assertEqual([row["name"] for row in workspaces], ["alpha", "Beta", 'Зета "Ё"'] if populated else [])
+                if populated:
+                    self.assert_project_projection(projects, workspaces)
+                else:
+                    self.assertEqual(projects, [])
                 for kind in ("python", "rust"):
-                    self.assertEqual(sample(kind, env, warm=2)[0], expected)
+                    with server(kind, env) as (session, _):
+                        for _ in range(3):
+                            for name, result in expected.items():
+                                self.assertEqual(successful_read(session, name), result)
                 self.assertEqual(inventory(env), before)
+
+    def assert_project_projection(self, rows, workspaces):
+        self.assertEqual([row["name"].lower() for row in rows], ["beta", "beta", 'зета "ё"'])
+        self.assertLess(rows[0]["id"], rows[1]["id"])
+        by_mode = {row["mode"]: row for row in rows}
+        self.assertEqual(set(by_mode), {"local", "github", "hybrid"})
+        for row in rows:
+            self.assertEqual(set(row), {"id", "name", "mode", "workspace_id", "path", "repository", "remote"})
+        by_name = {row["name"]: row for row in workspaces}
+        for mode, name in (("local", 'Зета "Ё"'), ("hybrid", "Beta")):
+            for field, workspace_field in (("workspace_id", "id"), ("path", "path")):
+                self.assertEqual(by_mode[mode][field], by_name[name][workspace_field])
+        self.assertFalse(Path(by_mode["local"]["path"]).exists())
+        self.assertIsNone(by_mode["local"]["repository"])
+        self.assertIsNone(by_mode["local"]["remote"])
+        self.assertEqual(by_mode["github"]["repository"], "example/remote")
+        for field in ("path", "workspace_id", "remote"):
+            self.assertIsNone(by_mode["github"][field])
+        self.assertEqual(by_mode["hybrid"]["repository"], "example/linked")
+        self.assertEqual(by_mode["hybrid"]["remote"], "upstream")
 
     def test_deny_other_calls(self):
         with fixture() as env:
             before = inventory(env)
             with server("rust", env) as (session, _):
-                for request in ({"name": "unknown"}, {"name": "workspace_unregister"},
-                                {"name": "workspace_list", "arguments": {"path": "outside"}}):
-                    reply = session.rpc("tools/call", request)
-                    self.assertIn("error", reply)
-                self.assertFalse(session.rpc("tools/call", CALL)["result"]["isError"])
+                for name in ("unknown", "workspace_unregister", "project_attach", "project_import", "project_move"):
+                    self.assertIn("error", session.rpc("tools/call", {"name": name}))
+                for name in TOOLS:
+                    invalid = {"name": name, "arguments": {"path": "outside"}}
+                    self.assertIn("error", session.rpc("tools/call", invalid))
+                    successful_read(session, name)
             self.assertEqual(inventory(env), before)
 
     def test_snapshot_only(self):
@@ -192,19 +248,20 @@ class Contract(unittest.TestCase):
                             conn.execute("PRAGMA user_version = 9" if case == "old" else "PRAGMA user_version = 11")
                         else:
                             root = "relative" if case == "relative" else "/tmp/../outside"
-                            conn.execute("UPDATE workspaces SET root_path=? WHERE name='alpha'", (root,))
+                            conn.execute("UPDATE workspaces SET root_path=? WHERE name='Beta'", (root,))
                         conn.commit()
                 before = inventory(env)
                 with server("rust", env) as (session, _):
-                    failure = session.rpc("tools/call", CALL)["result"]
-                    self.assertTrue(failure["isError"])
-                    self.assertNotIn(env["HOME"], json.dumps(failure))
+                    for name in TOOLS:
+                        failure = session.rpc("tools/call", call_params(name))["result"]
+                        self.assertTrue(failure["isError"])
+                        self.assertNotIn(env["HOME"], json.dumps(failure))
                 self.assertEqual(inventory(env), before)
 
 
 def benchmark(rounds=20, warm=25):
-    samples = {kind: [] for kind in COMMANDS}
-    order = list(COMMANDS)
+    samples = {"python": [], "rust": []}
+    order = list(samples)
     with fixture() as env:
         before = inventory(env)
         expected = sample("core", env)[0]
@@ -218,7 +275,7 @@ def benchmark(rounds=20, warm=25):
         if inventory(env) != before:
             raise AssertionError("snapshot changed")
     for kind, group in samples.items():
-        stats = {"variant": kind, "tools": group[0]["tools"]}
+        stats = {"variant": kind, "tools": group[0]["tools"], "operation": "project_list"}
         for key in ("init_ms", "list_ms", "first_ms", "warm_ms", "rss_kib"):
             values = sorted(x for row in group for x in (row[key] if key == "warm_ms" else [row[key]]))
             stats[key] = {"n": len(values), "p50": round(median(values), 4),

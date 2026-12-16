@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Isolated, one-tool stdio experiment. Never consult MCP_LAB_STATE_DIR.
+//! Isolated, read-only MCP stdio experiment. Never consult MCP_LAB_STATE_DIR.
 use std::{
     env,
     error::Error,
@@ -19,7 +19,7 @@ use rmcp::{
     service::{NotificationContext, RequestContext},
     transport::stdio,
 };
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Row};
 use serde::Serialize;
 
 const FILE: &str = "workspace-snapshot.sqlite3";
@@ -27,6 +27,12 @@ const SCHEMA: i32 = 10;
 const MAX_ROWS: usize = 1000;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
 type Failure = Box<dyn Error + Send + Sync>;
+type ReadInventory = fn(&Connection) -> Result<CallToolResult, Failure>;
+
+const DESCRIPTORS: [(&str, ReadInventory); 2] = [
+    (include_str!("../workspace_list.json"), workspaces),
+    (include_str!("../project_list.json"), projects),
+];
 
 #[derive(Serialize)]
 struct WorkspaceInfo {
@@ -79,38 +85,20 @@ fn private_snapshot(dir: &Path) -> Result<Connection, Failure> {
     Ok(db)
 }
 
-fn workspace_list(dir: &Path) -> Result<CallToolResult, Failure> {
-    project(&private_snapshot(dir)?)
-}
-
-fn project(db: &Connection) -> Result<CallToolResult, Failure> {
-    let mut query = db.prepare(
-        "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path LIMIT ?1",
-    )?;
+fn read_rows<T: Serialize>(
+    db: &Connection,
+    sql: &str,
+    convert: impl Fn(&Row<'_>) -> Result<T, Failure>,
+) -> Result<CallToolResult, Failure> {
+    let mut query = db.prepare(sql)?;
     let mut rows = query.query([i64::try_from(MAX_ROWS + 1)?])?;
     let mut items = Vec::new();
     let mut text = Vec::new();
     while let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let name: String = row.get(1)?;
-        let path: String = row.get(2)?;
-        // Validate the stored path lexically only: never stat or scan it.
-        if items.len() >= MAX_ROWS
-            || !path.starts_with('/')
-            || path.contains('\0')
-            || path[1..]
-                .split('/')
-                .any(|part| matches!(part, "" | "." | ".."))
-        {
-            return Err("invalid snapshot row or too many rows".into());
+        if items.len() >= MAX_ROWS {
+            return Err("snapshot result exceeds row limit".into());
         }
-        let item = WorkspaceInfo {
-            label: format!("{name} [{:.8}]", id),
-            id,
-            name,
-            path,
-            created_at: row.get(3)?,
-        };
+        let item = convert(row)?;
         text.push(ContentBlock::text(serde_json::to_string_pretty(&item)?));
         items.push(item);
     }
@@ -119,9 +107,83 @@ fn project(db: &Connection) -> Result<CallToolResult, Failure> {
     Ok(result)
 }
 
+fn checked_path(path: String) -> Result<String, Failure> {
+    // Validate the stored path lexically only: never stat or scan it.
+    if !path.starts_with('/')
+        || path.contains('\0')
+        || path[1..]
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err("invalid snapshot path".into());
+    }
+    Ok(path)
+}
+
+fn workspaces(db: &Connection) -> Result<CallToolResult, Failure> {
+    read_rows(
+        db,
+        "SELECT id, name, root_path, created_at FROM workspaces ORDER BY name_key, root_path LIMIT ?1",
+        |row| {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            Ok(WorkspaceInfo {
+                label: format!("{name} [{:.8}]", id),
+                id,
+                name,
+                path: checked_path(row.get(2)?)?,
+                created_at: row.get(3)?,
+            })
+        },
+    )
+}
+
+#[derive(Serialize)]
+struct ProjectInfo {
+    id: String,
+    name: String,
+    mode: &'static str,
+    workspace_id: Option<String>,
+    path: Option<String>,
+    repository: Option<String>,
+    remote: Option<String>,
+}
+
+fn projects(db: &Connection) -> Result<CallToolResult, Failure> {
+    read_rows(
+        db,
+        "SELECT p.id, p.name, p.workspace_id, w.root_path, p.repository, p.remote
+         FROM projects AS p LEFT JOIN workspaces AS w ON w.id = p.workspace_id
+         ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?1",
+        |row| {
+            let repository: Option<String> = row.get(4)?;
+            let remote: Option<String> = row.get(5)?;
+            let mode = if remote.as_ref().is_some_and(|s| !s.is_empty()) {
+                "hybrid"
+            } else if repository.as_ref().is_some_and(|s| !s.is_empty()) {
+                "github"
+            } else {
+                "local"
+            };
+            Ok(ProjectInfo {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                mode,
+                workspace_id: row.get(2)?,
+                path: row
+                    .get::<_, Option<String>>(3)?
+                    .map(checked_path)
+                    .transpose()?,
+                repository,
+                remote,
+            })
+        },
+    )
+}
+
 struct Spike {
     dir: PathBuf,
-    tool: Tool,
+    tools: Vec<(Tool, ReadInventory)>,
 }
 
 impl ServerHandler for Spike {
@@ -136,7 +198,9 @@ impl ServerHandler for Spike {
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Experimental workspace_list on a private read-only fixture only.")
+        .with_instructions(
+            "Experimental workspace and project inventory on a private read-only fixture only.",
+        )
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -148,11 +212,16 @@ impl ServerHandler for Spike {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(vec![self.tool.clone()]))
+        Ok(ListToolsResult::with_all_items(
+            self.tools.iter().map(|(tool, _)| tool.clone()).collect(),
+        ))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        (name == self.tool.name).then(|| self.tool.clone())
+        self.tools
+            .iter()
+            .find(|(tool, _)| name == tool.name)
+            .map(|(tool, _)| tool.clone())
     }
 
     async fn call_tool(
@@ -160,20 +229,24 @@ impl ServerHandler for Spike {
         params: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if params.name != self.tool.name {
-            return Err(ErrorData::invalid_params("Unknown tool", None));
-        }
+        let read = self
+            .tools
+            .iter()
+            .find(|(tool, _)| params.name == tool.name)
+            .map(|(_, read)| *read)
+            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
         if params.arguments.is_some_and(|args| !args.is_empty()) {
             return Err(ErrorData::invalid_params(
-                "workspace_list takes no arguments",
+                "inventory tools take no arguments",
                 None,
             ));
         }
         let dir = self.dir.clone();
-        let result = match tokio::task::spawn_blocking(move || workspace_list(&dir)).await {
+        let result = match tokio::task::spawn_blocking(move || read(&private_snapshot(&dir)?)).await
+        {
             Ok(Ok(result)) => result,
             _ => CallToolResult::error(vec![ContentBlock::text(
-                "Invalid or unavailable workspace snapshot",
+                "Invalid or unavailable registry snapshot",
             )]),
         };
         Ok(result.into())
@@ -189,7 +262,10 @@ async fn main() -> Result<(), Failure> {
         dir: env::var_os("MCP_LAB_SPIKE_DIR")
             .ok_or("MCP_LAB_SPIKE_DIR is required")?
             .into(),
-        tool: serde_json::from_str(include_str!("../workspace_list.json"))?,
+        tools: DESCRIPTORS
+            .iter()
+            .map(|(descriptor, read)| Ok((serde_json::from_str(descriptor)?, *read)))
+            .collect::<Result<_, serde_json::Error>>()?,
     };
     server.serve(stdio()).await?.waiting().await?;
     Ok(())
@@ -207,7 +283,7 @@ mod tests {
              INSERT INTO workspaces VALUES ('01234567-a', 'Beta', 'beta', '/missing/b', 't'),
                                            ('01234567-b', 'alpha', 'alpha', '/missing/a', 't');",
         )?;
-        let result = project(&db)?.structured_content.unwrap();
+        let result = workspaces(&db)?.structured_content.unwrap();
         assert_eq!(result["result"][0]["label"], "alpha [01234567]");
         assert_eq!(result["result"][0]["id"], "01234567-b");
         assert_eq!(result["result"][1]["id"], "01234567-a");
@@ -223,9 +299,9 @@ mod tests {
         for i in 0..MAX_ROWS {
             insert.execute([i.to_string()])?;
         }
-        assert_eq!(project(&db)?.content.len(), MAX_ROWS);
+        assert_eq!(workspaces(&db)?.content.len(), MAX_ROWS);
         insert.execute(["overflow"])?;
-        assert!(project(&db).is_err());
+        assert!(workspaces(&db).is_err());
         Ok(())
     }
 }
