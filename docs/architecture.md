@@ -10,39 +10,43 @@ Build the smallest self-hosted platform that provides one coherent MCP product s
 ## 2. Deployment shape
 
 ~~~text
-                  AI clients
-           ChatGPT / Codex / MCP agents
-                    |       |
-            official tunnel  stdio / SSH stdio
-                    |       |
-                    +--- MCP Lab Core ---+
-                         |               |
-                   product tools    bounded adapters
-                         |               |
-                local state/config   native upstreams
-                policy / lifecycle   Beads / OpenSpec
-                audit / recovery     Codebase Memory
-                                     Superpowers (agent-side)
+AI clients (local stdio, SSH stdio or official tunnel)
+    |
+    v
+Core (mcp) ------> local registry and native adapters
+    | private Unix socket
+    v
+Broker (broker) -> configured Docker daemon -> isolated Workers
 ~~~
 
-Core serves stdio sessions. The official tunnel and direct Codex connection were verified against the deployed Compose runtime. See the [roadmap](../ROADMAP.md). Split a process or container only for a real dependency, state or privilege boundary.
+[Compose](../compose.yaml) runs Core and Broker from the same image revision.
+Core owns the MCP catalog, access policy, workflow queue and execution journal.
+Clients start a stdio session with
+`docker compose exec -T mcp mcp-lab server run`. Core has no Docker socket.
 
-The hardened execution path is a privilege chain, not a convenience hop:
-MCP clients → Core (MCP tools, coordinator, queues, SQLite journal; no Docker
-socket) → Broker sidecar (separate non-root Compose service, UDS 0600
-+ SO_PEERCRED, rootless Docker socket, image allowlist, aggregate resource
-admission, checkout provenance binding, audit) → isolated Docker Workers.
-Core and Broker must use the same immutable image revision and identical
-absolute bind paths for project, state and execution roots. Only Broker may
-mount the rootless Docker socket; mapped host identity and metadata-only Git
-ACLs must be qualified across daemon restarts. The current branch still
-contains an unqualified host-side adapter, which is not an accepted
-production deployment and must not be installed. Broker execution remains
-mandatory and fail-closed; direct Docker execution exists only in explicit
-local development mode. See [ADR 0027](adr/0027-hardened-execution-boundaries.md),
-[proposed ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md),
+Broker runs as a separate non-root service. It authenticates Core over a
+`0600` Unix socket with `SO_PEERCRED` and enforces worker image allowlists,
+resource limits and checkout provenance independently of the Core queue.
+Workers are short-lived containers using staged checkouts. Core and Broker
+bind state and project directories at the same absolute paths so the daemon
+can resolve Worker bind sources.
+
+Only Broker mounts the configured Docker socket. The generic deployment defaults
+to `/var/run/docker.sock`; a rootless daemon is an explicit
+[configuration](../CONFIGURATION.md#compose-overrides) choice. Qualify rootless
+identity mapping and socket access across daemon restarts on the target host.
+Local Git publication also requires narrowly scoped Git metadata permissions.
+Broker execution is mandatory and fails closed in production; direct Docker
+execution is for explicit local development only. See [ADR 0027](adr/0027-hardened-execution-boundaries.md),
+[proposed ADR 0028](adr/0028-docker-only-rootless-broker-sidecar.md), the
 [OpenSpec design](../openspec/changes/archive/2026-12-11-harden-execution-boundaries/design.md)
-and [execution-broker.md](execution-broker.md).
+and [Broker execution](execution-broker.md).
+
+The host launcher [`./mcp-lab`](../mcp-lab) provisions a machine-local CLI with
+`uv` and runs the [Compose lifecycle](../INSTALL.md#lifecycle-commands).
+Core, Broker and Workers are containerized; the installer does not install
+the legacy host Broker service. The [host terminal](host-terminal.md) and
+[private owner updates](self-update.md) are separate, optional host integrations.
 
 ## 3. Product ownership and independence
 
@@ -59,9 +63,12 @@ Do not call an installed Home Lab AI-dev service, project registry, API, connect
 
 ## 4. MCP Core and local CLI
 
-The first-party server uses the official MCP Python SDK 2.3.0 and starts over stdio. Its actual implementation is the only source of truth for the public MCP tool surface. Do not create a parallel generic tool registry or duplicate JSON Schema implementation.
-
-The canonical catalog is registered once in `src/mcp_lab/server.py`. MCP Interface v9 exposes one schema to full, read-only and project-management connections. Each call enforces the active profile. `tests/test_server.py` pins the catalog and its authority boundaries. Do not copy a second tool inventory into this document.
+The first-party server uses the [locked MCP Python SDK](../pyproject.toml) over
+stdio. The [server implementation](../src/mcp_lab/server.py) registers one
+catalog for full, read-only and project-management connections. Permission
+checks run on each call; [contract tests](../tests/test_server.py) pin the
+catalog and its authority boundaries. Use `lab_status.mcp_interface_version`
+to identify the running catalog rather than maintaining a second tool inventory.
 
 The tool surface is organized into a few domain families:
 - Core status, component inventory and bounded host diagnostics.
@@ -87,9 +94,20 @@ Project connections are explicit records over the workspace registry. Local conn
 
 The project-local artifact installer downloads only pinned GitHub release assets, checks the expected byte size and SHA-256, rejects untrusted redirects and unsafe archive members, and copies only an allowlisted executable into a versioned state directory. A receipt records the installed artifact and binary identity. The operator-only `mcp-lab components health` command verifies that receipt and digest, then runs the component's fixed version probe through the shared process runner with a 15-second deadline and an 8 KiB output budget. Health is read-only and does not qualify a component; native workflow evidence remains required.
 
-The checked-in manifest is the component trust root and now contains exact amd64/arm64 pins for the current release and one previous release of each native developer component. `mcp-lab components install --version` stages only a catalogued release; the SQLite active/previous record selects runtime identity only after an explicit activation and successful fixed health probe. SQLite is execution state, not authorization: callers match its version and digest against the manifest, and local receipts alone never authorize an older binary. The component lifecycle is implemented in the local API and CLI, with operator confirmation for activation and rollback; further native compatibility and upgrade recovery acceptance remains open.
+The [component manifest](../versions/components.lock.json) is the trust root for approved artifact versions and checksums. `mcp-lab components install --version` stages only a catalogued release; the SQLite active/previous record selects runtime identity only after an explicit activation and successful fixed health probe. SQLite is execution state, not authorization: callers match its version and digest against the manifest, and local receipts alone never authorize an older binary. The component lifecycle is implemented in the local API and CLI, with operator confirmation for activation and rollback; further native compatibility and upgrade recovery acceptance remains open.
 
-Routine status and component-inventory imports defer installer-only HTTP, archive, temporary-directory and cleanup modules until the corresponding install/download/extract operation executes. The shared CLI/MCP status snapshot and MCP developer-component list use explicit reduced-assurance inventory: receipt/layout/type/size/executable metadata remain checked, full binary hashing is skipped and the response reports `not_checked`/`integrity_verified=false`. Operator CLI inventory and Codebase Memory evidence retain full SHA-256 assurance; the artifact layer may reuse a digest within one process only for an identical file identity after `O_NOFOLLOW` descriptor/path checks, and every new process performs a full hash. This cache does not replace receipt/layout validation and does not apply to reduced-assurance summary inventory. The validated manifest cache is the sole schema-validation boundary; a typed `ComponentInstallEvidence` carries the verified executable and digests into Codebase Memory without a second receipt read. Existing component-state directory traversal uses one no-follow `lstat` per reached path segment, avoiding redundant filesystem metadata calls without weakening symlink checks. A component-inventory request resolves the common `.state/components/` prefix once, then checks each component/version suffix independently; directory identities are not cached across requests; binary digest reuse is governed only by the bounded process-local identity check described above. New payloads are project-scoped at `<project>/.state/components/`, independently of the SQLite registry path; bundled and valid legacy registry-side payloads remain readable, with no automatic move or deletion.
+Core `lab_status` and `developer_components` each use a combined inventory and
+integrity scan. The [artifact layer](../src/mcp_lab/artifacts.py)
+verifies binary SHA-256 digests and pinned Superpowers skill blobs. Qualification
+is independent of integrity: the Developer Profile cannot be ready without
+verified integrity. An unavailable check may report `not_checked`; it is not
+the normal status result. Operator CLI inventory and Codebase Memory evidence
+also verify binary digests. A bounded process-local cache may reuse a digest
+only after file identity checks; it does not skip receipt or layout validation.
+
+Newly installed binaries and receipts live under `<project>/.state/components/`,
+independently of the SQLite registry. Bundled and valid legacy registry-side
+payloads remain readable without automatic moves or deletion.
 
 ## 6. Bounded adapter contract
 
@@ -113,11 +131,20 @@ Every native CLI adapter must use a fixed executable and operation-to-argv mappi
 | Codebase Memory index receipts and lock files | MCP Lab project-local state; directories 0700 and files 0600 |
 | Secrets | Supported secret files/references outside Git |
 
-The workspace database defaults to XDG_STATE_HOME/mcp-lab/state.sqlite3, or ~/.local/state/mcp-lab/state.sqlite3 when XDG state is unset. MCP_LAB_STATE_DIR can explicitly override the directory and must be absolute. The state directory and database are owner-only (0700/0600). The database is embedded in the Core process; no database server, Home Lab service or external registry is required. Schema v8 stores workspace and project registrations, workflow run/event history, component activations, the infrastructure target/plan/run/lease/event tables and Compose project metadata — lifecycle metadata only. It does not store project contents or secrets.
+In Compose, Core and Broker share `registry/state.sqlite3` under
+`MCP_LAB_STATE_ROOT` (default: `/var/lib/mcp-lab/.state`). See the
+[deployment state layout](../CONFIGURATION.md#state-layout) for the adjacent
+Broker data and sockets. Outside Compose, `MCP_LAB_STATE_DIR` overrides the
+registry and must be absolute. Otherwise a source invocation uses
+`<checkout>/.state/registry` if a checkout is selected, preserving an existing
+legacy XDG registry until a local registry is selected. Invocations outside a
+checkout use `${XDG_STATE_HOME:-$HOME/.local/state}/mcp-lab`.
 
-Downloaded component binaries and installation receipts remain in project-local ignored state under the selected MCP Lab root. No downloaded binaries, caches or model artifacts are committed to Git.
-
-No central database service is required for v1.
+The [SQLite registry](../src/mcp_lab/state.py) is owner-only and opened directly
+by the runtime, with no database service. It stores workspace bindings,
+workflow requests and execution evidence, component activation and infrastructure
+metadata. Use `lab_status.schema_version` for the running schema version.
+Project source, installed binaries and graph data remain in their own stores.
 
 ## 8. Connectivity
 
