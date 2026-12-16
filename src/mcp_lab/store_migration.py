@@ -214,8 +214,8 @@ def _stage(workspace_id: str, plan: dict[str, Any]) -> Path:
     return stage
 
 
-def _quarantine(root: Path, kind: str, stamp: str) -> Path:
-    target = root / f"{kind}{_QUARANTINE_SUFFIX}-{stamp}"
+def _quarantine(root: Path, name: str) -> Path:
+    target = root / name
     if os.path.lexists(target):
         raise MigrationError("a quarantined directory with this name already exists")
     return target
@@ -294,7 +294,12 @@ def _write_receipt(workspace_id: str, recorded: dict[str, Any]) -> Path:
 
 def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
     from mcp_lab import spec_storage
-    from mcp_lab.beads import _external_store_is_valid, _write_external_store_ready_marker, workspace_store_path
+    from mcp_lab.beads import (
+        _MIGRATED_LOCAL_STORE,
+        _external_store_is_valid,
+        _write_external_store_ready_marker,
+        workspace_store_path,
+    )
 
     workspace_id = plan["workspace_id"]
     root = Path(plan["path"])
@@ -330,7 +335,7 @@ def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
                     target = stores / workspace_id
                     if os.path.lexists(target):
                         raise MigrationError("external Beads store appeared during migration")
-                    moved = _quarantine(root, ".beads", stamp)
+                    moved = _quarantine(root, _MIGRATED_LOCAL_STORE)
                     source.rename(moved)
                     undo.callback(moved.rename, source)
                     incoming.rename(target)
@@ -353,7 +358,7 @@ def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
                         _assert_owned_private(specs, directory=True)
                     else:
                         specs.mkdir(mode=0o700)
-                    moved = _quarantine(root, "openspec", stamp)
+                    moved = _quarantine(root, f"openspec{_QUARANTINE_SUFFIX}-{stamp}")
                     source.rename(moved)
                     undo.callback(moved.rename, source)
                     published = spec_storage.publish(workspace_id, root, incoming)

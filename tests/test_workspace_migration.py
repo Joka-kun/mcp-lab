@@ -11,6 +11,7 @@ import os
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing, contextmanager, redirect_stdout
@@ -19,7 +20,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab import backup, spec_storage
-from mcp_lab.beads import _external_store_is_valid, workspace_store_path
+from mcp_lab.beads import _external_store_is_valid, ensure_workspace_store, workspace_store_path
 from mcp_lab.cli import main
 from mcp_lab.state import _database, private_state_dir, register_workspace
 from mcp_lab.store_migration import (
@@ -109,6 +110,7 @@ class WorkspaceMigrationTests(unittest.TestCase):
         self.assertEqual(len(quarantined), 2)
         self.assertTrue(all(".migrated-" in name for name in quarantined))
         beads_quarantine = self._quarantine(".beads")
+        self.assertEqual(beads_quarantine.name, ".beads.migrated-recovery")
         specs_quarantine = self._quarantine("openspec")
         self.assertEqual(
             (beads_quarantine / "embeddeddolt" / "tasks.dolt").read_text(), "legacy tasks\n",
@@ -116,6 +118,64 @@ class WorkspaceMigrationTests(unittest.TestCase):
         self.assertEqual(
             (specs_quarantine / "changes" / "feature" / "proposal.md").read_text(), "# before\n",
         )
+
+    def test_interrupted_beads_move_does_not_initialize_empty_store(self) -> None:
+        # A terminated process cannot run ExitStack compensation. Interrupt
+        # immediately after renaming this fixture's original Beads directory.
+        interrupt = """
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from mcp_lab.store_migration import migrate, preview
+
+workspace_id, source = sys.argv[1:]
+old = Path(source) / ".beads"
+rename = Path.rename
+def move_then_stop(path, target):
+    moved = rename(path, target)
+    if path == old:
+        os._exit(73)
+    return moved
+
+plan = preview(workspace_id)
+with patch.object(Path, "rename", move_then_stop):
+    migrate(workspace_id, plan["preview_sha256"], confirm=True)
+"""
+        child = subprocess.run(
+            [sys.executable, "-c", interrupt, self.workspace.id, str(self.source)],
+            capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(child.returncode, 73, child.stderr)
+        original = self._quarantine(".beads")
+        self.assertEqual((original / "embeddeddolt" / "tasks.dolt").read_text(), "legacy tasks\n")
+        self.assertFalse((self.source / ".beads").exists())
+        self.assertIsNone(receipt(self.workspace.id))
+
+        with patch("mcp_lab.artifacts.component_install_status", side_effect=AssertionError("would provision")):
+            with self.assertRaisesRegex(ValueError, "quarantined Beads history"):
+                ensure_workspace_store(self.root, self.workspace.id)
+        self.assertFalse(self.private_beads().exists())
+
+        # Restoring the original path in this isolated fixture brings the
+        # original store back without provisioning another database.
+        local = original.rename(self.source / ".beads")
+        self.assertEqual(ensure_workspace_store(self.root, self.workspace.id), local)
+        self.assertEqual((local / "embeddeddolt" / "tasks.dolt").read_text(), "legacy tasks\n")
+
+    def test_rollback_accepts_legacy_timestamped_beads_quarantine(self) -> None:
+        self.apply()
+        recorded = receipt(self.workspace.id)
+        assert recorded is not None
+        entry = recorded["kinds"]["beads"]
+        old_layout = self.source / ".beads.migrated-20261215T000000000000Z"
+        Path(entry["quarantine"]).rename(old_layout)
+        entry["quarantine"] = str(old_layout)
+        (self.state / RECEIPT_DIRNAME / self.workspace.id / "receipt.json").write_text(json.dumps(recorded))
+
+        rollback(self.workspace.id, confirm=True)
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+        self.assertFalse(old_layout.exists())
 
     def test_migrated_specs_keep_the_private_layout_and_their_own_history(self) -> None:
         self.apply()
@@ -224,6 +284,7 @@ class WorkspaceMigrationTests(unittest.TestCase):
         (self.state / RECEIPT_DIRNAME).mkdir(mode=0o700)
         orphan = self.state / RECEIPT_DIRNAME / self.workspace.id
         orphan.mkdir(mode=0o755)
+        orphan.chmod(0o755)
 
         with self.assertRaisesRegex(MigrationError, "workspace migration failed"):
             self.apply()
