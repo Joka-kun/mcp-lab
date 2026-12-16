@@ -124,4 +124,16 @@ mod tests {
         // U+1AD0 was unassigned in the fixture's Unicode version.
         assert_eq!(name("A\u{1ad0}\u{301}").unwrap().0, "A\u{1ad0}\u{301}");
     }
+
+    #[test]
+        assert_eq!(fold("Beta"), fold("beta"));
+        assert_eq!(fold("ZETA \"Y\""), fold("zeta \"y\""));
+        // fold lowercases and Unicode-folds but preserves whitespace.
+        assert_eq!(fold("  A  "), "  a  ");
+
+    #[test]
+    fn query_trims_and_lowercases() {
+        assert_eq!(query("  BETA ").unwrap(), "beta");
+        assert_eq!(query("").unwrap(), "");
+    }
 }
