@@ -21,8 +21,9 @@ use crate::{Failure, Payload, fixture::Fixture};
 const INTEGRITY_VERIFIED: &str = "verified";
 const INTEGRITY_MISMATCH: &str = "mismatch";
 const INTEGRITY_UNAVAILABLE: &str = "unavailable";
-static SHA256: std::sync::LazyLock<regex_lite::Regex> =
-    std::sync::LazyLock::new(|| regex_lite::Regex::new(r"^[0-9a-f]{64}$").expect("valid SHA-256 pattern"));
+static SHA256: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+    regex_lite::Regex::new(r"^[0-9a-f]{64}$").expect("valid SHA-256 pattern")
+});
 
 fn sha256_pattern() -> &'static regex_lite::Regex {
     static PATTERN: LazyLock<regex_lite::Regex> =

@@ -320,7 +320,11 @@ fn check_database(fd: &OwnedFd) -> Result<(), Failure> {
     Ok(())
 }
 
-fn copy_tree(source: &impl rustix::fd::AsFd, dest: &impl rustix::fd::AsFd, skip: &str) -> Result<(), Failure> {
+fn copy_tree(
+    source: &impl rustix::fd::AsFd,
+    dest: &impl rustix::fd::AsFd,
+    skip: &str,
+) -> Result<(), Failure> {
     for entry in rustix::fs::Dir::read_from(source)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -504,7 +508,9 @@ fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, F
     // to the canonical snapshot name for read-only fixtures.
     let database_name = ["workspace-fixture-write.sqlite3", "state.sqlite3"]
         .into_iter()
-        .find(|name| rustix::fs::statat(&content, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok())
+        .find(|name| {
+            rustix::fs::statat(&content, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
+        })
         .ok_or(LabError("backup manifest or file checksums do not match"))?;
     let database = rustix::fs::openat(
         &content,
