@@ -1,9 +1,10 @@
-# Rust: девять чтений через MCP stdio
+# Rust: десять чтений через MCP stdio
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
-`project_list`, `openspec_list`, `openspec_show`, `openspec_read_artifact`,
-`openspec_validate`, `developer_skills_list` и `developer_skill_read`.
+`workspace_migration_status`, `project_list`, `openspec_list`, `openspec_show`,
+`openspec_read_artifact`, `openspec_validate`, `developer_skills_list` и
+`developer_skill_read`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
 `null` и `structuredContent`.
@@ -15,6 +16,7 @@ uv sync --locked --no-dev
 (cd experiments/core-rs && cargo fmt --check && cargo build --release --locked -j2 && cargo test --release --locked -j2)
 .venv/bin/python experiments/core-rs/catalog_parity.py
 .venv/bin/python experiments/core-rs/check.py -v
+.venv/bin/python experiments/core-rs/check_migration_receipt.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
 # Только для отдельной квалификации нативных чтений на Linux amd64:
@@ -38,6 +40,12 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   пути или симлинка в последнем сегменте возвращается `path_available: false`.
   Результат не разрешает удаление: инструмент `workspace_unregister` не перенесён,
   а будущая реализация обязана повторить проверку в транзакции удаления.
+- `workspace_migration_status` читает только закрытую копию
+  `migrated/<workspace_id>/receipt.json` до 128 КиБ, без SQLite и без запуска
+  миграции. При отсутствии записи возвращает `not migrated`, ничего не создавая.
+  Для существующей записи сохраняет порядок полей в тексте. Пути из записи
+  возвращаются как данные: это сохранённый результат, не проверка текущего
+  состояния или разрешение на откат. Ссылки и небезопасные файлы отклоняются.
 - `openspec_read_artifact` читает один `proposal`, `design`, `tasks` или
   `spec_delta` до 256 КиБ и возвращает SHA-256 исходных байтов. Он требует
   UTF-8-маркер `.openspec.yaml`, отвергает ссылки и не запускает OpenSpec CLI.
@@ -87,7 +95,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `project_list`, второй весь каталог из 15 навыков. Время в мс включает
   stdio и разбор ответа клиентом. RSS в КиБ из /proc сразу после первого
   вызова, не пик. p50 — медиана, p95 — ближайший верхний ранг.
-- Оба стенда замера объявляют девять инструментов и читают одну и ту же фикстуру.
+- Оба стенда замера объявляют десять инструментов и читают одну и ту же фикстуру.
   Вспомогательный Python не объявляет смену каталога и не повторяет часть
   дополнительных проверок Rust. Полный Python Core используется как эталон
   ответа; в skill-тесте его неизменённый читатель направлен на временную копию.
@@ -108,7 +116,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 
 | Домен | Python | Rust на фикстуре | Осталось |
 | --- | ---: | ---: | ---: |
-| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 3 | 21 |
+| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 4 | 20 |
 | Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 0 | 20 |
 | `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
 | `openspec_*`: нативные чтения, записи и валидация | 8 | 4 | 4 |
@@ -117,7 +125,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
 | `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
 | `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **9** | **80** |
+| **Всего** | **89** | **10** | **79** |
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 

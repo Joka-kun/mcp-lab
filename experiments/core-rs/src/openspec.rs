@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Payload,
-    fixture::{Directory, Fixture, check_workspace_id, checked_path},
+    fixture::{Directory, Fixture, check_workspace_id, checked_path, is_canonical_uuid},
 };
 
 const MAX_ARTIFACT: u64 = 256 * 1024;
@@ -39,14 +39,6 @@ pub(super) fn is_item(value: &str) -> bool {
     value.len() <= 63
         && value.bytes().next().is_some_and(alnum)
         && value.bytes().all(|b| alnum(b) || b == b'-')
-}
-
-fn is_canonical_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-        })
 }
 
 #[derive(Debug)]

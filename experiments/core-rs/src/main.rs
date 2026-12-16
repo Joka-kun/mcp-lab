@@ -3,6 +3,7 @@
 //! Isolated, read-only MCP stdio experiment. Never consult MCP_LAB_STATE_DIR.
 mod fixture;
 mod inventory;
+mod migration_receipt;
 mod native_process;
 mod openspec;
 mod openspec_native;
@@ -36,7 +37,7 @@ enum ReadFixture {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 9] = [
+const DESCRIPTORS: [(&str, ReadFixture, &str); 10] = [
     (
         include_str!("../workspace_list.json"),
         ReadFixture::NoArgs(inventory::workspace_list),
@@ -49,6 +50,14 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 9] = [
             read: inventory::workspace_unregister_preview,
         },
         "Error executing tool workspace_unregister_preview",
+    ),
+    (
+        include_str!("../workspace_migration_status.json"),
+        ReadFixture::OneString {
+            argument: "workspace_id",
+            read: migration_receipt::status,
+        },
+        "Error executing tool workspace_migration_status",
     ),
     (
         include_str!("../project_list.json"),
@@ -251,16 +260,21 @@ impl ServerHandler for Spike {
         };
         let result = match task.await {
             Ok(Ok(payload)) => payload.into_result(),
-            Ok(Err(error))
-                if matches!(
+            Ok(Err(error)) => {
+                // Expose only fixed domain messages, never parser details or process stderr.
+                let message = if matches!(
                     read,
                     ReadFixture::OpenSpecNative(openspec_native::Tool::List)
-                ) =>
-            {
-                // Python list exposes only its bounded native error codes, never process stderr.
-                let message = error
-                    .downcast_ref::<openspec_native::ReadError>()
-                    .map_or_else(|| unavailable.into(), ToString::to_string);
+                ) {
+                    error
+                        .downcast_ref::<openspec_native::ReadError>()
+                        .map_or_else(|| unavailable.into(), ToString::to_string)
+                } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
+                {
+                    format!("{unavailable}: {domain}")
+                } else {
+                    unavailable.into()
+                };
                 CallToolResult::error(vec![ContentBlock::text(message)])
             }
             _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),

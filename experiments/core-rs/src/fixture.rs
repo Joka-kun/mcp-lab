@@ -166,6 +166,15 @@ impl Directory {
     }
 
     pub(super) fn open_file(&self, name: &str, max_bytes: u64) -> Result<File, Failure> {
+        self.open_checked_file(name, max_bytes, false)
+    }
+
+    fn open_checked_file(
+        &self,
+        name: &str,
+        max_bytes: u64,
+        private: bool,
+    ) -> Result<File, Failure> {
         let fd = openat(
             &self.0,
             segment(name.as_ref())?,
@@ -174,19 +183,36 @@ impl Directory {
         )?;
         let stat = fstat(&fd)?;
         require_regular(&stat, max_bytes)?;
+        if private {
+            require_owner_only(&stat)?;
+        }
         Ok(File::from(fd))
     }
 
     pub(super) fn read_file(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, Failure> {
-        let mut data = Vec::new();
-        self.open_file(name, max_bytes)?
-            .take(max_bytes + 1)
-            .read_to_end(&mut data)?;
-        if data.len() as u64 > max_bytes {
-            return Err("file exceeds fixture size limit".into());
-        }
-        Ok(data)
+        read_bounded(self.open_file(name, max_bytes)?, max_bytes)
     }
+
+    pub(super) fn optional_private_file(
+        &self,
+        name: &str,
+        max_bytes: u64,
+    ) -> Result<Option<Vec<u8>>, Failure> {
+        match self.open_checked_file(name, max_bytes, true) {
+            Ok(file) => read_bounded(file, max_bytes).map(Some),
+            Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn read_bounded(file: File, max_bytes: u64) -> Result<Vec<u8>, Failure> {
+    let mut data = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > max_bytes {
+        return Err("file exceeds fixture size limit".into());
+    }
+    Ok(data)
 }
 
 fn segment(name: &OsStr) -> Result<&OsStr, Failure> {
@@ -234,4 +260,12 @@ pub(super) fn checked_path(path: String) -> Result<String, Failure> {
         return Err("invalid snapshot path".into());
     }
     Ok(path)
+}
+
+pub(super) fn is_canonical_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
 }

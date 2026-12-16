@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
 PORTED_TOOLS = (
-    "workspace_list", "workspace_unregister_preview", "project_list",
+    "workspace_list", "workspace_unregister_preview", "workspace_migration_status", "project_list",
     "openspec_list", "openspec_show", "openspec_read_artifact", "openspec_validate",
     "developer_skills_list", "developer_skill_read",
 )

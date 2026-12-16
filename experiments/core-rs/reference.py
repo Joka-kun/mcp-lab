@@ -50,6 +50,14 @@ def workspace_unregister_preview(workspace_id: str) -> WorkspaceUnregisterPrevie
 
 
 @server.tool()
+def workspace_migration_status(workspace_id: str) -> dict[str, Any]:
+    """Show the recorded migration receipt; this never changes state."""
+    from mcp_lab.store_migration import receipt
+
+    return receipt(workspace_id) or {"status": "not migrated", "workspace_id": workspace_id}
+
+
+@server.tool()
 def project_list() -> list[ProjectInfo]:
     """List saved project attachments from the existing registry; no filesystem scan or network access."""
     with snapshot_db() as db:
