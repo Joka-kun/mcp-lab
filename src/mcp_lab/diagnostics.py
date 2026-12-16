@@ -34,7 +34,7 @@ def _docker_socket() -> str:
     return "writable" if os.access(socket, os.W_OK) else "not_writable"
 
 
-def host_snapshot() -> dict[str, Any]:
+def host_snapshot(*, docker_path: str | None = os.defpath) -> dict[str, Any]:
     """Report only fixed indicators, without opening the Docker socket or initializing state."""
     root = default_state_dir()
     state = _state_access(root)
@@ -44,7 +44,7 @@ def host_snapshot() -> dict[str, Any]:
         "logical_cpu_count": os.cpu_count(),
         "state_directory": state,
         "state_free_bytes": shutil.disk_usage(root).free if state == "available" else None,
-        "docker_cli": shutil.which("docker", path=os.defpath) is not None,
+        "docker_cli": shutil.which("docker", path=docker_path) is not None,
         "docker_socket": _docker_socket(),
     }
 
@@ -103,14 +103,21 @@ def _doctor_findings(layered: dict[str, Any], report: dict[str, Any]) -> list[di
             "real_problem": False,
             "action": None,
         })
+    probe_action = "Check Docker access and inspect docker compose ps for one running container per service."
+    start_action = "Run ./mcp-lab start to start the deployment." if installed else "Run ./mcp-lab install to deploy."
     for name in ("mcp", "broker"):
         service = services[name]
         running = service["running"]
         health = service["health"]
         healthy = running and health == "healthy"
         problem = installed and (not running or health in {"unhealthy", "missing"})
-        if not running:
-            action = "Run ./mcp-lab start to start the deployment." if installed else "Run ./mcp-lab install to deploy."
+        detail = f"The {name} service is running ({health})."
+        if not running and health == "unknown":
+            detail = f"Compose could not verify the {name} service state."
+            action = probe_action
+        elif not running:
+            detail = f"The {name} service is not running."
+            action = start_action
         elif not healthy:
             action = "Inspect ./mcp-lab logs if the service does not become healthy."
         else:
@@ -119,18 +126,23 @@ def _doctor_findings(layered: dict[str, Any], report: dict[str, Any]) -> list[di
             "check": f"service_{name}",
             "where": "container",
             "status": "ok" if healthy else "warning",
-            "detail": f"The {name} service is running ({health})." if running else f"The {name} service is not running.",
+            "detail": detail,
             "real_problem": problem,
             "action": action,
         })
     if core["status"] == "unreachable":
+        mcp = services["mcp"]
+        if mcp["running"]:
+            action = "Inspect ./mcp-lab logs and re-run ./mcp-lab doctor."
+        else:
+            action = probe_action if mcp["health"] == "unknown" else start_action
         findings.append({
             "check": "core_reachability",
             "where": "container",
             "status": "warning",
-            "detail": "Core did not answer a status probe, so its health is reported as unreachable rather than healthy.",
+            "detail": "Core reachability could not be verified.",
             "real_problem": installed,
-            "action": "Run ./mcp-lab start and inspect ./mcp-lab logs if Core stays unreachable.",
+            "action": action,
         })
     elif core["status"] == "degraded":
         findings.append({

@@ -5,6 +5,7 @@ CLI commands do not pay server transport/schema initialization cost.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -146,22 +147,71 @@ def deployment_present(project_root: Path) -> bool:
     return invocation == deployment_root.resolve() or deployment_root.resolve() in invocation.parents
 
 
-def _probe_core(project_root: Path, *, running: bool | None = None) -> dict[str, Any] | None:
-    """Return the live Core status snapshot, or None when Core is unreachable."""
-    import json
+def _compose_probe(project_root: Path, *args: str) -> str | None:
+    """Only diagnostics tolerate failed probes. Empty success is distinct from failure."""
     from mcp_lab import deploy
-    if running is None:
-        running = deploy.service_running(project_root, "mcp")
-    if not running:
+    from mcp_lab._process import ProcessRunnerError
+
+    try:
+        result = deploy.compose(project_root, *args, timeout=60, check=False)
+    except (OSError, ProcessRunnerError):
         return None
-    result = deploy.compose(
-        project_root, "exec", "-T", "mcp", "mcp-lab", "status", timeout=60, check=False,
-    )
-    if result.returncode != 0 or not result.stdout.strip():
+    if result.returncode or result.stdout_truncated:
+        return None
+    return result.stdout.strip()
+
+
+def _service_snapshot(project_root: Path, *, docker_cli: bool) -> dict[str, dict[str, Any]]:
+    """Read both singleton services once, without caching or mixing container IDs."""
+    names = ("mcp", "broker")
+    unknown = {name: {"running": False, "health": "unknown"} for name in names}
+    if not docker_cli:
+        return unknown
+    output = _compose_probe(project_root, "ps", "--format", "json", *names)
+    if output is None:
+        return unknown
+    try:
+        # Compose emits JSON Lines; older versions emitted a JSON array.
+        if output.startswith("["):
+            rows = json.loads(output)
+        else:
+            rows = [json.loads(line) for line in output.split("\n") if line.strip()]
+    except (ValueError, RecursionError):
+        return unknown
+
+    services = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("Service") not in names:
+            return unknown
+        name = row["Service"]
+        state = row.get("State")
+        if name in services:
+            # A second replica makes the target of compose exec ambiguous.
+            services[name] = unknown[name]
+        elif state == "running":
+            health = row.get("Health")
+            services[name] = {
+                "running": True,
+                "health": health if health in ("healthy", "unhealthy", "starting") else "unknown",
+            }
+        elif state in ("exited", "created", "dead"):
+            services[name] = {"running": False, "health": "missing"}
+        else:
+            # Paused, restarting or unrecognized containers cannot confirm readiness.
+            services[name] = unknown[name]
+    for name in names:
+        services.setdefault(name, {"running": False, "health": "missing"})
+    return services
+
+
+def _probe_core(project_root: Path) -> dict[str, Any] | None:
+    """Return the live Core status snapshot, or None when Core is unreachable."""
+    output = _compose_probe(project_root, "exec", "-T", "mcp", "mcp-lab", "status")
+    if not output:
         return None
     try:
-        snapshot = json.loads(result.stdout)
-    except ValueError:
+        snapshot = json.loads(output)
+    except (ValueError, RecursionError):
         return None
     return snapshot if isinstance(snapshot, dict) else None
 
@@ -196,9 +246,10 @@ def host_status_snapshot(project_root: Path) -> dict[str, Any]:
 
     state_root = deploy.state_root_from_env(project_root)
     env = deploy.read_env(project_root)
-    mcp_running = deploy.service_running(project_root, "mcp")
-    broker_running = deploy.service_running(project_root, "broker")
-    core = _probe_core(project_root, running=mcp_running)
+    # Match the operator PATH used by deploy.compose, not the isolated MCP adapter.
+    host = host_snapshot(docker_path=None)
+    services = _service_snapshot(project_root, docker_cli=host.get("docker_cli", False))
+    core = _probe_core(project_root) if services["mcp"]["running"] else None
     snapshot: dict[str, Any] = {
         "product": "MCP Lab",
         "version": __version__,
@@ -206,19 +257,10 @@ def host_status_snapshot(project_root: Path) -> dict[str, Any]:
             "status": "installed" if state_root.exists() else "not-installed",
             "state_root": str(state_root),
             "image": env.get("MCP_LAB_IMAGE", deploy.DEFAULT_IMAGE),
-            "state_root_owner": "container" if deploy.container_owned_state(project_root) else "host",
+            "state_root_owner": "container" if deploy.container_owned_state(project_root, state_dir=state_root) else "host",
         },
-        "host": host_snapshot(),
-        "services": {
-            "mcp": {
-                "running": mcp_running,
-                "health": deploy.container_health(project_root, "mcp") if mcp_running else "missing",
-            },
-            "broker": {
-                "running": broker_running,
-                "health": deploy.container_health(project_root, "broker") if broker_running else "missing",
-            },
-        },
+        "host": host,
+        "services": services,
         "codebase_memory": _codebase_memory_summary(state_root),
     }
     if core is not None:
