@@ -4,9 +4,8 @@
 #
 # The runtime lives in a machine-local directory (never inside the checkout),
 # so a shared or NFS-mounted checkout cannot leak one host's absolute paths
-# into another host's environment. The first run (or any run that finds a
-# missing or broken runtime) materialises it from the checked-in uv lock;
-# later runs reuse it after a cheap integrity probe.
+# into another host's environment. Bootstrap only a missing runtime from
+# the checked-in uv lock; reuse a working runtime after a cheap probe.
 set -eu
 
 CDPATH= cd -- "$(dirname -- "$0")"
@@ -24,11 +23,12 @@ runtime_ok() {
     [ -x "$venv_dir/bin/mcp-lab" ] && "$venv_dir/bin/mcp-lab" --version >/dev/null 2>&1
 }
 if ! runtime_ok; then
-    if [ -e "$venv_dir" ]; then
-        # A present-but-broken runtime (e.g. a shebang rewritten by another
-        # host) is not healed by an idempotent uv sync; recreate from scratch.
-        echo "mcp-lab: runtime missing or broken; recreating $venv_dir..." >&2
-        rm -rf "$venv_dir"
+    # A failed probe does not establish ownership. Even a dangling link
+    # is an existing entry: never delete it or ask uv to replace it.
+    if [ -e "$venv_dir" ] || [ -L "$venv_dir" ]; then
+        printf 'mcp-lab: cannot use existing runtime at %s; leaving it untouched.\n' "$venv_dir" >&2
+        echo "mcp-lab: repair it or set MCP_LAB_VENV to a new path and retry." >&2
+        exit 1
     fi
     if ! command -v uv >/dev/null 2>&1; then
         echo "mcp-lab: uv is required to build the pinned runtime." >&2
