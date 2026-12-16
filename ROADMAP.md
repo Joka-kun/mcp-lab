@@ -18,6 +18,17 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Return actionable MCP errors for workspace file refusals and expose
+  the accepted `dev_read_file` revisions (`head` and `worktree`) in its schema.
+  Keep native Git diagnostics out of workspace tool responses in every profile.
+- [x] Explain how to submit a changed patch without first retrying the saved
+  candidate; report active verification through `dev_results`.
+- Local Python CI: 1,289 tests, 2 skipped. The skips require a non-interactive
+  sudo broker and a configured pinned Beads binary, respectively.
+- Isolated Docker Worker qualification: all 77 orchestrator tests passed,
+  including process-death recovery. Full container suite ran 1,287 tests
+  with 12 environment-dependent skips. Production was unchanged.
+
 - [x] Order `workflow list` and `dev_queue` receipts by last activity, counting
   each run once even after repeated updates.
 - [x] Read Core and Broker status from a single Compose snapshot while keeping

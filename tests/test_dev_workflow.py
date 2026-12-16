@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -11,7 +12,7 @@ from unittest.mock import patch
 from mcp import Client
 
 from mcp_lab import developer, orchestrator
-from mcp_lab._process import ProcessResult
+from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab.delivery import publish_run
 from mcp_lab.server import create_server
 from mcp_lab.state import register_workspace
@@ -83,6 +84,68 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
                 ("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id, "revision": "bogus"}),
             ):
                 self.assertTrue((await client.call_tool(name, args)).is_error, name)
+
+    async def test_source_read_reports_domain_errors_and_handles_large_text(self):
+        content = "é" * 40_000 + "\n"
+        data = content.encode("utf-8")
+        (self.repo / "large.txt").write_bytes(data)
+        self.git("add", "large.txt")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "large fixture")
+        head = self.git("rev-parse", "HEAD")
+
+        async with Client(create_server()) as client:
+            result = await client.call_tool(
+                "dev_read_file", {"workspace_id": self.workspace.id, "path": "large.txt"},
+            )
+            self.assertFalse(result.is_error, result)
+            self.assertEqual(result.structured_content["content"], content)
+            self.assertEqual(result.structured_content["file_sha256"], hashlib.sha256(data).hexdigest())
+
+            for arguments, expected in (
+                ({"path": "missing.txt"}, ("does not exist",)),
+                ({"path": "../value.txt"}, ("inside",)),
+                ({"path": "value.txt", "revision": head}, ("head", "worktree")),
+            ):
+                with self.subTest(arguments=arguments):
+                    error = await client.call_tool(
+                        "dev_read_file", {"workspace_id": self.workspace.id, **arguments},
+                    )
+                    self.assertTrue(error.is_error)
+                    message = "\n".join(getattr(item, "text", "") for item in error.content)
+                    for fragment in expected:
+                        self.assertIn(fragment, message)
+
+    async def test_workspace_tools_do_not_expose_git_backend_diagnostics(self):
+        diagnostic = "private backend diagnostic marker"
+        generic = "check the registered repository and its HEAD"
+        failures = (
+            (ProcessResult(128, diagnostic, diagnostic), generic),
+            (ProcessRunnerError(diagnostic, kind="start"), generic),
+            (ProcessRunnerError(diagnostic, kind="timeout"), "Git inspection timed out"),
+            (ProcessRunnerError(diagnostic, kind="output_limit"), "output limit"),
+            (OSError(diagnostic), generic),
+            (RuntimeError(diagnostic), generic),
+        )
+        workspace = {"workspace_id": self.workspace.id}
+        for options, tool, arguments in (
+            ({}, "dev_read_file", {**workspace, "path": "value.txt"}),
+            ({"read_only": True}, "dev_git_status", workspace),
+            ({"project_management": True}, "dev_git_status", workspace),
+        ):
+            async with Client(create_server(**options)) as client:
+                for failure, expected in failures:
+                    with self.subTest(options=options, failure=type(failure).__name__, expected=expected):
+                        with patch("mcp_lab.workspace_files.run_bounded_process") as runner:
+                            if isinstance(failure, Exception):
+                                runner.side_effect = failure
+                            else:
+                                runner.return_value = failure
+                            error = await client.call_tool(tool, arguments)
+                            runner.assert_called_once()
+                        self.assertTrue(error.is_error)
+                        message = "\n".join(item.text for item in error.content)
+                        self.assertNotIn(diagnostic, message)
+                        self.assertIn(expected, message)
 
     async def test_candidate_review_and_publication_guard(self):
         with (

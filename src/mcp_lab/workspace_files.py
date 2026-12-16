@@ -11,7 +11,7 @@ from typing import Any
 
 from mcp_lab._process import ProcessRunnerError, git_environment, run_bounded_process
 from mcp_lab.projects import catalog_git_paths
-from mcp_lab.state import private_state_dir, resolve_workspace
+from mcp_lab.state import StateBusy, private_state_dir, resolve_workspace
 
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_STATUS_ENTRIES = 500
@@ -25,7 +25,7 @@ _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".token"}
 
 
 class WorkspaceFileError(RuntimeError):
-    """A bounded workspace read/status operation was refused or failed."""
+    """A workspace read/status refusal with a caller-safe message."""
 
 
 class _GitOutputLimit(WorkspaceFileError):
@@ -46,17 +46,22 @@ def _git(root: Path, *arguments: str, max_output: int = 65_536) -> str:
             max_total_output_bytes=max_output,
             stdout_errors="strict",
         )
-    except UnicodeDecodeError as exc:
-        raise WorkspaceFileError("Git output is not valid UTF-8 text") from exc
-    except ProcessRunnerError as exc:
-        if exc.kind == "output_limit":
-            raise _GitOutputLimit("Git inspection exceeded its output limit") from exc
-        raise WorkspaceFileError(f"Git inspection failed: {exc}") from exc
+    except StateBusy:
+        raise
+    except UnicodeDecodeError:
+        raise WorkspaceFileError("Git output is not valid UTF-8 text") from None
     except (OSError, RuntimeError) as exc:
-        raise WorkspaceFileError(f"Git inspection failed: {exc}") from exc
-    if result.returncode:
-        raise WorkspaceFileError(f"Git {arguments[0]} failed: {result.stderr.strip()[:1000]}")
-    return result.stdout
+        if isinstance(exc, ProcessRunnerError):
+            if exc.kind == "output_limit":
+                raise _GitOutputLimit("Git inspection exceeded its output limit") from None
+            if exc.kind == "timeout":
+                raise WorkspaceFileError("Git inspection timed out; retry or check workspace access") from None
+    else:
+        if result.returncode == 0:
+            return result.stdout
+    # Native errors can contain private paths or configuration. Only fixed
+    # messages cross the MCP boundary, even when inspecting metadata.
+    raise WorkspaceFileError("Git inspection failed; check the registered repository and its HEAD")
 
 
 def _workspace(workspace_id: str, include_branch: bool = False) -> tuple[Any, Path, str, str | None]:

@@ -211,6 +211,13 @@ class DeveloperServiceTests(unittest.TestCase):
                 developer.submit_patch(run_id, "wrong", payload)
             submit.assert_not_called()
 
+    def test_submit_during_verification_explains_how_to_send_a_new_patch(self):
+        owner = developer.server_principal()
+        claim = self.claim(owner)
+        with _locked_run(claim["run_id"]):
+            with self.assertRaisesRegex(ValueError, "dev_results.*dev_submit_patch"):
+                developer.submit_patch(claim["run_id"], claim["attempt_id"], PATCH)
+
     def test_claim_infers_unique_project_and_passes_profile_memory(self):
         project = projects.attach_project("local", path=self.repo, repository=None, remote=None)
         with patch.object(projects, "list_projects", side_effect=AssertionError("unexpected registry scan")):
