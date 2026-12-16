@@ -17,24 +17,24 @@ if TYPE_CHECKING:
     from mcp_lab.state import Workspace
 
 def _structured_errors(fn):
-    """Convert domain ValueErrors (OwnershipError, WorkspaceResolutionError,
-    InfrastructureOperationError, ...) and a busy maintenance barrier into a
-    structured MCP ToolError instead of an unexpected-exception result. The
-    busy barrier is retryable: a backup, restore or store migration legitimately
-    holds it while it runs.
+    """Convert expected domain failures into actionable MCP tool errors.
+
+    Workspace file refusals and a busy maintenance barrier must remain
+    visible to the caller instead of becoming unexpected tool exceptions.
     """
     # Deferred lookup: initialize and tools/list must stay import-light.
-    def retryable_types() -> tuple[type, ...]:
+    def structured_error_types() -> tuple[type, ...]:
         from mcp_lab.state import StateBusy
+        from mcp_lab.workspace_files import WorkspaceFileError
 
-        return (ValueError, StateBusy)
+        return (ValueError, StateBusy, WorkspaceFileError)
 
     if inspect.iscoroutinefunction(fn):
         @wraps(fn)
         async def async_wrapper(*args, **kwargs):
             try:
                 return await fn(*args, **kwargs)
-            except retryable_types() as exc:
+            except structured_error_types() as exc:
                 raise ToolError(str(exc)) from exc
         return async_wrapper
 
@@ -42,7 +42,7 @@ def _structured_errors(fn):
     def wrapper(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except retryable_types() as exc:
+        except structured_error_types() as exc:
             raise ToolError(str(exc)) from exc
     return wrapper
 
@@ -963,8 +963,10 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     @server.tool()
     @_structured_errors
-    def dev_read_file(workspace_id: str, path: str, revision: str = "head") -> dict[str, Any]:
-        """Read one bounded UTF-8 file from HEAD or the explicitly selected safe worktree."""
+    def dev_read_file(
+        workspace_id: str, path: str, revision: Literal["head", "worktree"] = "head",
+    ) -> dict[str, Any]:
+        """Read a bounded UTF-8 file from head or worktree. Do not pass a commit SHA as revision."""
         require_write()
         from mcp_lab import developer
 
@@ -1341,7 +1343,11 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     @_structured_errors
     async def dev_submit_patch(run_id: str, attempt_id: str, patch: str, session_token: str | None = None) -> dict[str, Any]:
-        """Submit a UTF-8 unified diff using the ownership attempt_id from dev_claim. Keep it when verification returns attempt.id."""
+        """Submit a new UTF-8 unified diff directly using the ownership attempt_id from dev_claim.
+
+        Keep that token when verification returns attempt.id. If verification is running,
+        check dev_results before submitting a changed patch; do not call dev_resume first.
+        """
         require_write()
         from mcp_lab import developer
 
@@ -1407,7 +1413,11 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     @_structured_errors
     def dev_resume(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
-        """Resume interrupted work: retry a failed run or recover an in-flight one; the current attempt token is mandatory."""
+        """Retry the saved candidate or recover an interrupted run with the current attempt token.
+
+        This can immediately queue verification. For a changed patch, call dev_submit_patch
+        directly instead of resuming first. Inspect dev_results while verification runs.
+        """
         require_write()
         from mcp_lab import developer
 

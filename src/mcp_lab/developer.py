@@ -868,10 +868,16 @@ def submit_patch(
     token = _require_attempt(run, attempt_id, server_principal())
     payload = _patch_bytes(patch_content)
     _reject_credentials(token, patch_content)
-    return submit_result(
-        run_id, patch_content=payload, principal=server_principal(),
-        attempt_id=token,
-    )
+    try:
+        return submit_result(
+            run_id, patch_content=payload, principal=server_principal(),
+            attempt_id=token,
+        )
+    except RunBusyError as exc:
+        raise RunBusyError(
+            "A workflow operation is already running. Check dev_results; to submit a changed "
+            "patch after it finishes, call dev_submit_patch directly without dev_resume."
+        ) from exc
 
 
 def _patch_bytes(patch_content: str) -> bytes:

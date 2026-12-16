@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -83,6 +84,36 @@ class ScopedMCPTests(unittest.IsolatedAsyncioTestCase):
                 ("dev_read_file", {"path": "value.txt", "workspace_id": self.workspace.id, "revision": "bogus"}),
             ):
                 self.assertTrue((await client.call_tool(name, args)).is_error, name)
+
+    async def test_source_read_reports_domain_errors_and_handles_large_text(self):
+        content = "é" * 40_000 + "\n"
+        data = content.encode("utf-8")
+        (self.repo / "large.txt").write_bytes(data)
+        self.git("add", "large.txt")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "large fixture")
+        head = self.git("rev-parse", "HEAD")
+
+        async with Client(create_server()) as client:
+            result = await client.call_tool(
+                "dev_read_file", {"workspace_id": self.workspace.id, "path": "large.txt"},
+            )
+            self.assertFalse(result.is_error, result)
+            self.assertEqual(result.structured_content["content"], content)
+            self.assertEqual(result.structured_content["file_sha256"], hashlib.sha256(data).hexdigest())
+
+            for arguments, expected in (
+                ({"path": "missing.txt"}, ("does not exist",)),
+                ({"path": "../value.txt"}, ("inside",)),
+                ({"path": "value.txt", "revision": head}, ("head", "worktree")),
+            ):
+                with self.subTest(arguments=arguments):
+                    error = await client.call_tool(
+                        "dev_read_file", {"workspace_id": self.workspace.id, **arguments},
+                    )
+                    self.assertTrue(error.is_error)
+                    message = "\n".join(getattr(item, "text", "") for item in error.content)
+                    for fragment in expected:
+                        self.assertIn(fragment, message)
 
     async def test_candidate_review_and_publication_guard(self):
         with (
