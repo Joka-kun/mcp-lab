@@ -173,14 +173,31 @@ class BrokerServiceTests(_BrokerTestCase):
         return self.service.handle(request, peer_uid=uid, peer_pid=4242)
 
     def test_a_valid_start_launches_one_worker_and_audits_it(self):
-        result = self.handle(self.start_request())
+        limits = {"cpus": 0.25, "memory_bytes": 64 * 1024 * 1024,
+                  "pids_limit": 96, "timeout_seconds": 60}
+        with patch("mcp_lab.broker.time.monotonic_ns", side_effect=[100_000_000, 102_500_000]):
+            result = self.handle(self.start_request(limits=limits))
         self.assertEqual(result["state"], "done")
         self.assertEqual(result["exit_code"], 0)
+        self.assertEqual(set(result), {"worker_id", "state", "exit_code", "stdout", "stderr"})
         self.assertEqual(len(self.launches), 1)
         self.assertEqual(self.launches[0]["image"], "fixture:latest")
+        for field in limits:
+            self.assertEqual(self.launches[0][field], limits[field])
+        head = subprocess.check_output(
+            ["git", "-C", str(self.checkout), "rev-parse", "HEAD"], text=True, timeout=30
+        ).strip()
         with self.service._store._connect() as connection:  # noqa: SLF001
-            audits = connection.execute("SELECT operation, outcome FROM broker_audit").fetchall()
-        self.assertTrue(any(row["operation"] == "worker.start" and row["outcome"] == "ok" for row in audits))
+            audit, = connection.execute(
+                "SELECT outcome, duration_ms, workspace_id, detail FROM broker_audit WHERE operation='worker.start'"
+            ).fetchall()
+        self.assertEqual((audit["outcome"], audit["workspace_id"]), ("ok", self.workspace_id))
+        self.assertGreater(audit["duration_ms"], 0)
+        self.assertEqual(json.loads(audit["detail"]), {
+            "kind": "worker_launcher_baseline",
+            "worker_id": result["worker_id"], "staged_head": head, "staged_tree": self.expected_tree,
+            "limits": limits, "launcher_elapsed_ms": 2.5, "state": "done", "exit_code": 0,
+        })
 
     def test_an_unallowlisted_image_is_refused(self):
         with self.assertRaisesRegex(BrokerError, "not allowlisted"):
@@ -234,6 +251,12 @@ class BrokerServiceTests(_BrokerTestCase):
         self.assertEqual(len(self.launches), 1)
         self.assertTrue(second.get("duplicate"))
         self.assertEqual(first["worker_id"], second["worker_id"])
+        with self.service._store._connect() as connection:
+            first_audit, repeated_audit = connection.execute(
+                "SELECT detail FROM broker_audit WHERE operation='worker.start' ORDER BY id"
+            ).fetchall()
+        self.assertEqual(json.loads(first_audit["detail"])["worker_id"], first["worker_id"])
+        self.assertIsNone(repeated_audit["detail"])
 
     def test_a_forbidden_peer_is_refused(self):
         config = BrokerConfig(
@@ -413,9 +436,86 @@ class BrokerSocketTests(_BrokerTestCase):
             "workspace_id": self.workspace_id, "image": "fixture:latest",
             "argv": ["/bin/true"], "checkout": str(self.checkout),
             "expected_tree": self.expected_tree,
+            "limits": {"cpus": 0.125},
         })
         self.assertEqual(result["state"], "done")
         self.assertEqual(result["stdout"], "checked\n")
+        self.assertEqual(self.launches[0]["cpus"], 0.125)
+
+    def test_nonfinite_or_overlimit_cpu_is_refused_before_any_reservation(self):
+        client = BrokerClient(self.config.socket_path, timeout=5)
+        with patch.object(self.service._store, "try_reserve") as reserve:
+            for cpus, code in (
+                (float("nan"), "invalid"), (float("inf"), "invalid"),
+                (float("-inf"), "invalid"), (8.125, "resource_impossible"),
+                (10**400, "resource_impossible"),
+            ):
+                with self.subTest(cpus=cpus):
+                    with self.assertRaises(BrokerError) as refused:
+                        client.call(self.start_request(limits={"cpus": cpus}))
+                    self.assertEqual(refused.exception.code, code)
+                    self.assertIn("cpus", str(refused.exception))
+            reserve.assert_not_called()
+        self.assertEqual(self.launches, [])
+        with self.service._store._connect() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM broker_intents").fetchone()[0], 0)
+
+    def test_worker_audit_does_not_treat_exit_codes_or_worker_output_as_causes(self):
+        client = BrokerClient(self.config.socket_path)
+        forged = '{"OOMKilled":true,"memory_peak_bytes":1,"secret":"worker-output"}'
+        for code in (124, 137):
+            with self.subTest(code=code):
+                with patch("mcp_lab.docker_worker.launch", return_value=ProcessResult(code, forged, forged)):
+                    result = client.call(self.start_request(
+                        idempotency_key=f"failure-{code}", argv=["/bin/false", "secret-argument"]
+                    ))
+                self.assertEqual(result, {
+                    "worker_id": result["worker_id"], "state": "failed", "exit_code": code,
+                    "stdout": forged, "stderr": forged,
+                })
+                with self.service._store._connect() as connection:
+                    detail = connection.execute(
+                        "SELECT detail FROM broker_audit WHERE operation='worker.start' ORDER BY id DESC LIMIT 1"
+                    ).fetchone()[0]
+                self.assertNotIn("secret", detail)
+                self.assertNotIn(str(self.checkout), detail)
+                baseline = json.loads(detail)
+                self.assertEqual(set(baseline), {
+                    "kind", "worker_id", "staged_head", "staged_tree", "limits",
+                    "launcher_elapsed_ms", "state", "exit_code",
+                })
+                self.assertEqual((baseline["state"], baseline["exit_code"]), ("failed", code))
+
+    def test_cancelled_and_in_flight_duplicate_workers_do_not_add_timing_samples(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        request = self.start_request()
+        started, released = threading.Event(), threading.Event()
+
+        def launch(*args, **kwargs):
+            started.set()
+            if not released.wait(5):
+                raise TimeoutError("fixture failed to release the launcher")
+            return ProcessResult(137, "", "")
+
+        with patch("mcp_lab.docker_worker.launch", side_effect=launch), ThreadPoolExecutor(1) as pool:
+            future = pool.submit(BrokerClient(self.config.socket_path).call, request)
+            try:
+                self.assertTrue(started.wait(5))
+                client = BrokerClient(self.config.socket_path)
+                duplicate = client.call(request)
+                self.assertTrue(duplicate["duplicate"])
+                self.assertEqual(duplicate["state"], "running")
+                cancelled = client.call({"operation": "worker.cancel", "worker_id": duplicate["worker_id"]})
+                self.assertTrue(cancelled["cancelled"])
+            finally:
+                released.set()
+            self.assertEqual(future.result(timeout=5)["state"], "cancelled")
+        with self.service._store._connect() as connection:
+            audited = connection.execute(
+                "SELECT detail FROM broker_audit WHERE operation='worker.start' ORDER BY id"
+            ).fetchall()
+        self.assertEqual([row["detail"] for row in audited], [None, None])
 
     def test_stop_terminates_accept_thread_without_interrupting_active_work(self):
         entered = threading.Event()
@@ -803,6 +903,11 @@ class BrokerAdmissionTests(_BrokerTestCase):
             with self.assertRaises(BrokerError):
                 _handle(service, self.start_request())
         self.assertEqual(self._reservation_count(service), 0)
+        with service._store._connect() as connection:
+            row = connection.execute(
+                "SELECT outcome, detail FROM broker_audit WHERE operation='worker.start'"
+            ).fetchone()
+        self.assertEqual(tuple(row), ("denied", "worker launch failed: boom"))
 
     def test_restart_reconciles_orphan_reservations(self):
         from dataclasses import replace
