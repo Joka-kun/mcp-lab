@@ -406,9 +406,16 @@ enum Profile {
 // Keep admission with the actual blocking work, even if its MCP request is cancelled.
 async fn run_blocking<T: Send + 'static>(
     slots: &Arc<Semaphore>,
+    cancelled: impl std::future::Future<Output = ()>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    let permit = Arc::clone(slots).acquire_owned().await.ok()?;
+    // rmcp signals cancellation through RequestContext::ct; the handler future
+    // is not necessarily dropped. Do not start a cancelled queued operation.
+    let permit = tokio::select! {
+        biased;
+        _ = cancelled => return None,
+        permit = Arc::clone(slots).acquire_owned() => permit.ok()?,
+    };
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         work()
@@ -470,7 +477,7 @@ impl ServerHandler for Spike {
     async fn call_tool(
         &self,
         params: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let Entry {
             read, unavailable, ..
@@ -508,7 +515,7 @@ impl ServerHandler for Spike {
         let dir = self.dir.clone();
         macro_rules! blocking {
             ($work:expr) => {
-                run_blocking(&self.blocking, $work).await
+                run_blocking(&self.blocking, context.ct.cancelled(), $work).await
             };
         }
         let task = match read {
@@ -861,7 +868,7 @@ mod blocking_admission_tests {
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let worker_slots = Arc::clone(&slots);
         let request = tokio::spawn(async move {
-            run_blocking(&worker_slots, move || {
+            run_blocking(&worker_slots, std::future::pending(), move || {
                 started_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
             })
@@ -873,7 +880,10 @@ mod blocking_admission_tests {
         let retained = slots.try_acquire().is_err();
         release_tx.send(()).unwrap();
         assert!(retained);
-        assert_eq!(run_blocking(&slots, || 42).await, Some(42));
+        assert_eq!(
+            run_blocking(&slots, std::future::pending(), || 42).await,
+            Some(42)
+        );
     }
 
     #[tokio::test]
@@ -882,7 +892,7 @@ mod blocking_admission_tests {
         let occupied = slots.acquire().await.unwrap();
         let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&started);
-        let mut queued = Box::pin(run_blocking(&slots, move || {
+        let mut queued = Box::pin(run_blocking(&slots, std::future::pending(), move || {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }));
         std::future::poll_fn(|cx| {
@@ -892,7 +902,40 @@ mod blocking_admission_tests {
         .await;
         drop(queued);
         drop(occupied);
-        assert_eq!(run_blocking(&slots, || 7).await, Some(7));
+        assert_eq!(
+            run_blocking(&slots, std::future::pending(), || 7).await,
+            Some(7)
+        );
         assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn cancellation_signal_prevents_queued_work_without_dropping_handler() {
+        let slots = Arc::new(Semaphore::new(1));
+        let occupied = slots.acquire().await.unwrap();
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let mut queued = Box::pin(run_blocking(
+            &slots,
+            async {
+                let _ = cancel_rx.await;
+            },
+            || panic!("cancelled queued operation must not execute"),
+        ));
+        std::future::poll_fn(|cx| {
+            assert!(queued.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        cancel_tx.send(()).unwrap();
+        assert_eq!(queued.await, None);
+        drop(occupied);
+        assert_eq!(
+            run_blocking(&slots, std::future::ready(()), || 42).await,
+            None
+        );
+        assert_eq!(
+            run_blocking(&slots, std::future::pending(), || 42).await,
+            Some(42)
+        );
     }
 }
