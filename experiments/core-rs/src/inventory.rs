@@ -491,4 +491,22 @@ mod tests {
         // Unknown value yields None.
         assert!(workspace_by_id_or_name(&db, "missing").unwrap().is_none());
     }
+
+    #[test]
+    fn project_mode_derives_from_repository_and_remote() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workspaces(id, name, name_key, root_path, created_at);\n\
+             CREATE TABLE projects(id, name, workspace_id, repository, remote);\n\
+             INSERT INTO projects VALUES ('p1','a',NULL,NULL,NULL),\n\
+                                        ('p2','b',NULL,'org/repo',NULL),\n\
+                                        ('p3','c',NULL,'org/repo','upstream');",
+        )
+        .unwrap();
+        let rows = projects(&db).unwrap();
+        let mode = |id: &str| rows.iter().find(|r| r.id == id).unwrap().mode;
+        assert_eq!(mode("p1"), "local");
+        assert_eq!(mode("p2"), "github");
+        assert_eq!(mode("p3"), "hybrid");
+    }
 }
