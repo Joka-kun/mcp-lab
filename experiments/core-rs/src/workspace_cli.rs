@@ -108,3 +108,32 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> i32 {
         0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn parse_args(args: &[&str]) -> Result<Command, &'static str> {
+        parse(args.iter().copied().map(OsString::from))
+    }
+
+    #[test]
+    fn help_shortcuts_are_recognized() {
+        for flag in ["-h", "--help"] {
+            assert!(matches!(parse_args(&["add", flag]), Ok(Command::Help)));
+        }
+    }
+
+    #[test]
+    fn add_requires_name_and_path_without_extras() {
+        assert!(matches!(
+            parse_args(&["add", "proj", "/tmp/proj"]),
+            Ok(Command::Add { .. })
+        ));
+        assert!(parse_args(&["add", "proj"]).is_err());
+        assert!(parse_args(&["add"]).is_err());
+        assert!(parse_args(&["add", "proj", "/tmp/proj", "extra"]).is_err());
+
+    }
+}
