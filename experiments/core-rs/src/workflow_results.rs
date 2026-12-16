@@ -31,9 +31,11 @@ fn pattern(source: &str) -> Regex {
 
 static UNIT_COUNTS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?m)^FAILED \((([a-z ]+=[0-9]{1,6})(?:, [a-z ]+=[0-9]{1,6})*)\)$"));
+// regex-lite uses ASCII \s; the Python oracle uses str.isspace(), including
+// non-ASCII spaces and U+001C..U+001F. Keep the explicit set dependency-free.
 static UNIT_FAILURE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"(?m)^(?:FAIL|ERROR):\s+[^\n]*?\(([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)+)\)\s*$",
+        r"(?m)^(?:FAIL|ERROR):[\x09-\x0d\x1c-\x20\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]+[^\n]*?\(([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)+)\)[\x09-\x0d\x1c-\x20\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]*$",
     )
 });
 static RUST_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
@@ -404,6 +406,17 @@ mod tests {
         ] {
             assert_eq!(normalized_excerpt(&text), reference(&text));
         }
+    }
+
+    #[test]
+    fn unittest_failure_matches_python_unicode_whitespace() {
+        let log = "FAIL:\u{a0}test_case (tests.module.test_case)\u{85}\nFAILED (failures=1)";
+        assert_eq!(
+            unit_failure(1, log).as_deref(),
+            Some(
+                "Check failed (exit code 1): 1 failures, 0 errors. Tests: tests.module.test_case."
+            )
+        );
     }
 
     #[test]
