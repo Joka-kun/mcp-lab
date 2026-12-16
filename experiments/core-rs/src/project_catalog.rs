@@ -1,4 +1,4 @@
-//! Discover and attach only ordinary Git roots inside the explicit synthetic fixture.
+//! Fixed Git inventory over ordinary Git roots in the explicit synthetic fixture.
 use std::{
     collections::HashMap,
     os::fd::AsRawFd,
@@ -13,8 +13,10 @@ use uuid::Uuid;
 
 use crate::{
     Failure, Payload,
-    fixture::{Directory, Fixture, checked_path},
-    inventory::{project_for_workspace, projects, workspace_for_attachment},
+    fixture::{Directory, Fixture, check_workspace_id, checked_path},
+    inventory::{
+        project_for_workspace, projects, workspace_by_id_or_name, workspace_for_attachment,
+    },
     native_process::bounded,
     project_name::{fold, name, query},
 };
@@ -214,18 +216,134 @@ fn git_root(
     Err("unexpected fixture Git output".into())
 }
 
-// The queue proof reuses exactly the same descriptor-mounted Git policy.
-pub(super) fn fixture_git_head(fixture: &Fixture<'_>, path: &Path) -> Result<String, Failure> {
+fn fixture_git_directory(fixture: &Fixture<'_>, path: &Path) -> Result<Directory, Failure> {
     let workspace = fixture
         .workspace_directory(path)
         .map_err(|_| "unknown or unavailable registered workspace")?
         .ok_or("unknown or unavailable registered workspace")?;
-    let gitdir = workspace
+    workspace
         .optional_subdir(".git")
         .map_err(|_| "expected a self-contained synthetic Git directory")?
-        .ok_or("expected a self-contained synthetic Git directory")?;
+        .ok_or_else(|| "expected a self-contained synthetic Git directory".into())
+}
+
+pub(super) fn fixture_git_head(fixture: &Fixture<'_>, path: &Path) -> Result<String, Failure> {
+    let gitdir = fixture_git_directory(fixture, path)?;
     git_root(path, &gitdir, true, Duration::from_secs(3))?
         .ok_or_else(|| "Git did not return a valid HEAD object ID".into())
+}
+
+#[derive(Serialize)]
+struct Branch<'a> {
+    #[serde(rename = "ref")]
+    reference: &'a str,
+    name: &'a str,
+    commit: &'a str,
+    upstream: Option<&'a str>,
+    tracking: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct Branches<'a> {
+    local: Vec<Branch<'a>>,
+    remote: Vec<Branch<'a>>,
+}
+
+const REF_FORMAT: &str = "%(refname)%09%(objectname)%09%(upstream:short)%09%(upstream:track)";
+const REF_TIMEOUT: Duration = Duration::from_secs(60);
+const REF_OUTPUT: usize = 512 * 1024;
+
+#[derive(Clone, Copy)]
+enum RefKind {
+    Local,
+    Remote,
+}
+
+impl RefKind {
+    fn root(self) -> &'static str {
+        match self {
+            Self::Local => "refs/heads",
+            Self::Remote => "refs/remotes",
+        }
+    }
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Local => "refs/heads/",
+            Self::Remote => "refs/remotes/",
+        }
+    }
+
+    fn read(self, path: &Path, gitdir: &Directory) -> Result<String, Failure> {
+        let mut command = git_command(path, gitdir)?;
+        command.args(["for-each-ref", "--format", REF_FORMAT, self.root()]);
+        let result = bounded(&mut command, &[gitdir.fd()], REF_TIMEOUT, REF_OUTPUT)
+            .map_err(|_| "bounded fixture Git ref inventory failed")?;
+        if result.returncode != 0 {
+            return Err("fixture Git ref inventory failed".into());
+        }
+        Ok(result.stdout)
+    }
+
+    fn parse(self, raw: &str) -> Result<Vec<Branch<'_>>, Failure> {
+        // Match Python splitlines and whitespace for the native text protocol;
+        // a line separator embedded in a ref is not a valid projected row.
+        raw.split(
+            |c| matches!(c, '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'),
+        )
+        .filter(|line| {
+            !line
+                .trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+                .is_empty()
+        })
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let (Some(reference), Some(commit), Some(upstream), Some(tracking), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Err("invalid fixture Git ref inventory".into());
+            };
+            let name = reference
+                .strip_prefix(self.prefix())
+                .ok_or("invalid fixture Git ref namespace")?;
+            Ok(Branch {
+                reference,
+                name,
+                commit,
+                upstream: (!upstream.is_empty()).then_some(upstream),
+                tracking: (!tracking.is_empty()).then_some(tracking),
+            })
+        })
+        .collect()
+    }
+}
+
+pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    check_workspace_id(workspace_id)?;
+    let path = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
+        .ok_or("unknown or unavailable registered workspace")?
+        .path;
+    let path = PathBuf::from(checked_path(path)?);
+    let gitdir = fixture_git_directory(fixture, &path)?;
+    // Tracking counts traverse objects: no shared object store, even one
+    // named in an otherwise valid synthetic repository's alternates file.
+    if let Some(info) = gitdir.subdir("objects")?.optional_subdir("info")?
+        && (info.lexists("alternates")? || info.lexists("http-alternates")?)
+    {
+        return Err("expected a self-contained synthetic Git object store".into());
+    }
+    // A real unborn repository still has a Git top level and empty refs.
+    git_root(&path, &gitdir, false, REF_TIMEOUT)?;
+    let local = RefKind::Local.read(&path, &gitdir)?;
+    let remote = RefKind::Remote.read(&path, &gitdir)?;
+    Payload::object(Branches {
+        local: RefKind::Local.parse(&local)?,
+        remote: RefKind::Remote.parse(&remote)?,
+    })
 }
 
 pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payload, Failure> {

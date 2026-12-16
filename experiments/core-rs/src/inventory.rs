@@ -77,6 +77,45 @@ fn workspace_record(row: &Row<'_>) -> rusqlite::Result<Workspace> {
     })
 }
 
+pub(super) struct WorkspaceLookup {
+    pub(super) id: String,
+    pub(super) path: String,
+}
+
+// The row ID takes precedence over a name alias. Callers with an ID-only
+// contract keep their narrower queries and explicit canonical-ID checks.
+pub(super) fn workspace_by_id_or_name(
+    db: &Connection,
+    value: &str,
+) -> Result<Option<WorkspaceLookup>, Failure> {
+    let row = |r: &Row<'_>| {
+        Ok(WorkspaceLookup {
+            id: r.get(0)?,
+            path: r.get(1)?,
+        })
+    };
+    let exact = db
+        .query_row(
+            "SELECT id, root_path FROM workspaces WHERE id = ?1",
+            [value],
+            row,
+        )
+        .optional()?;
+    if exact.is_some() {
+        return Ok(exact);
+    }
+    let Ok((_, key)) = name(value) else {
+        return Ok(None);
+    };
+    Ok(db
+        .query_row(
+            "SELECT id, root_path FROM workspaces WHERE name_key = ?1",
+            [&key],
+            row,
+        )
+        .optional()?)
+}
+
 fn workspace_row(row: &Row<'_>) -> Result<WorkspaceInfo, Failure> {
     let Workspace {
         id,

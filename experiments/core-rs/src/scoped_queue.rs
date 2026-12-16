@@ -1,15 +1,15 @@
 //! Fixture-only scoped queue read. No global overview, capacity or MCP route.
 use std::{collections::BTreeMap, path::Path};
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     Failure,
     fixture::{Fixture, checked_path, is_canonical_uuid},
+    inventory::{WorkspaceLookup, workspace_by_id_or_name},
     project_catalog::fixture_git_head,
-    project_name::name,
     queue_ledger::DELIVERY_STATUS,
 };
 
@@ -260,30 +260,10 @@ pub(super) fn read_registered(
     // The registry anchor, watermark and results refer to the same closed v10
     // DB. Git itself is a separate fixed read from the pinned directory.
     let tx = db.transaction()?;
-    let workspace_row = |r: &Row<'_>| {
-        r.get::<_, String>(0)
-            .and_then(|id| Ok((id, r.get::<_, String>(1)?)))
-    };
-    let found = tx
-        .query_row(
-            "SELECT id, root_path FROM workspaces WHERE id=?1",
-            [workspace_id],
-            workspace_row,
-        )
-        .optional()?;
-    let (canonical_id, path) = match found {
-        Some(found) => found,
-        None => {
-            let (_, key) = name(workspace_id).map_err(|_| UNKNOWN)?;
-            tx.query_row(
-                "SELECT id, root_path FROM workspaces WHERE name_key=?1",
-                [key],
-                workspace_row,
-            )
-            .optional()?
-            .ok_or(UNKNOWN)?
-        }
-    };
+    let WorkspaceLookup {
+        id: canonical_id,
+        path,
+    } = workspace_by_id_or_name(&tx, workspace_id)?.ok_or(UNKNOWN)?;
     if !is_canonical_uuid(&canonical_id) {
         return Err(UNKNOWN.into());
     }

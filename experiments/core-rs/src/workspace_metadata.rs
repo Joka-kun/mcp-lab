@@ -13,6 +13,7 @@ use crate::{
     Failure, Payload,
     fixture::{Directory, Fixture},
     openspec::{self, Registered, StoreError},
+    workspace_argument,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -228,23 +229,8 @@ fn specs(fixture: &Fixture<'_>, workspace_id: &str, known: &Registered) -> Value
     json!({"status": status, "readable": readable, "checks": checks, "location": location})
 }
 
-#[derive(Debug)]
-pub(super) struct ArgumentError(&'static str);
-
-impl std::fmt::Display for ArgumentError {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(self.0)
-    }
-}
-
-impl std::error::Error for ArgumentError {}
-
 pub(super) fn status(path: &Path, args: Map<String, Value>) -> Result<Payload, Failure> {
-    let workspace_id = match args.get("workspace_id") {
-        Some(Value::String(id)) => id.as_str(),
-        None => return Err(ArgumentError("workspace_id: Field required").into()),
-        _ => return Err(ArgumentError("workspace_id: Input should be a valid string").into()),
-    };
+    let workspace_id = workspace_argument(&args)?;
     // Never use the writable fixture or ordinary operator state even if the
     // process has another MCP tool that writes to a separate disposable DB.
     let fixture = Fixture::open_rollback_snapshot(path)?;

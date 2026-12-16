@@ -1,9 +1,9 @@
-# Rust: 18 инструментов MCP stdio на фикстуре
+# Rust: 19 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`project_git_branches`, `dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -37,6 +37,7 @@ uv sync --locked --no-dev
 MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/python experiments/core-rs/check_openspec_native.py -v
 # Синтетический Git/SQLite, требуется тот же тестовый rootless bwrap:
 .venv/bin/python experiments/core-rs/check_project_catalog.py -v
+.venv/bin/python experiments/core-rs/check_project_git_branches.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
@@ -119,6 +120,14 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   Сравнение прямо по MCP исключает только заново созданные UUID и отметки UTC
   после проверки их формата. NFC и full casefold сверены с Unicode 15
   штатной Python 3.12; таблица проверяется `gen_project_unicode.py --check`.
+- `project_git_branches` читает только refs зарегистрированного обычного
+  Git-каталога. Поиск workspace по ID или Unicode-имени общий со scoped
+  queue. Два фиксированных `for-each-ref` проходят через тот же `.git` FD
+  без работы с checkout, сети, fetch или записи. Ограничение на каждый
+  нативный ответ: 512 КиБ и 60 секунд. Поддерживаются SHA-1/SHA-256,
+  detached/unborn HEAD, сохранённые remote refs и upstream tracking;
+  remote refs отражают только локальные данные, не текущие данные сервера.
+  Linked worktree, config includes и alternates не допускаются в фикстуре.
 - `workspace_rename` доступен только в `full` на той же явно writable v10
   фикстуре. Отказ в `read_only`, `project_management` и без opt-in происходит
   до разбора аргументов и открытия фикстуры. Rename не читает путь workspace и
@@ -141,7 +150,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   отдельно проверяет attach, rename и неизменные workspace ID/HEAD после
   перезапуска. Полной продуктовой CLI и bootstrap здесь нет; активный
   `MCP_LAB_STATE_DIR` не используется. MCP-инструмент `workspace_register`
-  не добавлен, каталог остаётся 18/89.
+  не добавлен, эта команда не увеличивает каталог MCP.
 - `check_workflow_contract.py` сверяет выбранные поля run с реальным Python
   MCP через тот же Rust reader, что использует `dev_results`. Режим
   `--with-fixture-git` дополнительно квалифицирует нативное чтение
@@ -213,7 +222,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   образы и лимиты не возвращаются. `check_dev_test_profiles.py` сверяет
   ответы и ошибки в трёх ролях; неверный тип аргумента отклоняется без эха
   значения, в отличие от полного сообщения Pydantic. Дескриптор не меняется
-  при отключённой фикстуре. Это 18 из 89 инструментов, не готовый переход.
+  при отключённой фикстуре. Это 19 из 89 инструментов, не готовый переход.
 - `workspace_metadata_status` проверяет только известные пути Beads и
   OpenSpec через дескрипторы без перехода по ссылкам. Имя файла и путь не
   берутся из аргументов. Выбор workspace/private OpenSpec совпадает с
