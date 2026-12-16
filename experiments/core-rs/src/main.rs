@@ -676,3 +676,23 @@ async fn main() -> Result<(), Failure> {
 
 #[cfg(test)]
 mod workflow_contract;
+
+#[cfg(test)]
+mod argument_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn workspace_argument_requires_a_string_id() {
+        assert_eq!(
+            workspace_argument(&args(json!({"workspace_id": "w"}))).unwrap(),
+            "w"
+        );
+        assert!(workspace_argument(&args(json!({}))).is_err());
+        assert!(workspace_argument(&args(json!({"workspace_id": 42}))).is_err());
+    }
+}
