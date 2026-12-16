@@ -295,273 +295,39 @@ enum FixtureTool {
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
 const DESCRIPTORS: [(&str, FixtureTool, &str); 88] = [
     (
-        include_str!("../workspace_list.json"),
-        FixtureTool::NoArgs(inventory::workspace_list),
-        INVENTORY_ERROR,
+        include_str!("../lab_status.json"),
+        FixtureTool::LabStatus,
+        "Error executing tool lab_status",
     ),
     (
-        include_str!("../workspace_unregister_preview.json"),
-        FixtureTool::OneString {
-            argument: "workspace_id",
-            read: inventory::workspace_unregister_preview,
-        },
-        "Error executing tool workspace_unregister_preview",
+        include_str!("../lab_backup.json"),
+        FixtureTool::LabBackup,
+        "Error executing tool lab_backup",
     ),
     (
-        include_str!("../workspace_migration_status.json"),
-        FixtureTool::OneString {
-            argument: "workspace_id",
-            read: migration_receipt::status,
-        },
-        "Error executing tool workspace_migration_status",
+        include_str!("../lab_update_status.json"),
+        FixtureTool::LabUpdateStatus,
+        "Error executing tool lab_update_status",
     ),
     (
-        include_str!("../workspace_rename.json"),
-        FixtureTool::WorkspaceRename,
-        "Error executing tool workspace_rename",
+        include_str!("../lab_update_preview.json"),
+        FixtureTool::LabUpdatePreview,
+        "Error executing tool lab_update_preview",
     ),
     (
-        include_str!("../project_list.json"),
-        FixtureTool::NoArgs(inventory::project_list),
-        INVENTORY_ERROR,
+        include_str!("../lab_update_apply.json"),
+        FixtureTool::LabUpdateApply,
+        "Error executing tool lab_update_apply",
     ),
     (
-        include_str!("../project_discover.json"),
-        FixtureTool::ProjectDiscover,
-        "Error executing tool project_discover",
+        include_str!("../lab_update_rollback.json"),
+        FixtureTool::LabUpdateRollback,
+        "Error executing tool lab_update_rollback",
     ),
     (
-        include_str!("../project_attach.json"),
-        FixtureTool::ProjectAttach,
-        "Error executing tool project_attach",
-    ),
-    (
-        include_str!("../project_git_branches.json"),
-        FixtureTool::ProjectGitBranches,
-        "Error executing tool project_git_branches",
-    ),
-    (
-        include_str!("../project_git_history.json"),
-        FixtureTool::ProjectGitHistory,
-        "Error executing tool project_git_history",
-    ),
-    (
-        include_str!("../project_git_remotes.json"),
-        FixtureTool::ProjectGitRemotes,
-        "Error executing tool project_git_remotes",
-    ),
-    (
-        include_str!("../project_git_validate.json"),
-        FixtureTool::ProjectGitValidate,
-        "Error executing tool project_git_validate",
-    ),
-    (
-        include_str!("../dev_test_profiles.json"),
-        FixtureTool::DevTestProfiles,
-        "Error executing tool dev_test_profiles",
-    ),
-    (
-        include_str!("../workspace_metadata_status.json"),
-        FixtureTool::WorkspaceMetadata,
-        "Error executing tool workspace_metadata_status",
-    ),
-    (
-        include_str!("../workspace_store_migration_preview.json"),
-        FixtureTool::StoreMigrationPreview,
-        "Error executing tool workspace_store_migration_preview",
-    ),
-    (
-        include_str!("../dev_read_file.json"),
-        FixtureTool::DevReadFile,
-        "Error executing tool dev_read_file",
-    ),
-    (
-        include_str!("../openspec_list.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::List),
-        "Error executing tool openspec_list",
-    ),
-    (
-        include_str!("../openspec_show.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::Show),
-        "Error executing tool openspec_show",
-    ),
-    (
-        include_str!("../openspec_read_artifact.json"),
-        FixtureTool::OpenSpecArtifact,
-        "Error executing tool openspec_read_artifact",
-    ),
-    (
-        include_str!("../openspec_validate.json"),
-        FixtureTool::OpenSpecNative(openspec_native::Tool::Validate),
-        "Error executing tool openspec_validate",
-    ),
-    (
-        include_str!("../developer_skills_list.json"),
-        FixtureTool::NoArgs(skills::developer_skills_list),
-        "Error executing tool developer_skills_list",
-    ),
-    (
-        include_str!("../developer_skill_read.json"),
-        FixtureTool::OneString {
-            argument: "skill_id",
-            read: skills::developer_skill_read,
-        },
-        "Error executing tool developer_skill_read",
-    ),
-    (
-        include_str!("../dev_session_open.json"),
-        FixtureTool::DevSessionOpen,
-        "Error executing tool dev_session_open",
-    ),
-    (
-        include_str!("../dev_results.json"),
-        FixtureTool::DevResults,
-        "Error executing tool dev_results",
-    ),
-    (
-        include_str!("../dev_queue.json"),
-        FixtureTool::DevQueue,
-        "Error executing tool dev_queue",
-    ),
-    (
-        include_str!("../dev_claim.json"),
-        FixtureTool::DevClaim,
-        "Error executing tool dev_claim",
-    ),
-    (
-        include_str!("../dev_complete.json"),
-        FixtureTool::DevComplete,
-        "Error executing tool dev_complete",
-    ),
-    (
-        include_str!("../dev_context.json"),
-        FixtureTool::DevContext,
-        "Error executing tool dev_context",
-    ),
-    (
-        include_str!("../dev_git_status.json"),
-        FixtureTool::DevGitStatus,
-        "Error executing tool dev_git_status",
-    ),
-    (
-        include_str!("../dev_handoff.json"),
-        FixtureTool::DevHandoff,
-        "Error executing tool dev_handoff",
-    ),
-    (
-        include_str!("../dev_heartbeat.json"),
-        FixtureTool::DevHeartbeat,
-        "Error executing tool dev_heartbeat",
-    ),
-    (
-        include_str!("../dev_publish_export.json"),
-        FixtureTool::DevPublishExport,
-        "Error executing tool dev_publish_export",
-    ),
-    (
-        include_str!("../dev_publish_local.json"),
-        FixtureTool::DevPublishLocal,
-        "Error executing tool dev_publish_local",
-    ),
-    (
-        include_str!("../dev_publish_preview.json"),
-        FixtureTool::DevPublishPreview,
-        "Error executing tool dev_publish_preview",
-    ),
-    (
-        include_str!("../dev_rebase.json"),
-        FixtureTool::DevRebase,
-        "Error executing tool dev_rebase",
-    ),
-    (
-        include_str!("../dev_record_publication.json"),
-        FixtureTool::DevRecordPublication,
-        "Error executing tool dev_record_publication",
-    ),
-    (
-        include_str!("../dev_resume.json"),
-        FixtureTool::DevResume,
-        "Error executing tool dev_resume",
-    ),
-    (
-        include_str!("../dev_review.json"),
-        FixtureTool::DevReview,
-        "Error executing tool dev_review",
-    ),
-    (
-        include_str!("../dev_submit_patch.json"),
-        FixtureTool::DevSubmitPatch,
-        "Error executing tool dev_submit_patch",
-    ),
-    (
-        include_str!("../dev_workspace_context.json"),
-        FixtureTool::DevWorkspaceContext,
-        "Error executing tool dev_workspace_context",
-    ),
-    (
-        include_str!("../dev_tasks.json"),
-        FixtureTool::DevTasks,
-        "Error executing tool dev_tasks",
-    ),
-    (
-        include_str!("../dev_task_search.json"),
-        FixtureTool::DevTaskSearch,
-        "Error executing tool dev_task_search",
-    ),
-    (
-        include_str!("../dev_task_create.json"),
-        FixtureTool::DevTaskCreate,
-        "Error executing tool dev_task_create",
-    ),
-    (
-        include_str!("../dev_task_update.json"),
-        FixtureTool::DevTaskUpdate,
-        "Error executing tool dev_task_update",
-    ),
-    (
-        include_str!("../dev_task_complete.json"),
-        FixtureTool::DevTaskComplete,
-        "Error executing tool dev_task_complete",
-    ),
-    (
-        include_str!("../dev_task_dependency.json"),
-        FixtureTool::DevTaskDependency,
-        "Error executing tool dev_task_dependency",
-    ),
-    (
-        include_str!("../documents_collections.json"),
-        FixtureTool::DocumentsCollections,
-        "Error executing tool documents_collections",
-    ),
-    (
-        include_str!("../documents_list.json"),
-        FixtureTool::DocumentsList,
-        "Error executing tool documents_list",
-    ),
-    (
-        include_str!("../documents_read.json"),
-        FixtureTool::DocumentsRead,
-        "Error executing tool documents_read",
-    ),
-    (
-        include_str!("../codebase_status.json"),
-        FixtureTool::CodebaseStatus,
-        "Error executing tool codebase_status",
-    ),
-    (
-        include_str!("../codebase_index.json"),
-        FixtureTool::CodebaseIndex,
-        "Error executing tool codebase_index",
-    ),
-    (
-        include_str!("../codebase_search.json"),
-        FixtureTool::CodebaseSearch,
-        "Error executing tool codebase_search",
-    ),
-    (
-        include_str!("../codebase_trace.json"),
-        FixtureTool::CodebaseTrace,
-        "Error executing tool codebase_trace",
+        include_str!("../lab_update_history.json"),
+        FixtureTool::LabUpdateHistory,
+        "Error executing tool lab_update_history",
     ),
     (
         include_str!("../host_targets.json"),
@@ -634,89 +400,32 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 88] = [
         "Error executing tool infrastructure_reconcile",
     ),
     (
-        include_str!("../lab_status.json"),
-        FixtureTool::LabStatus,
-        "Error executing tool lab_status",
+        include_str!("../documents_collections.json"),
+        FixtureTool::DocumentsCollections,
+        "Error executing tool documents_collections",
     ),
     (
-        include_str!("../lab_backup.json"),
-        FixtureTool::LabBackup,
-        "Error executing tool lab_backup",
+        include_str!("../documents_list.json"),
+        FixtureTool::DocumentsList,
+        "Error executing tool documents_list",
     ),
     (
-        include_str!("../lab_update_status.json"),
-        FixtureTool::LabUpdateStatus,
-        "Error executing tool lab_update_status",
+        include_str!("../documents_read.json"),
+        FixtureTool::DocumentsRead,
+        "Error executing tool documents_read",
     ),
     (
-        include_str!("../lab_update_preview.json"),
-        FixtureTool::LabUpdatePreview,
-        "Error executing tool lab_update_preview",
+        include_str!("../workspace_list.json"),
+        FixtureTool::NoArgs(inventory::workspace_list),
+        INVENTORY_ERROR,
     ),
     (
-        include_str!("../lab_update_apply.json"),
-        FixtureTool::LabUpdateApply,
-        "Error executing tool lab_update_apply",
-    ),
-    (
-        include_str!("../lab_update_rollback.json"),
-        FixtureTool::LabUpdateRollback,
-        "Error executing tool lab_update_rollback",
-    ),
-    (
-        include_str!("../lab_update_history.json"),
-        FixtureTool::LabUpdateHistory,
-        "Error executing tool lab_update_history",
-    ),
-    (
-        include_str!("../openspec_archive.json"),
-        FixtureTool::OpenspecArchive,
-        "Error executing tool openspec_archive",
-    ),
-    (
-        include_str!("../openspec_create_change.json"),
-        FixtureTool::OpenspecCreateChange,
-        "Error executing tool openspec_create_change",
-    ),
-    (
-        include_str!("../openspec_instructions.json"),
-        FixtureTool::OpenspecInstructions,
-        "Error executing tool openspec_instructions",
-    ),
-    (
-        include_str!("../openspec_write_artifact.json"),
-        FixtureTool::OpenspecWriteArtifact,
-        "Error executing tool openspec_write_artifact",
-    ),
-    (
-        include_str!("../project_git_inspect.json"),
-        FixtureTool::ProjectGitInspect,
-        "Error executing tool project_git_inspect",
-    ),
-    (
-        include_str!("../project_git_compare.json"),
-        FixtureTool::ProjectGitCompare,
-        "Error executing tool project_git_compare",
-    ),
-    (
-        include_str!("../project_git_merge_preview.json"),
-        FixtureTool::ProjectGitMergePreview,
-        "Error executing tool project_git_merge_preview",
-    ),
-    (
-        include_str!("../project_git_merge_apply.json"),
-        FixtureTool::ProjectGitMergeApply,
-        "Error executing tool project_git_merge_apply",
-    ),
-    (
-        include_str!("../project_import.json"),
-        FixtureTool::ProjectImport,
-        "Error executing tool project_import",
-    ),
-    (
-        include_str!("../project_move.json"),
-        FixtureTool::ProjectMove,
-        "Error executing tool project_move",
+        include_str!("../workspace_unregister_preview.json"),
+        FixtureTool::OneString {
+            argument: "workspace_id",
+            read: inventory::workspace_unregister_preview,
+        },
+        "Error executing tool workspace_unregister_preview",
     ),
     (
         include_str!("../workspace_repair_preview.json"),
@@ -729,6 +438,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 88] = [
         "Error executing tool workspace_repair",
     ),
     (
+        include_str!("../workspace_store_migration_preview.json"),
+        FixtureTool::StoreMigrationPreview,
+        "Error executing tool workspace_store_migration_preview",
+    ),
+    (
         include_str!("../workspace_store_migrate.json"),
         FixtureTool::WorkspaceStoreMigrate,
         "Error executing tool workspace_store_migrate",
@@ -739,9 +453,295 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 88] = [
         "Error executing tool workspace_migration_rollback",
     ),
     (
+        include_str!("../workspace_migration_status.json"),
+        FixtureTool::OneString {
+            argument: "workspace_id",
+            read: migration_receipt::status,
+        },
+        "Error executing tool workspace_migration_status",
+    ),
+    (
+        include_str!("../workspace_rename.json"),
+        FixtureTool::WorkspaceRename,
+        "Error executing tool workspace_rename",
+    ),
+    (
         include_str!("../workspace_unregister.json"),
         FixtureTool::WorkspaceUnregister,
         "Error executing tool workspace_unregister",
+    ),
+    (
+        include_str!("../project_list.json"),
+        FixtureTool::NoArgs(inventory::project_list),
+        INVENTORY_ERROR,
+    ),
+    (
+        include_str!("../project_discover.json"),
+        FixtureTool::ProjectDiscover,
+        "Error executing tool project_discover",
+    ),
+    (
+        include_str!("../project_attach.json"),
+        FixtureTool::ProjectAttach,
+        "Error executing tool project_attach",
+    ),
+    (
+        include_str!("../project_git_inspect.json"),
+        FixtureTool::ProjectGitInspect,
+        "Error executing tool project_git_inspect",
+    ),
+    (
+        include_str!("../project_git_branches.json"),
+        FixtureTool::ProjectGitBranches,
+        "Error executing tool project_git_branches",
+    ),
+    (
+        include_str!("../project_git_history.json"),
+        FixtureTool::ProjectGitHistory,
+        "Error executing tool project_git_history",
+    ),
+    (
+        include_str!("../project_git_remotes.json"),
+        FixtureTool::ProjectGitRemotes,
+        "Error executing tool project_git_remotes",
+    ),
+    (
+        include_str!("../project_git_validate.json"),
+        FixtureTool::ProjectGitValidate,
+        "Error executing tool project_git_validate",
+    ),
+    (
+        include_str!("../project_git_compare.json"),
+        FixtureTool::ProjectGitCompare,
+        "Error executing tool project_git_compare",
+    ),
+    (
+        include_str!("../project_import.json"),
+        FixtureTool::ProjectImport,
+        "Error executing tool project_import",
+    ),
+    (
+        include_str!("../project_move.json"),
+        FixtureTool::ProjectMove,
+        "Error executing tool project_move",
+    ),
+    (
+        include_str!("../project_git_merge_preview.json"),
+        FixtureTool::ProjectGitMergePreview,
+        "Error executing tool project_git_merge_preview",
+    ),
+    (
+        include_str!("../project_git_merge_apply.json"),
+        FixtureTool::ProjectGitMergeApply,
+        "Error executing tool project_git_merge_apply",
+    ),
+    (
+        include_str!("../dev_test_profiles.json"),
+        FixtureTool::DevTestProfiles,
+        "Error executing tool dev_test_profiles",
+    ),
+    (
+        include_str!("../dev_workspace_context.json"),
+        FixtureTool::DevWorkspaceContext,
+        "Error executing tool dev_workspace_context",
+    ),
+    (
+        include_str!("../dev_tasks.json"),
+        FixtureTool::DevTasks,
+        "Error executing tool dev_tasks",
+    ),
+    (
+        include_str!("../workspace_metadata_status.json"),
+        FixtureTool::WorkspaceMetadata,
+        "Error executing tool workspace_metadata_status",
+    ),
+    (
+        include_str!("../dev_git_status.json"),
+        FixtureTool::DevGitStatus,
+        "Error executing tool dev_git_status",
+    ),
+    (
+        include_str!("../dev_read_file.json"),
+        FixtureTool::DevReadFile,
+        "Error executing tool dev_read_file",
+    ),
+    (
+        include_str!("../dev_publish_preview.json"),
+        FixtureTool::DevPublishPreview,
+        "Error executing tool dev_publish_preview",
+    ),
+    (
+        include_str!("../dev_publish_export.json"),
+        FixtureTool::DevPublishExport,
+        "Error executing tool dev_publish_export",
+    ),
+    (
+        include_str!("../dev_publish_local.json"),
+        FixtureTool::DevPublishLocal,
+        "Error executing tool dev_publish_local",
+    ),
+    (
+        include_str!("../dev_task_search.json"),
+        FixtureTool::DevTaskSearch,
+        "Error executing tool dev_task_search",
+    ),
+    (
+        include_str!("../openspec_list.json"),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::List),
+        "Error executing tool openspec_list",
+    ),
+    (
+        include_str!("../openspec_show.json"),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Show),
+        "Error executing tool openspec_show",
+    ),
+    (
+        include_str!("../openspec_instructions.json"),
+        FixtureTool::OpenspecInstructions,
+        "Error executing tool openspec_instructions",
+    ),
+    (
+        include_str!("../openspec_read_artifact.json"),
+        FixtureTool::OpenSpecArtifact,
+        "Error executing tool openspec_read_artifact",
+    ),
+    (
+        include_str!("../openspec_validate.json"),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Validate),
+        "Error executing tool openspec_validate",
+    ),
+    (
+        include_str!("../developer_skills_list.json"),
+        FixtureTool::NoArgs(skills::developer_skills_list),
+        "Error executing tool developer_skills_list",
+    ),
+    (
+        include_str!("../developer_skill_read.json"),
+        FixtureTool::OneString {
+            argument: "skill_id",
+            read: skills::developer_skill_read,
+        },
+        "Error executing tool developer_skill_read",
+    ),
+    (
+        include_str!("../codebase_status.json"),
+        FixtureTool::CodebaseStatus,
+        "Error executing tool codebase_status",
+    ),
+    (
+        include_str!("../dev_task_create.json"),
+        FixtureTool::DevTaskCreate,
+        "Error executing tool dev_task_create",
+    ),
+    (
+        include_str!("../dev_task_update.json"),
+        FixtureTool::DevTaskUpdate,
+        "Error executing tool dev_task_update",
+    ),
+    (
+        include_str!("../dev_task_complete.json"),
+        FixtureTool::DevTaskComplete,
+        "Error executing tool dev_task_complete",
+    ),
+    (
+        include_str!("../dev_task_dependency.json"),
+        FixtureTool::DevTaskDependency,
+        "Error executing tool dev_task_dependency",
+    ),
+    (
+        include_str!("../openspec_create_change.json"),
+        FixtureTool::OpenspecCreateChange,
+        "Error executing tool openspec_create_change",
+    ),
+    (
+        include_str!("../openspec_write_artifact.json"),
+        FixtureTool::OpenspecWriteArtifact,
+        "Error executing tool openspec_write_artifact",
+    ),
+    (
+        include_str!("../openspec_archive.json"),
+        FixtureTool::OpenspecArchive,
+        "Error executing tool openspec_archive",
+    ),
+    (
+        include_str!("../codebase_index.json"),
+        FixtureTool::CodebaseIndex,
+        "Error executing tool codebase_index",
+    ),
+    (
+        include_str!("../dev_session_open.json"),
+        FixtureTool::DevSessionOpen,
+        "Error executing tool dev_session_open",
+    ),
+    (
+        include_str!("../dev_claim.json"),
+        FixtureTool::DevClaim,
+        "Error executing tool dev_claim",
+    ),
+    (
+        include_str!("../dev_handoff.json"),
+        FixtureTool::DevHandoff,
+        "Error executing tool dev_handoff",
+    ),
+    (
+        include_str!("../dev_submit_patch.json"),
+        FixtureTool::DevSubmitPatch,
+        "Error executing tool dev_submit_patch",
+    ),
+    (
+        include_str!("../dev_rebase.json"),
+        FixtureTool::DevRebase,
+        "Error executing tool dev_rebase",
+    ),
+    (
+        include_str!("../dev_review.json"),
+        FixtureTool::DevReview,
+        "Error executing tool dev_review",
+    ),
+    (
+        include_str!("../dev_record_publication.json"),
+        FixtureTool::DevRecordPublication,
+        "Error executing tool dev_record_publication",
+    ),
+    (
+        include_str!("../dev_heartbeat.json"),
+        FixtureTool::DevHeartbeat,
+        "Error executing tool dev_heartbeat",
+    ),
+    (
+        include_str!("../dev_resume.json"),
+        FixtureTool::DevResume,
+        "Error executing tool dev_resume",
+    ),
+    (
+        include_str!("../dev_complete.json"),
+        FixtureTool::DevComplete,
+        "Error executing tool dev_complete",
+    ),
+    (
+        include_str!("../dev_context.json"),
+        FixtureTool::DevContext,
+        "Error executing tool dev_context",
+    ),
+    (
+        include_str!("../dev_results.json"),
+        FixtureTool::DevResults,
+        "Error executing tool dev_results",
+    ),
+    (
+        include_str!("../dev_queue.json"),
+        FixtureTool::DevQueue,
+        "Error executing tool dev_queue",
+    ),
+    (
+        include_str!("../codebase_search.json"),
+        FixtureTool::CodebaseSearch,
+        "Error executing tool codebase_search",
+    ),
+    (
+        include_str!("../codebase_trace.json"),
+        FixtureTool::CodebaseTrace,
+        "Error executing tool codebase_trace",
     ),
 ];
 

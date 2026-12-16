@@ -1,17 +1,1 @@
-{
-  "name": "host_remove",
-  "description": "After confirmation, forget a named SSH device. Leave remote files and SSH keys untouched.",
-  "inputSchema": {
-    "properties": {
-      "target": { "title": "Target", "type": "string" },
-      "confirmed": { "default": false, "title": "Confirmed", "type": "boolean" }
-    },
-    "required": ["target"],
-    "title": "host_removeArguments",
-    "type": "object"
-  },
-  "outputSchema": {
-    "type": "object",
-    "title": "host_removeOutput"
-  }
-}
+{"description":"After confirmation, forget a named SSH device. Leave remote files and SSH keys untouched.","inputSchema":{"properties":{"confirmed":{"default":false,"title":"Confirmed","type":"boolean"},"target":{"title":"Target","type":"string"}},"required":["target"],"title":"host_removeArguments","type":"object"},"name":"host_remove","outputSchema":{"additionalProperties":true,"title":"host_removeDictOutput","type":"object"}}

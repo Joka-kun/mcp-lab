@@ -24,14 +24,28 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
 PORTED_TOOLS = (
-    "workspace_list", "workspace_unregister_preview", "workspace_store_migration_preview", "workspace_migration_status", "workspace_rename",
-    "project_list", "project_discover", "project_attach", "project_git_inspect", "project_git_branches",
-    "project_git_history",
-    "project_git_remotes", "project_git_validate",
-    "dev_test_profiles", "workspace_metadata_status", "dev_git_status", "dev_read_file",
-    "openspec_list", "openspec_show", "openspec_instructions", "openspec_read_artifact", "openspec_validate",
-    "developer_skills_list", "developer_skill_read",
-    "dev_session_open", "dev_results", "dev_queue",
+    "lab_status", "lab_backup", "lab_update_status", "lab_update_preview",
+    "lab_update_apply", "lab_update_rollback", "lab_update_history", "host_targets",
+    "host_add", "host_remove", "host_terminal", "host_sudo",
+    "host_diagnostics", "docker_inventory", "infrastructure_targets", "infrastructure_policy",
+    "infrastructure_plan", "infrastructure_confirm", "infrastructure_recovery", "infrastructure_execute",
+    "infrastructure_reconcile", "documents_collections", "documents_list", "documents_read",
+    "workspace_list", "workspace_unregister_preview", "workspace_repair_preview", "workspace_repair",
+    "workspace_store_migration_preview", "workspace_store_migrate", "workspace_migration_rollback", "workspace_migration_status",
+    "workspace_rename", "workspace_unregister", "project_list", "project_discover",
+    "project_attach", "project_git_inspect", "project_git_branches", "project_git_history",
+    "project_git_remotes", "project_git_validate", "project_git_compare", "project_import",
+    "project_move", "project_git_merge_preview", "project_git_merge_apply", "dev_test_profiles",
+    "dev_workspace_context", "dev_tasks", "workspace_metadata_status", "dev_git_status",
+    "dev_read_file", "dev_publish_preview", "dev_publish_export", "dev_publish_local",
+    "dev_task_search", "openspec_list", "openspec_show", "openspec_instructions",
+    "openspec_read_artifact", "openspec_validate", "developer_skills_list", "developer_skill_read",
+    "codebase_status", "dev_task_create", "dev_task_update", "dev_task_complete",
+    "dev_task_dependency", "openspec_create_change", "openspec_write_artifact", "openspec_archive",
+    "codebase_index", "dev_session_open", "dev_claim", "dev_handoff",
+    "dev_submit_patch", "dev_rebase", "dev_review", "dev_record_publication",
+    "dev_heartbeat", "dev_resume", "dev_complete", "dev_context",
+    "dev_results", "dev_queue", "codebase_search", "codebase_trace",
 )
 TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}
