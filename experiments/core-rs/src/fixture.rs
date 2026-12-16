@@ -427,6 +427,7 @@ impl Directory {
         )?))
     }
 
+    #[allow(dead_code)]
     pub(super) fn from_fd(fd: OwnedFd) -> Self {
         Self(fd)
     }
