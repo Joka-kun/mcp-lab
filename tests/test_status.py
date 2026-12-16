@@ -281,7 +281,7 @@ class CodebaseMemorySummaryTests(unittest.TestCase):
                 {"state_present": False, "receipt_count": 0},
             )
 
-    def test_present_state_counts_only_files(self):
+    def test_counts_only_files_without_restatting_each_path_and_refreshes(self):
         from mcp_lab.status import _codebase_memory_summary
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -289,17 +289,49 @@ class CodebaseMemorySummaryTests(unittest.TestCase):
             receipts.mkdir(parents=True)
             (receipts / "receipt.json").write_text("{}")
             (receipts / "directory").mkdir()
+            with patch.object(Path, "is_file", side_effect=AssertionError("unexpected per-entry path probe")):
+                self.assertEqual(
+                    _codebase_memory_summary(root),
+                    {"state_present": True, "receipt_count": 1},
+                )
+                (receipts / "another.json").write_text("{}")
+                self.assertEqual(_codebase_memory_summary(root)["receipt_count"], 2)
+
+    def test_receipt_links_keep_path_is_file_semantics(self):
+        from mcp_lab.status import _codebase_memory_summary
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipts = root / "codebase-memory" / "receipts"
+            receipts.mkdir(parents=True)
+            (root / "file").touch()
+            (receipts / "file-link").symlink_to(root / "file")
+            (receipts / "directory-link").symlink_to(root)
+            (receipts / "dangling").symlink_to(root / "missing")
+            (receipts / "cycle").symlink_to("cycle")
             self.assertEqual(
                 _codebase_memory_summary(root),
                 {"state_present": True, "receipt_count": 1},
             )
+
+    def test_unsearchable_receipts_do_not_derive_a_count_from_directory_entries(self):
+        from mcp_lab.status import _codebase_memory_summary
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipts = root / "codebase-memory" / "receipts"
+            receipts.mkdir(parents=True)
+            (receipts / "receipt.json").touch()
+            with (
+                patch("mcp_lab.status.os.access", return_value=False),
+                patch.object(Path, "is_file", side_effect=PermissionError(13, "Permission denied")),
+            ):
+                self.assertEqual(_codebase_memory_summary(root), {"state_present": True, "receipt_count": None})
 
     def test_unreadable_receipts_preserve_known_presence(self):
         from mcp_lab.status import _codebase_memory_summary
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "codebase-memory" / "receipts").mkdir(parents=True)
-            with patch.object(Path, "iterdir", side_effect=PermissionError(13, "Permission denied")):
+            with patch("mcp_lab.status.os.scandir", side_effect=PermissionError(13, "Permission denied")):
                 self.assertEqual(
                     _codebase_memory_summary(root),
                     {"state_present": True, "receipt_count": None},

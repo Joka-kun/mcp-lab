@@ -56,6 +56,12 @@ class CgroupParsingTests(unittest.TestCase):
     def test_cpu_quota_missing_sources_are_none(self):
         with _fake_path({}):
             self.assertIsNone(cpu_quota_cpus())
+        for invalid in ("0 100000", "-1 100000", "100000 0"):
+            with self.subTest(invalid=invalid), _fake_path({"/sys/fs/cgroup/cpu.max": invalid}):
+                self.assertIsNone(cpu_quota_cpus())
+        with _fake_path({"/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "50000",
+                         "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "-100000"}):
+            self.assertIsNone(cpu_quota_cpus())
 
     def test_effective_cpu_count_prefers_affinity(self):
         with patch.object(resources.os, "sched_getaffinity", return_value={0, 1, 2, 3}):
@@ -90,6 +96,17 @@ class CgroupParsingTests(unittest.TestCase):
         ):
             self.assertEqual(resources.host_memory_headroom(), 0)
             self.assertEqual(resources.automatic_worker_budgets(), (18.0, 30 * GIB, 8192))
+
+    def test_auto_cpu_preserves_fractional_quotas_and_accepts_one_standard_worker(self):
+        for detected, expected in ((None, 1.0), (0.10, 0.10), (0.50, 0.50),
+                                   (1.0, 1.0), (1.25, 1.0), (2.0, 1.5), (24.0, 18.0)):
+            with (
+                self.subTest(detected=detected),
+                patch.object(resources, "_minimum_cpu_count", return_value=detected),
+                patch.object(resources, "_host_memory_field", return_value=8 * GIB),
+                patch.object(resources, "host_pid_budget", return_value=4096),
+            ):
+                self.assertEqual(resources.automatic_worker_budgets(), (expected, 7 * GIB, 4096))
 
     def test_host_memory_headroom_reads_one_fresh_snapshot(self):
         with patch.object(resources, "Path") as path:

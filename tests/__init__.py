@@ -23,8 +23,12 @@ class HermeticStateMixin:
         super().setUp()
         temporary = tempfile.TemporaryDirectory(prefix="mcp-lab-hermetic-state-")
         self.addCleanup(temporary.cleanup)
-        state = Path(temporary.name)
-        os.chmod(state, 0o700)
+        # The maintenance lock is a sibling of the registry; clean up both.
+        sandbox = Path(temporary.name)
+        sandbox.chmod(0o700)
+        state = sandbox / "registry"
+        state.mkdir(mode=0o700)
+        state.chmod(0o700)
         patcher = patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)

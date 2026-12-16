@@ -224,7 +224,14 @@ def _codebase_memory_summary(state_root: Path) -> dict[str, Any]:
     try:
         state_present = cbm.is_dir()
         if state_present and receipts.is_dir():
-            count = sum(1 for child in receipts.iterdir() if child.is_file())
+            # Use directory entry types when available. Keep Path's handling
+            # of broken/looping links and listable but unsearchable directories.
+            searchable = os.access(receipts, os.X_OK)
+            with os.scandir(receipts) as entries:
+                count = sum(
+                    entry.is_file() if searchable and not entry.is_symlink() else Path(entry).is_file()
+                    for entry in entries
+                )
         else:
             count = 0
     except OSError:
