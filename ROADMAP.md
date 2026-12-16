@@ -18,6 +18,7 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Pin uv 0.13.16 for source installs, Docker, CI and releases without changing `uv.lock`.
 - [x] Continue verified and other runs from their original Beads issue,
   with review, revision, approval and evidence shown separately from task status.
 - [x] Check native readiness before claiming Beads work, release failed
