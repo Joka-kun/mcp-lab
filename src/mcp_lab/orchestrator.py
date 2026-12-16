@@ -13,6 +13,7 @@ import time
 import threading
 import uuid
 from contextlib import contextmanager
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -26,6 +27,7 @@ from mcp_lab.resources import (
     RUN_MEMORY_BYTES,
     RUN_PIDS_LIMIT,
     ResourceReport,
+    cpu_budget,
     report,
 )
 from mcp_lab.state import (
@@ -1278,7 +1280,7 @@ def _validate_slot_count(jobs: int) -> int:
     return jobs
 
 
-def _run_budgets(run: dict[str, Any]) -> tuple[int, float]:
+def _run_budgets(run: dict[str, Any]) -> tuple[int, Fraction | float]:
     memory = RUN_MEMORY_BYTES
     declared = run.get("resource_memory_bytes")
     if type(declared) is int and declared > 0:
@@ -1287,10 +1289,11 @@ def _run_budgets(run: dict[str, Any]) -> tuple[int, float]:
     declared_cpus = run.get("resource_cpus")
     if type(declared_cpus) in (int, float) and declared_cpus > 0:
         cpus = float(declared_cpus)
-    return memory, cpus
+    # Infinity from a malformed legacy record never fits a finite budget.
+    return memory, cpu_budget(cpus) if cpus < float("inf") else cpus
 
 
-def _broker_hard_limits(snapshot: dict[str, Any] | None) -> tuple[float, int, int] | None:
+def _broker_hard_limits(snapshot: dict[str, Any] | None) -> tuple[Fraction, int, int] | None:
     if not isinstance(snapshot, dict) or snapshot.get("status") != "ok":
         return None
     limits = snapshot.get("limits")
@@ -1303,10 +1306,12 @@ def _broker_hard_limits(snapshot: dict[str, Any] | None) -> tuple[float, int, in
             or type(memory) is not int or memory <= 0
             or type(pids) is not int or pids <= 0):
         return None
-    return float(cpu), memory, pids
+    return cpu_budget(cpu), memory, pids
 
 
-def _impossible_budget(limits: tuple[float, int, int] | None, memory: int, cpus: float) -> str | None:
+def _impossible_budget(
+    limits: tuple[Fraction, int, int] | None, memory: int, cpus: Fraction | float,
+) -> str | None:
     if limits is None:
         return None
     max_cpu, max_memory, max_pids = limits
@@ -1339,7 +1344,7 @@ def _fail_impossible_queued(run_id: str) -> bool:
         return True
 
 
-def _broker_dispatch_budget(snapshot: dict[str, Any]) -> tuple[int, float, int] | None:
+def _broker_dispatch_budget(snapshot: dict[str, Any]) -> tuple[int, Fraction, int] | None:
     """Use exact remaining aggregate budgets rather than standard-Worker equivalents."""
     available = snapshot.get("available")
     if not isinstance(available, dict):
@@ -1355,7 +1360,7 @@ def _broker_dispatch_budget(snapshot: dict[str, Any]) -> tuple[int, float, int] 
     ):
         return None
     pid_slots = pids // RUN_PIDS_LIMIT
-    return (pid_slots if workers is None else min(workers, pid_slots)), cpus, memory
+    return (pid_slots if workers is None else min(workers, pid_slots)), cpu_budget(cpus), memory
 
 
 def _backfill_limit() -> int:
@@ -1471,7 +1476,7 @@ def work_queue(
         return False
 
     completions: "_queue.SimpleQueue" = _queue.SimpleQueue()
-    active: dict[str, tuple[int, float, float]] = {}  # run_id -> (memory, CPUs, reservation expiry)
+    active: dict[str, tuple[int, Fraction | float, float]] = {}  # run_id -> (memory, CPUs, reservation expiry)
     threads: set[threading.Thread] = set()
 
     def worker(run_id: str) -> None:
@@ -1488,7 +1493,7 @@ def work_queue(
     scan_done = False
     # Budgets belong to the immutable submission. Keep just the pair for
     # deferred IDs. Admission limits and actual run status are still rechecked.
-    deferred: OrderedDict[str, tuple[int, float]] = OrderedDict()
+    deferred: OrderedDict[str, tuple[int, Fraction | float]] = OrderedDict()
     cpu_priority: tuple[str, int] | None = None  # waiting run ID, remaining backfills
     next_admission = 0.0
     busy_cycle = False  # a busy maintenance barrier ended this cycle early
@@ -1535,7 +1540,7 @@ def work_queue(
                     if current.memory_bytes is None or current.disk_bytes is None:
                         slots = min(slots, 1)
                     slots -= len(active)
-                    cpu = 1 if current.cpu_slots is None else max(0, current.cpu_slots)
+                    cpu = cpu_budget(1 if current.cpu_slots is None else max(0, current.cpu_slots))
                     memory = (
                         RUN_MEMORY_BYTES if current.memory_bytes is None
                         else max(0, current.memory_bytes)
@@ -1546,7 +1551,7 @@ def work_queue(
                     )
                     # The CPU report is a quota, not an idle-CPU measurement.
                     # Only memory and disk reflect usage after the report lag.
-                    used_cpu = 0.0
+                    used_cpu = Fraction(0)
                     used_memory = 0
                     if active:
                         now = time.monotonic()
@@ -1589,7 +1594,7 @@ def work_queue(
                     rejected: set[str] = set()
                     # Retry larger runs first, permitting a bounded number of
                     # refills while CPU is fragmented by our own active work.
-                    skipped: OrderedDict[str, tuple[int, float]] = OrderedDict()
+                    skipped: OrderedDict[str, tuple[int, Fraction | float]] = OrderedDict()
                     while not stopping:
                         # No profile can fit. Leave the paged scan positioned
                         # for refill instead of reading every waiting budget.

@@ -1542,6 +1542,72 @@ class BrokerCapacityTests(_BrokerTestCase):
         # 192 PIDs / 64 = 3 slots remain by PIDs; workers=7 and cpus=7 allow more.
         self.assertEqual(capacity["effective_worker_slots"], 3)
 
+    def test_decimal_cpu_admission_and_health_at_an_exact_boundary(self):
+        from dataclasses import replace
+
+        limits = dict(max_concurrent_workers=0, max_total_cpus=13.00,
+                      max_total_memory_bytes=8 * 1024**3, max_total_pids=128 * 64)
+        config = replace(self.config, data_dir=self.root / "decimal-data", **limits)
+        service = BrokerService(config, home=self.root / "decimal-home")
+        self.addCleanup(service.close)
+        server = BrokerServer(service, config)
+        server.start()
+        self.addCleanup(server.stop)
+        client = BrokerClient(config.socket_path)
+
+        for i in range(99):
+            self.assertEqual(service._store.try_reserve(
+                f"decimal-{i}", cpus=0.13, memory_bytes=1024, pids=64, **limits,
+            ), (None, None))
+        health = client.call({"operation": "health"})
+        self.assertEqual(health["current"]["cpus"], 12.87)
+        self.assertEqual(health["available"]["cpus"], 0.13)
+
+        with self.assertRaises(BrokerError) as error:
+            client.call(self.start_request(idempotency_key="adjacent",
+                                           limits={"cpus": 0.13000000000000003}))
+        self.assertEqual(error.exception.code, "admission")
+        self.assertFalse(self.launches)
+        self.assertEqual(client.call(self.start_request(
+            idempotency_key="exact-fit", limits={"cpus": 0.13},
+        ))["state"], "done")
+        self.assertEqual([item["cpus"] for item in self.launches], [0.13])
+
+        no_fit = limits | {"max_total_cpus": 12.999999999999998}
+        self.assertEqual(service._store.try_reserve(
+            "at-lower-cap", cpus=0.13, memory_bytes=1024, pids=64, **no_fit,
+        )[1], "temporary")
+        self.assertEqual(service._store.try_reserve(
+            "decimal-100", cpus=0.13, memory_bytes=1024, pids=64, **limits,
+        ), (None, None))
+        health = client.call({"operation": "health"})
+        self.assertEqual(health["current"]["workers"], 100)
+        self.assertEqual(health["current"]["cpus"], 13.0)
+        self.assertEqual(health["available"]["cpus"], 0.0)
+        with self.assertRaises(BrokerError) as error:
+            client.call(self.start_request(idempotency_key="worker-101", limits={"cpus": 0.13}))
+        self.assertEqual(error.exception.code, "admission")
+        self.assertEqual(len(self.launches), 1)
+
+    def test_decimal_cpu_health_never_overstates_a_sub_ulp_remainder(self):
+        from dataclasses import replace
+
+        limits = dict(max_concurrent_workers=0, max_total_cpus=0.26,
+                      max_total_memory_bytes=8 * 1024**3, max_total_pids=128 * 64)
+        config = replace(self.config, data_dir=self.root / "fraction-data", **limits)
+        service = BrokerService(config, home=self.root / "fraction-home")
+        self.addCleanup(service.close)
+        for i, cpu in enumerate((0.13, 1e-20)):
+            self.assertEqual(service._store.try_reserve(
+                f"fractional-{i}", cpus=cpu, memory_bytes=1024, pids=64, **limits,
+            ), (None, None))
+        snapshot = service.capacity()
+        self.assertGreater(snapshot["current"]["cpus"], 0.13)
+        self.assertLess(snapshot["available"]["cpus"], 0.13)
+        self.assertEqual(service._store.try_reserve(
+            "one-too-many", cpus=0.13, memory_bytes=1024, pids=64, **limits,
+        )[1], "temporary")
+
     def test_capacity_pids_budget_is_the_binding_constraint(self):
         # Production budget: 512 aggregate PIDs / 64 per worker = 8 slots, matching
         # max_concurrent_workers. Verify the capacity query reflects this exactly.
