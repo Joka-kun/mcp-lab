@@ -295,7 +295,7 @@ fn estimate<'a>(
     let host_unknown = cpu.is_none() || host.memory_bytes.is_none() || host.disk_bytes.is_none();
     let broker_unknown =
         broker.remaining.is_none() || broker.missing_worker_cap || broker.reserved_cpu.is_none();
-    let mut unknown_sources = Vec::new();
+    let mut unknown_sources = Vec::with_capacity(2);
     if host_unknown {
         unknown_sources.push("host");
     }
