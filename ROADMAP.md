@@ -30,6 +30,9 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Run local CI `all` once against a single SHA-stamped Compose build;
   check both lifecycle scripts and tag only the tested image ID.
 
+- [x] Avoid scanning all workflow history for a candidate queue watermark
+  when recent events suffice, without changing existing cursors or schema.
+
 ## Next qualification
 
 - Compare v10 queue reads and write costs on representative datasets.

@@ -1005,6 +1005,56 @@ class DeveloperServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "restart paging"):
             developer.queue_view(self.workspace, fresh_cursor)
 
+    def test_candidate_cursor_survives_old_scoped_activity_and_rejects_a_new_former_candidate_event(self):
+        head = self.git("rev-parse", "HEAD")
+
+        def save(index, status="verified", workspace=None):
+            run_id = f"{index:032x}"
+            run_store.save({
+                "id": run_id, "workspace_id": workspace or self.workspace, "status": status,
+                "base_commit": head, "attempts": [{"verified_tree": f"{index:040x}"}],
+            })
+            return run_id
+
+        first_id = save(1)
+        former = save(3)
+        save(3, "failed")
+        second_id = save(2)
+        foreign = save(4, workspace="foreign")
+        never = save(5, "failed")
+
+        # The newest scoped event belongs to a verified legacy row without a verified event.
+        with run_store._database() as db:
+            db.execute("UPDATE workflow_events SET status='running' WHERE run_id=?", (second_id,))
+            legacy_sequence = db.execute(
+                "SELECT sequence FROM workflow_events WHERE run_id=?", (second_id,),
+            ).fetchone()[0]
+        self.assertEqual(run_store.candidate_page(self.workspace, None, 0, 1)[0], legacy_sequence)
+        first = developer.queue_view(self.workspace, limit=1)
+        self.assertEqual([row["run_id"] for row in first["candidates"]], [first_id])
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+
+        # Move the recent slice beyond all relevant events, with a gap in its IDs.
+        with run_store._database() as db:
+            db.execute("INSERT INTO workflow_events(sequence, run_id, status) VALUES (4096, ?, 'verified')",
+                       (foreign,))
+            db.executemany("INSERT INTO workflow_events(run_id, status) VALUES (?, ?)",
+                           [(foreign, "verified"), (never, "failed")] * 128)
+        second = developer.queue_view(self.workspace, cursor, limit=1)
+        self.assertEqual([row["run_id"] for row in second["candidates"]], [second_id])
+        self.assertIsNone(second["next_cursor"])
+
+        save(3, "failed")  # Historically verified, even though not visible as a candidate.
+        with self.assertRaisesRegex(ValueError, "queue changed since the cursor was issued; restart paging"):
+            developer.queue_view(self.workspace, cursor, limit=1)
+        latest, _ = run_store.candidate_page(self.workspace, None, 0, 1)
+        with run_store._database() as db:
+            self.assertEqual(latest, db.execute(
+                "SELECT MAX(sequence) FROM workflow_events WHERE run_id=?", (former,),
+            ).fetchone()[0])
+        self.assertEqual(run_store.candidate_page("empty", 0, 0, 1), (0, []))
+
     def test_validation_rejects_malformed_inputs(self):
         with self.assertRaisesRegex(ValueError, "valid Beads task ID"):
             developer.claim_task("../escape", self.workspace, "mcplab-x", "fixture", ["/usr/bin/python"])

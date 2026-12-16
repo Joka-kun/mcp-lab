@@ -260,13 +260,31 @@ def candidate_page(
     """Read metadata only. The event watermark and page share a SQLite snapshot."""
     with _database() as db:
         db.execute("BEGIN")
+        # A match in the newest slice is newer than anything outside it.
+        # Use the sequence (rowid) range, not a scan of the run_id index for
+        # GROUP BY. Deduplicate updates before inspecting each run's history.
+        # If the slice misses, keep the exact watermark over the full history.
         sequence = db.execute(
-            """SELECT COALESCE(MAX(e.sequence), 0) FROM workflow_events e
-               JOIN workflow_runs r ON r.id=e.run_id
-               WHERE json_extract(r.payload, '$.workspace_id')=?
-                 AND (r.status='verified' OR e.run_id IN (
-                     SELECT run_id FROM workflow_events WHERE status='verified'
-                 ))""", (workspace_id,),
+            """WITH recent AS (
+                   SELECT run_id, MAX(sequence) AS sequence
+                   FROM workflow_events NOT INDEXED
+                   WHERE sequence > (SELECT MAX(sequence) - 128 FROM workflow_events)
+                   GROUP BY run_id
+               ) SELECT COALESCE((
+                   SELECT MAX(e.sequence) FROM recent e
+                   WHERE (SELECT 1 FROM workflow_runs r
+                          WHERE r.id=e.run_id AND json_extract(r.payload, '$.workspace_id')=:workspace
+                            AND (r.status='verified' OR EXISTS (
+                                SELECT 1 FROM workflow_events v WHERE v.run_id=r.id AND v.status='verified'
+                            )))
+               ), (
+                   SELECT MAX(e.sequence) FROM workflow_events e
+                   JOIN workflow_runs r ON r.id=e.run_id
+                   WHERE json_extract(r.payload, '$.workspace_id')=:workspace
+                     AND (r.status='verified' OR e.run_id IN (
+                         SELECT run_id FROM workflow_events WHERE status='verified'
+                     ))
+               ), 0)""", {"workspace": workspace_id},
         ).fetchone()[0]
         if expected_sequence is not None and sequence != expected_sequence:
             raise ValueError("queue changed since the cursor was issued; restart paging")
