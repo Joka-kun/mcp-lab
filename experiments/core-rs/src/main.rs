@@ -486,6 +486,8 @@ mod broker_health;
 
 #[cfg(test)]
 mod queue_ledger;
+#[cfg(all(test, target_os = "linux"))]
+mod resource_report;
 #[cfg(test)]
 mod scoped_queue;
 #[cfg(test)]

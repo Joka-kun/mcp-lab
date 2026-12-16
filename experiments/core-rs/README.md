@@ -23,6 +23,7 @@ uv sync --locked --no-dev
 # Отдельная квалификация scoped queue с тем же rootless bwrap, что и у каталога:
 .venv/bin/python experiments/core-rs/check_workflow_contract.py --with-fixture-git -v
 .venv/bin/python experiments/core-rs/check_broker_transport.py -v
+.venv/bin/python experiments/core-rs/check_resource_report.py -v
 .venv/bin/python experiments/core-rs/check_dev_results.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
@@ -153,9 +154,22 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   в одной транзакции. `delivery_status` и признак публикации scoped
   candidates используют одно правило. Пустая v10, отсутствующая или
   несовместимая БД, busy и deadline различаются. Legacy JSON не
-  импортируется. Это не расчёт вместимости: у Rust пока нет проверенного
-  локального сэмплера CPU/cgroup, памяти и свободного места для registry,
-  и этот срез не подставляет значения вместо него или Broker.
+  импортируется. Журнал не рассчитывает вместимость и не назначает
+  задания.
+- `check_resource_report.py` отдельно квалифицирует нативный Linux
+  ResourceReport: affinity, quota/cpuset cgroup v1/v2, текущая память и
+  `MemAvailable`, свободное место через `fstatvfs` на FD той же приватной
+  registry-фикстуры. Это моментальные чтения без кэша и host mounts.
+  Резерв 128 MiB вычитается один раз; исчерпание остаётся нулём, неизвестный
+  источник остаётся `null`. Nested/rootless и fallback проверены на
+  общих синтетических входах, а Linux v2 также двумя перекрывающимися
+  вызовами настоящих Python и Rust на одном registry inode. Для памяти
+  и диска сравниваются соседние замеры, а не предполагается заморозка счётчиков.
+  Нестандартные ссылки контроллеров и выход из cgroup-дерева запрещены;
+  если affinity недоступна, Rust читает фиксированный sysfs online list,
+  а при его отсутствии не угадывает число CPU. Других платформ и
+  фактической машины с v1 этот тест не квалифицирует. Сэмплер не применён
+  к роутингу, Broker, статусовому CLI или dispatch, `dev_queue` не объявлен.
 - `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
   настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
   Фиксированный запрос `health` различает `null` (нет лимита по числу

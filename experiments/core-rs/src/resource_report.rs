@@ -1,0 +1,505 @@
+//! One-shot Linux resources from trusted kernel files and the selected fixture FD.
+//! This test-only adapter does not compute worker slots or dispatch work.
+use std::{
+    collections::BTreeMap,
+    env,
+    fs::File,
+    io::{self, Read, Write},
+    os::fd::{BorrowedFd, OwnedFd},
+    path::{Path, PathBuf},
+};
+
+use rustix::{
+    fs::{
+        FileType, FsWord, Mode, OFlags, PROC_SUPER_MAGIC, fstat, fstatfs, fstatvfs, open, openat,
+        readlinkat,
+    },
+    thread::sched_getaffinity,
+    time::{ClockId, clock_gettime},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{Failure, fixture::Fixture};
+
+const RESERVE: i128 = 128 * 1024 * 1024;
+const V1_NO_LIMIT: i128 = 1 << 50;
+const SYSFS_MAGIC: FsWord = 0x6265_6572;
+const CGROUP_V1_MAGIC: FsWord = 0x0027_e0eb;
+const CGROUP_V2_MAGIC: FsWord = 0x6367_7270;
+const DIR: OFlags = OFlags::PATH
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NONBLOCK);
+
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct ResourceReport {
+    cpu_slots: Option<f64>,
+    memory_bytes: Option<u64>,
+    disk_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    Membership,
+    MemAvailable,
+    CpuOnline,
+    CpuMax,
+    CpuSetEffective,
+    CpuSet,
+    CpuQuotaV1,
+    CpuPeriodV1,
+    CpuSetEffectiveV1,
+    CpuSetV1,
+    MemLimit,
+    MemCurrent,
+    MemLimitV1,
+    MemCurrentV1,
+}
+
+#[derive(Clone, Copy)]
+enum SourceDir {
+    SelfProc,
+    Proc,
+    SysCpu,
+    Unified,
+    Legacy(&'static str),
+}
+
+impl Input {
+    fn source(self) -> (SourceDir, &'static str, usize) {
+        use SourceDir::*;
+        match self {
+            Self::Membership => (SelfProc, "cgroup", 16 * 1024),
+            Self::MemAvailable => (Proc, "meminfo", 128 * 1024),
+            Self::CpuOnline => (SysCpu, "online", 4096),
+            Self::CpuMax => (Unified, "cpu.max", 4096),
+            Self::CpuSetEffective => (Unified, "cpuset.cpus.effective", 4096),
+            Self::CpuSet => (Unified, "cpuset.cpus", 4096),
+            Self::CpuQuotaV1 => (Legacy("cpu"), "cpu.cfs_quota_us", 4096),
+            Self::CpuPeriodV1 => (Legacy("cpu"), "cpu.cfs_period_us", 4096),
+            Self::CpuSetEffectiveV1 => (Legacy("cpuset"), "cpuset.effective_cpus", 4096),
+            Self::CpuSetV1 => (Legacy("cpuset"), "cpuset.cpus", 4096),
+            Self::MemLimit => (Unified, "memory.max", 4096),
+            Self::MemCurrent => (Unified, "memory.current", 4096),
+            Self::MemLimitV1 => (Legacy("memory"), "memory.limit_in_bytes", 4096),
+            Self::MemCurrentV1 => (Legacy("memory"), "memory.usage_in_bytes", 4096),
+        }
+    }
+
+    fn oracle_path(self, group: &str) -> Option<String> {
+        let (source, name, _) = self.source();
+        let base = match source {
+            SourceDir::SelfProc => "/proc/self".into(),
+            SourceDir::Proc => "/proc".into(),
+            SourceDir::SysCpu => "/sys/devices/system/cpu".into(),
+            SourceDir::Unified => "/sys/fs/cgroup".into(),
+            SourceDir::Legacy(controller) => format!("/sys/fs/cgroup/{controller}"),
+        };
+        let suffix = match source {
+            SourceDir::Unified | SourceDir::Legacy(_) => group_path(group)?,
+            _ => "",
+        };
+        let member = if suffix.is_empty() {
+            base
+        } else {
+            format!("{base}/{suffix}")
+        };
+        Some(format!("{member}/{name}"))
+    }
+}
+
+trait Probe {
+    fn text(&self, input: Input, group: &str) -> Option<String>;
+    fn affinity(&self) -> Option<u32>;
+    fn disk_free(&self) -> Option<u64>;
+}
+
+#[derive(Default)]
+struct Groups<'a> {
+    v2: Option<&'a str>,
+    cpu: Option<&'a str>,
+    cpuset: Option<&'a str>,
+    memory: Option<&'a str>,
+}
+
+fn memberships(text: &str) -> Groups<'_> {
+    let mut groups = Groups::default();
+    for line in text.lines() {
+        let mut fields = line.splitn(3, ':');
+        let (Some(id), Some(controllers), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if id == "0" && controllers.is_empty() {
+            groups.v2.get_or_insert(path);
+        } else {
+            for controller in controllers.split(',') {
+                match controller {
+                    "cpu" => groups.cpu.get_or_insert(path),
+                    "cpuset" => groups.cpuset.get_or_insert(path),
+                    "memory" => groups.memory.get_or_insert(path),
+                    _ => continue,
+                };
+            }
+        }
+    }
+    groups
+}
+
+fn group_path(group: &str) -> Option<&str> {
+    if !group.starts_with('/') || group.len() > 4096 {
+        return None;
+    }
+    let relative = group.trim_matches('/');
+    if !relative.is_empty()
+        && (relative.split('/').count() > 64
+            || relative.split('/').any(|p| {
+                p.is_empty() || matches!(p, "." | "..") || p.bytes().any(|b| b.is_ascii_control())
+            }))
+    {
+        return None;
+    }
+    Some(relative)
+}
+
+fn cpulist(text: &str) -> Option<u32> {
+    let mut count = 0u32;
+    for range in text.trim().split(',') {
+        let index = |s: &str| {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<u32>().ok())
+                .flatten()
+        };
+        let width = if let Some((lo, hi)) = range.split_once('-') {
+            index(hi)?.checked_sub(index(lo)?)?.checked_add(1)?
+        } else {
+            index(range)?;
+            1
+        };
+        count = count.checked_add(width)?;
+    }
+    (count != 0).then_some(count)
+}
+
+fn quota_fraction(quota: i128, period: i128) -> Option<f64> {
+    (quota > 0 && period > 0).then(|| (quota as f64) / (period as f64))
+}
+
+fn min_known<T: PartialOrd + Copy>(left: Option<T>, right: Option<T>) -> Option<T> {
+    match (left, right) {
+        (Some(a), Some(b)) => Some(if a <= b { a } else { b }),
+        (_, Some(b)) => Some(b),
+        (value, None) => value,
+    }
+}
+
+fn reserve(raw: Option<i128>) -> Option<u64> {
+    raw.and_then(|amount| u64::try_from(amount.saturating_sub(RESERVE).max(0)).ok())
+}
+
+fn report(probe: &impl Probe) -> ResourceReport {
+    use Input::*;
+    let journal = probe.text(Membership, "/");
+    let group = memberships(journal.as_deref().unwrap_or(""));
+    let unified = group.v2.unwrap_or("/");
+    let read = |key, path| probe.text(key, path);
+    let integer = |key, path| read(key, path)?.trim().parse::<i128>().ok();
+    let quota = read(CpuMax, unified)
+        .and_then(|text| {
+            let mut fields = text.split_whitespace();
+            let quota = fields.next()?.parse().ok()?;
+            let period = fields.next()?.parse().ok()?;
+            if fields.next().is_some() {
+                return None;
+            }
+            quota_fraction(quota, period)
+        })
+        .or_else(|| {
+            let cpu = group.cpu.unwrap_or("/");
+            quota_fraction(integer(CpuQuotaV1, cpu)?, integer(CpuPeriodV1, cpu)?)
+        });
+    let (keys, path) = match group.v2 {
+        Some(path) => ([CpuSetEffective, CpuSet], path),
+        None => ([CpuSetEffectiveV1, CpuSetV1], group.cpuset.unwrap_or("/")),
+    };
+    let cpuset = keys.into_iter().find_map(|key| cpulist(&read(key, path)?));
+    let affinity = probe
+        .affinity()
+        .filter(|n| *n != 0)
+        .or_else(|| cpulist(&read(CpuOnline, "/")?));
+    let cpu_slots = min_known(
+        min_known(quota, cpuset.map(f64::from)),
+        affinity.map(f64::from),
+    );
+
+    let memory = group.memory.unwrap_or("/");
+    let limit = integer(MemLimit, unified)
+        .or_else(|| integer(MemLimitV1, memory))
+        .filter(|value| *value < V1_NO_LIMIT);
+    let headroom = limit.and_then(|limit| {
+        let usage = integer(MemCurrent, unified).or_else(|| integer(MemCurrentV1, memory))?;
+        limit.checked_sub(usage)
+    });
+    let available = read(MemAvailable, "/").and_then(|text| {
+        let field = text.lines().find_map(|line| {
+            let (field, value) = line.split_once(':')?;
+            (field == "MemAvailable").then_some(value)
+        })?;
+        field
+            .split_whitespace()
+            .next()?
+            .parse::<i128>()
+            .ok()?
+            .checked_mul(1024)
+    });
+    ResourceReport {
+        cpu_slots,
+        memory_bytes: reserve(min_known(headroom, available)),
+        disk_bytes: reserve(probe.disk_free().map(i128::from)),
+    }
+}
+
+fn mount(fd: &OwnedFd, expected: FsWord) -> bool {
+    fstatfs(fd).is_ok_and(|info| info.f_type == expected)
+}
+
+fn subdir(root: &OwnedFd, path: &str) -> Option<OwnedFd> {
+    openat(root, path, DIR, Mode::empty()).ok()
+}
+
+fn descent(root: &OwnedFd, relative: &str) -> Option<OwnedFd> {
+    let mut dir = subdir(root, ".")?;
+    for part in relative.split('/').filter(|part| !part.is_empty()) {
+        dir = subdir(&dir, part)?;
+    }
+    Some(dir)
+}
+
+fn read_ascii(dir: &OwnedFd, name: &'static str, limit: usize, expected: FsWord) -> Option<String> {
+    let fd = openat(dir, name, READ, Mode::empty()).ok()?;
+    if !mount(&fd, expected)
+        || FileType::from_raw_mode(fstat(&fd).ok()?.st_mode) != FileType::RegularFile
+    {
+        return None;
+    }
+    let mut result = Vec::new();
+    File::from(fd)
+        .take((limit + 1) as u64)
+        .read_to_end(&mut result)
+        .ok()?;
+    if result.len() > limit || !result.is_ascii() {
+        return None;
+    }
+    String::from_utf8(result).ok()
+}
+
+struct LinuxProbe<'a> {
+    proc: Option<OwnedFd>,
+    sys: Option<OwnedFd>,
+    cgroups: Option<OwnedFd>,
+    registry: BorrowedFd<'a>,
+}
+
+impl<'a> LinuxProbe<'a> {
+    fn new(registry: BorrowedFd<'a>) -> Self {
+        let kernel = |name, magic| {
+            open(name, DIR, Mode::empty())
+                .ok()
+                .filter(|fd| mount(fd, magic))
+        };
+        let proc = kernel("/proc", PROC_SUPER_MAGIC);
+        let sys = kernel("/sys", SYSFS_MAGIC);
+        let cgroups = sys.as_ref().and_then(|fd| descent(fd, "fs/cgroup"));
+        Self {
+            proc,
+            sys,
+            cgroups,
+            registry,
+        }
+    }
+
+    fn controller(&self, controller: &str) -> Option<OwnedFd> {
+        let root = self.cgroups.as_ref()?;
+        let direct = subdir(root, controller);
+        if controller != "cpu" || direct.is_some() {
+            return direct;
+        }
+        // Some v1 kernels co-mount cpu and cpuacct. Accept only that exact
+        // in-tree alias; never follow an arbitrary controller symlink.
+        let alias = readlinkat(root, "cpu", Vec::new()).ok()?;
+        legacy_cpu_alias(alias.to_bytes()).and_then(|name| subdir(root, name))
+    }
+}
+
+fn legacy_cpu_alias(alias: &[u8]) -> Option<&str> {
+    match alias.strip_prefix(b"/sys/fs/cgroup/").unwrap_or(alias) {
+        b"cpu,cpuacct" => Some("cpu,cpuacct"),
+        b"cpuacct,cpu" => Some("cpuacct,cpu"),
+        _ => None,
+    }
+}
+
+impl Probe for LinuxProbe<'_> {
+    fn text(&self, input: Input, group: &str) -> Option<String> {
+        let (source, name, limit) = input.source();
+        let (dir, magic) = match source {
+            SourceDir::SelfProc => (
+                subdir(self.proc.as_ref()?, &std::process::id().to_string())?,
+                PROC_SUPER_MAGIC,
+            ),
+            SourceDir::Proc => {
+                return read_ascii(self.proc.as_ref()?, name, limit, PROC_SUPER_MAGIC);
+            }
+            SourceDir::SysCpu => (
+                descent(self.sys.as_ref()?, "devices/system/cpu")?,
+                SYSFS_MAGIC,
+            ),
+            SourceDir::Unified => (
+                descent(self.cgroups.as_ref()?, group_path(group)?)?,
+                CGROUP_V2_MAGIC,
+            ),
+            SourceDir::Legacy(controller) => (
+                descent(&self.controller(controller)?, group_path(group)?)?,
+                CGROUP_V1_MAGIC,
+            ),
+        };
+        read_ascii(&dir, name, limit, magic)
+    }
+
+    fn affinity(&self) -> Option<u32> {
+        sched_getaffinity(None).ok().map(|mask| mask.count())
+    }
+
+    fn disk_free(&self) -> Option<u64> {
+        let stat = fstatvfs(self.registry).ok()?;
+        stat.f_bavail.checked_mul(stat.f_frsize)
+    }
+}
+
+/// Validates the fixture once and keeps its exact directory FD for statvfs.
+pub(super) struct RegistrySampler<'a> {
+    fixture: Fixture<'a>,
+}
+
+impl<'a> RegistrySampler<'a> {
+    pub(super) fn open(path: &'a Path) -> Result<Self, Failure> {
+        let fixture = Fixture::open_disposable(path, false)?;
+        // An arbitrary private directory is not a registry. Never create it or
+        // repair its permissions/schema to obtain a disk number.
+        drop(fixture.database()?);
+        Ok(Self { fixture })
+    }
+
+    pub(super) fn observe(&self) -> ResourceReport {
+        report(&LinuxProbe::new(self.fixture.root().fd()))
+    }
+}
+
+#[derive(Deserialize)]
+struct RecordedProbe {
+    files: BTreeMap<String, String>,
+    affinity: Option<u32>,
+    disk: Option<u64>,
+}
+
+impl Probe for RecordedProbe {
+    fn text(&self, input: Input, group: &str) -> Option<String> {
+        let path = input.oracle_path(group)?;
+        let text = self.files.get(&path)?;
+        (text.is_ascii() && text.len() <= input.source().2).then(|| text.clone())
+    }
+    fn affinity(&self) -> Option<u32> {
+        self.affinity
+    }
+    fn disk_free(&self) -> Option<u64> {
+        self.disk
+    }
+}
+
+#[derive(Deserialize)]
+struct Oracle {
+    name: String,
+    #[serde(flatten)]
+    probe: RecordedProbe,
+    expected: ResourceReport,
+}
+
+fn monotonic_ns() -> u64 {
+    let clock = clock_gettime(ClockId::Monotonic);
+    (clock.tv_sec as u64) * 1_000_000_000 + clock.tv_nsec as u64
+}
+
+#[test]
+#[ignore = "check_resource_report.py supplies real Python oracles and a private registry"]
+fn matches_actual_resource_report() {
+    let path = PathBuf::from(env::var_os("MCP_LAB_RESOURCE_FIXTURE").expect("disposable fixture"));
+    let sampler = RegistrySampler::open(&path).unwrap();
+    let fixture = &sampler.fixture;
+    let cases: Vec<Oracle> = serde_json::from_slice(
+        &fixture
+            .root()
+            .read_file("resource-oracles.json", 96 * 1024)
+            .unwrap(),
+    )
+    .unwrap();
+    for case in cases {
+        assert_eq!(report(&case.probe), case.expected, "{}", case.name);
+    }
+    let registry = fixture.root().fd();
+    let identity = fstat(registry).unwrap();
+    println!("RESOURCE_READY");
+    io::stdout().flush().unwrap();
+    // The test driver issues at most five paired reads; no loops run unprompted.
+    let mut input = io::stdin().lock();
+    for _ in 0..5 {
+        let mut frame = [0; 7];
+        match input.read_exact(&mut frame) {
+            Ok(()) => assert_eq!(&frame, b"sample\n"),
+            Err(refused) if refused.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(refused) => panic!("test driver failed: {refused}"),
+        }
+        let start = monotonic_ns();
+        let report = sampler.observe();
+        let end = monotonic_ns();
+        println!(
+            "RESOURCE_SAMPLE {}",
+            json!({
+                "report": report, "device": identity.st_dev, "inode": identity.st_ino,
+                "start_ns": start, "end_ns": end,
+            })
+        );
+        io::stdout().flush().unwrap();
+    }
+}
+
+#[test]
+fn kernel_walk_never_uses_cgroup_parent_paths_or_general_aliases() {
+    assert_eq!(group_path("/"), Some(""));
+    assert_eq!(
+        group_path("/user.slice/worker.scope"),
+        Some("user.slice/worker.scope")
+    );
+    for rejected in [
+        "relative",
+        "/../../host",
+        "/group/../host",
+        "/./host",
+        "/foo//bar",
+        "/foo\0bar",
+    ] {
+        assert!(group_path(rejected).is_none());
+    }
+    assert_eq!(legacy_cpu_alias(b"cpu,cpuacct"), Some("cpu,cpuacct"));
+    assert_eq!(
+        legacy_cpu_alias(b"/sys/fs/cgroup/cpuacct,cpu"),
+        Some("cpuacct,cpu")
+    );
+    assert!(legacy_cpu_alias(b"../../../cpu,cpuacct").is_none());
+    assert!(legacy_cpu_alias(b"/proc/cpu,cpuacct").is_none());
+}
