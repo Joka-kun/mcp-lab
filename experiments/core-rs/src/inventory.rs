@@ -120,39 +120,32 @@ pub(super) fn workspace_unregister_preview(
     };
     let path = checked_path(path)?;
     let path_available = fixture.workspace_is_dir(Path::new(&path))?;
-    let mut preview = WorkspaceUnregisterPreview {
+    // Both queries read the same operator-provided closed SQLite snapshot.
+    let (queued_workflows, running_workflows, awaiting_candidate_workflows) = db.query_row(
+        "SELECT COUNT(*) FILTER (WHERE status = 'queued'),
+                COUNT(*) FILTER (WHERE status = 'running'),
+                COUNT(*) FILTER (WHERE status = 'awaiting_candidate')
+         FROM workflow_runs
+         WHERE status IN ('queued', 'running', 'awaiting_candidate')
+           AND json_valid(payload) AND json_extract(payload, '$.workspace_id') = ?1",
+        [workspace_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    Payload::object(WorkspaceUnregisterPreview {
         id: workspace_id,
         found: true,
         name: Some(name),
         path: Some(path),
         path_available: Some(path_available),
         project_references,
-        ..Default::default()
-    };
-
-    // Both queries read the same operator-provided closed SQLite snapshot.
-    let mut query = db.prepare(
-        "SELECT status, COUNT(*) FROM workflow_runs
-         WHERE status IN ('queued', 'running', 'awaiting_candidate')
-           AND json_valid(payload) AND json_extract(payload, '$.workspace_id') = ?1
-         GROUP BY status",
-    )?;
-    let mut rows = query.query([workspace_id])?;
-    while let Some(row) = rows.next()? {
-        let status: String = row.get(0)?;
-        let count = row.get(1)?;
-        match status.as_str() {
-            "queued" => preview.queued_workflows = count,
-            "running" => preview.running_workflows = count,
-            "awaiting_candidate" => preview.awaiting_candidate_workflows = count,
-            _ => return Err("unexpected workflow status in snapshot".into()),
-        }
-    }
-    preview.can_unregister = preview.project_references == 0
-        && preview.queued_workflows == 0
-        && preview.running_workflows == 0
-        && preview.awaiting_candidate_workflows == 0;
-    Payload::object(preview)
+        queued_workflows,
+        running_workflows,
+        awaiting_candidate_workflows,
+        can_unregister: project_references == 0
+            && queued_workflows == 0
+            && running_workflows == 0
+            && awaiting_candidate_workflows == 0,
+    })
 }
 
 #[derive(Serialize)]
