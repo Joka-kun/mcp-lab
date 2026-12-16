@@ -50,42 +50,43 @@ impl<'a> Fixture<'a> {
         &self.root
     }
 
-    // Check exactly one registered child path, never scan or read its contents.
-    // Outside paths and links in intermediate components cannot be probed.
     pub(super) fn workspace_is_dir(&self, path: &Path) -> Result<bool, Failure> {
+        Ok(self.workspace_directory(path)?.is_some())
+    }
+
+    // Open exactly one registered child path by descriptor, never scan or walk
+    // through a link. O_PATH does not read a directory or block on a FIFO.
+    pub(super) fn workspace_directory(&self, path: &Path) -> Result<Option<Directory>, Failure> {
         let relative = path
             .strip_prefix(self.path)
             .map_err(|_| "workspace path is outside the private fixture")?;
         let mut parts = relative.components().peekable();
         let mut parent = None;
-        while let Some(Component::Normal(part)) = parts.next() {
-            let at = parent.as_ref().unwrap_or(&self.root.0);
-            if parts.peek().is_none() {
-                return Ok(
-                    statat(at, part, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|stat| {
-                        FileType::from_raw_mode(stat.st_mode) == FileType::Directory
-                    }),
-                );
-            }
-            // O_PATH does not read or block on a file and lets us identify a
-            // refused link without following it or probing its target.
+        if parts.peek().is_none() {
+            return Err("expected a registered workspace below the fixture root".into());
+        }
+        while let Some(part) = parts.next() {
+            let Component::Normal(part) = part else {
+                return Err("invalid registered workspace path".into());
+            };
+            let at = parent.as_ref().unwrap_or(&self.root);
             let Ok(fd) = openat(
-                at,
+                &at.0,
                 part,
                 OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             ) else {
-                return Ok(false);
+                return Ok(None);
             };
             match FileType::from_raw_mode(fstat(&fd)?.st_mode) {
-                FileType::Directory => parent = Some(fd),
-                FileType::Symlink => {
+                FileType::Directory => parent = Some(Directory(fd)),
+                FileType::Symlink if parts.peek().is_some() => {
                     return Err("workspace path contains an intermediate link".into());
                 }
-                _ => return Ok(false),
+                _ => return Ok(None),
             }
         }
-        Err("expected a registered workspace below the fixture root".into())
+        Ok(parent)
     }
 
     pub(super) fn database(&self) -> Result<Connection, Failure> {
@@ -137,6 +138,22 @@ impl Directory {
         )?))
     }
 
+    pub(super) fn optional_subdir(&self, name: &str) -> Result<Option<Self>, Failure> {
+        match self.subdir(name) {
+            Ok(dir) => Ok(Some(dir)),
+            Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn optional_private_subdir(&self, name: &str) -> Result<Option<Self>, Failure> {
+        let dir = self.optional_subdir(name)?;
+        if let Some(dir) = &dir {
+            require_owner_only(&fstat(&dir.0)?)?;
+        }
+        Ok(dir)
+    }
+
     pub(super) fn read_file(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, Failure> {
         let fd = openat(
             &self.0,
@@ -177,4 +194,27 @@ fn require_regular(stat: &Stat, max_bytes: u64) -> Result<(), Failure> {
         return Err("expected a bounded single-link regular file".into());
     }
     Ok(())
+}
+
+pub(super) fn check_workspace_id(value: &str) -> Result<(), Failure> {
+    if value
+        .chars()
+        .all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+    {
+        return Err("workspace ID must be a non-empty string".into());
+    }
+    Ok(())
+}
+
+pub(super) fn checked_path(path: String) -> Result<String, Failure> {
+    // Validate the stored path lexically only: never stat or scan it.
+    if !path.starts_with('/')
+        || path.contains('\0')
+        || path[1..]
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err("invalid snapshot path".into());
+    }
+    Ok(path)
 }

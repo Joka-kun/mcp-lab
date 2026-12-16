@@ -3,6 +3,7 @@
 //! Isolated, read-only MCP stdio experiment. Never consult MCP_LAB_STATE_DIR.
 mod fixture;
 mod inventory;
+mod openspec;
 mod skills;
 
 use std::{env, error::Error, path::PathBuf};
@@ -28,10 +29,11 @@ enum ReadFixture {
         argument: &'static str,
         read: fn(&Fixture<'_>, &str) -> Result<Payload, Failure>,
     },
+    OpenSpecArtifact,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 5] = [
+const DESCRIPTORS: [(&str, ReadFixture, &str); 6] = [
     (
         include_str!("../workspace_list.json"),
         ReadFixture::NoArgs(inventory::workspace_list),
@@ -49,6 +51,11 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 5] = [
         include_str!("../project_list.json"),
         ReadFixture::NoArgs(inventory::project_list),
         INVENTORY_ERROR,
+    ),
+    (
+        include_str!("../openspec_read_artifact.json"),
+        ReadFixture::OpenSpecArtifact,
+        "Error executing tool openspec_read_artifact",
     ),
     (
         include_str!("../developer_skills_list.json"),
@@ -185,6 +192,27 @@ impl ServerHandler for Spike {
                     .into());
                 };
                 tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?, &value))
+            }
+            ReadFixture::OpenSpecArtifact => {
+                let args = params.arguments.unwrap_or_default();
+                if args
+                    .keys()
+                    .any(|key| !openspec::ARGUMENTS.contains(&key.as_str()))
+                {
+                    return Err(ErrorData::invalid_params(
+                        "openspec_read_artifact accepts only declared arguments",
+                        None,
+                    ));
+                }
+                let Ok(request) = serde_json::from_value(serde_json::Value::Object(args)) else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        "openspec_read_artifact requires workspace_id, change and artifact strings; capability is optional",
+                    )])
+                    .into());
+                };
+                tokio::task::spawn_blocking(move || {
+                    openspec::read_artifact(&Fixture::open(&dir)?, &request)
+                })
             }
         };
         let result = match task.await {

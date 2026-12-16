@@ -4,7 +4,10 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
 
-use crate::{Failure, Payload, fixture::Fixture};
+use crate::{
+    Failure, Payload,
+    fixture::{Fixture, check_workspace_id, checked_path},
+};
 
 const MAX_ROWS: usize = 1000;
 
@@ -40,19 +43,6 @@ fn read_rows<T>(
         items.push(convert(row)?);
     }
     Ok(items)
-}
-
-fn checked_path(path: String) -> Result<String, Failure> {
-    // Validate the stored path lexically only: never stat or scan it.
-    if !path.starts_with('/')
-        || path.contains('\0')
-        || path[1..]
-            .split('/')
-            .any(|part| matches!(part, "" | "." | ".."))
-    {
-        return Err("invalid snapshot path".into());
-    }
-    Ok(path)
 }
 
 fn workspaces(db: &Connection) -> Result<Vec<WorkspaceInfo>, Failure> {
@@ -91,12 +81,7 @@ pub(super) fn workspace_unregister_preview(
     fixture: &Fixture<'_>,
     workspace_id: &str,
 ) -> Result<Payload, Failure> {
-    if workspace_id
-        .chars()
-        .all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-    {
-        return Err("workspace ID must be a non-empty string".into());
-    }
+    check_workspace_id(workspace_id)?;
     let db = fixture.database()?;
     let row = db
         .query_row(

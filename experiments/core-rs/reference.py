@@ -61,6 +61,16 @@ def project_list() -> list[ProjectInfo]:
         return [ProjectInfo(**asdict(_project(row))) for row in rows]
 
 
+@server.tool()
+def openspec_read_artifact(
+    workspace_id: str, change: str, artifact: str, capability: str | None = None,
+) -> dict[str, Any]:
+    """Read one allowlisted OpenSpec artifact with its SHA-256 revision."""
+    from mcp_lab.openspec import read_artifact
+
+    return read_artifact(workspace_id, change, artifact, capability=capability)
+
+
 def configure_package_fixture():
     # The canonical Python reader normally locates assets next to its module.
     # Repoint only this test process to the same disposable assets as Rust.
