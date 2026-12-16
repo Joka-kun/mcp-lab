@@ -37,6 +37,7 @@ def _beads_environment(store: Path, temporary: str) -> dict[str, str]:
 
 
 _WORKSPACE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_MIGRATED_LOCAL_STORE = ".beads.migrated-recovery"
 
 
 def _assert_private_directory(path: Path, *, create: bool = False) -> bool:
@@ -265,6 +266,16 @@ def ensure_workspace_store(
             if _external_store_is_valid(store):
                 _write_external_store_ready_marker(workspace_id)
                 return store
+            # The migration's atomic rename puts the original history here.
+            # If it stopped before installing its copy, absence is not a new workspace.
+            try:
+                (root / _MIGRATED_LOCAL_STORE).lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise ValueError(
+                    "the workspace has quarantined Beads history; recover its store before initializing a replacement"
+                )
             if store.exists() and any(store.iterdir()):
                 raise ValueError("external Beads store is incomplete; refusing to initialize over existing data")
             from mcp_lab.artifacts import component_install_status

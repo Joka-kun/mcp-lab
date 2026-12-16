@@ -637,6 +637,7 @@ def _record_ownership(
 def _bounded_attempt(attempt: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": attempt.get("id"),
+        **({"base_commit": attempt["base_commit"]} if "base_commit" in attempt else {}),
         "status": attempt.get("status"),
         "check_exit_code": attempt.get("check_exit_code"),
         "verified_tree": attempt.get("verified_tree"),
@@ -736,6 +737,14 @@ def _read_check_log(path: Path, *, tail: bool) -> str:
 
 def _check_excerpt(run_id: str, run: dict[str, Any]) -> str:
     attempts = run.get("attempts") or []
+    if run.get("rebase_check"):
+        # A previous generation's logs, or a check invalidated by a later
+        # HEAD/ownership change, are not this candidate's verification proof.
+        if run["status"] != "failed":
+            return ""
+        if run.get("error"):
+            return _excerpt(run["error"])
+        return _excerpt(attempts[-1].get("error")) if attempts else ""
     if not attempts:
         return ""
     attempt = attempts[-1]
@@ -1005,6 +1014,23 @@ def submit_patch(
             "A workflow operation is already running. Check dev_results; to submit a changed "
             "patch after it finishes, call dev_submit_patch directly without dev_resume."
         ) from exc
+
+
+def rebase_work(
+    run_id: str, attempt_id: str, expected_base: str, expected_head: str,
+    expected_branch: str, expected_revision: int, expected_candidate_sha256: str,
+) -> dict[str, Any]:
+    """Queue an exact saved Beads candidate on a newer, explicitly scoped HEAD."""
+    from mcp_lab.orchestrator import queue_rebase
+
+    principal = server_principal()
+    with _locked_run(_validate_run(run_id)) as (directory, run):
+        _require_attempt(run, attempt_id, principal)
+        return queue_rebase(
+            directory, run, principal=principal, expected_base=expected_base,
+            expected_head=expected_head, expected_branch=expected_branch,
+            expected_revision=expected_revision, expected_candidate_sha256=expected_candidate_sha256,
+        )
 
 
 def _patch_bytes(patch_content: str) -> bytes:

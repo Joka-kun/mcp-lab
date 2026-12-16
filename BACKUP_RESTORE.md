@@ -73,6 +73,14 @@ workspace originals, not the snapshot. Restore refuses a snapshot that drops
 or changes the registered path of a workspace with a live migration receipt.
 A store rollback still checks both copies against the recorded digests.
 
+Workspace store migration keeps the original Beads database in
+`.beads.migrated-recovery/`. Older migrations used a timestamped
+`.beads.migrated-*/` directory. Treat both as private data: do not commit or
+share the quarantine. MCP Lab's own repository ignores those directories;
+it does not change ignore rules in other projects. If a move was interrupted
+before the external store was installed, recover the original before trying
+to create a new store.
+
 Tasks remain at their current revision. Restoring an older registry can
 leave newer stores without a matching workspace ID. Keep those stores until
 the original registrations have been recovered. For a lost disk or an
