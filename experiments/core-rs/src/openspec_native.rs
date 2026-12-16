@@ -425,3 +425,26 @@ pub(super) fn call(
     };
     Payload::object(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_permits_only_its_declared_keys() {
+        assert!(Tool::List.permits("workspace_id"));
+        assert!(Tool::List.permits("item_type"));
+        assert!(Tool::List.permits("sort"));
+        assert!(!Tool::List.permits("item_name"));
+        assert!(!Tool::List.permits("change"));
+    }
+
+    #[test]
+    fn show_and_validate_permits_are_distinct() {
+        assert!(Tool::Show.permits("item_name"));
+        assert!(!Tool::Show.permits("change"));
+        assert!(Tool::Validate.permits("change"));
+        assert!(!Tool::Validate.permits("item_name"));
+        assert!(!Tool::Validate.permits("sort"));
+    }
+}
