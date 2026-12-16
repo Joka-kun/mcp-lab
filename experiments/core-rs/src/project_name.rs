@@ -126,10 +126,12 @@ mod tests {
     }
 
     #[test]
+    fn fold_lowercases_and_unicode_folds_but_keeps_whitespace() {
         assert_eq!(fold("Beta"), fold("beta"));
         assert_eq!(fold("ZETA \"Y\""), fold("zeta \"y\""));
         // fold lowercases and Unicode-folds but preserves whitespace.
         assert_eq!(fold("  A  "), "  a  ");
+    }
 
     #[test]
     fn query_trims_and_lowercases() {
