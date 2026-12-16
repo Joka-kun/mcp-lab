@@ -30,6 +30,10 @@ _PATCH = """diff --git a/value.txt b/value.txt
 """
 
 
+def _ready(ids, **budgets):
+    return [{"id": run_id, **budgets} for run_id in ids]
+
+
 class LocalWorkflowTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -391,7 +395,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             db.execute("CREATE INDEX workflow_ready ON workflow_runs(status)")
             db.execute("PRAGMA user_version=3")
         self.assertEqual(submit(), original)
-        self.assertEqual(list(run_store.recoverable_ids()), [original["id"]])
+        self.assertEqual([run["id"] for run in run_store.recoverable_runs()], [original["id"]])
         with sqlite3.connect(database) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0], 1)
@@ -650,7 +654,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         with (
             patch("mcp_lab.orchestrator.time.monotonic", side_effect=[100, 100, 101, 130, 130]),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=[None, None, KeyboardInterrupt]),
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[]) as scan,
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[]) as scan,
             patch("mcp_lab.beads.next_request", return_value=None) as admit,
         ):
             with self.assertRaises(KeyboardInterrupt):
@@ -704,14 +708,56 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
         first, second, third = (queue(name) for name in ("first", "second", "third"))
         with patch("mcp_lab.run_store._READY_PAGE_SIZE", 1):
-            scan = run_store.recoverable_ids()
+            scan = (run["id"] for run in run_store.recoverable_runs())
             with patch("mcp_lab.run_store._database", wraps=run_store._database) as database:
                 self.assertEqual(next(scan), first)
                 database.assert_called_once_with()
             fourth = queue("new during scan")
             self.assertEqual(self.call("cancel", second)[0], 0)
             self.assertEqual(list(scan), [third])
-            self.assertEqual(list(run_store.recoverable_ids()), [first, third, fourth])
+            self.assertEqual([run["id"] for run in run_store.recoverable_runs()], [first, third, fourth])
+
+    def test_worker_page_preserves_budget_types_and_excludes_run_contents(self):
+        from mcp_lab.orchestrator import _run_budgets
+
+        runs = []
+        for index, (memory, cpus) in enumerate(((True, True), (2**65, 0.125), (None, None))):
+            run = {
+                "id": f"{index + 1:032x}", "workspace_id": self.workspace,
+                "status": "running", "attempts": [], "worker_image": "fixture",
+                "request": "not part of dispatch", "resource_memory_bytes": memory,
+                "resource_cpus": cpus,
+            }
+            run_store.save(run)
+            runs.append(run)
+        page = list(run_store.recoverable_runs())
+        self.assertEqual([_run_budgets(row) for row in page], [_run_budgets(run) for run in runs])
+        for row in page:
+            self.assertEqual(set(row), {"id", "resource_memory_bytes", "resource_cpus"})
+
+    def test_worker_reads_budgets_with_each_page_and_backfills_after_large_runs(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        unit = 128 * 1024**2
+        for index, (memory, cpus) in enumerate(((unit * 2, 0.25), (unit, 1), (unit, 0.5), (unit, 0.25))):
+            run_store.save({
+                "id": f"{index + 1:032x}", "workspace_id": self.workspace,
+                "status": "queued", "attempts": [], "worker_image": "fixture",
+                "resource_memory_bytes": memory, "resource_cpus": cpus,
+            })
+
+        with (
+            patch("mcp_lab.run_store._READY_PAGE_SIZE", 2),
+            patch("mcp_lab.run_store._database", wraps=run_store._database) as database,
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+            patch("mcp_lab.orchestrator.resume_run", return_value={"status": "verified"}) as resume,
+        ):
+            self.assertEqual(work_queue(once=True, jobs=1, capacity=lambda: ResourceReport(
+                0.25, unit, 1024**3)), 0)
+        resume.assert_called_once_with(f"{4:032x}", None, None, recover=True)
+        # Two pages. No per-ID reads, even when reconsidering deferred jobs.
+        self.assertEqual(database.call_count, 2)
 
     def test_second_queue_worker_cannot_scan_while_first_is_active(self):
         from mcp_lab.orchestrator import RunBusyError, work_queue
@@ -721,7 +767,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 work_queue(once=True)
             return []
 
-        with patch("mcp_lab.run_store.recoverable_ids", side_effect=reject_second_worker):
+        with patch("mcp_lab.run_store.recoverable_runs", side_effect=reject_second_worker):
             self.assertEqual(work_queue(once=True), 0)
         self.assertEqual(work_queue(once=True), 0)
 
@@ -732,13 +778,14 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         executed = []
         budget_calls = []
 
-        def budgets(run_id):
+        def budgets(run):
+            run_id = run["id"]
             budget_calls.append(run_id)
             return (2 * 1024**3, 1.0) if run_id == "blocked" else (512 * 1024**2, 1.0)
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["blocked"] * 2048 + ["fits"]),
-            patch("mcp_lab.orchestrator._budgets_for", side_effect=budgets),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(["blocked"] * 2048 + ["fits"])),
+            patch("mcp_lab.orchestrator._run_budgets", side_effect=budgets),
             patch("mcp_lab.orchestrator.resume_run", side_effect=lambda run_id, *_a, **_k: (
                 executed.append(run_id) or {"status": "verified"}
             )),
@@ -748,8 +795,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             self.assertEqual(work_queue(once=True, jobs=1, capacity=lambda: capacity), 0)
 
         self.assertEqual(executed, ["fits"])
-        # One probe per cycle. The completed job frees a slot for a retry.
-        self.assertEqual(budget_calls, ["blocked", "fits", "blocked"])
+        # Deferred runs reuse the immutable budget on the next cycle.
+        self.assertEqual(budget_calls, ["blocked", "fits"])
 
     def test_queue_can_retry_runs_on_a_fresh_scan(self):
         from mcp_lab.orchestrator import work_queue
@@ -760,13 +807,12 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
         capacity = ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", side_effect=[
-                ["retry-me"], ["retry-me"], EndOfScans,
+            patch("mcp_lab.run_store.recoverable_runs", side_effect=[
+                _ready(["retry-me"]), _ready(["retry-me"]), EndOfScans,
             ]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=[
                 {"status": "queued"}, {"status": "verified"},
             ]) as resume,
-            patch("mcp_lab.orchestrator._budgets_for", return_value=(1024, 1.0)),
             patch("mcp_lab.broker.query_broker_capacity", return_value=None),
             patch("mcp_lab.orchestrator.time.sleep"),
             self.assertRaises(EndOfScans),
@@ -797,7 +843,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
         capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(6)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
@@ -832,14 +878,14 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                     "pids": 32 * RUN_PIDS_LIMIT, **broker,
                 }}
 
-            def budgets(run_id):
-                cycles[-1].append(run_id)
+            def budgets(run):
+                cycles[-1].append(run["id"])
                 return unit, 0.25
 
             with (
                 self.subTest(resource=resource),
-                patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
-                patch("mcp_lab.orchestrator._budgets_for", side_effect=budgets),
+                patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(runs)),
+                patch("mcp_lab.orchestrator._run_budgets", side_effect=budgets),
                 patch("mcp_lab.broker.query_broker_capacity", side_effect=available),
                 patch("mcp_lab.orchestrator.resume_run", return_value={"status": "verified"}) as resume,
             ):
@@ -875,8 +921,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                     free["cpus"] -= 0.25
                 return {"status": "ok", "limits": limits, "available": free}
 
-            def budgets(run_id):
-                cycles[-1].append(run_id)
+            def budgets(run):
+                cycles[-1].append(run["id"])
                 return unit, 0.25
 
             def resume(run_id, *_args, **_kwargs):
@@ -888,8 +934,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
             with (
                 self.subTest(key=key),
-                patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
-                patch("mcp_lab.orchestrator._budgets_for", side_effect=budgets),
+                patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(runs)),
+                patch("mcp_lab.orchestrator._run_budgets", side_effect=budgets),
                 patch("mcp_lab.broker.query_broker_capacity", side_effect=available),
                 patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             ):
@@ -915,8 +961,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return ResourceReport(1.5, 8 * 1024**3, 8 * 1024**3)
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
-            patch("mcp_lab.orchestrator._budgets_for", return_value=(RUN_MEMORY_BYTES, 1)) as budget,
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(runs)),
+            patch("mcp_lab.orchestrator._run_budgets", return_value=(RUN_MEMORY_BYTES, 1)) as budget,
             patch("mcp_lab.broker.query_broker_capacity", return_value=None),
             patch("mcp_lab.orchestrator.resume_run", return_value={"status": "verified"}) as resume,
             patch.object(threading.Thread, "start", finish_first),
@@ -928,7 +974,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
     def test_auto_worker_reserves_cpu_past_report_lag_and_backfills_smaller_job(self):
         from itertools import count
         from mcp_lab.orchestrator import work_queue
-        from mcp_lab.resources import RUN_MEMORY_BYTES, ResourceReport
+        from mcp_lab.resources import ResourceReport
 
         release = Event()
         completed = []
@@ -942,11 +988,11 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["held", "short", "wide", "small"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[
+                {"id": name, "resource_cpus": 2 if name == "wide" else 1}
+                for name in ("held", "short", "wide", "small")
+            ]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for", side_effect=lambda rid: (
-                RUN_MEMORY_BYTES, 2 if rid == "wide" else 1,
-            )),
             patch("mcp_lab.broker.query_broker_capacity", return_value=None),
             patch("mcp_lab.orchestrator.time.monotonic", side_effect=count(0, 10)),
         ):
@@ -959,7 +1005,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         from mcp_lab.resources import ResourceReport
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["ready"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(["ready"])),
             patch("mcp_lab.resources.controller_fd_slots", return_value=0),
             patch("mcp_lab.broker.query_broker_capacity", return_value=None),
             patch("mcp_lab.orchestrator.resume_run") as resume,
@@ -989,7 +1035,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 return {"status": "verified"}
 
             with (
-                patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
+                patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(runs)),
                 patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             ):
                 self.assertEqual(work_queue(once=True, jobs=jobs, capacity=lambda: capacity), 0)
@@ -1014,7 +1060,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
         exhausted = ResourceReport(cpu_slots=0, memory_bytes=0, disk_bytes=0)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(["run-a", "run-b"])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: exhausted), 0)
@@ -1026,7 +1072,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
         capacity = ResourceReport(cpu_slots=4, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(["run-a"])),
             patch("mcp_lab.orchestrator.resume_run") as resume,
             patch("mcp_lab.broker.query_broker_capacity", return_value={"status": "ok", "effective_worker_slots": 0}),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=AssertionError("once must not wait")),
@@ -1117,7 +1163,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(4)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: ResourceReport(None, None, None)), 0)
@@ -1154,7 +1200,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(4)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
             result = work_queue(
@@ -1189,9 +1235,8 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             os.kill(os.getpid(), signals.SIGTERM)
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", side_effect=lambda: list(pending)),
+            patch("mcp_lab.run_store.recoverable_runs", side_effect=lambda: _ready(pending, resource_memory_bytes=budget)),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for", side_effect=lambda run_id: (budget, 1.0)),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
         ):
             self.assertEqual(work_queue(capacity=lambda: capacity), 0)
@@ -1212,12 +1257,11 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["big-a", "small-1", "small-2"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[
+                {"id": name, "resource_memory_bytes": 3 * 1024**3 if name == "big-a" else 1024**3}
+                for name in ("big-a", "small-1", "small-2")
+            ]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for",
-                  side_effect=lambda run_id: (
-                      3 * 1024**3 if run_id == "big-a" else 1024**3, 1.0,
-                  )),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
         # The large run that does not fit no longer blocks the queue behind it.
@@ -1242,12 +1286,11 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["small-1", "small-2", "big-a"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[
+                {"id": name, "resource_memory_bytes": 3 * 1024**3 if name == "big-a" else 1024**3}
+                for name in ("small-1", "small-2", "big-a")
+            ]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for",
-                  side_effect=lambda run_id: (
-                      3 * 1024**3 if run_id == "big-a" else 1024**3, 1.0,
-                  )),
         ):
             self.assertEqual(work_queue(capacity=lambda: wide if state["wide"] else narrow), 0)
         # big-a never fit the narrow capacity and was skipped without blocking
@@ -1289,12 +1332,11 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
         def recover():
             calls["n"] += 1
-            return list(scans[min(calls["n"] - 1, len(scans) - 1)])
+            return _ready(scans[min(calls["n"] - 1, len(scans) - 1)], resource_memory_bytes=1024**3)
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", side_effect=recover),
+            patch("mcp_lab.run_store.recoverable_runs", side_effect=recover),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for", return_value=(1024**3, 1.0)),
             patch("mcp_lab.orchestrator.time.monotonic", side_effect=lambda: clock["now"]),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
         ):
@@ -1307,7 +1349,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
 
     def test_per_run_cpu_budget_gates_admission(self):
         from mcp_lab.orchestrator import work_queue
-        from mcp_lab.resources import RUN_MEMORY_BYTES, ResourceReport
+        from mcp_lab.resources import ResourceReport
 
         capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         executed = []
@@ -1317,12 +1359,11 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["wide-a", "narrow-1", "narrow-2"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[
+                {"id": name, "resource_cpus": 3 if name == "wide-a" else 1}
+                for name in ("wide-a", "narrow-1", "narrow-2")
+            ]),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for",
-                  side_effect=lambda run_id: (
-                      RUN_MEMORY_BYTES, 3.0 if run_id == "wide-a" else 1.0,
-                  )),
         ):
             self.assertEqual(work_queue(once=True, capacity=lambda: capacity), 0)
         # wide-a needs three of the two available slots and is skipped without
@@ -1346,7 +1387,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         # coordinator.
         capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(["run-a", "run-b"])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
             with self.assertRaises(KeyboardInterrupt):
@@ -1383,7 +1424,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             return {"status": "verified"}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=["run-a", "run-b", "run-c"]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(["run-a", "run-b", "run-c"])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
         ):
             capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
@@ -1400,7 +1441,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             os.kill(os.getpid(), signals.SIGTERM)
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[]),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
         ):
             capacity = lambda: ResourceReport(cpu_slots=1, memory_bytes=1024**3, disk_bytes=1024**3)
@@ -1414,7 +1455,7 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
             os.kill(os.getpid(), signals.SIGTERM)
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=[]),
             patch("mcp_lab.orchestrator.time.sleep", side_effect=terminate_on_sleep),
             patch("mcp_lab.broker.query_broker_capacity") as broker_probe,
         ):
@@ -1460,9 +1501,9 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
                 request_key="budget-0002", resource_memory_bytes=0,
             )
         # The declared budget survives into the dispatcher's admission reads.
-        from mcp_lab.orchestrator import _budgets_for
+        from mcp_lab.orchestrator import _run_budgets
 
-        self.assertEqual(_budgets_for(run["id"])[0], 1024 * 1024)
+        self.assertEqual(_run_budgets(next(run_store.recoverable_runs()))[0], 1024 * 1024)
 
     def test_start_run_rejects_nonfinite_cpu_before_persisting(self):
         before = list((self.root / "state" / "runs").glob("*"))
@@ -1819,9 +1860,10 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
             "workers": 8, "cpus": 2, "memory_bytes": 1024**3, "pids": 512,
         }}
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(8)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(
+                [f"run-{i}" for i in range(8)], resource_memory_bytes=128 * 1024**2, resource_cpus=0.25,
+            )),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
-            patch("mcp_lab.orchestrator._budgets_for", return_value=(128 * 1024**2, 0.25)),
             patch("mcp_lab.broker.query_broker_capacity", return_value=snapshot),
         ):
             self.assertEqual(work_queue(once=True, jobs=8,
@@ -1873,7 +1915,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         broker_snapshot = {"status": "ok", "effective_worker_slots": 2}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(6)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(6)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             patch("mcp_lab.broker.query_broker_capacity", return_value=broker_snapshot),
         ):
@@ -1930,7 +1972,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         broker_snapshot = {"status": "ok", "effective_worker_slots": 2}
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(8)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(8)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             patch("mcp_lab.broker.query_broker_capacity", return_value=broker_snapshot),
         ):
@@ -1973,7 +2015,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         report = ResourceReport(cpu_slots=16, memory_bytes=16 * 1024**3, disk_bytes=16 * 1024**3)
         runs = [f"run-{i}" for i in range(9)]
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready(runs)),
             patch("mcp_lab.orchestrator.resume_run", return_value={"status": "verified"}) as resume,
             patch("mcp_lab.broker.query_broker_capacity", side_effect=capacity_snapshot),
             patch.object(threading.Thread, "start", track_start),
@@ -2006,7 +2048,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
 
         capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(4)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             patch("mcp_lab.broker.query_broker_capacity", return_value=None),
         ):
@@ -2041,7 +2083,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         capacity = ResourceReport(cpu_slots=2, memory_bytes=8 * 1024**3, disk_bytes=8 * 1024**3)
         old_broker_health = {"status": "ok"}  # no effective_worker_slots key
         with (
-            patch("mcp_lab.run_store.recoverable_ids", return_value=[f"run-{i}" for i in range(4)]),
+            patch("mcp_lab.run_store.recoverable_runs", return_value=_ready([f"run-{i}" for i in range(4)])),
             patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
             patch("mcp_lab.broker.query_broker_capacity", return_value=old_broker_health),
         ):
@@ -2191,7 +2233,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         from mcp_lab.orchestrator import StateBusy, work_queue
         from mcp_lab.resources import ResourceReport
 
-        attempts = iter([StateBusy("MCP Lab state is busy"), StateBusy("MCP Lab state is busy"), iter(["run-1"])])
+        attempts = iter([StateBusy("MCP Lab state is busy"), StateBusy("MCP Lab state is busy"), iter(_ready(["run-1"]))])
 
         def scan():
             value = next(attempts)
@@ -2201,8 +2243,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
 
         executed: list[str] = []
         with (
-            patch("mcp_lab.run_store.recoverable_ids", side_effect=scan),
-            patch("mcp_lab.orchestrator._budgets_for", return_value=(512 * 1024 ** 2, 1.0)),
+            patch("mcp_lab.run_store.recoverable_runs", side_effect=scan),
             patch("mcp_lab.orchestrator.resume_run", side_effect=lambda run_id, *_a, **_k: (
                 executed.append(run_id) or {"status": "verified"}
             )),
@@ -2223,7 +2264,7 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
             raise StateBusy("MCP Lab state is busy")
 
         with (
-            patch("mcp_lab.run_store.recoverable_ids", side_effect=scan),
+            patch("mcp_lab.run_store.recoverable_runs", side_effect=scan),
             patch("mcp_lab.orchestrator.time.sleep"),
             redirect_stderr(StringIO()),
         ):
