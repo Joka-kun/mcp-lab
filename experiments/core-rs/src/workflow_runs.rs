@@ -172,3 +172,22 @@ pub(super) fn read(
         Ok(legacy)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_id_accepts_32_lowercase_hex() {
+        assert!(validate_id(&"0".repeat(32)).is_ok());
+        assert!(validate_id("abcdef0123456789abcdef0123456789").is_ok());
+    }
+
+    #[test]
+    fn validate_id_rejects_wrong_length_and_case() {
+        assert!(validate_id(&"0".repeat(31)).is_err());
+        assert!(validate_id(&"0".repeat(33)).is_err());
+        assert!(validate_id(&"A".repeat(32)).is_err());
+        assert!(validate_id("").is_err());
+    }
+}
