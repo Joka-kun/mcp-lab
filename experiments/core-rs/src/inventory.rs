@@ -440,6 +440,24 @@ pub(super) fn projects(db: &Connection) -> Result<Vec<ProjectInfo>, Failure> {
     )
 }
 
+/// The three active-workflow counts used by the store-migration preview guard.
+pub(super) fn workspace_unregister_preview_counts(
+    db: &Connection,
+    workspace_id: &str,
+) -> Result<(i64, i64, i64), Failure> {
+    db.query_row(
+        "SELECT COUNT(*) FILTER (WHERE status = 'queued'),
+                COUNT(*) FILTER (WHERE status = 'running'),
+                COUNT(*) FILTER (WHERE status = 'awaiting_candidate')
+         FROM workflow_runs
+         WHERE status IN ('queued', 'running', 'awaiting_candidate')
+           AND json_valid(payload) AND json_extract(payload, '$.workspace_id') = ?1",
+        [workspace_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .map_err(Into::into)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

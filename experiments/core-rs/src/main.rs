@@ -18,6 +18,7 @@ mod resource_report;
 mod scoped_queue;
 mod sessions;
 mod skills;
+mod store_migration;
 mod test_profiles;
 mod workflow_results;
 mod workflow_runs;
@@ -98,10 +99,11 @@ enum FixtureTool {
     DevTestProfiles,
     DevReadFile,
     WorkspaceMetadata,
+    StoreMigrationPreview,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 23] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 24] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -172,6 +174,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 23] = [
         include_str!("../workspace_metadata_status.json"),
         FixtureTool::WorkspaceMetadata,
         "Error executing tool workspace_metadata_status",
+    ),
+    (
+        include_str!("../workspace_store_migration_preview.json"),
+        FixtureTool::StoreMigrationPreview,
+        "Error executing tool workspace_store_migration_preview",
     ),
     (
         include_str!("../dev_read_file.json"),
@@ -414,6 +421,7 @@ impl ServerHandler for Spike {
         let permitted = match read {
             FixtureTool::ProjectAttach => writable && self.profile != Profile::ReadOnly,
             FixtureTool::WorkspaceRename => writable && self.profile == Profile::Full,
+            FixtureTool::StoreMigrationPreview => writable && self.profile == Profile::Full,
             FixtureTool::DevSessionOpen | FixtureTool::DevReadFile => self.profile == Profile::Full,
             _ => true,
         };
@@ -489,6 +497,24 @@ impl ServerHandler for Spike {
             FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
+            FixtureTool::StoreMigrationPreview => {
+                let args = params.arguments.unwrap_or_default();
+                reject_undeclared(
+                    &args,
+                    &["workspace_id"],
+                    "workspace_store_migration_preview accepts only workspace_id",
+                )?;
+                let Some(serde_json::Value::String(value)) = args.get("workspace_id") else {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        "workspace_store_migration_preview requires a string workspace_id",
+                    )])
+                    .into());
+                };
+                let value = value.clone();
+                tokio::task::spawn_blocking(move || {
+                    store_migration::preview(&Fixture::open(&dir, writable)?, &value)
+                })
+            }
             FixtureTool::ProjectGitRemotes | FixtureTool::ProjectGitValidate => {
                 tokio::task::spawn_blocking(move || {
                     let args = params.arguments.unwrap_or_default();
