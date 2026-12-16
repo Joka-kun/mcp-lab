@@ -985,8 +985,12 @@ impl ServerHandler for Spike {
         };
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
-            let message = if matches!(read, FixtureTool::DevSessionOpen | FixtureTool::DevReadFile)
-            {
+            let message = if matches!(
+                read,
+                FixtureTool::DevSessionOpen
+                    | FixtureTool::DevReadFile
+                    | FixtureTool::StoreMigrationPreview
+            ) {
                 format!("{unavailable}: this connection does not authorize the requested operation")
             } else {
                 unavailable.into()
@@ -1719,6 +1723,8 @@ impl ServerHandler for Spike {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {
+                    format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<store_migration::PreviewError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<workflow_runs::RunError>() {
                     format!("{unavailable}: {domain}")
