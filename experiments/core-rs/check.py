@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -181,6 +182,51 @@ def sample(kind, env, warm=0, *, name="project_list", command=None):
         return value, metrics
 
 
+def concurrent_reads(session, name, count, expected):
+    """Issue one bounded burst over a single stdio connection.
+
+    Drain output while a writer sends requests, so pipe backpressure cannot
+    deadlock the client. The enclosing stdio context owns the deadline and
+    reaps the child on failure; no independent server or state is introduced.
+    """
+    if not 1 <= count <= 100:
+        raise ValueError("burst size must be from 1 to 100")
+    ids = range(session.seq + 1, session.seq + count + 1)
+    session.seq += count
+    pending = set(ids)
+    errors = []
+
+    def send():
+        try:
+            for request_id in ids:
+                session.send("tools/call", call_params(name), id=request_id)
+        except Exception as error:
+            errors.append(error)
+
+    writer = threading.Thread(target=send, daemon=True)
+    started = perf_counter_ns()
+    writer.start()
+    latencies = []
+    while pending:
+        message = session.read()
+        if message is None:
+            raise AssertionError("server closed during concurrent reads")
+        if "method" in message:
+            session.notice(message)
+            continue
+        request_id = message.get("id")
+        if type(request_id) is not int or request_id not in pending:
+            raise AssertionError("unexpected or repeated concurrent response ID")
+        if "error" in message or message.get("result") != expected:
+            raise AssertionError("concurrent read differs from the Python oracle")
+        pending.remove(request_id)
+        latencies.append((perf_counter_ns() - started) / 1e6)
+    writer.join(timeout=1)
+    if writer.is_alive() or errors:
+        raise AssertionError("concurrent request writer did not finish")
+    return latencies, (perf_counter_ns() - started) / 1e6
+
+
 def inventory(env, key="MCP_LAB_SPIKE_DIR"):
     base = Path(env[key])
     result = {}
@@ -192,6 +238,18 @@ def inventory(env, key="MCP_LAB_SPIKE_DIR"):
 
 
 class Contract(unittest.TestCase):
+    def test_concurrent_inventory(self):
+        with fixture() as env:
+            before = inventory(env)
+            with server("core", env) as (session, _):
+                expected = successful_read(session, "project_list")
+                concurrent_reads(session, "project_list", 32, expected)
+                self.assertEqual(successful_read(session, "project_list"), expected)
+            with server("rust", env) as (session, _):
+                concurrent_reads(session, "project_list", 32, expected)
+                self.assertEqual(successful_read(session, "project_list"), expected)
+            self.assertEqual(inventory(env), before)
+
     def test_exact_results(self):
         for populated in (False, True):
             with self.subTest(populated=populated), fixture(populated) as env:
@@ -375,8 +433,42 @@ def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, 
         print(json.dumps(stats), flush=True)
 
 
+def benchmark_concurrent(rounds=3):
+    """Same read-only fixture and wire contract; measure burst completion."""
+    with fixture() as env:
+        before = inventory(env)
+        expected = sample("core", env)[0]
+        for count in (1, 8, 32, 100):
+            for kind in ("core", "rust") if count in (1, 32) else ("rust", "core"):
+                values = []
+                elapsed = 0.0
+                with server(kind, env) as (session, metrics):
+                    for _ in range(rounds):
+                        latencies, duration = concurrent_reads(
+                            session, "project_list", count, expected,
+                        )
+                        values.extend(latencies)
+                        elapsed += duration
+                values.sort()
+                print(json.dumps({
+                    "variant": kind, "tools": metrics["tools"],
+                    "operation": "project_list", "concurrency": count,
+                    "n": len(values),
+                    "requests_per_second": round(len(values) * 1000 / elapsed, 2),
+                    "burst_response_ms": {
+                        "p50": round(median(values), 4),
+                        "p95": round(values[math.ceil(0.95 * len(values)) - 1], 4),
+                        "p99": round(values[math.ceil(0.99 * len(values)) - 1], 4),
+                    },
+                }), flush=True)
+        if inventory(env) != before:
+            raise AssertionError("snapshot changed")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--bench"]:
         benchmark()
+    elif sys.argv[1:] == ["--bench-concurrent"]:
+        benchmark_concurrent()
     else:
         unittest.main()
