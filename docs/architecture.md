@@ -143,7 +143,8 @@ checkout use `${XDG_STATE_HOME:-$HOME/.local/state}/mcp-lab`.
 The [SQLite registry](../src/mcp_lab/state.py) is owner-only and opened directly
 by the runtime, with no database service. It stores workspace bindings,
 workflow requests and execution evidence, component activation and infrastructure
-metadata. Use `lab_status.schema_version` for the running schema version.
+metadata. Use `lab_status.schema_version` for the schema supported by the
+running build and `state_status` for registry readiness.
 Project source, installed binaries and graph data remain in their own stores.
 
 ## 8. Connectivity
