@@ -10,6 +10,7 @@ use crate::{
     fixture::{Fixture, checked_path, is_canonical_uuid},
     project_catalog::fixture_git_head,
     project_name::name,
+    queue_ledger::DELIVERY_STATUS,
 };
 
 const BAD_CURSOR: &str = "invalid queue cursor";
@@ -184,23 +185,14 @@ fn page_sql(view: View) -> String {
                AND r.status IN ('awaiting_candidate','queued','running','interrupted','failed','verified')
              ORDER BY e.sequence DESC LIMIT ?2 OFFSET ?3"
         ),
-        View::Candidates => "
+        View::Candidates => format!(
+            "
             WITH receipts AS MATERIALIZED (
                 SELECT id, json_extract(payload,'$.base_commit') AS base,
                        json_extract(payload,'$.attempts[#-1].verified_tree') AS tree,
                        json_extract(payload,'$.review.verified_tree') AS reviewed,
                        json_extract(payload,'$.review.decision') AS verdict,
-                       CASE WHEN json_type(payload,'$.delivery')='object' THEN
-                           CASE WHEN json_type(payload,'$.delivery.pull_request')='text'
-                                  OR (json_type(payload,'$.delivery.pull_request')='object'
-                                      AND json_type(payload,'$.delivery.pull_request.url')='text')
-                                THEN 1 ELSE 0 END
-                            WHEN json_extract(payload,'$.local_publication.status')='published'
-                             AND json_type(payload,'$.local_publication.branch')='text'
-                             AND json_type(payload,'$.local_publication.commit_sha')='text'
-                             AND json_type(payload,'$.local_publication.tree_sha')='text'
-                             AND json_type(payload,'$.local_publication.attempt_id')='text'
-                            THEN 1 ELSE 0 END AS published
+                       CASE WHEN ({DELIVERY_STATUS})='published' THEN 1 ELSE 0 END AS published
                 FROM workflow_runs INDEXED BY workflow_runs_workspace
                 WHERE status='verified' AND json_extract(payload,'$.workspace_id')=?1
             ), scoped AS (
@@ -220,7 +212,7 @@ fn page_sql(view: View) -> String {
                 FROM scoped WINDOW g AS (PARTITION BY base,tree)
             ) SELECT id,base,tree,decision,copies,publications,mismatch,approved,opposed
               FROM ranked WHERE rank=1 ORDER BY base,tree LIMIT ?2 OFFSET ?3"
-            .into(),
+        ),
     }
 }
 

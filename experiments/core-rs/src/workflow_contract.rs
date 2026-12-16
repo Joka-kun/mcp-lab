@@ -1,5 +1,9 @@
 //! Differential harness for the shared v10 run reader and scoped queue adapter.
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -7,6 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     Failure,
     fixture::Fixture,
+    queue_ledger,
     scoped_queue::{View, planned_steps, read_registered},
 };
 
@@ -190,6 +195,94 @@ fn matches_actual_scoped_queue() {
             assert_eq!(small, large, "unrelated history changed VM work for {name}");
             assert!(small.iter().all(|count| *count > 0));
             println!("QUEUE_PLAN {name} {small:?} {large:?}");
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LedgerFixture {
+    Empty,
+    Fallback,
+    Dense,
+    Busy,
+    Missing,
+    Old,
+    UnsafeMode,
+    LinkedDb,
+    Sidecar,
+}
+
+impl LedgerFixture {
+    fn directory(&self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Fallback => "fallback",
+            Self::Dense => "dense",
+            Self::Busy => "busy",
+            Self::Missing => "missing",
+            Self::Old => "old",
+            Self::UnsafeMode => "unsafe-mode",
+            Self::LinkedDb => "linked-db",
+            Self::Sidecar => "sidecar",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LedgerExpectation {
+    Success { expected: Value },
+    Refusal { failure: queue_ledger::Unavailable },
+}
+
+#[derive(Deserialize)]
+struct LedgerCase {
+    fixture: LedgerFixture,
+    #[serde(default)]
+    expired: bool,
+    #[serde(flatten)]
+    expectation: LedgerExpectation,
+}
+
+#[test]
+#[ignore = "check_workflow_contract.py builds the exact Python global queue fixture"]
+fn matches_actual_global_queue() {
+    let path = fixture_root();
+    let root = Fixture::open_disposable(&path, false).unwrap();
+    let cases: Vec<LedgerCase> =
+        serde_json::from_slice(&root.root().read_file("ledger.json", 64 * 1024).unwrap()).unwrap();
+    for case in cases {
+        let directory = path.join(case.fixture.directory());
+        let rollback = matches!(case.fixture, LedgerFixture::Busy);
+        let fixture = Fixture::open_disposable(&directory, rollback).unwrap();
+        let now = Instant::now();
+        let deadline = if case.expired {
+            now
+        } else {
+            now + Duration::from_secs(2)
+        };
+        let observed = queue_ledger::read(&fixture, deadline);
+        match case.expectation {
+            LedgerExpectation::Success { expected } => {
+                let snapshot =
+                    observed.unwrap_or_else(|e| panic!("{}: {e:?}", case.fixture.directory()));
+                ordered(&serde_json::to_value(snapshot).unwrap(), &expected);
+            }
+            LedgerExpectation::Refusal { failure } => {
+                assert_eq!(
+                    observed.unwrap_err(),
+                    failure,
+                    "{}",
+                    case.fixture.directory()
+                );
+            }
+        }
+        if rollback {
+            assert!(
+                now.elapsed() < Duration::from_secs(1),
+                "fixture lock timeout escaped its bound"
+            );
         }
     }
 }

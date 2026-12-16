@@ -8,6 +8,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
     path::{Component, Path},
+    time::Duration,
 };
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
@@ -28,6 +29,25 @@ const DATABASE: &str = "workspace-snapshot.sqlite3";
 const WRITABLE_DATABASE: &str = "workspace-fixture-write.sqlite3";
 const SCHEMA: i32 = 10;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
+
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+pub(super) enum FixtureSchemaError {
+    Snapshot,
+    Rollback,
+}
+
+impl std::fmt::Display for FixtureSchemaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Snapshot => "unsupported snapshot schema",
+            Self::Rollback => "expected a pre-created v10 rollback-journal fixture",
+        })
+    }
+}
+
+impl std::error::Error for FixtureSchemaError {}
 
 pub(super) struct Fixture<'a> {
     path: &'a Path,
@@ -132,8 +152,12 @@ impl<'a> Fixture<'a> {
     }
 
     pub(super) fn database(&self) -> Result<Connection, Failure> {
+        self.database_with_wait(BUSY_WAIT)
+    }
+
+    pub(super) fn database_with_wait(&self, busy_wait: Duration) -> Result<Connection, Failure> {
         if self.writable {
-            return self.open_writable_database(false);
+            return self.open_writable_database(false, busy_wait);
         }
         let stat = statat(&self.root.0, DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;
@@ -161,11 +185,12 @@ impl<'a> Fixture<'a> {
                 | OpenFlags::SQLITE_OPEN_URI
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        db.busy_timeout(busy_wait)?;
         db.execute_batch(
             "PRAGMA trusted_schema = OFF; PRAGMA query_only = ON; PRAGMA temp_store = MEMORY;",
         )?;
         if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
-            return Err("unsupported snapshot schema".into());
+            return Err(FixtureSchemaError::Snapshot.into());
         }
         Ok(db)
     }
@@ -177,7 +202,7 @@ impl<'a> Fixture<'a> {
         if !self.writable {
             return Err("writable fixture was not explicitly selected".into());
         }
-        let mut db = self.open_writable_database(true)?;
+        let mut db = self.open_writable_database(true, BUSY_WAIT)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result = operation(&tx)?;
         tx.commit()?;
@@ -186,7 +211,11 @@ impl<'a> Fixture<'a> {
 
     // Only the distinct, pre-created fixture DB is allowed. No creation,
     // migration, journal-mode conversion, or fallback to a snapshot/live name.
-    fn open_writable_database(&self, write: bool) -> Result<Connection, Failure> {
+    fn open_writable_database(
+        &self,
+        write: bool,
+        busy_wait: Duration,
+    ) -> Result<Connection, Failure> {
         let stat = statat(&self.root.0, WRITABLE_DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;
         require_owner_only(&stat)?;
@@ -215,14 +244,15 @@ impl<'a> Fixture<'a> {
             self.path.join(WRITABLE_DATABASE),
             mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.busy_timeout(busy_wait)?;
         db.execute_batch(
             "PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;",
         )?;
-        if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))? != "delete"
-            || db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA
-        {
+        if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))? != "delete" {
             return Err("expected a pre-created v10 rollback-journal fixture".into());
+        }
+        if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
+            return Err(FixtureSchemaError::Rollback.into());
         }
         if write {
             db.execute_batch("PRAGMA synchronous = FULL;")?;

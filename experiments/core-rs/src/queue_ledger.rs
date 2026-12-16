@@ -1,0 +1,265 @@
+//! Global/default queue metadata on an explicitly selected existing v10 fixture.
+//! No capacity samples, worker admission, legacy import, or MCP descriptor.
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, Error, ErrorCode, Row, StatementStatus, types::ValueRef};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    Failure,
+    fixture::{Fixture, FixtureSchemaError},
+};
+
+const RECENT_RUNS: usize = 10;
+const MAX_BUSY_WAIT: Duration = Duration::from_millis(150);
+
+/// The Python candidate and overview projections use the same receipt rule.
+pub(super) const DELIVERY_STATUS: &str = "CASE WHEN json_type(payload, '$.delivery') = 'object'
+    THEN CASE WHEN json_type(payload, '$.delivery.pull_request') = 'text'
+               OR (json_type(payload, '$.delivery.pull_request') = 'object'
+                   AND json_type(payload, '$.delivery.pull_request.url') = 'text')
+              THEN 'published' ELSE 'pending' END
+    WHEN json_extract(payload, '$.local_publication.status') = 'published'
+         AND json_type(payload, '$.local_publication.branch') = 'text'
+         AND json_type(payload, '$.local_publication.commit_sha') = 'text'
+         AND json_type(payload, '$.local_publication.tree_sha') = 'text'
+         AND json_type(payload, '$.local_publication.attempt_id') = 'text'
+    THEN 'published' END";
+
+const COUNTS: &str = "SELECT status, NULL, COUNT(*) FROM workflow_runs GROUP BY status
+    UNION ALL
+    SELECT 'failed', CASE
+        WHEN json_extract(payload, '$.error')
+             GLOB 'resource request is impossible:*' THEN 'resource_impossible'
+        WHEN json_extract(payload, '$.error') =
+             'attempt limit reached after interruption' THEN 'interruption_limit'
+        WHEN error = 'the task ownership was transferred during verification' THEN 'ownership_lost'
+        WHEN error GLOB 'verification exited with status *'
+             AND json_type(payload, '$.attempts[#-1].check_exit_code') = 'integer'
+             AND json_extract(payload, '$.attempts[#-1].check_exit_code') != 0
+             THEN 'verification_failed'
+        WHEN error LIKE '%pids budget%' THEN 'resource_pids'
+        WHEN error LIKE '%memory budget%' THEN 'resource_memory'
+        WHEN error LIKE '%cpu%budget%' THEN 'resource_cpu'
+        WHEN error GLOB 'resource_impossible:*' THEN 'resource_impossible'
+        WHEN error LIKE 'git apply failed:%corrupt patch%' THEN 'patch_corrupt'
+        WHEN error LIKE 'git apply failed:%patch does not apply%' THEN 'patch_conflict'
+        WHEN error LIKE 'git fetch failed:%dubious ownership%' THEN 'git_ownership'
+        WHEN error LIKE 'input % escapes the execution root%' THEN 'input_scope'
+        WHEN error LIKE '%checkout does not belong to the registered workspace%' THEN 'workspace_mismatch'
+        ELSE 'unknown'
+    END AS category, COUNT(*)
+    FROM (SELECT payload, json_extract(payload, '$.attempts[#-1].error') AS error
+          FROM workflow_runs WHERE status = 'failed') GROUP BY category";
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Unavailable {
+    Missing,
+    Unsafe,
+    WrongSchema,
+    Busy,
+    Deadline,
+}
+
+impl From<Error> for Unavailable {
+    fn from(error: Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Self::Busy,
+            Some(ErrorCode::OperationInterrupted) => Self::Deadline,
+            _ => Self::Unsafe,
+        }
+    }
+}
+
+impl From<Failure> for Unavailable {
+    fn from(error: Failure) -> Self {
+        if error.downcast_ref::<FixtureSchemaError>().is_some() {
+            return Self::WrongSchema;
+        }
+        if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) {
+            return Self::Missing;
+        }
+        match error.downcast::<Error>() {
+            Ok(error) => Self::from(*error),
+            Err(_) => Self::Unsafe,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Snapshot {
+    counts: Map<String, Value>,
+    failure_counts: Map<String, Value>,
+    queued: i64,
+    running: i64,
+    recent_runs: Vec<Value>,
+}
+
+pub(super) fn read(fixture: &Fixture<'_>, deadline: Instant) -> Result<Snapshot, Unavailable> {
+    let now = Instant::now();
+    if now >= deadline {
+        return Err(Unavailable::Deadline);
+    }
+    let mut db = fixture.database_with_wait((deadline - now).min(MAX_BUSY_WAIT))?;
+    // The byte guard bounds the fixture; the progress hook bounds SQLite work
+    // under excess duplicate history, rather than calling a partial page empty.
+    db.progress_handler(512, Some(move || Instant::now() >= deadline))?;
+    let tx = db.transaction()?;
+    let snapshot = read_in(&tx)?;
+    if Instant::now() >= deadline {
+        return Err(Unavailable::Deadline);
+    }
+    Ok(snapshot)
+}
+
+fn read_in(db: &Connection) -> Result<Snapshot, Error> {
+    let mut counts = Map::new();
+    let mut failure_counts = Map::new();
+    // Only failed rows enter JSON classification; the main count arm reads status.
+    {
+        let mut query = db.prepare(COUNTS)?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let category: Option<String> = row.get(1)?;
+            let count: i64 = row.get(2)?;
+            if let Some(category) = category {
+                failure_counts.insert(category, json!(count));
+            } else {
+                counts.insert(row.get(0)?, json!(count));
+            }
+        }
+    }
+    let (ids, _) = latest_ids(db)?;
+    let queued = counts.get("queued").and_then(Value::as_i64).unwrap_or(0);
+    let running = counts.get("running").and_then(Value::as_i64).unwrap_or(0);
+    Ok(Snapshot {
+        counts,
+        failure_counts,
+        queued,
+        running,
+        recent_runs: recent_metadata(db, &ids)?,
+    })
+}
+
+fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
+    let mut ids = Vec::with_capacity(RECENT_RUNS);
+    let mut steps = 0;
+    for sql in [
+        "SELECT run_id FROM workflow_events ORDER BY sequence DESC",
+        "SELECT id FROM workflow_runs ORDER BY rowid DESC",
+    ] {
+        let mut query = db.prepare(sql)?;
+        let mut rows = query.query([])?;
+        while ids.len() < RECENT_RUNS {
+            let Some(row) = rows.next()? else { break };
+            let id = row.get(0)?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        drop(rows);
+        steps += query.get_status(StatementStatus::VmStep);
+        if ids.len() == RECENT_RUNS {
+            return Ok((ids, steps));
+        }
+    }
+    Ok((ids, steps))
+}
+
+const RECENT_FIELDS: [&str; 8] = [
+    "id",
+    "status",
+    "project_id",
+    "workspace_id",
+    "attempts",
+    "beads_task",
+    "spec_change",
+    "delivery_status",
+];
+
+fn sql_value(row: &Row<'_>, index: usize) -> rusqlite::Result<Value> {
+    // Match the scalar types returned by SQLite to Python. JSON objects/arrays
+    // selected by json_extract are SQL text, not entire workflow payloads.
+    Ok(match row.get_ref(index)? {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(value) => json!(value),
+        ValueRef::Real(value) => json!(value),
+        _ => json!(row.get::<_, String>(index)?),
+    })
+}
+
+fn recent_metadata(db: &Connection, ids: &[String]) -> Result<Vec<Value>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let keys = serde_json::to_string(ids).expect("a bounded list of strings is JSON");
+    let mut query = db.prepare(&format!(
+        "SELECT r.id, status, json_extract(payload, '$.project_id'),
+                json_extract(payload, '$.workspace_id'), json_array_length(payload, '$.attempts'),
+                json_extract(payload, '$.beads_task'), json_extract(payload, '$.spec_change'),
+                {DELIVERY_STATUS}
+         FROM json_each(?1) recent CROSS JOIN workflow_runs r ON r.id=recent.value
+         ORDER BY recent.key"
+    ))?;
+    query
+        .query_map([keys], |row| {
+            let mut item = Map::new();
+            for (index, key) in RECENT_FIELDS.iter().enumerate() {
+                let value = sql_value(row, index)?;
+                if index < 5 || !value.is_null() {
+                    item.insert((*key).into(), value);
+                }
+            }
+            Ok(Value::Object(item))
+        })?
+        .collect()
+}
+
+#[test]
+fn older_events_do_not_change_recent_query_work_when_the_tail_suffices() {
+    fn cost(old_rows: u32) -> (Vec<String>, i32) {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+                          CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);",
+        )
+        .unwrap();
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 WHERE ?1 > 0 UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO workflow_events(run_id) SELECT 'old' FROM n",
+            [old_rows],
+        )
+        .unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<14)
+             INSERT INTO workflow_events(run_id) SELECT printf('%02d',i) FROM n;
+             INSERT INTO workflow_events(run_id) VALUES ('14'), ('13'), ('14');",
+        )
+        .unwrap();
+        latest_ids(&db).unwrap()
+    }
+    let small = cost(0);
+    let large = cost(24_000);
+    assert_eq!(
+        small.0,
+        ["14", "13", "12", "11", "10", "09", "08", "07", "06", "05"]
+    );
+    assert_eq!(
+        large, small,
+        "the SQL iterator must stop before older history"
+    );
+    assert!(large.1 < 100);
+}
+
+#[test]
+fn sqlite_interruption_is_never_an_empty_snapshot() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.progress_handler(1, Some(|| true)).unwrap();
+    let error = db
+        .query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
+        .unwrap_err();
+    assert_eq!(Unavailable::from(error), Unavailable::Deadline);
+}

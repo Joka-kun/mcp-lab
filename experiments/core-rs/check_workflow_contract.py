@@ -18,7 +18,7 @@ from catalog_parity import PROFILES
 from check import CORE, SNAPSHOT, git, server
 from check_project_catalog import call, repo_at
 from mcp_lab import run_store
-from mcp_lab.state import list_workspaces, register_workspace
+from mcp_lab.state import list_workspaces, maintenance_lock, register_workspace
 from native_test_binary import native_test_binary
 
 BLOCKED, PENDING, VERIFIED, TERMINAL, FAILED, OTHER, LEGACY = [c * 32 for c in "abcd126"]
@@ -28,6 +28,8 @@ STALE = "queue changed since the cursor was issued; restart paging"
 BAD_CURSOR = "invalid queue cursor"
 UNKNOWN = "unknown or unavailable registered workspace"
 WITH_FIXTURE_GIT = False
+LEDGER_FIELDS = ("counts", "failure_counts", "queued", "running", "recent_runs")
+PRIVATE_LEDGER_FIELD = "fixture-private-payload-do-not-project"
 
 
 def cursor_from_wire(token):
@@ -171,6 +173,57 @@ def workflow_fixture():
         yield base, env, database, checkout, first.id, second.id, head, terminal, former
 
 
+def seed_global_ledger(database):
+    """Populate canonical v10 receipts, including ones with no transition event."""
+    failed = [
+        ("resource_impossible", "resource request is impossible: fixture", {"error": "inside memory budget"}),
+        ("resource_impossible", None, {"error": "resource_impossible: fixture"}),
+        ("interruption_limit", "attempt limit reached after interruption", {"error": "inside pids budget"}),
+        ("ownership_lost", None, {"error": "the task ownership was transferred during verification"}),
+        ("verification_failed", None, {"error": "verification exited with status 2", "check_exit_code": 2}),
+        ("unknown", None, {"error": "verification exited with status 2", "check_exit_code": "2"}),
+        ("unknown", None, {"error": "verification exited with status 0", "check_exit_code": 0}),
+        ("resource_pids", None, {"error": "exceeds the pids budget"}),
+        ("resource_memory", None, {"error": "exceeds the memory budget"}),
+        ("resource_cpu", None, {"error": "CPU reserve exceeds resource budget"}),
+        ("patch_corrupt", None, {"error": "git apply failed: corrupt patch"}),
+        ("patch_conflict", None, {"error": "git apply failed: patch does not apply"}),
+        ("git_ownership", None, {"error": "git fetch failed: dubious ownership"}),
+        ("input_scope", None, {"error": "input file escapes the execution root"}),
+        ("workspace_mismatch", None, {"error": "checkout does not belong to the registered workspace"}),
+    ]
+    categories = {}
+    receipts = []
+    for category, error, attempt in failed:
+        categories[category] = categories.get(category, 0) + 1
+        receipts.append({"status": "failed", "error": error, "attempts": [attempt]})
+    publication = {"status": "published", "branch": "synthetic", "commit_sha": "1" * 40,
+                   "tree_sha": "2" * 40, "attempt_id": "3" * 32}
+    receipts.extend((
+        {"status": "verified", "local_publication": publication, "attempts": []},
+        {"status": "verified", "delivery": {}, "local_publication": publication, "attempts": [{}],
+         "workspace_id": "c" * 36, "project_id": "d" * 36, "beads_task": "fixture",
+         "spec_change": "fixture-change"},
+        {"status": "verified", "delivery": {"pull_request": "https://example.invalid/pr"}},
+        {"status": "verified", "delivery": {"pull_request": {"url": "https://example.invalid/pr"}}},
+        {"status": "verified", "local_publication": {key: value for key, value in publication.items() if key != "attempt_id"}},
+        {"status": "running", "beads_task": None, "spec_change": None},
+        {"status": "queued", "attempts": []},
+        {"status": "cancelled"},
+    ))
+    with closing(sqlite3.connect(database)) as conn, conn:
+        for i, receipt in enumerate(receipts, 1):
+            run_id = f"{i:032x}"
+            receipt.update(id=run_id, input={"private": PRIVATE_LEDGER_FIELD})
+            conn.execute("INSERT INTO workflow_runs(id,status,payload) VALUES (?,?,?)",
+                         (run_id, receipt["status"], json.dumps(receipt)))
+        verified = [x["id"] for x in receipts if x["status"] == "verified"]
+        events = [verified[0], verified[1], verified[0], verified[2], verified[1]]
+        conn.executemany("INSERT INTO workflow_events(run_id,status) VALUES (?,'verified')",
+                         ((run_id,) for run_id in events))
+    return receipts, verified, categories
+
+
 class WorkflowContract(unittest.TestCase):
     def checked(self, session, tool, args):
         value = call(session, tool, args)
@@ -249,6 +302,132 @@ class WorkflowContract(unittest.TestCase):
                 self.assertEqual(self.checked(session, "dev_context", {"target": LEGACY})["status"], "cancelled")
             self.assertEqual(ledger(), recorded)
             self.assertEqual(database.read_bytes(), imported)
+
+    def test_global_ledger_matches_actual_stdio_without_legacy_import(self):
+        with tempfile.TemporaryDirectory(prefix="core-spike-global-", dir="/tmp") as tmp:
+            base = Path(tmp)
+            source = base / "existing-state"
+            env = state_env(base, source)
+            database = source / "state.sqlite3"
+            with patch.dict(os.environ, env):
+                self.assertEqual(list_workspaces(), [])
+            legacy = source / "runs" / LEGACY
+            legacy.mkdir(parents=True, mode=0o700)
+            raw = legacy / "run.json"
+            raw.write_text(json.dumps({"id": LEGACY, "status": "cancelled", "attempts": [],
+                                       "input": PRIVATE_LEDGER_FIELD}))
+            legacy.chmod(0o500)
+
+            def footprint():
+                paths = [source, *sorted(source.rglob("*")), source.with_name(source.name + ".maintenance.lock")]
+                return (database.read_bytes(), raw.read_bytes(),
+                        [(item, item.stat().st_mode, item.stat().st_ctime_ns, item.stat().st_mtime_ns) for item in paths])
+
+            cases = []
+            snapshots = []
+
+            def project(value):
+                # The actual Python Core still probes the scratch directory and
+                # its own environment. This slice doesn't synthesize Rust capacity.
+                self.assertIsNone(value["broker_capacity"])
+                self.assertEqual(value["worker_capacity"], value["host_resource_slots"])
+                self.assertEqual(value["effective_worker_capacity"], value["host_resource_slots"])
+                result = {key: value[key] for key in LEDGER_FIELDS}
+                self.assertNotIn(PRIVATE_LEDGER_FIELD, json.dumps(result))
+                self.assertNotIn(LEGACY, json.dumps(result))
+                return result
+
+            def capture(name):
+                snap = snapshot(database, base / name)
+                snapshots.append((snap, snap.read_bytes()))
+                before = footprint()
+                reference = None
+                for profile, flags in PROFILES.items():
+                    with self.subTest(fixture=name, profile=profile), server("core", env, [*CORE, *flags], stderr=subprocess.DEVNULL) as (session, _):
+                        answer = project(self.checked(session, "dev_queue", {}))
+                        if reference is None:
+                            reference = answer
+                        self.assertEqual(answer, reference)
+                        if name == "empty" and profile == "read_only":
+                            self.assertEqual(project(self.checked(session, "dev_queue", {"limit": 20})), answer)
+                            for invalid in (True, 20.0, "20", None, 0, 101):
+                                self.assertTrue(call(session, "dev_queue", {"limit": invalid})["isError"], invalid)
+                            self.refusal(session, "dev_queue", {"limit": 19}, "cursor and limit require workspace_id")
+                            self.refusal(session, "dev_queue", {"cursor": ""}, "cursor and limit require workspace_id")
+                            with patch.dict(os.environ, env), maintenance_lock(exclusive=True):
+                                self.refusal(session, "dev_queue", {}, "state is busy")
+                    self.assertEqual(footprint(), before)
+                cases.append({"fixture": name, "expected": reference})
+                return reference
+
+            empty = capture("empty")
+            self.assertEqual(empty, {"counts": {}, "failure_counts": {}, "queued": 0, "running": 0, "recent_runs": []})
+            receipts, verified, categories = seed_global_ledger(database)
+            ids = [row["id"] for row in receipts]
+            fallback = capture("fallback")
+            self.assertEqual(fallback["counts"], {"failed": 15, "verified": 5, "running": 1, "queued": 1, "cancelled": 1})
+            self.assertEqual(fallback["failure_counts"], categories)
+            self.assertEqual((fallback["queued"], fallback["running"]), (1, 1))
+            newer = [verified[1], verified[2], verified[0]]
+            expected_ids = (newer + [i for i in reversed(ids) if i not in newer])[:10]
+            self.assertEqual([row["id"] for row in fallback["recent_runs"]], expected_ids)
+            fields = {r["id"]: r for r in fallback["recent_runs"]}
+            self.assertEqual([fields[i].get("delivery_status") for i in verified],
+                             ["published", "pending", "published", "published", None])
+            self.assertEqual(fields[verified[1]]["beads_task"], "fixture")
+            self.assertEqual(fields[verified[1]]["spec_change"], "fixture-change")
+            self.assertIsNone(fields[verified[2]]["attempts"])
+            self.assertIsNone(fields[verified[2]]["project_id"])
+            self.assertNotIn("beads_task", fields[ids[-3]])
+            self.assertNotIn("spec_change", fields[ids[-3]])
+
+            with closing(sqlite3.connect(database)) as conn, conn:
+                bulk_ids = ids[:12]
+                # Duplicate the latest events, then place an older id last:
+                # creation order and event order now disagree.
+                order = bulk_ids + [bulk_ids[-1], bulk_ids[-2], bulk_ids[-1], bulk_ids[0]]
+                conn.executemany("INSERT INTO workflow_events(run_id,status) VALUES (?,'failed')",
+                                 ((run_id,) for run_id in order))
+            dense = capture("dense")
+            self.assertEqual(dense["counts"], fallback["counts"])
+            self.assertEqual(dense["failure_counts"], fallback["failure_counts"])
+            self.assertEqual([row["id"] for row in dense["recent_runs"]], list(dict.fromkeys(reversed(order)))[:10])
+
+            for name in ("busy", "old", "missing", "unsafe-mode", "linked-db", "sidecar"):
+                (base / name).mkdir(mode=0o700)
+            safe_db = base / "dense" / SNAPSHOT
+            for name in ("old", "unsafe-mode", "sidecar"):
+                path = base / name / SNAPSHOT
+                shutil.copyfile(safe_db, path)
+                path.chmod(0o600)
+            with closing(sqlite3.connect(base / "old" / SNAPSHOT)) as db:
+                db.execute("PRAGMA user_version=9")
+            (base / "unsafe-mode" / SNAPSHOT).chmod(0o660)
+            (base / "linked-db" / SNAPSHOT).symlink_to(safe_db)
+            (base / "sidecar" / f"{SNAPSHOT}-wal").touch(mode=0o600)
+            locked_db = base / "busy" / "workspace-fixture-write.sqlite3"
+            shutil.copyfile(safe_db, locked_db)
+            locked_db.chmod(0o600)
+            cases.extend({"fixture": name, "failure": failure} for name, failure in (
+                ("missing", "missing"), ("old", "wrong_schema"), ("unsafe_mode", "unsafe"),
+                ("linked_db", "unsafe"), ("sidecar", "unsafe"), ("busy", "busy"),
+            ))
+            cases.append({"fixture": "empty", "failure": "deadline", "expired": True})
+            (base / "ledger.json").write_text(json.dumps(cases))
+            binary = native_test_binary()
+            unchanged = locked_db.read_bytes()
+            with closing(sqlite3.connect(locked_db, isolation_level=None)) as lock:
+                lock.execute("BEGIN EXCLUSIVE")
+                native_fixture_test(base, "matches_actual_global_queue", binary=binary)
+                lock.execute("ROLLBACK")
+            # The same explicitly selected rollback fixture is readable once
+            # the SQLite lock is released; there is no fallback to empty state.
+            (base / "ledger.json").write_text(json.dumps([{"fixture": "busy", "expected": dense}]))
+            native_fixture_test(base, "matches_actual_global_queue", binary=binary)
+            self.assertEqual(locked_db.read_bytes(), unchanged)
+            self.assertEqual(list((base / "missing").iterdir()), [])
+            self.assertEqual([(path, path.read_bytes()) for path, _ in snapshots], snapshots)
+
 
     def test_recorded_status_and_scoped_queue_against_actual_stdio(self):
         with workflow_fixture() as data:
