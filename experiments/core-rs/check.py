@@ -133,6 +133,24 @@ def preview_fixture():
                "MCP_LAB_SPIKE_DIR": str(copy)}, ids, paths
 
 
+def verify_inventory(kind, tools, expected):
+    missing = [name for name in expected if name not in tools]
+    changed = [name for name, descriptor in expected.items()
+               if name in tools and tools[name] != descriptor]
+    if missing or changed:
+        raise AssertionError(f"{kind}: inventory tool descriptor drift "
+                             f"(missing={missing}, changed={changed})")
+    actual_order = [name for name in tools if name in expected]
+    if actual_order != list(expected):
+        first = next(i for i, (actual, wanted) in enumerate(zip(actual_order, expected))
+                     if actual != wanted)
+        raise AssertionError(f"{kind}: inventory tool order drift at index {first} "
+                             f"(expected={list(expected)[first]!r}, actual={actual_order[first]!r})")
+    if kind != "core" and len(tools) != len(expected):
+        raise AssertionError(f"{kind}: unexpected tool surface "
+                             f"({len(tools) - len(expected)} extra tools)")
+
+
 @contextmanager
 def server(kind, env, command=None, *, stderr=None):
     with stdio(command or COMMANDS[kind], env, 12, stderr=stderr, shutdown_seconds=3) as (session, start):
@@ -147,12 +165,7 @@ def server(kind, env, command=None, *, stderr=None):
                            "project_git_inspect", "project_git_branches", "project_git_history",
                            "project_git_remotes", "project_git_validate", "openspec_instructions"}
         expected = TOOLS if kind != "python" else {k: v for k, v in TOOLS.items() if k not in timing_excluded}
-        if any(tools.get(name) != descriptor for name, descriptor in expected.items()):
-            raise AssertionError("inventory tool descriptor drift")
-        if [name for name in tools if name in expected] != list(expected):
-            raise AssertionError("inventory tool order drift")
-        if kind != "core" and len(tools) != len(expected):
-            raise AssertionError("unexpected tool surface")
+        verify_inventory(kind, tools, expected)
         if kind != "python" and not session.list_changed:
             raise AssertionError("missing listChanged capability")
         yield session, {"init_ms": (init - start) / 1e6, "list_ms": (listed - init) / 1e6,
@@ -239,6 +252,19 @@ def inventory(env, key="MCP_LAB_SPIKE_DIR"):
 
 
 class Contract(unittest.TestCase):
+    def test_inventory_drift_diagnostics(self):
+        expected = {"a": {"name": "a"}, "b": {"name": "b"}}
+        verify_inventory("rust", expected, expected)
+        verify_inventory("core", {**expected, "extra": {}}, expected)
+        with self.assertRaisesRegex(AssertionError, r"rust:.*missing=\['b'\]"):
+            verify_inventory("rust", {"a": expected["a"]}, expected)
+        with self.assertRaisesRegex(AssertionError, r"core:.*changed=\['a'\]"):
+            verify_inventory("core", {**expected, "a": {}}, expected)
+        with self.assertRaisesRegex(AssertionError, r"rust:.*index 0.*expected='a'.*actual='b'"):
+            verify_inventory("rust", {"b": expected["b"], "a": expected["a"]}, expected)
+        with self.assertRaisesRegex(AssertionError, r"rust:.*1 extra tools"):
+            verify_inventory("rust", {**expected, "extra": {}}, expected)
+
     def test_concurrent_inventory(self):
         with fixture() as env:
             before = inventory(env)
