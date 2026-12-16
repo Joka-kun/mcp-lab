@@ -1,10 +1,10 @@
 # Update MCP Lab from a private operator session
 
-Interface 14 uses a systemd user socket on the deployment host. Only the dedicated owner account may access it. The deployment account needs Git, curl, Docker Compose, Python 3.12 and the existing paired installation. Never grant this account or the socket to contributors. Filesystem access is the authority. A GitHub login is not authenticated by this socket. A client with unrestricted host access to that account already has equivalent power.
+Interface 14 and later use a systemd user socket on the deployment host. Only the dedicated owner account may access it. The deployment account needs Git, curl, Docker Compose, Python 3.12 and the existing paired installation. Never grant this account or the socket to contributors. Filesystem access is the authority. A GitHub login is not authenticated by this socket. A client with unrestricted host access to that account already has equivalent power.
 
 ## One-time enablement
 
-Install a reviewed v14 checkout including the updated scripts/compose-update.sh on the host. Keep it separate from the editable development repository. Install the same approved wheel and its locked dependencies in the private environment at ~/.local/share/mcp-lab/operator. Use a persistent user manager with lingering enabled. Use a dedicated registry outside the checkout for the host operator. Register the installation and local Git roots once using the installed CLI with that registry selected.
+Install a reviewed checkout with interface 14 or later including the updated scripts/compose-update.sh on the host. Keep it separate from the editable development repository. Install the same approved wheel and its locked dependencies in the private environment at ~/.local/share/mcp-lab/operator. Use a persistent user manager with lingering enabled. Use a dedicated registry outside the checkout for the host operator. Register the installation and local Git roots once using the installed CLI with that registry selected.
 
 ~~~sh
 export MCP_LAB_STATE_DIR="$HOME/.local/state/mcp-lab-owner/registry"

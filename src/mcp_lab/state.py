@@ -71,6 +71,23 @@ class WorkspaceResolutionError(ValueError):
     """A registered workspace is missing or no longer matches its canonical path."""
 
 
+class StateRestorePending(ValueError):
+    """A previous restore has not finished and requires operator recovery."""
+
+
+def _restore_intent_path(state: Path) -> Path:
+    # This file must survive moving or replacing the registry directory.
+    return state.with_name(state.name + ".restore-pending")
+
+
+def _require_finished_restore(state: Path) -> None:
+    try:
+        _restore_intent_path(state).lstat()
+    except FileNotFoundError:
+        return
+    raise StateRestorePending("registry restore is incomplete; see BACKUP_RESTORE.md before reopening state")
+
+
 def default_state_dir() -> Path:
     """Return the standalone MCP Lab state directory without consulting other services."""
     configured = os.environ.get(_STATE_ENV)
@@ -98,7 +115,8 @@ def default_state_dir() -> Path:
         # Preserve existing state until the operator explicitly relocates it.
         # Keep the selected registry stable even while restore has renamed it.
         local_lock = local.with_name(local.name + ".maintenance.lock")
-        if local.exists() or local_lock.exists() or local_lock.is_symlink() or not (legacy / _DATABASE_NAME).exists():
+        if (local.exists() or os.path.lexists(local_lock) or os.path.lexists(_restore_intent_path(local))
+                or not (legacy / _DATABASE_NAME).exists()):
             return local
     return legacy
 
@@ -181,6 +199,7 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
         holds = {}
         _LOCK_NESTING.holds = holds
     if not exclusive and holds.get(canonical):
+        _require_finished_restore(state)
         holds[canonical] += 1
         try:
             yield state
@@ -209,6 +228,9 @@ def maintenance_lock(*, exclusive: bool = False, timeout: float | None = None) -
                     if time.monotonic() >= deadline:
                         raise StateBusy(_BUSY_MESSAGE)
                     time.sleep(0.05)
+        # Another process may have died after taking the exclusive lock. Check
+        # its durable intent before creating or trusting either registry revision.
+        _require_finished_restore(state)
         state = _ensure_private_state_dir(state)
         holds[canonical] = holds.get(canonical, 0) + 1
         try:

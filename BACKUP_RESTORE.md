@@ -65,13 +65,21 @@ receipts (`registry/migrated/`) and external stores (`registry/beads/`) back
 into the active registry. A delegated restore starts the `mcp` service again
 on exit.
 
-If a directory swap or the final Beads rename fails, the saved directories
-are moved back. After success, `pre-restore-*` holds the previous registry
+If a rename fails and completed moves can be reversed safely, the saved
+directories move back. After success, `pre-restore-*` holds the previous registry
 and optionally the previous index. Preserve both live directories separately
 during a manual rollback. The migration receipts belong to the quarantined
 workspace originals, not the snapshot. Restore refuses a snapshot that drops
 or changes the registered path of a workspace with a live migration receipt.
 A store rollback still checks both copies against the recorded digests.
+
+Workspace store migration keeps the original Beads database in
+`.beads.migrated-recovery/`. Older migrations used a timestamped
+`.beads.migrated-*/` directory. Treat both as private data: do not commit or
+share the quarantine. MCP Lab's own repository ignores those directories;
+it does not change ignore rules in other projects. If a move was interrupted
+before the external store was installed, recover the original before trying
+to create a new store.
 
 Tasks remain at their current revision. Restoring an older registry can
 leave newer stores without a matching workspace ID. Keep those stores until
@@ -79,6 +87,19 @@ the original registrations have been recovered. For a lost disk or an
 intentional rollback of tasks, use a separate native Beads backup. The
 `backup restore-beads` command requires a managed export, the original
 workspace ID and path, and quiesced writers.
+
+### Interrupted restore
+
+An interrupted restore leaves an owner-only `<registry>.restore-pending` file
+beside the registry, not inside it. MCP Lab will not reopen or create the
+registry or automatically remove this marker after an interruption. Only the
+authorized operator acting as the state owner should inspect it on the host
+with the services stopped. Its backup and rename paths describe the plan,
+not the last completed move. Preserve the active, saved and staged copies,
+and verify the registry and its live Beads and migration directories before
+clearing the marker or restarting. Do not retry the restore, delete the
+maintenance lock, or let a version that predates this guard open partial state.
+You can still verify an explicit backup path without reopening the registry.
 
 ## Container-owned state
 

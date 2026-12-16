@@ -395,6 +395,38 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(resumed["attempt_id"], token)
             token = resumed["attempt_id"]
 
+            # Rebase the same claimed Bead after unrelated main changes.
+            from mcp_lab.orchestrator import get_run, resume_run
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", *args], cwd=repo, env=git_env, text=True, timeout=30,
+                ).strip()
+
+            prior = get_run(run_id)
+            (repo / "unrelated.txt").write_text("new baseline\n")
+            git("add", "unrelated.txt")
+            git("commit", "-qm", "advance baseline")
+            rebase_auth = {
+                "run_id": run_id, "attempt_id": token,
+                "expected_base": prior["base_commit"], "expected_head": git("rev-parse", "HEAD"),
+                "expected_branch": git("branch", "--show-current"),
+                "expected_revision": resumed["checkpoint"]["revision"],
+                "expected_candidate_sha256": prior["result_sha256"],
+            }
+            queued = unwrap(await client.call_tool("dev_rebase", rebase_auth))
+            self.assertEqual((queued["run_id"], queued["task_id"], queued["status"]), (run_id, task_id, "queued"))
+            self.assertFalse(queued["verified"])
+            with patch("mcp_lab.orchestrator._launch", return_value=SimpleNamespace(
+                stdout="checked new base\n", stderr="", returncode=0,
+            )):
+                verified = resume_run(run_id, None, None, recover=True)
+            self.assertEqual(verified["status"], "verified")
+            self.assertEqual(verified["attempts"][-1]["verified_tree"], queued["proposed_tree"])
+            self.assertEqual(verified["attempts"][0]["base_commit"], prior["base_commit"])
+            self.assertIsNone(verified.get("review"))
+            self.assertEqual(git("status", "--porcelain"), "")
+
             with patch("mcp_lab.orchestrator._launch", return_value=SimpleNamespace(
                 stdout=json.dumps({"decision": "approved", "summary": "independent fixture review"}),
                 stderr="", returncode=0,

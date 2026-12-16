@@ -13,8 +13,8 @@ from typing import Any
 from mcp_lab import __version__
 
 
-# Version 14 adds owner-only update status, preview, apply, rollback and history.
-MCP_INTERFACE_VERSION = 14
+# Version 15 adds stale candidate preflight and explicit same-Bead rebasing.
+MCP_INTERFACE_VERSION = 15
 
 
 def current_project_root() -> Path:

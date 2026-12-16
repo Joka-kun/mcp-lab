@@ -152,6 +152,29 @@ class WorkspaceFileTests(unittest.TestCase):
         self.assertEqual(untracked["content"], "print('new')\n")
         self.assertEqual(modified["source"], "worktree")
 
+    def test_denies_beads_quarantine_but_reads_unrelated_worktree_file(self):
+        private_paths = (
+            ".beads.migrated-recovery/fixture.txt",
+            "nested/.BEADS.migrated-20261215T000000000000Z/fixture.txt",
+        )
+        for path in private_paths:
+            fixture = self.repo / path
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text("inert fixture\n", encoding="utf-8")
+        # Reject the quarantine before asking Git or opening any fixture.
+        with patch.object(wf, "_workspace", side_effect=AssertionError("unexpected workspace lookup")):
+            for path in private_paths:
+                for revision in ("head", "worktree"):
+                    with self.subTest(path=path, revision=revision):
+                        with self.assertRaisesRegex(WorkspaceFileError, "metadata"):
+                            read_file(self.workspace_id, path, revision)
+
+        ordinary = "docs/beads.migrated-notes/guide.txt"
+        fixture = self.repo / ordinary
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text("ordinary notes\n", encoding="utf-8")
+        self.assertEqual(read_file(self.workspace_id, ordinary, "worktree")["content"], "ordinary notes\n")
+
     def test_git_status_distinguishes_tracked_and_untracked_changes(self):
         (self.repo / "source.py").write_text("value = 3\n", encoding="utf-8")
         (self.repo / "new.py").write_text("new\n", encoding="utf-8")

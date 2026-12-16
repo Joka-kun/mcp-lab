@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import time
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +136,79 @@ def _parse_name_status_z(raw: str) -> list[dict[str, str]]:
         if len(result) > 500:
             raise ValueError("candidate file list exceeds the 500-file preview limit")
     return result
+
+
+def _raw_changes(raw: str, width: int) -> dict[str, str]:
+    """Keep both file modes and full old/new object IDs. Renames are delete + add."""
+    if not raw:
+        return {}
+    fields = raw.split("\0")
+    if fields.pop() or len(fields) % 2:
+        raise ValueError("incomplete Git change evidence")
+    oid = rf"[0-9a-f]{{{width}}}"
+    record = re.compile(rf":[0-7]{{6}} [0-7]{{6}} {oid} {oid} [ADMT]")
+    changes = {}
+    for metadata, path in zip(fields[::2], fields[1::2]):
+        if not record.fullmatch(metadata) or not path or path in changes:
+            raise ValueError("invalid Git change evidence")
+        changes[path] = metadata
+    return changes
+
+
+def _compare_rebase_paths(root: Path, home: Path, base: str, head: str, checkout: Path) -> str:
+    """Compare a caller-reconstructed disposable index against a pinned successor of base."""
+    from mcp_lab.workspace_files import _SHA, _git as inspect_git
+
+    if (not all(isinstance(oid, str) and _SHA.fullmatch(oid) for oid in (base, head))
+            or len(base) != len(head) or base == head):
+        raise ValueError("expected distinct full commit IDs of the same format")
+    flags = ("--no-replace-objects", "diff", "--raw", "--no-abbrev", "--no-renames",
+             "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "-z")
+    try:
+        inspect_git(root, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
+        candidate = _raw_changes(_git(checkout, home, *flags, "--cached", base, "--",
+                                      exact_text=True, max_output_bytes=256 * 1024), len(base))
+        if not 1 <= len(candidate) <= 500:
+            raise ValueError("expected 1–500 candidate paths")
+        for path, metadata in candidate.items():
+            _safe_relative_path(path)
+            if not re.match(r":(?:000000|100644|100755) (?:000000|100644|100755) ", metadata):
+                raise ValueError("only regular candidate files can be replayed")
+        upstream = _raw_changes(inspect_git(root, *flags, base, head, "--",
+                                             max_output=1024 * 1024), len(head))
+        if inspect_git(root, "rev-parse", "HEAD").strip() != head:
+            raise ValueError("workspace HEAD moved")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError("cannot prove candidate changes against this workspace HEAD") from exc
+
+    # A new file at a parent or below a proposed path also blocks replay.
+    ordered = sorted(upstream)
+    for path in candidate:
+        index = bisect_left(ordered, path + "/")
+        if (index < len(ordered) and ordered[index].startswith(path + "/")) or any(
+            str(parent) in upstream for parent in Path(path).parents
+        ):
+            return "overlapping_changes"
+    if all(upstream.get(path) == metadata for path, metadata in candidate.items()):
+        return "content_present"
+    return "unchanged_paths" if candidate.keys().isdisjoint(upstream) else "overlapping_changes"
+
+
+def _head_preflight(run: dict[str, Any], checkout: Path, home: Path) -> dict[str, str]:
+    """Advisory only. Never transfer an approval or infer merge/deployment."""
+    from mcp_lab.workspace_files import _workspace
+
+    if not run.get("workspace_path"):
+        return {"status": "unknown"}
+    try:
+        _, root, head, _ = _workspace(run["workspace_id"])
+        if str(root) != run.get("workspace_path"):
+            return {"status": "unknown"}
+        base = run["base_commit"]
+        status = "current" if head == base else _compare_rebase_paths(root, home, base, head, checkout)
+        return {"head_sha": head, "status": status}
+    except (OSError, RuntimeError, ValueError):
+        return {"status": "unknown"}
 
 
 def _git_large(
@@ -275,6 +349,7 @@ def preview_run(
                 **{key: run[key] for key in ("spec_change", "spec_revision", "spec_sha256") if key in run},
                 "base_commit": run["base_commit"],
                 "verified_tree": tree,
+                "head_preflight": _head_preflight(run, checkout, home),
                 "patch_sha256": hashlib.sha256(_read_patch(patch)).hexdigest(),
                 "files": files,
                 "diff_stat": diff_stat,

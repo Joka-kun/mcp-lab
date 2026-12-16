@@ -79,6 +79,10 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Reuse the validated change directory for OpenSpec artifact reads and
   writes, including spec deltas, and reject a moved destination before write.
 
+- [x] Compare exact candidate changes with committed HEAD and requeue an
+  eligible stale candidate on the same Bead. Keep previous approvals historical
+  and require verification and review on the new base.
+
 ## Next qualification
 
 - Compare v10 queue reads and write costs on representative datasets.
