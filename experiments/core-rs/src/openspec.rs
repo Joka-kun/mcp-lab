@@ -1,5 +1,7 @@
 //! One allowlisted artifact from a registered, disposable OpenSpec fixture.
-use std::{fmt::Write as _, path::Path};
+use std::{fmt::Write as _, path::PathBuf};
+
+use rustix::io::Errno;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -32,7 +34,7 @@ struct Artifact<'a> {
     size_bytes: usize,
 }
 
-fn is_item(value: &str) -> bool {
+pub(super) fn is_item(value: &str) -> bool {
     let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     value.len() <= 63
         && value.bytes().next().is_some_and(alnum)
@@ -47,39 +49,89 @@ fn is_canonical_uuid(value: &str) -> bool {
         })
 }
 
-fn select(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Directory, Failure> {
-    check_workspace_id(workspace_id)?;
-    let db = fixture.database()?;
-    let (path, binding) = db.query_row(
-        "SELECT w.root_path, COALESCE(b.private_specs, 0)
+#[derive(Debug)]
+pub(super) enum StoreError {
+    Workspace,
+    Inaccessible,
+    Unsafe,
+}
+
+fn access_error(error: Failure) -> StoreError {
+    if matches!(
+        error.downcast_ref::<Errno>().copied(),
+        Some(Errno::ACCESS | Errno::PERM)
+    ) {
+        StoreError::Inaccessible
+    } else {
+        StoreError::Unsafe
+    }
+}
+
+pub(super) struct Selected {
+    pub(super) openspec: Directory,
+    pub(super) workspace: PathBuf,
+}
+
+pub(super) fn select(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<Option<Selected>, StoreError> {
+    let unavailable = |_| StoreError::Workspace;
+    check_workspace_id(workspace_id).map_err(unavailable)?;
+    let db = fixture.database().map_err(unavailable)?;
+    let (path, binding) = db
+        .query_row(
+            "SELECT w.root_path, COALESCE(b.private_specs, 0)
          FROM workspaces AS w LEFT JOIN workspace_bindings AS b ON w.id = b.workspace_id
          WHERE w.id = ?1",
-        [workspace_id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-    )?;
-    let path = checked_path(path)?;
+            [workspace_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .map_err(|_| StoreError::Workspace)?;
+    let workspace = PathBuf::from(checked_path(path).map_err(unavailable)?);
     let source = fixture
-        .workspace_directory(Path::new(&path))?
-        .ok_or("registered workspace is unavailable")?;
-    let local = source.optional_subdir("openspec")?;
+        .workspace_directory(&workspace)
+        .map_err(unavailable)?
+        .ok_or(StoreError::Workspace)?;
+    let local = source.optional_subdir("openspec").map_err(access_error)?;
     // A non-canonical legacy ID cannot select a private state directory.
     if !is_canonical_uuid(workspace_id) {
-        return local.ok_or_else(|| "no local OpenSpec".into());
+        return local
+            .map(|openspec| {
+                Some(Selected {
+                    openspec,
+                    workspace,
+                })
+            })
+            .ok_or(StoreError::Unsafe);
     }
-    let private = match fixture.root().optional_private_subdir("specs")? {
-        Some(dir) => dir.optional_private_subdir(workspace_id)?,
+    let private = match fixture
+        .root()
+        .optional_private_subdir("specs")
+        .map_err(access_error)?
+    {
+        Some(dir) => dir
+            .optional_private_subdir(workspace_id)
+            .map_err(access_error)?,
         None => None,
     };
     match (local, private, binding) {
-        (Some(openspec), None, 0) => Ok(openspec),
+        (Some(openspec), None, 0) => Ok(Some(Selected {
+            openspec,
+            workspace,
+        })),
+        (None, None, 0) => Ok(None),
         (None, Some(private), 1) => {
-            private.subdir(".git")?;
-            let openspec = private.subdir("openspec")?;
-            openspec.subdir("changes")?;
-            openspec.subdir("specs")?;
-            Ok(openspec)
+            private.subdir(".git").map_err(access_error)?;
+            let openspec = private.subdir("openspec").map_err(access_error)?;
+            openspec.subdir("changes").map_err(access_error)?;
+            openspec.subdir("specs").map_err(access_error)?;
+            Ok(Some(Selected {
+                openspec,
+                workspace: fixture.path().join("specs").join(workspace_id),
+            }))
         }
-        _ => Err("OpenSpec is not initialized or its binding is inconsistent".into()),
+        _ => Err(StoreError::Unsafe),
     }
 }
 
@@ -100,9 +152,10 @@ pub(super) fn read_artifact(
         ("spec_delta", Some(cap)) if is_item(cap) => (Some(cap), "spec.md"),
         _ => return Err("invalid OpenSpec artifact or capability".into()),
     };
-    let change_dir = select(fixture, &request.workspace_id)?
-        .subdir("changes")?
-        .subdir(change)?;
+    let home = select(fixture, &request.workspace_id)
+        .map_err(|_| "OpenSpec storage is unavailable or unsafe")?
+        .ok_or("no OpenSpec store")?;
+    let change_dir = home.openspec.subdir("changes")?.subdir(change)?;
     // Native OpenSpec change marker, read through the same bounded directory.
     std::str::from_utf8(&change_dir.read_file(".openspec.yaml", MAX_ARTIFACT)?)?;
     let (parent, path) = match tail {

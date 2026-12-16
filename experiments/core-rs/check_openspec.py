@@ -138,7 +138,7 @@ class ArtifactContract(unittest.TestCase):
                     self.assertNotIn("structuredContent", result)
                 extra = session.rpc("tools/call", call_params(NAME, {**local, "path": "outside"}))
                 self.assertEqual(extra["error"]["code"], -32602)
-                for tool in ("openspec_list", "openspec_show", "openspec_write_artifact"):
+                for tool in ("openspec_write_artifact", "openspec_archive"):
                     denied = session.rpc("tools/call", call_params(tool, local))
                     self.assertEqual(denied["error"]["code"], -32602)
                 self.assertEqual(successful_read(session, NAME, local), answer)

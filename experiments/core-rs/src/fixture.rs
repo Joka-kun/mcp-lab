@@ -3,7 +3,10 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::Read,
-    os::{fd::OwnedFd, unix::ffi::OsStrExt},
+    os::{
+        fd::{AsFd, BorrowedFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    },
     path::{Component, Path},
 };
 
@@ -44,6 +47,10 @@ impl<'a> Fixture<'a> {
         }
         require_owner_only(&fstat(&root.0)?)?;
         Ok(Self { path, root })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        self.path
     }
 
     pub(super) fn root(&self) -> &Directory {
@@ -154,7 +161,11 @@ impl Directory {
         Ok(dir)
     }
 
-    pub(super) fn read_file(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, Failure> {
+    pub(super) fn fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+
+    pub(super) fn open_file(&self, name: &str, max_bytes: u64) -> Result<File, Failure> {
         let fd = openat(
             &self.0,
             segment(name.as_ref())?,
@@ -163,8 +174,14 @@ impl Directory {
         )?;
         let stat = fstat(&fd)?;
         require_regular(&stat, max_bytes)?;
+        Ok(File::from(fd))
+    }
+
+    pub(super) fn read_file(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, Failure> {
         let mut data = Vec::new();
-        File::from(fd).take(max_bytes + 1).read_to_end(&mut data)?;
+        self.open_file(name, max_bytes)?
+            .take(max_bytes + 1)
+            .read_to_end(&mut data)?;
         if data.len() as u64 > max_bytes {
             return Err("file exceeds fixture size limit".into());
         }

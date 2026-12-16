@@ -3,7 +3,9 @@
 //! Isolated, read-only MCP stdio experiment. Never consult MCP_LAB_STATE_DIR.
 mod fixture;
 mod inventory;
+mod native_process;
 mod openspec;
+mod openspec_native;
 mod skills;
 
 use std::{env, error::Error, path::PathBuf};
@@ -30,10 +32,11 @@ enum ReadFixture {
         read: fn(&Fixture<'_>, &str) -> Result<Payload, Failure>,
     },
     OpenSpecArtifact,
+    OpenSpecNative(openspec_native::Tool),
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 6] = [
+const DESCRIPTORS: [(&str, ReadFixture, &str); 8] = [
     (
         include_str!("../workspace_list.json"),
         ReadFixture::NoArgs(inventory::workspace_list),
@@ -51,6 +54,16 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 6] = [
         include_str!("../project_list.json"),
         ReadFixture::NoArgs(inventory::project_list),
         INVENTORY_ERROR,
+    ),
+    (
+        include_str!("../openspec_list.json"),
+        ReadFixture::OpenSpecNative(openspec_native::Tool::List),
+        "Error executing tool openspec_list",
+    ),
+    (
+        include_str!("../openspec_show.json"),
+        ReadFixture::OpenSpecNative(openspec_native::Tool::Show),
+        "Error executing tool openspec_show",
     ),
     (
         include_str!("../openspec_read_artifact.json"),
@@ -193,6 +206,22 @@ impl ServerHandler for Spike {
                 };
                 tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?, &value))
             }
+            ReadFixture::OpenSpecNative(tool) => {
+                let args = params.arguments.unwrap_or_default();
+                if args.keys().any(|key| !tool.permits(key)) {
+                    return Err(ErrorData::invalid_params(
+                        "native OpenSpec tools accept only declared arguments",
+                        None,
+                    ));
+                }
+                tokio::task::spawn_blocking(move || {
+                    openspec_native::call(
+                        &Fixture::open(&dir)?,
+                        tool,
+                        serde_json::Value::Object(args),
+                    )
+                })
+            }
             ReadFixture::OpenSpecArtifact => {
                 let args = params.arguments.unwrap_or_default();
                 if args
@@ -217,6 +246,18 @@ impl ServerHandler for Spike {
         };
         let result = match task.await {
             Ok(Ok(payload)) => payload.into_result(),
+            Ok(Err(error))
+                if matches!(
+                    read,
+                    ReadFixture::OpenSpecNative(openspec_native::Tool::List)
+                ) =>
+            {
+                // Python list exposes only its bounded native error codes, never process stderr.
+                let message = error
+                    .downcast_ref::<openspec_native::ReadError>()
+                    .map_or_else(|| unavailable.into(), ToString::to_string);
+                CallToolResult::error(vec![ContentBlock::text(message)])
+            }
             _ => CallToolResult::error(vec![ContentBlock::text(unavailable)]),
         };
         Ok(result.into())

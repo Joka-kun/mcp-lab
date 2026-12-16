@@ -1,0 +1,256 @@
+"""Opt-in real OpenSpec 2.3.0 tests; no download or live state. Linux amd64 fixture only."""
+
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from contextlib import closing, contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from catalog_parity import PROFILES
+from check import CORE, ROOT, SNAPSHOT, call_params, server, successful_read
+from mcp_lab.state import register_workspace
+
+LIST, SHOW = "openspec_list", "openspec_show"
+UNKNOWN = {"isError": True, "content": [{"type": "text", "text": "Error executing tool openspec_show"}]}
+PLATFORM = "linux/amd64"
+REQ = """### Requirement: Saved label
+
+The synthetic registry SHALL return a saved label.
+
+#### Scenario: An existing label
+
+- **WHEN** a fixture ID is known
+- **THEN** the saved label is shown.
+"""
+
+
+def stage_release(archive, destination):
+    component = next(c for c in json.loads((ROOT / "versions/components.lock.json").read_text())["components"]
+                     if c["id"] == "openspec")
+    assert component["version"] == "2.3.0"
+    pin = component["artifacts"][PLATFORM]
+    with archive.open("rb") as stream:
+        assert archive.stat().st_size == pin["size_bytes"]
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == pin["sha256"]
+    with tarfile.open(archive, "r:gz") as tar:
+        matches = [member for member in tar.getmembers() if member.name == "openspec" and member.isfile()]
+        assert len(matches) == 1 and matches[0].size == 93_599_712
+        with tar.extractfile(matches[0]) as stream, destination.open("xb") as file:
+            shutil.copyfileobj(stream, file)
+    destination.chmod(0o500)
+    with destination.open("rb") as file:
+        sha256 = hashlib.file_digest(file, "sha256").hexdigest()
+    assert sha256 == "4293cebe178a24a21f9de88ec349fa695e33ec619fbb8f16a3dd0cee92ace5cf"
+    return {"schema_version": 2, "component_id": "openspec", "version": "2.3.0", "platform": PLATFORM,
+            "artifact_sha256": pin["sha256"], "binary_path": "bin/openspec",
+            "binary_sha256": sha256, "binary_size_bytes": destination.stat().st_size}
+
+
+def create_tree(home):
+    specs = home / "openspec" / "specs"
+    stable = specs / "registry"
+    stable.mkdir(parents=True)
+    (stable / "spec.md").write_text("# Registry\n\n## Purpose\n\nSynthetic labels.\n\n## Requirements\n\n" + REQ)
+    for idx, name in enumerate(("alpha", "zulu")):
+        change = home / "openspec" / "changes" / name
+        delta = change / "specs" / "registry"
+        delta.mkdir(parents=True)
+        (change / ".openspec.yaml").write_text("schema: spec-driven\n")
+        (change / "proposal.md").write_text(f"# {name}\n\n## Why\n\nSynthetic change.\n\n## What Changes\n\nMock data.\n")
+        (change / "tasks.md").write_text("## 1. Check\n\n- [x] 1.1 Synthetic check\n- [ ] 1.2 Follow-up\n")
+        (delta / "spec.md").write_text("## ADDED Requirements\n\n" + REQ)
+        stamp = 1_700_000_000 + idx * 100
+        for path in [*change.rglob("*"), change]:
+            os.utime(path, (stamp, stamp))
+
+
+@contextmanager
+def native_fixture(binary, receipt):
+    with tempfile.TemporaryDirectory(prefix="core-spike-native-", dir="/tmp") as tmp:
+        base = Path(tmp).resolve()
+        fixture = base / "fixture"
+        fixture.mkdir(mode=0o700)
+        names = ("local", "private", "uninitialized", "conflict", "outside")
+        paths = {name: fixture / "registered" / name for name in names}
+        paths["outside"] = base / "outside"
+        with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(fixture)}):
+            ids = {}
+            for name, path in paths.items():
+                path.mkdir(parents=True)
+                ids[name] = register_workspace(name, path).id
+        for name in ("local", "conflict", "outside"):
+            create_tree(paths[name])
+        private = fixture / "specs"
+        private.mkdir(mode=0o700)
+        external = private / ids["private"]
+        external.mkdir(mode=0o700)
+        (external / ".git").mkdir()
+        create_tree(external)
+        with closing(sqlite3.connect(fixture / "state.sqlite3")) as db:
+            db.executemany("INSERT INTO workspace_bindings(workspace_id, private_specs) VALUES (?, 1)",
+                           [(ids["private"],), (ids["conflict"],)])
+            db.commit()
+        shutil.copy(fixture / "state.sqlite3", fixture / SNAPSHOT)
+        incoming = fixture / "native" / "openspec"
+        env = {"HOME": str(base), "PATH": os.defpath, "LC_ALL": "C.UTF-8",
+               "MCP_LAB_STATE_DIR": str(fixture), "MCP_LAB_SPIKE_DIR": str(fixture)}
+        if binary is not None:
+            incoming.parent.mkdir(mode=0o700)
+            shutil.copy2(binary, incoming)
+            components = base / "bundle"
+            package = components / "openspec" / "2.3.0" / "linux_amd64"
+            (package / "bin").mkdir(parents=True)
+            shutil.copy2(binary, package / "bin" / "openspec")
+            (package / "install.json").write_text(json.dumps(receipt))
+            env["MCP_LAB_BUNDLED_COMPONENTS_DIR"] = str(components)
+        rust_env = {**env, "MCP_LAB_STATE_DIR": str(base / "must-stay-missing")}
+        # Never pass the Python bundled component locator to Rust.
+        rust_env.pop("MCP_LAB_BUNDLED_COMPONENTS_DIR", None)
+        yield env, rust_env, fixture, ids, paths, external, incoming
+
+
+def fixture_files(fixture):
+    stat = {}
+    paths = [fixture / SNAPSHOT, fixture / "native" / "openspec"]
+    for folder in ("registered", "specs"):
+        paths.extend((fixture / folder).rglob("*"))
+    for path in paths:
+        if path.exists() or path.is_symlink():
+            st = path.lstat()
+            stat[path.relative_to(fixture)] = (st.st_mode, st.st_size, st.st_mtime_ns, st.st_nlink)
+    return stat
+
+
+def grab(session, tool, args):
+    return session.request("tools/call", call_params(tool, args))
+
+
+class NativeOpenSpec(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        archive = os.environ.get("MCP_LAB_OPENSPEC_ARCHIVE")
+        if not archive:
+            raise RuntimeError("Set MCP_LAB_OPENSPEC_ARCHIVE to the official locked linux/amd64 archive")
+        cls.work = tempfile.TemporaryDirectory(prefix="core-spike-pinned-openspec-", dir="/tmp")
+        cls.addClassCleanup(cls.work.cleanup)
+        cls.binary = Path(cls.work.name) / "openspec"
+        cls.receipt = stage_release(Path(archive), cls.binary)
+        probe_env = {"PATH": os.defpath, "HOME": cls.work.name, "CI": "true", "NO_COLOR": "1",
+                     "OPENSPEC_NO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1"}
+        probe = subprocess.run([cls.binary, "--version"], env=probe_env,
+                               cwd=cls.work.name, capture_output=True, timeout=5, check=True)
+        assert probe.stdout == b"2.3.0\n"
+
+    def test_native_wire_parity_in_three_python_profiles(self):
+        with native_fixture(self.binary, self.receipt) as (env, rust_env, fixture, ids, paths, external, _):
+            requests = [
+                (LIST, {"workspace_id": ids["local"]}),
+                (LIST, {"workspace_id": ids["local"], "sort": "name"}),
+                (LIST, {"workspace_id": ids["local"], "item_type": "specs"}),
+                (SHOW, {"workspace_id": ids["local"], "item_name": "alpha", "item_type": "change"}),
+                (SHOW, {"workspace_id": ids["local"], "item_name": "registry", "item_type": "spec"}),
+                (SHOW, {"workspace_id": ids["local"], "item_name": "missing"}),
+                (LIST, {"workspace_id": ids["private"], "sort": "name"}),
+                (LIST, {"workspace_id": ids["private"], "item_type": "specs"}),
+                (SHOW, {"workspace_id": ids["private"], "item_name": "zulu", "item_type": None}),
+                (LIST, {"workspace_id": ids["uninitialized"]}),
+                (LIST, {"workspace_id": ids["uninitialized"], "item_type": "specs"}),
+            ]
+            before = fixture_files(fixture)
+            for profile, flags in PROFILES.items():
+                with self.subTest(profile=profile):
+                    with server("core", env, [*CORE, *flags]) as (session, _):
+                        expected = [successful_read(session, tool, args) for tool, args in requests]
+                    with server("rust", rust_env) as (session, _):
+                        self.assertEqual([successful_read(session, tool, args) for tool, args in requests], expected)
+                    outputs = [result["structuredContent"] for result in expected]
+                    self.assertEqual([r["returncode"] for r in outputs], [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0])
+                    recent, alphabetical, specs, change, spec, missing, private = [
+                        json.loads(row["stdout"]) for row in outputs[:7]
+                    ]
+                    self.assertEqual([c["name"] for c in recent["changes"]], ["zulu", "alpha"])
+                    self.assertEqual([c["name"] for c in alphabetical["changes"]], ["alpha", "zulu"])
+                    self.assertEqual(alphabetical["root"]["path"], str(paths["local"]))
+                    self.assertEqual(private["root"]["path"], str(external))
+                    self.assertEqual(specs["specs"], [{"id": "registry", "requirementCount": 1}])
+                    self.assertEqual((change["id"], change["deltaCount"], spec["id"]), ("alpha", 1, "registry"))
+                    self.assertEqual(missing["status"][0]["code"], "unknown_item")
+                    self.assertEqual([r["stdout"] for r in outputs[-2:]], ['{"changes":[]}', '{"specs":[]}'])
+            self.assertEqual(fixture_files(fixture), before)
+            self.assertFalse(Path(rust_env["MCP_LAB_STATE_DIR"]).exists())
+
+    def test_errors_and_path_boundary(self):
+        with native_fixture(None, None) as (env, rust_env, _, ids, _, _, _):
+            requests = [
+                {"workspace_id": "not-registered"},
+                {"workspace_id": ids["local"], "sort": "unknown"},
+                {"workspace_id": ids["local"], "item_type": "unknown"},
+                {"workspace_id": ids["conflict"]},
+                {"workspace_id": ids["local"]},
+            ]
+            messages = [
+                "Error executing tool openspec_list: openspec.workspace_unavailable: Select an available registered workspace.",
+                "Error executing tool openspec_list: openspec.invalid_argument: Use a supported query and sort option.",
+                "Error executing tool openspec_list",
+                "Error executing tool openspec_list: openspec.metadata_unsafe: Check metadata layout, symlinks and store integrity.",
+                "Error executing tool openspec_list: openspec.component_missing: Install and qualify the pinned Developer component.",
+            ]
+            with server("core", env, stderr=subprocess.DEVNULL) as (session, _):
+                expected = [grab(session, LIST, args) for args in requests]
+            self.assertEqual(expected, [{"isError": True, "content": [{"type": "text", "text": msg}]}
+                                        for msg in messages])
+            with server("rust", rust_env) as (session, _):
+                self.assertEqual([grab(session, LIST, args) for args in requests], expected)
+                self.assertEqual(grab(session, LIST, {"workspace_id": ids["outside"]}), expected[0])
+                for name in ("--help", "../alpha"):
+                    self.assertEqual(grab(session, SHOW, {"workspace_id": ids["local"], "item_name": name}), UNKNOWN)
+                extra = session.rpc("tools/call", call_params(SHOW, {
+                    "workspace_id": ids["local"], "item_name": "alpha", "executable": "unlisted",
+                }))
+                self.assertEqual(extra["error"]["code"], -32602)
+
+    def test_cache_refuses_a_modified_executable(self):
+        with native_fixture(self.binary, self.receipt) as (_, rust_env, _, ids, _, _, incoming):
+            args = {"workspace_id": ids["local"]}
+            with server("rust", rust_env) as (session, _):
+                self.assertEqual(successful_read(session, LIST, args)["structuredContent"]["returncode"], 0)
+                incoming.chmod(0o700)
+                with incoming.open("r+b") as file:
+                    file.seek(-1, os.SEEK_END)
+                    last = file.read(1)
+                    file.seek(-1, os.SEEK_END)
+                    file.write(bytes([last[0] ^ 1]))
+                incoming.chmod(0o500)
+                result = grab(session, LIST, args)
+                self.assertTrue(result["isError"])
+                self.assertIn("openspec.component_missing:", result["content"][0]["text"])
+
+    def test_mount_isolation_and_real_output_budget(self):
+        with native_fixture(self.binary, self.receipt) as (env, rust_env, _, ids, paths, _, _):
+            inside = paths["local"] / "openspec" / "specs" / "registry" / "spec.md"
+            outside = Path(env["HOME"]) / "synthetic-outside.md"
+            marker = "CONTENT-OUTSIDE-NATIVE-FIXTURE"
+            outside.write_text(inside.read_text() + marker)
+            inside.unlink()
+            inside.symlink_to(outside)
+            args = {"workspace_id": ids["local"], "item_name": "registry", "item_type": "spec"}
+            with server("rust", rust_env) as (session, _):
+                refused = grab(session, SHOW, args)
+                self.assertNotIn(marker, json.dumps(refused))
+                self.assertTrue(refused["isError"] or refused["structuredContent"]["returncode"] != 0)
+                inside.unlink()
+                inside.write_text("# Registry\n\n## Purpose\n\n" + "X" * 1_100_000 + "\n\n## Requirements\n\n" + REQ)
+                self.assertEqual(grab(session, SHOW, args), UNKNOWN)
+            with server("core", env, stderr=subprocess.DEVNULL) as (session, _):
+                self.assertEqual(grab(session, SHOW, args), UNKNOWN)
+
+
+if __name__ == "__main__":
+    unittest.main()

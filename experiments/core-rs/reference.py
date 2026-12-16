@@ -62,6 +62,26 @@ def project_list() -> list[ProjectInfo]:
 
 
 @server.tool()
+def openspec_list(workspace_id: str, item_type: str = "changes", sort: str = "recent") -> dict[str, Any]:
+    """List native OpenSpec changes or specs in one registered workspace."""
+    from mcp_lab.openspec import list_items
+
+    if item_type not in {"changes", "specs"}:
+        raise ValueError("item_type must be changes or specs")
+    result = list_items(HERE.parents[1], workspace_id, specs=item_type == "specs", sort=sort)
+    return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+
+@server.tool()
+def openspec_show(workspace_id: str, item_name: str, item_type: str | None = None) -> dict[str, Any]:
+    """Show one native OpenSpec change or spec as bounded JSON."""
+    from mcp_lab.openspec import show_item
+
+    result = show_item(HERE.parents[1], workspace_id, item_name, item_type=item_type)
+    return {"returncode": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+
+@server.tool()
 def openspec_read_artifact(
     workspace_id: str, change: str, artifact: str, capability: str | None = None,
 ) -> dict[str, Any]:

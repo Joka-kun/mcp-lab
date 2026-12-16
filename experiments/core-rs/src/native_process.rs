@@ -1,0 +1,266 @@
+//! Bounded capture for the fixed experimental adapter. Not a tool accepting commands.
+use std::{
+    io,
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::process::{CommandExt, ExitStatusExt},
+    },
+    process::{Child, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fs::{OFlags, fcntl_getfl, fcntl_setfl},
+    io::{Errno, FdFlags, fcntl_setfd, read},
+    process::{
+        Pid, Signal, WaitId, WaitIdOptions, WaitOptions, kill_process_group,
+        test_kill_process_group, waitid, waitpgid,
+    },
+};
+use serde::Serialize;
+
+const POLL: Duration = Duration::from_millis(20);
+const STOP_GRACE: Duration = Duration::from_secs(1);
+const STOP_DRAIN: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ProcessError {
+    Start,
+    Timeout,
+    OutputLimit,
+    Io,
+}
+
+#[derive(Serialize)]
+pub(super) struct Output {
+    pub(super) returncode: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+}
+
+// The only native adapter serializes calls. These descriptors are inherited
+// only by the sandbox launcher; the parent restores CLOEXEC right after spawn.
+struct Inherit<'a>(BorrowedFd<'a>);
+
+impl Drop for Inherit<'_> {
+    fn drop(&mut self) {
+        let _ = fcntl_setfd(self.0, FdFlags::CLOEXEC);
+    }
+}
+
+fn spawn(command: &mut Command, pass: &[BorrowedFd<'_>]) -> Result<Child, ProcessError> {
+    command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut guards = Vec::new();
+    for fd in pass {
+        fcntl_setfd(*fd, FdFlags::empty()).map_err(|_| ProcessError::Start)?;
+        guards.push(Inherit(*fd));
+    }
+    command.spawn().map_err(|_| ProcessError::Start)
+}
+
+struct Group {
+    child: Child,
+    id: Pid,
+    stopped: bool,
+}
+
+impl Group {
+    fn leader_exited(&self) -> Result<bool, ProcessError> {
+        // Keep the leader waitable until the first group signal, so its PID
+        // cannot be reused between observing exit and beginning cleanup.
+        match waitid(
+            WaitId::Pid(self.id),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(status) => Ok(status.is_some()),
+            Err(Errno::INTR) => Ok(false),
+            Err(_) => Err(ProcessError::Io),
+        }
+    }
+
+    fn reap_adopted(&self) {
+        while let Ok(Some(_)) = waitpgid(self.id, WaitOptions::NOHANG) {}
+    }
+
+    fn stop(&mut self) -> io::Result<ExitStatus> {
+        let _ = kill_process_group(self.id, Signal::TERM);
+        let deadline = Instant::now() + STOP_GRACE;
+        while test_kill_process_group(self.id).is_ok() {
+            if self.child.try_wait()?.is_some() {
+                self.reap_adopted();
+            }
+            if test_kill_process_group(self.id).is_err() {
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                let _ = kill_process_group(self.id, Signal::KILL);
+                break;
+            }
+            thread::sleep(POLL.min(left));
+        }
+        let status = self.child.wait()?;
+        let deadline = Instant::now() + STOP_GRACE;
+        loop {
+            self.reap_adopted();
+            let left = deadline.saturating_duration_since(Instant::now());
+            if test_kill_process_group(self.id).is_err() || left.is_zero() {
+                break;
+            }
+            thread::sleep(POLL.min(left));
+        }
+        self.stopped = true;
+        Ok(status)
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if !self.stopped {
+            let _ = self.stop();
+        }
+    }
+}
+
+pub(super) fn bounded(
+    command: &mut Command,
+    pass: &[BorrowedFd<'_>],
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<Output, ProcessError> {
+    let child = spawn(command, pass)?;
+    let id = i32::try_from(child.id())
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or(ProcessError::Start)?;
+    let mut group = Group {
+        child,
+        id,
+        stopped: false,
+    };
+    let stdout = group.child.stdout.take().ok_or(ProcessError::Io)?;
+    let stderr = group.child.stderr.take().ok_or(ProcessError::Io)?;
+    let streams = [stdout.as_fd(), stderr.as_fd()];
+    let mut lanes = vec![0, 1];
+    let mut fds = Vec::with_capacity(2);
+    for fd in streams {
+        let flags = fcntl_getfl(fd).map_err(|_| ProcessError::Io)?;
+        fcntl_setfl(fd, flags | OFlags::NONBLOCK).map_err(|_| ProcessError::Io)?;
+        fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
+    }
+
+    let mut exit = None;
+    let mut deadline = Instant::now() + timeout;
+    let mut output = [Vec::new(), Vec::new()];
+    let mut remaining = max_bytes;
+    let mut buffer = [0; 65536];
+    loop {
+        if exit.is_none() && group.leader_exited()? {
+            exit = Some(group.stop().map_err(|_| ProcessError::Io)?);
+            deadline = Instant::now() + STOP_DRAIN;
+        }
+        if fds.is_empty()
+            && let Some(status) = exit
+        {
+            let [out, err] = output;
+            return Ok(Output {
+                returncode: status
+                    .code()
+                    .unwrap_or_else(|| -status.signal().unwrap_or(1)),
+                stdout: String::from_utf8_lossy(&out).into_owned(),
+                stderr: String::from_utf8_lossy(&err).into_owned(),
+            });
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ProcessError::Timeout);
+        }
+        let slice = Timespec {
+            tv_sec: 0,
+            tv_nsec: POLL.min(left).subsec_nanos().into(),
+        };
+        match poll(&mut fds, Some(&slice)) {
+            Ok(0) | Err(Errno::INTR) => continue,
+            Ok(_) => (),
+            Err(_) => return Err(ProcessError::Io),
+        }
+        // Check the budget on each pipe so neither stream can separately use it all.
+        for index in (0..fds.len()).rev() {
+            if fds[index].revents().is_empty() {
+                continue;
+            }
+            let lane = lanes[index];
+            let length = buffer.len().min(remaining.saturating_add(1));
+            match read(streams[lane], &mut buffer[..length]) {
+                Ok(0) => {
+                    fds.swap_remove(index);
+                    lanes.swap_remove(index);
+                }
+                Ok(n) if n > remaining => return Err(ProcessError::OutputLimit),
+                Ok(n) => {
+                    remaining -= n;
+                    output[lane].extend_from_slice(&buffer[..n]);
+                }
+                Err(Errno::AGAIN | Errno::INTR) => (),
+                Err(_) => return Err(ProcessError::Io),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn python(script: &str) -> Command {
+        let mut command = Command::new("/usr/bin/python3");
+        command.env_clear().args(["-I", "-B", "-S", "-c", script]);
+        command
+    }
+
+    #[test]
+    fn keeps_both_streams_and_the_native_exit_code_under_one_cap() {
+        let script = "import os; os.write(1,b'123'); os.write(2,b'456'); os._exit(3)";
+        let output = bounded(&mut python(script), &[], Duration::from_secs(3), 6).unwrap();
+        assert_eq!(
+            (
+                output.returncode,
+                output.stdout.as_str(),
+                output.stderr.as_str()
+            ),
+            (3, "123", "456")
+        );
+        assert!(matches!(
+            bounded(&mut python(script), &[], Duration::from_secs(3), 5),
+            Err(ProcessError::OutputLimit)
+        ));
+    }
+
+    #[test]
+    fn deadline_is_enforced_even_after_both_pipes_close() {
+        let start = Instant::now();
+        let mut command = python("import os,time; os.close(1); os.close(2); time.sleep(20)");
+        assert!(matches!(
+            bounded(&mut command, &[], Duration::from_millis(150), 32),
+            Err(ProcessError::Timeout)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn exited_leader_does_not_leave_an_inherited_pipe_open() {
+        let start = Instant::now();
+        let mut command = python(
+            "import os,time; child=os.fork(); (time.sleep(20) if child == 0 else os.write(1,b'done')); os._exit(0)",
+        );
+        let output = bounded(&mut command, &[], Duration::from_secs(4), 32).unwrap();
+        assert_eq!((output.returncode, output.stdout.as_str()), (0, "done"));
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+}

@@ -1,0 +1,39 @@
+{
+  "description": "Show one native OpenSpec change or spec as bounded JSON.",
+  "inputSchema": {
+    "properties": {
+      "workspace_id": {
+        "title": "Workspace Id",
+        "type": "string"
+      },
+      "item_name": {
+        "title": "Item Name",
+        "type": "string"
+      },
+      "item_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Item Type"
+      }
+    },
+    "required": [
+      "workspace_id",
+      "item_name"
+    ],
+    "type": "object",
+    "title": "openspec_showArguments"
+  },
+  "name": "openspec_show",
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "openspec_showDictOutput"
+  }
+}
