@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from mcp_lab import developer, run_store
+from mcp_lab import developer, projects, run_store
 from mcp_lab.orchestrator import _locked_run, get_run
 from mcp_lab.state import register_workspace
 
@@ -212,22 +212,22 @@ class DeveloperServiceTests(unittest.TestCase):
             submit.assert_not_called()
 
     def test_claim_infers_unique_project_and_passes_profile_memory(self):
-        project = SimpleNamespace(id="project-1", workspace_id=self.workspace)
-        with patch("mcp_lab.projects.list_projects", return_value=[project]):
+        project = projects.attach_project("local", path=self.repo, repository=None, remote=None)
+        with patch.object(projects, "list_projects", side_effect=AssertionError("unexpected registry scan")):
             first = developer.claim_task(
                 self.TASK, self.workspace, "mcplab-session-a", "fixture",
                 ["/usr/local/bin/python"], executor="/opt/fixture", memory_bytes=2048,
             )
         stored = get_run(first["run_id"])
-        self.assertEqual(stored["project_id"], "project-1")
+        self.assertEqual(stored["project_id"], project.id)
         self.assertEqual(stored["resource_memory_bytes"], 2048)
         context = developer.run_context(first["run_id"])
-        self.assertEqual(context["project_id"], "project-1")
+        self.assertEqual(context["project_id"], project.id)
         self.assertEqual(context["status"], "queued")
         self.assertEqual(context["handoff"], {
             "tool": "dev_results", "run_id": first["run_id"],
             "task_id": self.TASK, "workspace_id": self.workspace,
-            "project_id": "project-1", "base_commit": stored["base_commit"],
+            "project_id": project.id, "base_commit": stored["base_commit"],
             "spec_change": None,
         })
 
@@ -237,25 +237,36 @@ class DeveloperServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "different workspace"):
                 self.claim(project_id="other-project")
         self.assertFalse(self.beads.commands("--claim"))
-        projects = [
+        candidates = [
             SimpleNamespace(id="project-a", workspace_id=self.workspace),
             SimpleNamespace(id="project-b", workspace_id=self.workspace),
         ]
-        with patch("mcp_lab.projects.list_projects", return_value=projects):
+        with patch.object(projects, "projects_for_workspace", return_value=candidates):
             with self.assertRaisesRegex(ValueError, "multiple registered projects"):
                 self.claim()
         self.assertFalse(self.beads.commands("--claim"))
 
-    def test_reclaim_preserves_submission_project_and_memory(self):
-        project = SimpleNamespace(id="project-1", workspace_id=self.workspace)
-        with patch("mcp_lab.projects.list_projects", return_value=[project]):
-            first = self.claim(memory_bytes=4096)
+    def test_standalone_claim_stays_unbound_after_project_attachment(self):
+        projects.attach_project("Other", path=None, repository="owner/other", remote=None)
+        first = self.claim()
+        self.assertIsNone(get_run(first["run_id"]).get("project_id"))
+        project = projects.attach_project("local", path=self.repo, repository=None, remote=None)
         self.beads.lease_expired = True
-        with patch("mcp_lab.projects.list_projects", return_value=[]):
+        with self.assertRaisesRegex(ValueError, "explicit project conflicts"):
+            self.claim("mcplab-session-b", project_id=project.id)
+        second = self.claim("mcplab-session-b")
+        self.assertEqual(second["run_id"], first["run_id"])
+        self.assertIsNone(get_run(second["run_id"]).get("project_id"))
+
+    def test_reclaim_preserves_submission_project_and_memory(self):
+        project = projects.attach_project("local", path=self.repo, repository=None, remote=None)
+        with patch.object(projects, "projects_for_workspace", side_effect=AssertionError("unexpected inference")):
+            first = self.claim(project_id=project.id, memory_bytes=4096)
+            self.beads.lease_expired = True
             second = self.claim("mcplab-session-b", memory_bytes=8192)
         self.assertEqual(second["status"], "reclaimed")
         stored = get_run(first["run_id"])
-        self.assertEqual(stored["project_id"], "project-1")
+        self.assertEqual(stored["project_id"], project.id)
         self.assertEqual(stored["resource_memory_bytes"], 4096)
 
     def test_reclaim_reuses_original_spec_change_when_omitted(self):
@@ -820,6 +831,18 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertGreaterEqual(view["worker_capacity"], 0)
         self.assertEqual([row["id"] for row in view["recent_runs"]], [run_id])
         self.assertEqual(view["failure_counts"], {})
+
+    def test_queue_orders_unique_runs_by_last_activity_before_applying_limit(self):
+        first = {"id": "a" * 32, "workspace_id": self.workspace, "status": "queued", "attempts": []}
+        second = {**first, "id": "b" * 32}
+        run_store.save(first)
+        run_store.save(second)
+        run_store.save({**first, "status": "running"})
+        run_store.save({**first, "status": "verified"})
+        with patch("mcp_lab.developer.RECENT_RUN_LIMIT", 2):
+            view = developer.queue_view()
+        self.assertEqual(view["counts"], {"queued": 1, "verified": 1})
+        self.assertEqual([row["id"] for row in view["recent_runs"]], [first["id"], second["id"]])
 
     def test_queue_classifies_failed_runs_without_rewriting_history(self):
         examples = [

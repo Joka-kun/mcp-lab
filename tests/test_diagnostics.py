@@ -1,23 +1,29 @@
 """Regression tests for the layered host status and explained doctor findings."""
 from __future__ import annotations
 
+import json
+import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab import diagnostics
+from mcp_lab._process import ProcessResult, ProcessRunnerError
+from mcp_lab.cli import main
 from mcp_lab.status import host_status_snapshot
 
 
-def core_snapshot(*, profile: str = "qualified", integrity: str = "verified") -> dict:
+def core_snapshot() -> dict:
     return {
         "state_status": "ready",
         "registered_workspace_count": 3,
         "workflow_queued_runs": 1,
         "workflow_running_runs": 0,
-        "developer_profile_status": profile,
-        "component_integrity_status": integrity,
+        "developer_profile_status": "qualified",
+        "component_integrity_status": "verified",
         "developer_component_count": 4,
         "installed_developer_component_count": 3,
         "qualified_developer_component_count": 4,
@@ -31,54 +37,133 @@ class HostStatusTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.state_root = self.root / "state"
-        self.state_root.mkdir()
+        self.state_root.mkdir(mode=0o700)
+        (self.root / ".env").write_text(f"MCP_LAB_STATE_ROOT={self.state_root}\n")
+        # Docker is visible only on the operator's PATH. Never run a real daemon.
+        (self.root / "docker").touch(mode=0o700)
+        self.enterContext(patch.dict(os.environ, {
+            "PATH": str(self.root), "MCP_LAB_STATE_DIR": str(self.state_root),
+        }))
+        self.runner = self.enterContext(patch("mcp_lab.deploy.run_bounded_process"))
+        self.enterContext(patch("mcp_lab.diagnostics.build_identity", return_value={}))
 
-    def _patch(self, *, core, running=False, owner="host"):
-        return (
-            patch("mcp_lab.status._probe_core", return_value=core),
-            patch("mcp_lab.deploy.service_running", return_value=running),
-            patch("mcp_lab.deploy.container_health", return_value="healthy"),
-            patch("mcp_lab.deploy.state_root_from_env", return_value=self.state_root),
-            patch("mcp_lab.deploy.read_env", return_value={}),
-            patch("mcp_lab.deploy.container_owned_state", return_value=owner == "container"),
-            patch("mcp_lab.diagnostics.host_snapshot", return_value={"docker_cli": True}),
-        )
+    def test_isolated_host_snapshot_keeps_its_fixed_search_path(self):
+        with patch("mcp_lab.diagnostics.shutil.which", return_value=None) as which:
+            diagnostics.host_snapshot()
+        which.assert_called_once_with("docker", path=os.defpath)
 
-    def test_unreachable_core_is_not_reported_healthy(self):
-        patchers = self._patch(core=None)
-        for patcher in patchers:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        snapshot = host_status_snapshot(self.root)
-        self.assertEqual(snapshot["core"]["status"], "unreachable")
-        self.assertEqual(snapshot["mcp_connectivity"], "unreachable")
-        self.assertEqual(snapshot["developer_components"]["profile_status"], "unknown")
-        self.assertEqual(snapshot["developer_components"]["source"], "host")
+    def test_missing_cli_skips_docker_and_still_reports_diagnostics(self):
+        with (
+            patch.dict(os.environ, {"PATH": str(self.state_root)}),
+            patch("mcp_lab.infrastructure._container_scope", return_value=False),
+        ):
+            for command, code in (("doctor", 0), ("status", 1)):
+                with self.subTest(command=command), redirect_stdout(StringIO()) as output:
+                    self.assertEqual(main(["--root", str(self.root), command]), code)
+                    report = json.loads(output.getvalue())
+                    view = report.get("deployment", report)
+                    self.assertEqual(view["core"]["status"], "unreachable")
+                    self.assertEqual(view["services"]["broker"], {"running": False, "health": "unknown"})
+                    if command == "doctor":
+                        self.assertFalse(report["docker_cli"])
+                        self.assertNotIn("./mcp-lab start", json.dumps(report["findings"]))
+        self.runner.assert_not_called()
 
-    def test_container_profile_is_reported_from_the_live_container(self):
-        patchers = self._patch(core=core_snapshot(), running=True, owner="container")
-        for patcher in patchers:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        snapshot = host_status_snapshot(self.root)
+    def test_single_compose_snapshot_and_live_core_probe(self):
+        self.runner.side_effect = [
+            ProcessResult(0, '{"Service":"broker","State":"running","Health":"healthy"}\n'
+                             '{"Service":"mcp","State":"running","Health":""}\n', ""),
+            ProcessResult(0, json.dumps(core_snapshot()), ""),
+        ]
+        with patch("mcp_lab.deploy.container_owned_state", return_value=True):
+            snapshot = host_status_snapshot(self.root)
+        compose = ["docker", "compose", "--project-directory", str(self.root)]
+        self.assertEqual([call.args[0] for call in self.runner.call_args_list], [
+            [*compose, "ps", "--format", "json", "mcp", "broker"],
+            [*compose, "exec", "-T", "mcp", "mcp-lab", "status"],
+        ])
+        self.assertTrue(snapshot["host"]["docker_cli"])
+        self.assertEqual(snapshot["services"], {
+            "mcp": {"running": True, "health": "unknown"},
+            "broker": {"running": True, "health": "healthy"},
+        })
         self.assertEqual(snapshot["core"]["status"], "healthy")
         self.assertEqual(snapshot["mcp_connectivity"], "connected")
         components = snapshot["developer_components"]
         self.assertEqual(components["source"], "container")
         self.assertEqual(components["profile_status"], "qualified")
         self.assertEqual(components["integrity_status"], "verified")
+        self.assertEqual(components["agent_side_count"], 1)
         self.assertEqual(snapshot["installation"]["state_root_owner"], "container")
 
-    def test_agent_side_component_does_not_need_a_host_binary(self):
-        # The container reports the agent-side Superpowers component through
-        # qualification alone; the host view must not demand a binary for it.
-        patchers = self._patch(core=core_snapshot(profile="qualified"), running=True)
-        for patcher in patchers:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        snapshot = host_status_snapshot(self.root)
-        self.assertEqual(snapshot["developer_components"]["agent_side_count"], 1)
-        self.assertEqual(snapshot["developer_components"]["profile_status"], "qualified")
+    def test_legacy_array_and_missing_or_non_runnable_core(self):
+        for state, health in (("exited", "missing"), ("paused", "unknown"), ("restarting", "unknown")):
+            with self.subTest(state=state):
+                self.runner.reset_mock()
+                rows = [
+                    {"Service": "mcp", "State": state, "Health": "healthy"},
+                    {"Service": "broker", "State": "running", "Health": "starting"},
+                ]
+                self.runner.return_value = ProcessResult(0, json.dumps(rows, indent=2), "")
+                snapshot = host_status_snapshot(self.root)
+                self.assertEqual(snapshot["services"]["mcp"], {"running": False, "health": health})
+                self.assertEqual(snapshot["services"]["broker"], {"running": True, "health": "starting"})
+                self.assertEqual(snapshot["core"]["status"], "unreachable")
+                self.runner.assert_called_once()
+        for empty in ("", "[]"):
+            self.runner.reset_mock()
+            self.runner.return_value = ProcessResult(0, empty, "")
+            snapshot = host_status_snapshot(self.root)
+            for service in snapshot["services"].values():
+                self.assertEqual(service, {"running": False, "health": "missing"})
+            self.runner.assert_called_once()
+
+    def test_ambiguous_replicas_do_not_hide_a_broker_failure(self):
+        rows = [{"Service": "mcp", "State": "running"}] * 2
+        rows.append({"Service": "broker", "State": "running", "Health": "unhealthy"})
+        self.runner.return_value = ProcessResult(0, json.dumps(rows), "")
+        services = host_status_snapshot(self.root)["services"]
+        self.runner.assert_called_once()
+        self.assertEqual(services["mcp"], {"running": False, "health": "unknown"})
+        self.assertEqual(services["broker"], {"running": True, "health": "unhealthy"})
+
+    def test_failed_or_malformed_ps_is_not_evidence_of_a_stopped_service(self):
+        row = '{"Service":"mcp","State":"running","Health":"healthy"}'
+        for error in (
+            ProcessResult(1, row, "daemon unreachable"),
+            ProcessResult(0, row, "", stdout_truncated=True),
+            ProcessResult(0, row + "\n{", ""),
+            ProcessResult(0, "[null]", ""),
+            ProcessRunnerError("timeout", kind="timeout"),
+        ):
+            with self.subTest(error=error):
+                self.runner.reset_mock()
+                self.runner.side_effect = [error]
+                report = diagnostics.doctor_report(self.root)
+                self.runner.assert_called_once()
+                self.assertEqual(report["deployment"]["services"]["mcp"], {"running": False, "health": "unknown"})
+                self.assertNotIn("./mcp-lab start", json.dumps(report["findings"]))
+                self.assertNotIn("is not running", json.dumps(report["findings"]))
+
+    def test_unreachable_core_preserves_the_snapshot_not_a_healthy_profile(self):
+        for error in (
+            ProcessResult(1, json.dumps(core_snapshot()), ""),
+            ProcessResult(0, "not json", ""),
+            ProcessRunnerError("timeout", kind="timeout"),
+        ):
+            with self.subTest(error=error):
+                self.runner.side_effect = [ProcessResult(0, '{"Service":"mcp","State":"running"}', ""), error]
+                snapshot = host_status_snapshot(self.root)
+                self.assertTrue(snapshot["services"]["mcp"]["running"])
+                self.assertEqual(snapshot["services"]["broker"]["health"], "missing")
+                self.assertEqual(snapshot["core"]["status"], "unreachable")
+                self.assertEqual(snapshot["mcp_connectivity"], "unreachable")
+                self.assertEqual(snapshot["developer_components"]["profile_status"], "unknown")
+                self.assertEqual(snapshot["developer_components"]["source"], "host")
+                findings = diagnostics._doctor_findings(snapshot, snapshot["host"])
+                core = next(f for f in findings if f["check"] == "core_reachability")
+                self.assertIn("./mcp-lab logs", core["action"])
+                self.assertNotIn("./mcp-lab start", core["action"])
 
 
 class DoctorTests(unittest.TestCase):

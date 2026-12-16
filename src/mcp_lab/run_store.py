@@ -304,16 +304,38 @@ def candidate_page(
         return sequence, rows
 
 
+def _recent_run_ids(db, limit: int) -> list[str]:
+    # Walk the event primary key backwards and stop at the requested number
+    # of distinct runs. Grouping by MAX(sequence) would scan the full history.
+    recent: dict[str, None] = {}
+    for query in (
+        "SELECT run_id FROM workflow_events ORDER BY sequence DESC",
+        # Keep receipts without events visible after those with known activity.
+        "SELECT id FROM workflow_runs ORDER BY rowid DESC",
+    ):
+        for (run_id,) in db.execute(query):
+            recent[run_id] = None
+            if len(recent) == limit:
+                return list(recent)
+    return list(recent)
+
+
 def _recent_runs(db, limit: int) -> list[dict[str, Any]]:
+    if limit <= 0:
+        return []
+    ids = _recent_run_ids(db, limit)
+    if not ids:
+        return []
     rows = db.execute(
-        f"""SELECT id, status, json_extract(payload, '$.project_id') AS project_id,
+        f"""SELECT r.id, status, json_extract(payload, '$.project_id') AS project_id,
                   json_extract(payload, '$.workspace_id') AS workspace_id,
                   json_array_length(payload, '$.attempts') AS attempts,
                   json_extract(payload, '$.beads_task') AS beads_task,
                   json_extract(payload, '$.spec_change') AS spec_change,
                   {_DELIVERY_STATUS} AS delivery_status
-           FROM workflow_runs ORDER BY rowid DESC LIMIT ?""",
-        (limit,),
+           FROM json_each(?) recent CROSS JOIN workflow_runs r ON r.id=recent.value
+           ORDER BY recent.key""",
+        (json.dumps(ids),),
     )
     return [
         {key: row[key] for key in row.keys()
@@ -323,8 +345,9 @@ def _recent_runs(db, limit: int) -> list[dict[str, Any]]:
 
 
 def recent_runs(limit: int) -> list[dict[str, Any]]:
-    """List persisted run receipts without reading artifacts or request content."""
+    """List receipts by last activity without reading artifacts or request content."""
     with _database() as db:
+        db.execute("BEGIN")
         return _recent_runs(db, limit)
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp import Client
-from mcp_lab import beads
+from mcp_lab import beads, projects
 from mcp_lab.server import create_server
 from mcp_lab.state import register_workspace
 from tests import HermeticStateMixin
@@ -38,6 +38,7 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
                 self.assertFalse(result.is_error, result.content)
                 data = result.structured_content
                 self.assertEqual(data["access_profile"], profile)
+                self.assertEqual(data["projects"], [])
                 self.assertEqual(data["git"]["head_sha"], self.git("rev-parse", "HEAD"))
                 self.assertEqual(data["beads"]["status"], "missing")
                 self.assertEqual(data["codebase"]["status"], "missing")
@@ -52,6 +53,19 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
                 self.assertFalse((self.root / ".beads").exists())
                 self.assertFalse((self.root / "openspec").exists())
                 self.assertFalse((Path(os.environ["MCP_LAB_STATE_DIR"]) / "beads" / self.ws.id).exists())
+
+    async def test_context_only_reads_the_selected_workspace_project(self):
+        projects.attach_project("Other", path=None, repository="owner/other", remote=None)
+        self.git("remote", "add", "origin", "https://github.com/owner/sample.git")
+        project = projects.attach_project("sample", path=self.root, repository="owner/sample", remote="origin")
+        async with Client(create_server(read_only=True)) as client:
+            with patch.object(projects, "_project", wraps=projects._project) as materialize:
+                result = await client.call_tool("dev_workspace_context", {"workspace_id": self.ws.id})
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual(result.structured_content["projects"], [
+            {"id": project.id, "mode": "hybrid", "repository": "owner/sample"},
+        ])
+        materialize.assert_called_once()
 
     async def test_dirty_workspace_never_suggests_index_or_graph_use(self):
         (self.root / "source.py").write_text("modified")

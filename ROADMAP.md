@@ -16,6 +16,15 @@ The [release changelog](CHANGELOG.md) lists the shipped interfaces. Release and
 production qualification are tracked separately from implementation. The
 private operator journal holds deployment receipts and rollback details.
 
+## Unreleased
+
+- [x] Order `workflow list` and `dev_queue` receipts by last activity, counting
+  each run once even after repeated updates.
+- [x] Read Core and Broker status from a single Compose snapshot while keeping
+  the live Core probe separate.
+- [x] Look up project bindings by workspace in `dev_workspace_context` and
+  new `dev_claim` requests without sorting the registry.
+
 ## Next qualification
 
 - Exercise real cross-chat interruptions and recovery over a shared transport.
@@ -24,6 +33,8 @@ private operator journal holds deployment receipts and rollback details.
 - Qualify additional operating systems before claiming platform support.
 - Keep owner-only update permissions and recovery checks covered in deployment
   rehearsals.
+- Qualify the single Compose snapshot used by host `status` and `doctor`
+  on a live stack and with an unavailable daemon.
 
 ## Architecture commitments
 
