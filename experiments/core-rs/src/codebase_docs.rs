@@ -835,17 +835,25 @@ fn read_receipt(path: &Path) -> Result<Option<Value>, Failure> {
     }
     let fd =
         openat_at(path).map_err(|_| fail("Codebase Memory receipt cannot be safely opened"))?;
-    let mut data = Vec::with_capacity(stat.st_size as usize);
-    let mut file = std::fs::File::from(fd);
-    file.read_to_end(&mut data)
-        .map_err(|_| fail("Codebase Memory receipt cannot be safely read"))?;
-    if data.len() as i64 > CBM_MAX_RECEIPT {
-        return Err(fail("Codebase Memory receipt exceeds its size limit"));
-    }
+    let data = read_receipt_bytes(std::fs::File::from(fd), stat.st_size as usize)?;
     let value: Value = serde_json::from_slice(&data)
         .map_err(|_| fail("Codebase Memory receipt is malformed UTF-8 JSON"))?;
     validate_receipt(&value)?;
     Ok(Some(value))
+}
+
+// Cap the actual read, not only the pre-open stat: a receipt may grow or
+// be replaced between inspection and reading.
+fn read_receipt_bytes(reader: impl Read, initial_size: usize) -> Result<Vec<u8>, Failure> {
+    let mut data = Vec::with_capacity(initial_size.min(CBM_MAX_RECEIPT as usize));
+    reader
+        .take(CBM_MAX_RECEIPT as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| fail("Codebase Memory receipt cannot be safely read"))?;
+    if data.len() as i64 > CBM_MAX_RECEIPT {
+        return Err(fail("Codebase Memory receipt exceeds its size limit"));
+    }
+    Ok(data)
 }
 
 fn openat_at(path: &Path) -> Result<OwnedFd, Errno> {
@@ -1706,6 +1714,20 @@ mod tests {
             assert!(defaulted(args, TRACE_DIRECTION).is_err());
             assert!(defaulted(args, GRAPH_LIMIT).is_err());
         }
+    }
+
+    #[test]
+    fn receipt_read_caps_actual_bytes_even_if_metadata_is_stale() {
+        let limit = CBM_MAX_RECEIPT as usize;
+        let mut exact = std::io::repeat(0).take(limit as u64);
+        assert_eq!(read_receipt_bytes(&mut exact, 0).unwrap().len(), limit);
+        let mut growing = std::io::repeat(0).take((limit * 2) as u64);
+        let err = read_receipt_bytes(&mut growing, 1).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Codebase Memory receipt exceeds its size limit"
+        );
+        assert_eq!(growing.limit(), (limit - 1) as u64);
     }
 
     #[test]
