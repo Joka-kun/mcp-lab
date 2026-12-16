@@ -95,8 +95,10 @@ def _safe_relative_path(value: str) -> tuple[str, ...]:
     path = PurePosixPath(value)
     if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
         raise WorkspaceFileError("path must stay inside the selected workspace")
-    if any(part.casefold() in _PROTECTED_DIRS for part in path.parts):
-        raise WorkspaceFileError("workspace metadata, control and credential directories are not readable")
+    for part in path.parts:
+        normalized = part.casefold()
+        if normalized in _PROTECTED_DIRS or normalized.startswith(".beads.migrated-"):
+            raise WorkspaceFileError("workspace metadata, control and credential directories are not readable")
     name = path.name.casefold()
     if name in _SECRET_NAMES or (name.startswith(".env.") and name not in {".env.example", ".env.sample", ".env.template"}):
         raise WorkspaceFileError("credential and environment files are not readable")

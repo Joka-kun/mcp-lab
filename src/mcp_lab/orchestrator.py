@@ -1341,6 +1341,17 @@ def _broker_dispatch_budget(snapshot: dict[str, Any]) -> tuple[int, float, int] 
     return (pid_slots if workers is None else min(workers, pid_slots)), cpus, memory
 
 
+def _backfill_limit() -> int:
+    name = "MCP_LAB_WORKER_BACKFILL_LIMIT"
+    try:
+        limit = int(os.environ.get(name) or "0")
+        if limit >= 0:
+            return limit
+    except ValueError:
+        pass
+    raise ValueError(f"{name} must be a non-negative integer")
+
+
 def work_queue(
     *, once: bool = False, admit: Callable[[], dict[str, Any] | None] | None = None,
     jobs: int = 0, capacity: Callable[[], ResourceReport] | None = None,
@@ -1355,7 +1366,9 @@ def work_queue(
     dispatch cycle, so capacity grows and shrinks without restarting the
     coordinator. A run that does not fit is skipped without blocking the
     queue behind it and regains deferred priority on the next cycles when
-    its requested resources become available. The coordinator keeps a
+    its requested resources become available. An opt-in backfill limit lets
+    some active workers finish without refilling their slots so a CPU-blocked
+    job can start. The coordinator keeps a
     reservation ledger of running and starting runs: CPU quota is static;
     memory and disk reservations expire when fresh reports reflect usage.
     Individual CPU, memory and timeout budgets are passed to each worker
@@ -1371,6 +1384,7 @@ def work_queue(
     from mcp_lab.broker import query_broker_capacity
 
     from mcp_lab.resources import controller_fd_slots
+    backfill_limit = _backfill_limit()
     fd_slots = controller_fd_slots()
     desired = _validate_slot_count(jobs)
     slot_limit = min(fd_slots, desired or fd_slots)
@@ -1458,6 +1472,7 @@ def work_queue(
     # Budgets belong to the immutable submission. Keep just the pair for
     # deferred IDs. Admission limits and actual run status are still rechecked.
     deferred: OrderedDict[str, tuple[int, float]] = OrderedDict()
+    cpu_priority: tuple[str, int] | None = None  # waiting run ID, remaining backfills
     next_admission = 0.0
     busy_cycle = False  # a busy maintenance barrier ended this cycle early
     try:
@@ -1551,10 +1566,12 @@ def work_queue(
                         workers = snapshot["limits"].get("max_concurrent_workers")
                         if type(workers) is int and workers > 0:
                             slots = min(slots, workers - len(active))
+                    # A necessary CPU bound if our active allocations were
+                    # released; external reservations can still prevent a fit.
+                    cpu_after_drain = cpu + used_cpu
                     rejected: set[str] = set()
-                    # A run that does not fit is set aside and retried on the
-                    # next cycle with deferred priority; it never blocks the
-                    # runs behind it within a cycle.
+                    # Retry larger runs first, permitting a bounded number of
+                    # refills while CPU is fragmented by our own active work.
                     skipped: OrderedDict[str, tuple[int, float]] = OrderedDict()
                     while not stopping:
                         # No profile can fit. Leave the paged scan positioned
@@ -1588,7 +1605,10 @@ def work_queue(
                         else:
                             break
                         budget, cpus = budgets
+                        has_priority = cpu_priority is not None and cpu_priority[0] == run_id
                         if _impossible_budget(hard_limits, budget, cpus) is not None:
+                            if has_priority:
+                                cpu_priority = None
                             try:
                                 if _fail_impossible_queued(run_id):
                                     rejected.add(run_id)
@@ -1608,6 +1628,32 @@ def work_queue(
                             # the normal host and Broker admission gates.
                             skipped[run_id] = budgets
                             continue
+                        can_drain_for_cpu = (
+                            backfill_limit > 0 and not exhausted and bool(active)
+                            and memory >= budget and cpu < cpus <= cpu_after_drain
+                        )
+                        if has_priority and not can_drain_for_cpu:
+                            # Either it fits now, or draining cannot solve it.
+                            cpu_priority = None
+                        if can_drain_for_cpu and cpu_priority is None:
+                            cpu_priority = run_id, backfill_limit
+                        if cpu_priority == (run_id, 0):
+                            # Only re-read readiness when it can pause dispatch.
+                            try:
+                                ready = run_store.ready_status(run_id)
+                            except StateBusy as exc:
+                                skipped[run_id] = budgets
+                                _await_barrier(exc)
+                                busy_cycle = True
+                                scan = None
+                                break
+                            if ready == "queued":
+                                skipped[run_id] = budgets
+                                break
+                            cpu_priority = None
+                            if ready is None:
+                                continue
+
                         if not exhausted and cpu >= cpus and memory >= budget:
                             active[run_id] = (
                                 budget, cpus, time.monotonic() + _REPORT_LAG_SECONDS,
@@ -1622,6 +1668,13 @@ def work_queue(
                             )
                             threads.add(thread)
                             thread.start()
+                            if cpu_priority is not None:
+                                waiting, remaining = cpu_priority
+                                cpu_priority = waiting, remaining - 1
+                                if remaining == 1:
+                                    # Recheck the waiting run before allowing
+                                    # further refills, including in this batch.
+                                    break
                         else:
                             # Skip without blocking the queue behind it.
                             skipped[run_id] = budgets
@@ -1633,6 +1686,10 @@ def work_queue(
                         deferred = skipped
                     else:
                         deferred.update(skipped)
+                    if cpu_priority is not None:
+                        # Keep its place when this cycle stopped partway
+                        # through the deferred queue.
+                        deferred.move_to_end(cpu_priority[0], last=False)
 
                 if busy_cycle:
                     # A busy barrier is transient: retry the cycle rather than

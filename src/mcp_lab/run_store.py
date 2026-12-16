@@ -193,11 +193,11 @@ def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
 
 _READY_PAGE_SIZE = 64
 _READY_FILTER = """
-    rowid > :after AND rowid <= :through
-    AND status IN ('queued', 'running')
+    status IN ('queued', 'running')
     AND json_type(payload, '$.worker_image') = 'text'
     AND COALESCE(json_extract(payload, '$.dispatch_wait.retry_after'), 0) <= :cutoff
 """
+_READY_RANGE = f"rowid > :after AND rowid <= :through AND {_READY_FILTER}"
 # One multi-path extract yields a JSON pair, preserving booleans and large
 # integers for the same budget validation as a full run. Never retain the
 # complete payload (request, patch history, etc.) in a queue page.
@@ -205,9 +205,9 @@ _READY_COLUMNS = """rowid, id,
     json_extract(payload, '$.resource_memory_bytes', '$.resource_cpus') AS budgets"""
 # Merge two ordered index ranges so LIMIT can stop without sorting the backlog.
 _READY_PAGE = f"""
-    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'queued' AND {_READY_FILTER}
+    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'queued' AND {_READY_RANGE}
     UNION ALL
-    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'running' AND {_READY_FILTER}
+    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'running' AND {_READY_RANGE}
     ORDER BY rowid LIMIT :size
 """
 
@@ -234,6 +234,16 @@ def recoverable_runs() -> Iterator[dict[str, Any]]:
         after = page[-1]["rowid"]
         if len(page) < _READY_PAGE_SIZE:
             break
+
+
+def ready_status(run_id: str) -> str | None:
+    """Recheck dispatch eligibility before reserving priority for a waiting run."""
+    with _database() as db:
+        row = db.execute(
+            f"SELECT status FROM workflow_runs WHERE id = :id AND {_READY_FILTER}",
+            {"id": run_id, "cutoff": int(time.time())},
+        ).fetchone()
+    return row[0] if row is not None else None
 
 
 # Keep both queue views on the same definition of a publication receipt.

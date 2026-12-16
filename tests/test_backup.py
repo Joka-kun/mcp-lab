@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -11,7 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab import backup
-from mcp_lab.state import list_workspaces, maintenance_lock, private_state_dir, register_workspace
+from mcp_lab.state import (
+    StateRestorePending, _restore_intent_path, list_workspaces, maintenance_lock, private_state_dir,
+    register_workspace,
+)
 
 
 class BackupTestCase(unittest.TestCase):
@@ -33,6 +39,12 @@ class BackupTestCase(unittest.TestCase):
 
     def register(self, name: str = "backup ux"):
         return register_workspace(name, self.ws)
+
+    def cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "mcp_lab.cli", *arguments],
+            capture_output=True, text=True, timeout=20,
+        )
 
     def test_create_uses_default_directory_and_generated_id(self):
         self.register()
@@ -67,6 +79,114 @@ class BackupTestCase(unittest.TestCase):
         self.assertEqual(restored, private_state_dir())
         self.assertEqual([item.id for item in list_workspaces()], [workspace.id])
         self.assertTrue(sorted(self.root.glob("pre-restore-*")))
+
+    def test_cli_backup_and_restore_leave_registry_open(self):
+        baseline = self.register()
+        created = self.cli("backup", "create")
+        self.assertEqual(created.returncode, 0, created.stderr)
+        backup_id = json.loads(created.stdout)["id"]
+        second = self.root / "new"
+        second.mkdir()
+        register_workspace("after backup", second)
+        restored = self.cli("restore", backup_id)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(json.loads(restored.stdout)["path"], str(self.state_dir))
+        self.assertFalse(_restore_intent_path(self.state_dir).exists())
+        self.assertEqual(list_workspaces(), [baseline])
+
+    def test_process_loss_between_registry_renames_fences_reopen(self):
+        stop_between_renames = """
+import os
+import stat
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from mcp_lab.backup import restore_backup
+
+phase, state, bundle = sys.argv[1:]
+state = Path(state)
+rename = Path.rename
+def move_then_stop(source, target):
+    moved = rename(source, target)
+    if (phase == "saved" and source == state) or (phase == "published" and target == state):
+        intent = state.with_name(state.name + ".restore-pending")
+        assert stat.S_IMODE(intent.stat().st_mode) == 0o600
+        os._exit(73)
+    return moved
+
+with patch.object(Path, "rename", move_then_stop):
+    restore_backup(bundle)
+"""
+        for phase in ("saved", "published"):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory(dir=self.root) as temporary:
+                root = Path(temporary)
+                state = root / "state"
+                with patch.dict(os.environ, {"MCP_LAB_STATE_DIR": str(state)}):
+                    workspace = self.register()
+                    bundle = backup.create_backup(root / "backup")
+                    live_store = state / "beads" / workspace.id
+                    live_store.mkdir(parents=True, mode=0o700)
+                    live_store.parent.chmod(0o700)
+                    live_history = live_store / "dummy-history"
+                    live_history.write_text("original dummy history", encoding="utf-8")
+                    node = live_history.stat().st_ino
+                    child = subprocess.run(
+                        [sys.executable, "-c", stop_between_renames, phase, str(state), str(bundle)],
+                        capture_output=True, text=True, timeout=20,
+                    )
+                    self.assertEqual(child.returncode, 73, child.stderr)
+                    intent = _restore_intent_path(state)
+                    record = json.loads(intent.read_text())
+                    self.assertEqual(record["backup"], str(bundle))
+                    self.assertEqual(record["renames"][0][0], str(state))
+                    saved = Path(record["renames"][0][1])
+                    self.assertEqual((saved / live_history.relative_to(state)).stat().st_ino, node)
+                    self.assertEqual(state.exists(), phase == "published")
+
+                    for arguments in (
+                        ("workspace", "list"),
+                        ("workspace", "add", "new", str(root)),
+                        ("restore", str(bundle)),
+                    ):
+                        refused = self.cli(*arguments)
+                        self.assertEqual(refused.returncode, 1, refused.stderr)
+                        self.assertIn("registry restore is incomplete", refused.stderr)
+                    self.assertEqual(state.exists(), phase == "published")
+                    self.assertFalse((state / "beads").exists())
+                    self.assertTrue(intent.is_file())
+                    verified = self.cli("backup", "verify", str(bundle))
+                    self.assertEqual(verified.returncode, 0, verified.stderr)
+
+                    # Demonstrate release after an operator restores the known
+                    # original in the dummy fixture; the application does not do it.
+                    if state.exists():
+                        state.rename(root / "preserved-partial")
+                    saved.rename(state)
+                    self.assertEqual(live_history.read_text(), "original dummy history")
+                    intent.unlink()
+                    self.assertEqual(list_workspaces(), [workspace])
+
+    def test_empty_restore_intent_also_fences_registry_creation(self):
+        intent = _restore_intent_path(self.state_dir)
+        intent.touch(mode=0o600)
+        with self.assertRaises(StateRestorePending):
+            private_state_dir()
+        self.assertFalse(self.state_dir.exists())
+
+    def test_interrupted_checkout_registry_does_not_fall_back_to_legacy_state(self):
+        checkout = self.root / "install"
+        local = checkout / ".state" / "registry"
+        local.parent.mkdir(parents=True)
+        legacy = self.root / "xdg" / "mcp-lab"
+        legacy.mkdir(parents=True)
+        (legacy / "state.sqlite3").touch()
+        _restore_intent_path(local).touch(mode=0o600)
+        with patch.dict(os.environ, {
+            "MCP_LAB_STATE_DIR": "", "MCP_LAB_ROOT": str(checkout), "XDG_STATE_HOME": str(legacy.parent),
+        }), self.assertRaises(StateRestorePending):
+            private_state_dir()
+        self.assertFalse(local.exists())
+        self.assertEqual(private_state_dir(), self.state_dir)
 
     def test_restore_corrupt_bundle_leaves_state_untouched(self):
         self.register("corrupt ux")
@@ -129,6 +249,35 @@ class BackupTestCase(unittest.TestCase):
         self.assertEqual((migrations / "receipt").read_text(), "current")
         self.assertEqual(marker.read_text(), "current")
         self.assertEqual({w.id for w in list_workspaces()}, {workspace.id, second.id})
+        self.assertFalse(_restore_intent_path(self.state_dir).exists())
+
+    def test_failed_compensation_preserves_live_data_and_keeps_fence(self):
+        self.register()
+        bundle = backup.create_backup()
+        beads = self.state_dir / "beads"
+        migrated = self.state_dir / "migrated"
+        for directory in (beads, migrated):
+            directory.mkdir(mode=0o700)
+            (directory / "dummy").write_text(directory.name, encoding="utf-8")
+        rename = Path.rename
+
+        def fail_handoff_and_reversal(source, target):
+            if target == beads:
+                raise OSError("handoff failed")
+            if source == migrated:
+                raise OSError("reversal failed")
+            return rename(source, target)
+
+        with patch.object(Path, "rename", fail_handoff_and_reversal):
+            with self.assertRaisesRegex(OSError, "reversal failed"):
+                backup.restore_backup(bundle)
+        intent = _restore_intent_path(self.state_dir)
+        self.assertTrue(intent.is_file())
+        saved = Path(json.loads(intent.read_text())["renames"][0][1])
+        self.assertEqual((saved / "beads" / "dummy").read_text(), "beads")
+        self.assertEqual((migrated / "dummy").read_text(), "migrated")
+        with self.assertRaises(StateRestorePending):
+            list_workspaces()
 
     def test_restore_rejects_linked_external_beads_root_before_swap(self):
         self.register()
@@ -241,6 +390,22 @@ class BackupTestCase(unittest.TestCase):
         self.assertEqual(marker.read_text(), "must survive")
         self.assertEqual([item.id for item in list_workspaces()], [workspace.id])
 
+    def test_registry_only_restore_leaves_an_opaque_optional_index_alone(self):
+        self.register()
+        bundle = backup.create_backup()
+        cbm = self.state_dir.parent / "codebase-memory"
+        separate = self.root / "separate" / "index"
+        separate.mkdir(parents=True)
+        (separate / "dummy").write_text("live index", encoding="utf-8")
+        cbm.symlink_to(separate, target_is_directory=True)
+
+        with patch.object(backup, "_restore_entry_present", wraps=backup._restore_entry_present) as probes:
+            backup.restore_backup(bundle)
+        self.assertNotIn(cbm, [call.args[0] for call in probes.call_args_list])
+        self.assertEqual(cbm.readlink(), separate)
+        self.assertEqual((separate / "dummy").read_text(), "live index")
+        self.assertEqual(list(cbm.parent.glob("pre-restore-cbm-*")), [])
+
     def test_restore_rename_failures_leave_both_live_directories_intact(self):
         workspace = self.register("rename fault")
         state = private_state_dir()
@@ -275,6 +440,9 @@ class BackupTestCase(unittest.TestCase):
         backup.restore_backup(bundle)
         self.assertEqual(marker.read_text(), "before backup")
         self.assertEqual([item.id for item in list_workspaces()], [workspace.id])
+        saved = list(cbm.parent.glob("pre-restore-cbm-*"))
+        self.assertEqual(len(saved), 1)
+        self.assertEqual((saved[0] / "live").read_text(), "after backup")
 
     def test_restore_rolls_back_when_codebase_memory_fails(self):
         self.register("cbm ux")

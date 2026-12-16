@@ -17,6 +17,7 @@ reads it automatically.
 | `MCP_LAB_DOCKER_GID` | `0` | Host GID of the socket's group; the non-root Broker joins it. Installer detects it. |
 | `MCP_LAB_STATE_GID` | `65532` | GID owning the state root; the Broker joins it as its staging group. Installer writes the detected value. |
 | `MCP_LAB_WORKER_USER` | `65532:65532` | UID:GID for worker containers. |
+| `MCP_LAB_WORKER_BACKFILL_LIMIT` | `0` | Maximum additional starts ahead of one runnable profile blocked only by active CPU allocations. Zero leaves backfill unlimited. |
 | `MCP_LAB_TEST_PROFILES_JSON` | empty | Operator-owned worker profile allowlist (JSON). Without it `dev_claim` fails closed. |
 | `MCP_LAB_DEFAULT_TEST_PROFILE` | empty | Global default approved test profile. |
 | `MCP_LAB_WORKSPACE_TEST_PROFILES_JSON` | empty | Operator-owned JSON map from registered workspace UUID to approved default profile ID. Explicit approved selections still work; no repo-controlled argv is executed. |
@@ -69,6 +70,16 @@ with one available CPU the auto budget admits one standard CPU-sized worker
 when other resources fit; a quota below one CPU is never rounded up. Choose
 an operator-approved fractional `cpus` profile when a smaller quota requires
 it. An open Bead or a run waiting for a candidate is not submitted work.
+
+Backfill is unlimited by default to keep using every slot when work fits.
+Set `MCP_LAB_WORKER_BACKFILL_LIMIT=8` in `.env` or the worker's environment if
+you want a CPU-wide job to wait behind at most eight additional starts.
+The dispatcher only pauses refills when releasing active CPU allocations
+could let that job fit and its other resources already fit. Pausing may leave
+some CPUs idle while running checks finish; it never stops those checks.
+This protects against starvation caused by this coordinator's CPU scheduling,
+not sustained memory pressure, changing capacity or work submitted
+independently to the Broker.
 
 ## Additional worker images
 
