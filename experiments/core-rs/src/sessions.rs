@@ -10,7 +10,7 @@ const INVALID: &str = "invalid or expired logical session capability";
 type Signer = Hmac<Sha256>;
 
 pub(super) struct Sessions {
-    key: [u8; 32],
+    base_signer: Signer,
     default_principal: String,
 }
 
@@ -44,7 +44,7 @@ impl Sessions {
         let mut key = [0; 32];
         getrandom::fill(&mut key).map_err(|_| "fixture session randomness is unavailable")?;
         Ok(Self {
-            key,
+            base_signer: Signer::new_from_slice(&key).expect("HMAC accepts a 32-byte key"),
             default_principal: format!(
                 "mcplab-{}",
                 &uuid::Uuid::new_v4().simple().to_string()[..16]
@@ -53,7 +53,8 @@ impl Sessions {
     }
 
     fn signer(&self, nonce: &str) -> Signer {
-        let mut mac = Signer::new_from_slice(&self.key).expect("HMAC accepts a 32-byte key");
+        // Each request gets an independent MAC state with the same prepared key.
+        let mut mac = self.base_signer.clone();
         mac.update(nonce.as_bytes());
         mac
     }
@@ -97,7 +98,7 @@ mod tests {
         let mut key = [0; 32];
         key[..20].fill(0x0b);
         let sessions = Sessions {
-            key,
+            base_signer: Signer::new_from_slice(&key).unwrap(),
             default_principal: "fixture-process".into(),
         };
         assert_eq!(
@@ -106,7 +107,7 @@ mod tests {
         );
         let one = sessions.issue().unwrap();
         let other = Sessions {
-            key: [1; 32],
+            base_signer: Signer::new_from_slice(&[1; 32]).unwrap(),
             default_principal: "fixture-other-process".into(),
         };
         assert_eq!(
@@ -122,9 +123,35 @@ mod tests {
     }
 
     #[test]
+    fn prepared_signer_matches_fresh_state_for_interleaved_requests() {
+        let key = [0x5a; 32];
+        let sessions = Sessions {
+            base_signer: Signer::new_from_slice(&key).unwrap(),
+            default_principal: "fixture-process".into(),
+        };
+        for nonce in ["", "first", "second", "first", "third", ""] {
+            let mut fresh = Signer::new_from_slice(&key).unwrap();
+            fresh.update(nonce.as_bytes());
+            assert_eq!(
+                sessions.signer(nonce).finalize().into_bytes(),
+                fresh.finalize().into_bytes()
+            );
+        }
+        let one = sessions.issue().unwrap();
+        let two = sessions.issue().unwrap();
+        assert_ne!(one.session_token, two.session_token);
+        for issued in [&one, &two, &one] {
+            assert_eq!(
+                sessions.principal(Some(&issued.session_token)).unwrap(),
+                issued.session_id
+            );
+        }
+    }
+
+    #[test]
     fn principal_rejects_malformed_tokens() {
         let sessions = Sessions {
-            key: [7; 32],
+            base_signer: Signer::new_from_slice(&[7; 32]).unwrap(),
             default_principal: "p".into(),
         };
         // Missing dot separator.
