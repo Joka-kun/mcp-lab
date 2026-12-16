@@ -387,3 +387,28 @@ pub(super) fn discover(
         profiles,
     })
 }
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+
+    #[test]
+    fn profile_id_and_uuid_shaped_are_strict() {
+        assert!(is_profile_id("python"));
+        assert!(!is_profile_id(""));
+        assert!(uuid_shaped("caeab876-ff96-4586-84f3-b3c28580ba17"));
+        assert!(uuid_shaped("caeab876ff96458684f3b3c28580ba17"));
+        assert!(!uuid_shaped("caeab876ff96458684f3b3c28580ba1"));
+    }
+
+    #[test]
+    fn positive_integer_and_digest_gate_inputs() {
+        assert!(positive_integer("12"));
+        assert!(!positive_integer("0"));
+        assert!(!positive_integer("-1"));
+        assert!(digest(
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        ));
+        assert!(!digest("sha256:abc"));
+    }
+}
