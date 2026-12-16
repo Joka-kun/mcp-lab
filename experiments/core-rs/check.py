@@ -346,7 +346,9 @@ class PreviewContract(unittest.TestCase):
 
 
 def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, core_command=None):
-    samples = {"python": [], "rust": []}
+    # Keep the small Python control, but also measure the real Core. Its
+    # larger catalog is reported separately rather than hiding that cost.
+    samples = {"core": [], "python": [], "rust": []}
     order = list(samples)
     with make_fixture() as env:
         before = inventory(env)
@@ -354,7 +356,10 @@ def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, 
         for _ in range(rounds):
             order = order[1:] + order[:1]
             for kind in order:
-                value, metrics = sample(kind, env, warm, name=name)
+                value, metrics = sample(
+                    kind, env, warm, name=name,
+                    command=core_command if kind == "core" else None,
+                )
                 if value != expected:
                     raise AssertionError("differential mismatch")
                 samples[kind].append(metrics)
@@ -365,7 +370,8 @@ def benchmark(rounds=20, warm=25, *, name="project_list", make_fixture=fixture, 
         for key in ("init_ms", "list_ms", "first_ms", "warm_ms", "rss_kib"):
             values = sorted(x for row in group for x in (row[key] if key == "warm_ms" else [row[key]]))
             stats[key] = {"n": len(values), "p50": round(median(values), 4),
-                          "p95": round(values[math.ceil(0.95 * len(values)) - 1], 4)}
+                          "p95": round(values[math.ceil(0.95 * len(values)) - 1], 4),
+                          "p99": round(values[math.ceil(0.99 * len(values)) - 1], 4)}
         print(json.dumps(stats), flush=True)
 
 
