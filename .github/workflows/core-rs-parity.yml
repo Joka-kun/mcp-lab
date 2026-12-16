@@ -29,10 +29,11 @@ jobs:
           python -m pip install --disable-pip-version-check --no-input uv==0.13.16
           uv sync --locked --no-dev
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
-      - name: Rust unit tests and release build
+      - name: Rust unit tests, clippy gate and release build
         working-directory: experiments/core-rs
         run: |
           cargo test
+          cargo clippy --all-targets -- -D warnings
           cargo build --release
       - name: Differential parity suite
         working-directory: experiments/core-rs
