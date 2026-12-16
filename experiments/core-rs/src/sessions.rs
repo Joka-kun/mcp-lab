@@ -126,4 +126,38 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn principal_rejects_malformed_tokens() {
+        let sessions = Sessions {
+            key: [7; 32],
+            default_principal: "p".into(),
+        };
+        // Missing dot separator.
+        assert!(sessions.principal(Some("no-dot")).is_err());
+        // Nonce of wrong length.
+        assert!(sessions.principal(Some("abc.def")).is_err());
+        // Nonce with a non-hex character.
+        assert!(
+            sessions
+                .principal(Some(&format!("{}.", "z".repeat(32))))
+                .is_err()
+        );
+        // Tag of wrong length.
+        assert!(
+            sessions
+                .principal(Some(&format!("{}.{}", "0".repeat(32), "0".repeat(10))))
+                .is_err()
+        );
+        // Valid shape but wrong tag signature.
+        let issued = sessions.issue().unwrap();
+        let tampered = format!(
+            "{}.{}",
+            issued.session_token.split('.').next().unwrap(),
+            "f".repeat(64)
+        );
+        assert!(sessions.principal(Some(&tampered)).is_err());
+        // None falls back to the default principal.
+        assert_eq!(sessions.principal(None).unwrap(), "p");
+    }
 }
