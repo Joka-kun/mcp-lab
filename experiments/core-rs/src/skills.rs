@@ -88,6 +88,17 @@ fn read_pinned_skill(dir: &Directory, pin: &SkillPin) -> Result<String, Failure>
     Ok(String::from_utf8(data)?)
 }
 
+fn is_python_whitespace(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
+fn is_python_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
 fn skill_summary(content: &str) -> String {
     let frontmatter = content
         .strip_prefix("---\n")
@@ -99,8 +110,7 @@ fn skill_summary(content: &str) -> String {
         offset += line.len();
         let value = rest.strip_prefix("description:")?;
         // Python's (?m)^description:\s*(.+)$ may consume leading newlines.
-        let value_trimmed =
-            value.trim_start_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c));
+        let value_trimmed = value.trim_start_matches(is_python_whitespace);
         if value_trimmed.is_empty() {
             return value.chars().any(|c| c != '\n').then_some("");
         }
@@ -108,15 +118,21 @@ fn skill_summary(content: &str) -> String {
     });
     let text = description.map_or_else(
         || {
+            // Only heading candidates matter: the empty segment from CRLF
+            // (or a trailing separator) cannot match the heading prefix.
             content
-                .lines()
+                .split(is_python_line_break)
                 .find(|line| line.starts_with("# "))
                 .unwrap_or("")
-                .trim()
+                .trim_matches(is_python_whitespace)
                 .trim_start_matches(['#', ' '])
-                .trim()
+                .trim_matches(is_python_whitespace)
         },
-        |value| value.trim().trim_matches(['"', '\'']),
+        |value| {
+            value
+                .trim_matches(is_python_whitespace)
+                .trim_matches(['"', '\''])
+        },
     );
     text.chars().take(160).collect()
 }
@@ -205,6 +221,45 @@ mod tests {
         assert_eq!(
             skill_summary(&format!("# {}!", "é".repeat(160))),
             "é".repeat(160)
+        );
+    }
+
+    #[test]
+    fn heading_fallback_matches_python_splitlines() {
+        for separator in [
+            "\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{0085}", "\u{2028}",
+            "\u{2029}",
+        ] {
+            assert_eq!(
+                skill_summary(&format!("Body{separator}# Heading{separator}More body")),
+                "Heading",
+                "separator {separator:?}",
+            );
+        }
+        // U+001F is whitespace, but does not split a Python string into lines.
+        assert_eq!(skill_summary("Body\x1f# Not a heading"), "");
+        assert_eq!(skill_summary("# Heading\x1f"), "Heading");
+    }
+
+    #[test]
+    fn description_and_heading_trim_python_whitespace() {
+        for control in '\x1c'..='\x1f' {
+            assert_eq!(
+                skill_summary(&format!(
+                    "---\nname: demo\ndescription:{control}\"Quoted\"{control}\n---\n# fallback"
+                )),
+                "Quoted",
+            );
+        }
+        assert_eq!(skill_summary("# \u{2003}Heading\u{3000}"), "Heading");
+        assert_eq!(
+            skill_summary("# \u{200b}Heading\u{200b}"),
+            "\u{200b}Heading\u{200b}"
+        );
+        // Multiline description keeps the Python regex's LF-only behavior.
+        assert_eq!(
+            skill_summary("---\nname: demo\ndescription: First\u{2028}Next\n---"),
+            "First\u{2028}Next",
         );
     }
 }
