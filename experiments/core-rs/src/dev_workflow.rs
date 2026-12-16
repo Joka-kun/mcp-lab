@@ -2,7 +2,7 @@
 //!
 //! Signatures and tool names match the Python surface exactly; argument
 //! validation mirrors the Python defaults and constraints. Output parity is
-//! deferred to a later stage: each preview returns the normalized arguments.
+//! deferred to a later stage. Until then all placeholders fail closed.
 use crate::{
     Failure, Payload,
     fixture::{Fixture, check_workspace_id},
@@ -97,8 +97,8 @@ fn opt_str_list(
     }
 }
 
-fn echo(args: serde_json::Value) -> Result<Payload, Failure> {
-    Payload::object(args)
+fn echo(_args: serde_json::Value) -> Result<Payload, Failure> {
+    Err("workflow operation is not implemented on this fixture".into())
 }
 
 pub(super) fn dev_claim(
@@ -357,4 +357,25 @@ pub(super) fn dev_workspace_context(
         "workspace_id": workspace_id,
         "coverage_paths": coverage_paths,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unimplemented_workflow_never_returns_success_or_echoes_credentials() {
+        let marker = "fixture-secret-do-not-echo";
+        let result = echo(serde_json::json!({"session_token": marker, "patch": marker}));
+        match result {
+            Err(error) => {
+                assert_eq!(
+                    error.to_string(),
+                    "workflow operation is not implemented on this fixture"
+                );
+                assert!(!error.to_string().contains(marker));
+            }
+            Ok(_) => panic!("unimplemented workflow reported success"),
+        }
+    }
 }
