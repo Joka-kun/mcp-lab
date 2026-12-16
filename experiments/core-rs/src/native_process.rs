@@ -54,12 +54,12 @@ impl RawOutput {
         let stdout = if strict_stdout {
             String::from_utf8(self.stdout).map_err(|_| ProcessError::Utf8)?
         } else {
-            decode_output(self.stdout)
+            crate::decode_lossy_owned(self.stdout)
         };
         Ok(Output {
             returncode: self.returncode,
             stdout,
-            stderr: decode_output(self.stderr),
+            stderr: crate::decode_lossy_owned(self.stderr),
         })
     }
 }
@@ -151,13 +151,6 @@ impl Drop for Group {
             let _ = self.stop();
         }
     }
-}
-
-// Reuse the captured allocation for normal UTF-8 output. Invalid bytes retain
-// exactly the existing lossy decoding contract.
-fn decode_output(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 pub(super) fn bounded(
@@ -279,7 +272,7 @@ mod tests {
     fn output_decoding_reuses_valid_buffer_and_preserves_lossy_bytes() {
         let bytes = "stdout: Я🙂".as_bytes().to_vec();
         let allocation = bytes.as_ptr();
-        let decoded = decode_output(bytes);
+        let decoded = crate::decode_lossy_owned(bytes);
         assert_eq!(decoded, "stdout: Я🙂");
         assert_eq!(decoded.as_ptr(), allocation);
         for bytes in [
@@ -288,7 +281,7 @@ mod tests {
             vec![0xf0, 0x28, 0x8c, 0xbc],
         ] {
             let expected = String::from_utf8_lossy(&bytes).into_owned();
-            assert_eq!(decode_output(bytes), expected);
+            assert_eq!(crate::decode_lossy_owned(bytes), expected);
         }
     }
 

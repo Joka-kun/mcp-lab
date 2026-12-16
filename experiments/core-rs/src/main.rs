@@ -45,6 +45,12 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 
+// Preserve owned UTF-8 allocations while retaining the existing lossy fallback.
+fn decode_lossy_owned(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
 // Lowercase hexadecimal identities share the same allocation-only encoder.
 fn lower_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
