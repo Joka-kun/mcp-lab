@@ -44,7 +44,7 @@ use rmcp::{
         Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
         Tool,
     },
-    service::RequestContext,
+    service::{NotificationContext, RequestContext},
     transport::stdio,
 };
 use serde::Serialize;
@@ -967,6 +967,9 @@ impl ServerHandler for Spike {
         .with_instructions("Experimental MCP on private fixtures only; writes require explicit fixture write access.")
     }
 
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
+        let _ = context.peer.notify_tool_list_changed().await;
+    }
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
