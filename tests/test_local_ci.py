@@ -44,6 +44,14 @@ class LocalCITests(unittest.TestCase):
             "        with open(os.environ['TRACE'], 'a') as log:\n"
             "            print('suite', os.environ.get('MCP_LAB_CI_WORKER_IMAGE') or '-', file=log)\n"
         )
+        (self.repo / "tests/test_integration_beads.py").write_text(
+            "import os, unittest\nclass NativeProbe(unittest.TestCase):\n"
+            "    def test_native(self):\n"
+            "        binary = os.environ.get('MCP_LAB_TEST_BEADS_BIN')\n"
+            "        if binary:\n"
+            "            with open(os.environ['TRACE'], 'a') as log:\n"
+            "                print('native', binary, file=log)\n"
+        )
         binaries = tmp / "bin"
         binaries.mkdir()
 
@@ -103,7 +111,7 @@ esac''')
         self.assertRegex(candidate, rf"^mcp-lab:ci-{self.sha}-[0-9a-f]{{16}}$")
         self.assertEqual(trace, [
             f"compose build --build-arg MCP_LAB_GIT_SHA={self.sha} mcp {candidate} {self.sha}",
-            "stamp", f"suite {IMAGE}", "scan", f"image tag {IMAGE} operator:target",
+            "stamp", f"suite {IMAGE}", "native true", "scan", f"image tag {IMAGE} operator:target",
             f"image rm --no-prune {candidate}",
         ])
         result = json.loads((self.repo / f".state/ci-receipt-{self.sha}.json").read_text())
@@ -112,6 +120,7 @@ esac''')
         self.assertEqual(result["image_id"], IMAGE)
         self.assertEqual(result["failed"], 0)
         self.assertEqual(result["checks"]["docker-build"], "pass")
+        self.assertEqual(result["checks"]["beads-mcp-integration"], "pass")
         self.assertEqual(result["checks"]["docker-tag"], "pass")
 
     def test_all_fails_closed_and_replaces_old_receipts(self):
@@ -146,6 +155,6 @@ esac''')
     def test_standard_build_stamps_sha_and_fast_checks_stay_light(self):
         trace = self.invoke("checks")
         self.assertEqual(trace, ["suite -", f"build -q --build-arg MCP_LAB_GIT_SHA={self.sha} "
-                                  f"-t mcp-lab:ci-{self.sha} . - -", "scan"])
+                                  f"-t mcp-lab:ci-{self.sha} . - -", "native true", "scan"])
         (self.repo / "uncommitted").touch()
-        self.assertEqual(self.invoke("checks-fast"), ["suite -"])
+        self.assertEqual(self.invoke("checks-fast"), ["suite -", "native true"])

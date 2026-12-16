@@ -224,6 +224,17 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "depends_on": task_id, "operation": "add", "dependency_type": "blocks",
             }))
             self.assertFalse(duplicate_edge["changed"])
+            selected = {"workspace_id": workspace_id, "task_id": agent_task_id}
+            manual = await client.call_tool("dev_task_update", {
+                **selected, "expected_status": "open", "expected_assignee": "", "status": "in_progress",
+            })
+            self.assertTrue(manual.is_error)
+            self.assertIn("dev_claim", manual.content[0].text)
+            # Native --claim by itself accepts an open task with a live blocker.
+            blocked = await client.call_tool("dev_claim", selected)
+            self.assertTrue(blocked.is_error)
+            self.assertIn("not ready", blocked.content[0].text)
+            self.assertIsNone(beads.owner_of(root, workspace_id, agent_task_id))
             removed_edge = unwrap(await client.call_tool("dev_task_dependency", {
                 "workspace_id": workspace_id, "task_id": agent_task_id,
                 "depends_on": task_id, "operation": "remove", "dependency_type": "blocks",
@@ -240,8 +251,29 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         for _ in range(2)]
             task = {"task_id": agent_task_id, "workspace_id": workspace_id,
                     "profile_id": "python-tests", "project_id": project.id}
+            invalid = await client.call_tool("dev_claim", {
+                **task, "session_token": one, "spec_change": "invalid/name",
+            })
+            self.assertTrue(invalid.is_error)
+            failed = unwrap(await client.call_tool("dev_context", {
+                "workspace_id": workspace_id, "target": agent_task_id,
+            }))
+            self.assertEqual(failed["task"]["status"], "open")
+            self.assertFalse(failed["task"].get("assignee"))
+            self.assertIsNone(failed["run"])
             owner = unwrap(await client.call_tool("dev_claim", {**task, "session_token": one}))
+            self.assertEqual(owner["handoff"]["tool"], "dev_submit_patch")
             auth = {"run_id": owner["run_id"], "attempt_id": owner["attempt_id"], "session_token": one}
+            empty_resume = await client.call_tool("dev_resume", auth)
+            self.assertTrue(empty_resume.is_error)
+            self.assertIn("dev_submit_patch", empty_resume.content[0].text)
+            claimed_state = {**selected, "expected_status": "in_progress", "expected_assignee": owner["agent_id"]}
+            self.assertTrue((await client.call_tool("dev_task_update", {
+                **claimed_state, "session_token": two, "status": "open",
+            })).is_error)
+            self.assertTrue((await client.call_tool("dev_task_complete", {
+                **claimed_state, "session_token": one, "reason": "No verified evidence",
+            })).is_error)
             saved = unwrap(await client.call_tool("dev_handoff", {
                 **auth, "action": "save", "progress": "Draft only", "next_step": "Run tests", "patch": PATCH,
             }))
@@ -315,6 +347,23 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "patch": PATCH,
                 }))
             self.assertEqual(submitted["status"], "verified", submitted)
+            task_ref = {"target": task_id, "workspace_id": workspace_id}
+            bead_view = unwrap(await client.call_tool("dev_context", task_ref))
+            self.assertEqual(bead_view["task"]["status"], "in_progress")
+            self.assertEqual(bead_view["run"]["id"], run_id)
+            self.assertEqual(bead_view["handoff"]["stage"], "needs_review")
+            self.assertEqual(bead_view["handoff"]["tool"], "dev_review")
+            self.assertNotIn(token, repr(bead_view))
+            search = unwrap(await client.call_tool("dev_task_search", {
+                "workspace_id": workspace_id, "query": task_id, "brief": True,
+            }))
+            self.assertEqual([(row["id"], row["run"]) for row in search], [
+                (task_id, {"id": run_id, "status": "verified"}),
+            ])
+            async with Client(create_server(read_only=True)) as observer:
+                limited = unwrap(await observer.call_tool("dev_context", task_ref))["handoff"]
+                self.assertEqual(limited["stage"], "needs_review")
+                self.assertEqual(limited["tool"], "dev_results")
             automatic = unwrap(await client.call_tool("dev_handoff", {
                 "run_id": run_id, "attempt_id": token, "action": "read",
             }))
@@ -325,6 +374,27 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }))
             self.assertTrue(renewed["ownership_current"], renewed)
 
+            release = unwrap(await client.call_tool("dev_handoff", {
+                "run_id": run_id, "attempt_id": token, "action": "release",
+                "expected_revision": automatic["revision"], "confirmed": True,
+            }))
+            self.assertTrue(release["released"])
+            released_bead = unwrap(await client.call_tool("dev_context", task_ref))
+            self.assertEqual(released_bead["task"]["status"], "open")
+            self.assertEqual(released_bead["run"]["id"], run_id)
+            self.assertEqual(released_bead["handoff"]["tool"], "dev_claim")
+            self.assertEqual(released_bead["handoff"]["after_claim"], "dev_review")
+            self.assertTrue((await client.call_tool("dev_review", {
+                "run_id": run_id, "attempt_id": token,
+            })).is_error)
+            resumed = unwrap(await client.call_tool("dev_claim", {
+                "task_id": task_id, "workspace_id": workspace_id, "profile_id": "python-tests",
+            }))
+            self.assertEqual(resumed["run_id"], run_id)
+            self.assertEqual(resumed["run_status"], "verified")
+            self.assertNotEqual(resumed["attempt_id"], token)
+            token = resumed["attempt_id"]
+
             with patch("mcp_lab.orchestrator._launch", return_value=SimpleNamespace(
                 stdout=json.dumps({"decision": "approved", "summary": "independent fixture review"}),
                 stderr="", returncode=0,
@@ -334,6 +404,9 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 }))
             self.assertEqual(reviewed["decision"], "approved", reviewed)
             tree = get_run_tree(run_id)
+            approved = unwrap(await client.call_tool("dev_context", task_ref))["handoff"]
+            self.assertEqual(approved["stage"], "needs_publication_approval")
+            self.assertEqual(approved["tool"], "dev_publish_preview")
 
             preview = unwrap(await client.call_tool("dev_publish_preview", {
                 "run_id": run_id,
@@ -370,12 +443,22 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             }))
             self.assertTrue(publication["changed"])
             self.assertEqual(publication["delivery"]["tree"], tree)
+            delivered = unwrap(await client.call_tool("dev_context", task_ref))["handoff"]
+            self.assertEqual(delivered["stage"], "pr_recorded")
+            self.assertEqual(delivered["tool"], "dev_results")
+            self.assertIn("CI", delivered["external_check"])
+            self.assertIsNone(delivered["merged"])
 
             completed = unwrap(await client.call_tool("dev_complete", {
                 "run_id": run_id, "attempt_id": token,
             }))
             self.assertEqual(completed["status"], "verified", completed)
             self.assertEqual(completed["beads_outcome"]["task_id"], task_id)
+            closed_view = unwrap(await client.call_tool("dev_context", task_ref))
+            self.assertEqual(closed_view["task"]["status"], "closed")
+            self.assertEqual(closed_view["run"]["id"], run_id)
+            self.assertEqual(closed_view["handoff"]["stage"], "closed")
+            self.assertEqual(closed_view["handoff"]["tool"], "dev_results")
 
             # The real Beads store confirms the CAS close.
             shown = json.loads(bd("show", task_id, "--json", "--brief-deps"))[0]

@@ -27,6 +27,14 @@ returned contexts.
 - **THEN** MCP Lab reports queued and running counts, active workers,
   detected capacity and recent runs without reading raw artifacts
 
+#### Scenario: An agent continues the same Beads task after verification
+
+- **WHEN** an agent finds the original Beads task and reads its context
+  after a check completes
+- **THEN** the context reports the linked run and its next safe step without
+  creating a task, changing the native status or renewing its ownership
+- **AND** passing a check is not review, publication, merge or completion
+
 #### Scenario: Objective completion
 
 - **WHEN** an agent completes a run whose verification and approved review
