@@ -8,6 +8,7 @@ on:
       - "src/mcp_lab/**"
       - "pyproject.toml"
       - "uv.lock"
+      - "versions/components.lock.json"
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,6 +50,7 @@ jobs:
             https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz \
             -o "$MCP_LAB_OPENSPEC_ARCHIVE"
           python check.py
-          for oracle in check_*.py gen_project_unicode.py; do
+          for oracle in check_*.py; do
             python "$oracle"
           done
+          python gen_project_unicode.py --check
