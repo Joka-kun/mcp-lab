@@ -397,13 +397,13 @@ def _artifact_target(
     if artifact in {"proposal", "design", "tasks"}:
         if capability is not None:
             raise OpenSpecError("capability is valid only for a spec_delta artifact")
-        return ("openspec", "changes", name), f"{artifact}.md", f"openspec/changes/{name}/{artifact}.md"
+        return (), f"{artifact}.md", f"openspec/changes/{name}/{artifact}.md"
     if artifact == "spec_delta":
         if capability is None:
             raise OpenSpecError("spec_delta requires a lowercase kebab-case capability")
         cap = _validate_item_name(capability)
         return (
-            ("openspec", "changes", name, "specs", cap),
+            ("specs", cap),
             "spec.md",
             f"openspec/changes/{name}/specs/{cap}/spec.md",
         )
@@ -431,19 +431,42 @@ def _open_child_directory(parent_fd: int, name: str, *, create: bool = False) ->
         raise OpenSpecError(f"OpenSpec directory is unsafe: {name}") from exc
 
 
-def _open_artifact_parent(root: Path, parts: tuple[str, ...], *, create_tail: bool) -> int:
+def _verify_write_directory(fd: int, expected: Path) -> None:
+    """Detect a moved directory without redirecting the write away from its descriptor."""
+    error = "OpenSpec artifact directory changed during write; retry from a fresh read"
+    try:
+        matches = os.path.samestat(os.fstat(fd), expected.lstat())
+    except OSError as exc:
+        raise OpenSpecError(error) from exc
+    if not matches:
+        raise OpenSpecError(error)
+
+
+def _open_artifact_parent(
+    root: Path, change: str, tail: tuple[str, ...] = (), *, create_tail: bool = False,
+) -> int:
+    """Validate change metadata on the same descriptor used to reach the artifact."""
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         current = os.open(root, flags)
     except OSError as exc:
         raise OpenSpecError("registered OpenSpec workspace is not a real directory") from exc
     try:
-        for index, part in enumerate(parts):
-            next_fd = _open_child_directory(
-                current,
-                part,
-                create=create_tail and index >= len(parts) - 2,
-            )
+        for part in ("openspec", "changes", _validate_item_name(change)):
+            next_fd = _open_child_directory(current, part)
+            os.close(current)
+            current = next_fd
+        metadata = _read_at(current, ".openspec.yaml")
+        if metadata is None:
+            raise OpenSpecError("selected directory is not a native OpenSpec change")
+        try:
+            metadata.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise OpenSpecError("OpenSpec change metadata is not UTF-8") from exc
+        if create_tail:
+            _verify_write_directory(current, root / "openspec" / "changes" / change)
+        for part in tail:
+            next_fd = _open_child_directory(current, part, create=create_tail)
             os.close(current)
             current = next_fd
         return current
@@ -506,19 +529,7 @@ def _artifact_lock(root: Path, relative_path: str):
 
 
 def _validate_change_directory(root: Path, change: str) -> None:
-    parent_fd = _open_artifact_parent(
-        root, ("openspec", "changes", _validate_item_name(change)), create_tail=False,
-    )
-    try:
-        metadata = _read_at(parent_fd, ".openspec.yaml")
-        if metadata is None:
-            raise OpenSpecError("selected directory is not a native OpenSpec change")
-        try:
-            metadata.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise OpenSpecError("OpenSpec change metadata is not UTF-8") from exc
-    finally:
-        os.close(parent_fd)
+    os.close(_open_artifact_parent(root, change))
 
 
 @guarded_operation
@@ -531,9 +542,8 @@ def read_artifact(
 ) -> dict[str, object]:
     """Read one allowlisted OpenSpec artifact without following filesystem links."""
     root = _workspace_root(workspace_id)
-    parts, filename, relative = _artifact_target(change, artifact, capability)
-    _validate_change_directory(root, change)
-    parent_fd = _open_artifact_parent(root, parts, create_tail=False)
+    tail, filename, relative = _artifact_target(change, artifact, capability)
+    parent_fd = _open_artifact_parent(root, change, tail)
     try:
         data = _read_at(parent_fd, filename)
     finally:
@@ -570,7 +580,7 @@ def write_artifact(
 ) -> dict[str, object]:
     """Atomically create/update one allowlisted artifact with SHA-256 compare-and-swap."""
     source = _source_root(workspace_id)
-    parts, filename, relative = _artifact_target(change, artifact, capability)
+    tail, filename, relative = _artifact_target(change, artifact, capability)
     if not isinstance(content, str) or not content.strip():
         raise OpenSpecError("OpenSpec artifact content must be non-empty UTF-8 text")
     try:
@@ -595,12 +605,7 @@ def write_artifact(
         root = _select(workspace_id, source)
         if root is None:
             raise OpenSpecError("OpenSpec is not initialized", code="metadata_missing")
-        _validate_change_directory(root, change)
-        parent_fd = _open_artifact_parent(
-            root,
-            parts,
-            create_tail=(artifact == "spec_delta"),
-        )
+        parent_fd = _open_artifact_parent(root, change, tail, create_tail=(artifact == "spec_delta"))
         temporary_name = f".mcp-lab-{secrets.token_hex(12)}.tmp"
         temporary_fd = None
         try:
@@ -629,6 +634,7 @@ def write_artifact(
             latest_sha = hashlib.sha256(latest).hexdigest() if latest is not None else None
             if latest_sha != expected_sha256:
                 raise OpenSpecError("OpenSpec artifact changed during write; retry from a fresh read")
+            _verify_write_directory(parent_fd, (root / relative).parent)
             os.replace(
                 temporary_name,
                 filename,
