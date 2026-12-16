@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from catalog_parity import PROFILES, stdio
+from catalog_parity import PORTED_TOOLS, PROFILES, stdio
 from check import CORE, RUST, SNAPSHOT, call_params, git, server
 from mcp_lab.state import register_workspace
 
@@ -183,7 +183,7 @@ class ProjectCatalogParity(unittest.TestCase):
     def exercise(self, command, kind, env, database, profile, paths, heads, existing_id):
         transcript = []
         with server(kind, env, command, stderr=subprocess.DEVNULL) as (session, info):
-            self.assertEqual(info["tools"], 89 if kind == "core" else 12)
+            self.assertEqual(info["tools"], 89 if kind == "core" else len(PORTED_TOOLS))
 
             def record(name, arguments=None, *, failed=False):
                 reply = call(session, name, arguments)

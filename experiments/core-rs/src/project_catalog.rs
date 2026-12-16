@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -307,54 +307,52 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
     let gitdir = root.subdir(".git")?;
     let anchor = git_root(path_value, &gitdir, true, GIT_TIMEOUT)?;
 
-    let mut db = fixture.database_for_attachment()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current = fixture
-        .workspace_directory(path_value)?
-        .ok_or("fixture Git root disappeared")?;
-    if !root.same_directory(&current)? || !gitdir.same_directory(&current.subdir(".git")?)? {
-        return Err("fixture Git root changed during attachment".into());
-    }
-    let existing: Option<String> = tx
-        .query_row(
-            "SELECT id FROM workspaces WHERE root_path = ?1",
-            [&path],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let workspace_id = match existing {
-        Some(id) => id,
-        None => {
-            let id = Uuid::new_v4().to_string();
-            tx.execute(
-                "INSERT INTO workspaces(id, name, name_key, root_path, created_at)
-                 VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))",
-                params![id, display_name, name_key, path],
-            )?;
-            id
+    fixture.write(|tx| {
+        let current = fixture
+            .workspace_directory(path_value)?
+            .ok_or("fixture Git root disappeared")?;
+        if !root.same_directory(&current)? || !gitdir.same_directory(&current.subdir(".git")?)? {
+            return Err("fixture Git root changed during attachment".into());
         }
-    };
-    if let Some(anchor) = anchor {
-        tx.execute(
-            "INSERT INTO workspace_bindings(workspace_id, git_anchor) VALUES (?1, ?2)
-             ON CONFLICT(workspace_id) DO UPDATE SET git_anchor = excluded.git_anchor
-             WHERE git_anchor IS NULL",
-            params![workspace_id, anchor],
-        )?;
-    }
-    let attached = match project_for_workspace(&tx, &workspace_id)? {
-        Some(project) if fold(&project.name) == name_key => project,
-        Some(_) => return Err("project attachment conflicts with an existing binding".into()),
-        None => {
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT id FROM workspaces WHERE root_path = ?1",
+                [&path],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let workspace_id = match existing {
+            Some(id) => id,
+            None => {
+                let id = Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO workspaces(id, name, name_key, root_path, created_at)
+                     VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))",
+                    params![id, display_name, name_key, path],
+                )?;
+                id
+            }
+        };
+        if let Some(anchor) = anchor {
             tx.execute(
-                "INSERT INTO projects(id, name, workspace_id, repository, remote) VALUES (?1, ?2, ?3, NULL, NULL)",
-                params![Uuid::new_v4().to_string(), display_name, workspace_id],
+                "INSERT INTO workspace_bindings(workspace_id, git_anchor) VALUES (?1, ?2)
+                 ON CONFLICT(workspace_id) DO UPDATE SET git_anchor = excluded.git_anchor
+                 WHERE git_anchor IS NULL",
+                params![workspace_id, anchor],
             )?;
-            project_for_workspace(&tx, &workspace_id)?
-                .ok_or("fixture attachment was not recorded")?
         }
-    };
-    let payload = Payload::object(attached)?;
-    tx.commit()?;
-    Ok(payload)
+        let attached = match project_for_workspace(tx, &workspace_id)? {
+            Some(project) if fold(&project.name) == name_key => project,
+            Some(_) => return Err("project attachment conflicts with an existing binding".into()),
+            None => {
+                tx.execute(
+                    "INSERT INTO projects(id, name, workspace_id, repository, remote) VALUES (?1, ?2, ?3, NULL, NULL)",
+                    params![Uuid::new_v4().to_string(), display_name, workspace_id],
+                )?;
+                project_for_workspace(tx, &workspace_id)?
+                    .ok_or("fixture attachment was not recorded")?
+            }
+        };
+        Payload::object(attached)
+    })
 }

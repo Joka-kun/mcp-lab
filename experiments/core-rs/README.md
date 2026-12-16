@@ -1,8 +1,8 @@
-# Rust: 12 инструментов MCP stdio на фикстуре
+# Rust: 13 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
-`workspace_migration_status`, `project_list`, `project_discover`, `project_attach`,
+`workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
 `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`, `developer_skills_list` и
 `developer_skill_read`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
@@ -17,6 +17,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/catalog_parity.py
 .venv/bin/python experiments/core-rs/check.py -v
 .venv/bin/python experiments/core-rs/check_migration_receipt.py -v
+.venv/bin/python experiments/core-rs/check_workspace_rename.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
 # Только для отдельной квалификации нативных чтений на Linux amd64:
@@ -105,6 +106,16 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   Сравнение прямо по MCP исключает только заново созданные UUID и отметки UTC
   после проверки их формата. NFC и full casefold сверены с Unicode 15
   штатной Python 3.12; таблица проверяется `gen_project_unicode.py --check`.
+- `workspace_rename` доступен только в `full` на той же явно writable v10
+  фикстуре. Отказ в `read_only`, `project_management` и без opt-in происходит
+  до разбора аргументов и открытия фикстуры. Rename не читает путь workspace и
+  не запускает Git. Смена имени требует точного текущего `confirm_name`; как в
+  Python, повтор того же нормализованного имени требует непустого подтверждения,
+  но не сверяет его. Если метка привязанного проекта точно совпадала со старым
+  именем, обе строки меняются в общей `BEGIN IMMEDIATE` транзакции. Отличающаяся
+  метка, ID, путь, отметка создания и Git-привязка сохраняются.
+  Проверены Unicode-конфликты, отказ после обновления метки проекта, откат,
+  следующий запуск процесса и фактический отказ профилей до I/O.
 - Общая граница временных файлов находится в `src/fixture.rs`: приватный корень
   открывается без переходов по симлинкам, режим по умолчанию только для чтения.
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
@@ -120,9 +131,10 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `project_list`, второй весь каталог из 15 навыков. Время в мс включает
   stdio и разбор ответа клиентом. RSS в КиБ из /proc сразу после первого
   вызова, не пик. p50 — медиана, p95 — ближайший верхний ранг.
-- Оба стенда замера объявляют 12 инструментов и читают одну и ту же фикстуру.
-  Вспомогательный Python не объявляет смену каталога и не повторяет часть
-  дополнительных проверок Rust. Полный Python Core используется как эталон
+- Оба стенда читают одну и ту же фикстуру. Rust объявляет 13 инструментов;
+  контрольный Python сохраняет прежние 12 (без операции `workspace_rename`),
+  не объявляет смену каталога и не повторяет часть дополнительных проверок Rust.
+  Поэтому каталог замера не равноразмерен. Полный Python Core используется как эталон
   ответа; в skill-тесте его неизменённый читатель направлен на временную копию.
   Брокер, фоновые исполнители и живое состояние не тестируются, цифры не
   характеризуют ускорение всего Core.
@@ -141,7 +153,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 
 | Домен | Python | Rust на фикстуре | Осталось |
 | --- | ---: | ---: | ---: |
-| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 6 | 18 |
+| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 7 | 17 |
 | Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 0 | 20 |
 | `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
 | `openspec_*`: нативные чтения, записи и валидация | 8 | 4 | 4 |
@@ -150,15 +162,16 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
 | `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
 | `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **12** | **77** |
+| **Всего** | **89** | **13** | **76** |
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 
 1. Полное сравнение с Python из целевого main: `initialize`, capabilities,
    уведомления, 89 имён, схемы и ответы, в том числе ошибки и операции записи.
    Одинаковое объявление инструментов во всех профилях не заменяет проверку
-   запретов во время вызова. Нужны разрешённый `project_attach` и отказ в каждой
-   недоступной операции; подтверждения и повторы проверяются отдельно.
+   запретов во время вызова. Например, `project_management` разрешает
+   `project_attach`, но не `workspace_rename`. Подтверждения и повторы
+   проверяются отдельно.
 2. Запуск кандидата штатным Compose/stdio-маршрутом, в том числе через настроенный
    Tunnel на тестовом стенде. Проверить работу с реальным Broker по Unix socket,
    Beads и другими закреплёнными компонентами, ограничения воркеров, таймауты

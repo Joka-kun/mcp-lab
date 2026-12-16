@@ -38,10 +38,11 @@ enum FixtureTool {
     OpenSpecNative(openspec_native::Tool),
     ProjectDiscover,
     ProjectAttach,
+    WorkspaceRename,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 12] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 13] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -62,6 +63,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 12] = [
             read: migration_receipt::status,
         },
         "Error executing tool workspace_migration_status",
+    ),
+    (
+        include_str!("../workspace_rename.json"),
+        FixtureTool::WorkspaceRename,
+        "Error executing tool workspace_rename",
     ),
     (
         include_str!("../project_list.json"),
@@ -184,7 +190,7 @@ impl ServerHandler for Spike {
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Experimental MCP on private fixtures only; attachment requires explicit fixture write access.")
+        .with_instructions("Experimental MCP on private fixtures only; writes require explicit fixture write access.")
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -215,15 +221,20 @@ impl ServerHandler for Spike {
         } = *self
             .entry(&params.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        let dir = self.dir.clone();
         let writable = self.writable;
+        let permitted = match read {
+            FixtureTool::ProjectAttach => writable && self.profile != Profile::ReadOnly,
+            FixtureTool::WorkspaceRename => writable && self.profile == Profile::Full,
+            _ => true,
+        };
+        // Permission must be checked before processing arguments or touching the fixture.
+        if !permitted {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+        }
+        let dir = self.dir.clone();
         let task = match read {
             FixtureTool::ProjectDiscover | FixtureTool::ProjectAttach => {
                 let attach = matches!(read, FixtureTool::ProjectAttach);
-                if attach && (!writable || self.profile == Profile::ReadOnly) {
-                    // Enforce the profile before parsing input or opening a directory, Git or DB.
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
-                }
                 let keys: &[&str] = if attach {
                     &["name", "path"]
                 } else {
@@ -245,6 +256,22 @@ impl ServerHandler for Spike {
                         let request = serde_json::from_value(params)?;
                         project_catalog::discover(&Fixture::open(&dir, writable)?, &request)
                     }
+                })
+            }
+            FixtureTool::WorkspaceRename => {
+                let args = params.arguments.unwrap_or_default();
+                if args
+                    .keys()
+                    .any(|key| !inventory::RENAME_ARGUMENTS.contains(&key.as_str()))
+                {
+                    return Err(ErrorData::invalid_params(
+                        "workspace_rename accepts only declared arguments",
+                        None,
+                    ));
+                }
+                tokio::task::spawn_blocking(move || {
+                    let request = serde_json::from_value(serde_json::Value::Object(args))?;
+                    inventory::workspace_rename(&Fixture::open(&dir, writable)?, &request)
                 })
             }
             FixtureTool::NoArgs(read) => {

@@ -140,11 +140,14 @@ def server(kind, env, command=None, *, stderr=None):
         session.send("notifications/initialized", {})
         tools = session.list_tools()
         listed = perf_counter_ns()
-        if any(tools.get(name) != descriptor for name, descriptor in TOOLS.items()):
+        # Keep new writes out of the small Python timing control. The real
+        # server is used for descriptor and call parity of workspace_rename.
+        expected = TOOLS if kind != "python" else {k: v for k, v in TOOLS.items() if k != "workspace_rename"}
+        if any(tools.get(name) != descriptor for name, descriptor in expected.items()):
             raise AssertionError("inventory tool descriptor drift")
-        if [name for name in tools if name in TOOLS] != list(TOOLS):
+        if [name for name in tools if name in expected] != list(expected):
             raise AssertionError("inventory tool order drift")
-        if kind != "core" and len(tools) != len(TOOLS):
+        if kind != "core" and len(tools) != len(expected):
             raise AssertionError("unexpected tool surface")
         if kind != "python" and not session.list_changed:
             raise AssertionError("missing listChanged capability")

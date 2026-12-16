@@ -11,7 +11,7 @@ use std::{
 };
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use rustix::{
     fs::{AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, statat},
     io::Errno,
@@ -162,11 +162,18 @@ impl<'a> Fixture<'a> {
         Ok(db)
     }
 
-    pub(super) fn database_for_attachment(&self) -> Result<Connection, Failure> {
+    pub(super) fn write<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         if !self.writable {
             return Err("writable fixture was not explicitly selected".into());
         }
-        self.open_writable_database(true)
+        let mut db = self.open_writable_database(true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = operation(&tx)?;
+        tx.commit()?;
+        Ok(result)
     }
 
     // Only the distinct, pre-created fixture DB is allowed. No creation,
