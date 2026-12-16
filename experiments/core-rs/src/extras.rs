@@ -15,6 +15,16 @@ impl std::fmt::Display for ReceiptAbsent {
 }
 
 impl std::error::Error for ReceiptAbsent {}
+#[derive(Debug)]
+pub(super) struct OptInRequired;
+
+impl std::fmt::Display for OptInRequired {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("closed synthetic worktree opt-in is required")
+    }
+}
+
+impl std::error::Error for OptInRequired {}
 use std::{
     fmt::Write as _,
     fs,
@@ -378,6 +388,20 @@ fn resolve_repo(fixture: &Fixture<'_>, value: &str) -> Result<Repo, Failure> {
     })
 }
 
+const REMOTE_CONFIG: &str = r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$";
+const MAX_EFFECTIVE_LOOKUPS: usize = 16;
+const EFFECTIVE_LOOKUP_SECONDS: Duration = Duration::from_secs(3);
+
+fn remote_name_ok(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 256
+        && (bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'))
+}
+
 fn list_remotes(repo: &Repo) -> Result<Vec<serde_json::Value>, Failure> {
     let snapshot = git_run(
         &repo.root,
@@ -385,8 +409,9 @@ fn list_remotes(repo: &Repo) -> Result<Vec<serde_json::Value>, Failure> {
         &[
             "config",
             "--null",
+            "--includes",
             "--get-regexp",
-            r"^remote\..*\.(url|pushurl)$",
+            REMOTE_CONFIG,
         ],
     )?;
     if snapshot.returncode == 1 && snapshot.stdout.is_empty() && snapshot.stderr.is_empty() {
@@ -397,48 +422,142 @@ fn list_remotes(repo: &Repo) -> Result<Vec<serde_json::Value>, Failure> {
     }
     let mut remotes: std::collections::BTreeMap<String, (Vec<String>, Vec<String>)> =
         std::collections::BTreeMap::new();
+    let mut rewrite_prefixes: Vec<String> = Vec::new();
     for record in snapshot.stdout[..snapshot.stdout.len() - 1].split('\0') {
         let Some((key, value)) = record.split_once('\n') else {
+            // A selected key without a value cannot opt in to the fast path.
+            rewrite_prefixes.push(String::new());
             continue;
         };
-        let Some(rest) = key.strip_prefix("remote.") else {
-            continue;
-        };
-        let Some((name, field)) = rest.rsplit_once('.') else {
-            continue;
-        };
-        if !matches!(field, "url" | "pushurl")
-            || name.is_empty()
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
-        {
-            continue;
-        }
-        let (fetch, push) = remotes.entry(name.into()).or_default();
-        if field == "url" {
-            fetch.push(value.into());
+        if let Some(rest) = key.strip_prefix("remote.") {
+            let Some((name, field)) = rest.rsplit_once('.') else {
+                continue;
+            };
+            if !matches!(field, "url" | "pushurl") || !remote_name_ok(name) {
+                continue;
+            }
+            let (fetch, push) = remotes.entry(name.into()).or_default();
+            if field == "url" {
+                fetch.push(value.into());
+            } else {
+                push.push(value.into());
+            }
         } else {
-            push.push(value.into());
+            let known = key.starts_with("url.")
+                && (key.ends_with(".insteadof") || key.ends_with(".pushinsteadof"));
+            rewrite_prefixes.push(if known { value.into() } else { String::new() });
         }
     }
+    let deadline = std::time::Instant::now() + EFFECTIVE_LOOKUP_SECONDS;
+    let mut probes = 0usize;
+    let mut effective = |name: &str, push: bool| -> String {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if probes >= MAX_EFFECTIVE_LOOKUPS || remaining.is_zero() {
+            return REDACTED.into();
+        }
+        probes += 1;
+        let mut command = fixture_git_command(&repo.root, &repo.gitdir, None);
+        let Ok(mut command) = command else {
+            return REDACTED.into();
+        };
+        command.arg("remote").arg("get-url");
+        if push {
+            command.arg("--push");
+        }
+        command.args(["--", name]);
+        let Ok(result) = bounded(
+            &mut command,
+            &[repo.gitdir.fd()],
+            remaining.min(Duration::from_secs(1)),
+            GIT_OUTPUT,
+        ) else {
+            return REDACTED.into();
+        };
+        if result.returncode != 0 || !result.stdout.ends_with('\n') {
+            return REDACTED.into();
+        }
+        redact_url(&result.stdout[..result.stdout.len() - 1])
+    };
     let mut output = Vec::new();
     for (name, (fetch, push)) in remotes.into_iter().take(MAX_DISPLAY_REMOTES) {
-        let fetch_url = fetch
-            .first()
-            .map(|u| redact_url(u))
-            .unwrap_or_else(|| REDACTED.into());
-        let push_url = push
-            .first()
-            .or_else(|| fetch.first())
-            .map(|u| redact_url(u))
-            .unwrap_or_else(|| REDACTED.into());
+        let no_rewrite = fetch.len() == 1
+            && !fetch[0].is_empty()
+            && push.len() <= 1
+            && push.iter().all(|url| !url.is_empty())
+            && !fetch.iter().chain(push.iter()).any(|url| {
+                rewrite_prefixes
+                    .iter()
+                    .any(|prefix| url.starts_with(prefix.as_str()))
+            });
+        let (fetch_url, push_url) = if no_rewrite {
+            (
+                redact_url(&fetch[0]),
+                redact_url(push.first().unwrap_or(&fetch[0])),
+            )
+        } else {
+            (effective(&name, false), effective(&name, true))
+        };
         output
             .push(serde_json::json!({"name": name, "fetch_url": fetch_url, "push_url": push_url}));
     }
     Ok(output)
 }
 
+// A registered workspace must be the sole Git root of its subtree: no nested
+// repository may live inside the selected worktree.
+const MAX_NESTED_SCAN: usize = 65_536;
+
+pub(super) fn nested_repository(root: &Path) -> bool {
+    let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(dir) = pending.pop() {
+        visited += 1;
+        if visited > MAX_NESTED_SCAN {
+            return false;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name() == ".git" {
+                if dir != root {
+                    return true;
+                }
+                continue;
+            }
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_file() {
+                    if metadata.nlink() > 1 || metadata.len() > 32 * 1024 * 1024 {
+                        return true;
+                    }
+                } else if metadata.is_dir() {
+                    pending.push(entry.path());
+                }
+            }
+        }
+    }
+    false
+}
+
+// Mirror Python inspect_source: sum regular files under .git recursively.
+fn repository_bytes(root: &Path) -> u64 {
+    let mut size: u64 = 0;
+    let mut pending: Vec<PathBuf> = vec![root.join(".git")];
+    while let Some(dir) = pending.pop() {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if let Ok(metadata) = entry.metadata() {
+                    if metadata.is_file() {
+                        size = size.saturating_add(metadata.len());
+                    } else if metadata.is_dir() {
+                        pending.push(entry.path());
+                    }
+                }
+            }
+        }
+    }
+    size
+}
 struct Scratch {
     path: PathBuf,
     gitdir: Directory,
@@ -901,6 +1020,15 @@ pub(super) fn project_git_inspect(
     workspace_id: &str,
 ) -> Result<Payload, Failure> {
     let repo = resolve_repo(fixture, workspace_id)?;
+    if nested_repository(&repo.root) {
+        return Err("registered workspace is not the sole Git repository root".into());
+    }
+    let scope = crate::project_catalog::registered_git(fixture, workspace_id)?;
+    scope.check_status_config(GIT_TIMEOUT)?;
+    let index = git_checked(&repo.root, &repo.gitdir, &["ls-files", "--stage"])?;
+    if index.lines().any(|line| line.starts_with("160000 ")) {
+        return Err("registered workspace contains a nested Git repository".into());
+    }
     let facts = git_checked(
         &repo.root,
         &repo.gitdir,
@@ -926,7 +1054,13 @@ pub(super) fn project_git_inspect(
     let status = git_checked(
         &repo.root,
         &repo.gitdir,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+        ],
     )?;
     let commits = git_checked(
         &repo.root,
@@ -941,23 +1075,14 @@ pub(super) fn project_git_inspect(
     .split_whitespace()
     .map(str::to_owned)
     .collect();
-    let mut size: u64 = 0;
-    if let Ok(entries) = fs::read_dir(repo.root.join(".git")) {
-        for entry in entries.flatten() {
-            if let Ok(metadata) = entry.metadata()
-                && metadata.is_file()
-            {
-                size = size.saturating_add(metadata.len());
-            }
-        }
-    }
+    let size = repository_bytes(&repo.root);
     Payload::object(serde_json::json!({
         "workspace_id": repo.id,
         "path": repo.root.display().to_string(),
         "head_sha": revision,
         "branch": branch,
         "dirty": !status.is_empty(),
-        "commit_count": commits.trim().parse::<i64>().ok(),
+        "commit_count": commits.trim().parse::<i64>().ok().filter(|_| commits.trim().bytes().all(|b| b.is_ascii_digit())),
         "root_commits": roots,
         "object_format": object_format.trim(),
         "repository_bytes": size,

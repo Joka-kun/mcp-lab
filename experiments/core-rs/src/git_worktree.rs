@@ -139,7 +139,15 @@ pub(super) fn git_status(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Pa
             GIT_FAILED
         }
     })?;
+    if crate::extras::nested_repository(&repository.path) {
+        return Err(GIT_FAILED.into());
+    }
     // _workspace(workspace_id, include_branch=True): toplevel, HEAD, branch.
+    repository.check_status_config(std::time::Duration::from_secs(60))?;
+    let index = git(&repository, &["ls-files", "--stage"], MAX_IDENTITY, false)?;
+    if index.lines().any(|line| line.starts_with("160000 ")) {
+        return Err(GIT_FAILED.into());
+    }
     let identity = git(
         &repository,
         &[

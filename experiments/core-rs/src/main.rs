@@ -1566,6 +1566,11 @@ impl ServerHandler for Spike {
                 })
             }
             FixtureTool::ProjectGitInspect => blocking!(move || {
+                if std::env::var_os("MCP_LAB_SPIKE_WORKTREE_STATUS").as_deref()
+                    != Some(std::ffi::OsStr::new("1"))
+                {
+                    return Err(extras::OptInRequired.into());
+                }
                 let args = params.arguments.unwrap_or_default();
                 let workspace_id = arg_string(&args, "workspace_id")?;
                 extras::project_git_inspect(&Fixture::open(&dir, writable)?, &workspace_id)
@@ -1774,6 +1779,8 @@ impl ServerHandler for Spike {
                         "workspace_migration_rollback requires a recorded migration",
                         None,
                     ));
+                } else if let Some(domain) = error.downcast_ref::<extras::OptInRequired>() {
+                    format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<dev_queue::QueueError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<test_profiles::ProfileError>() {

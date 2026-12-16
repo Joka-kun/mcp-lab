@@ -158,13 +158,13 @@ pub(super) fn dev_git_status(
     fixture: &Fixture<'_>,
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Payload, Failure> {
-    let workspace_id = str_arg(args, "workspace_id")?;
-    check_workspace_id(workspace_id)?;
     if std::env::var_os("MCP_LAB_SPIKE_WORKTREE_STATUS").as_deref()
         != Some(std::ffi::OsStr::new("1"))
     {
-        return Err("closed synthetic worktree opt-in is required".into());
+        return Err(crate::extras::OptInRequired.into());
     }
+    let workspace_id = str_arg(args, "workspace_id")?;
+    check_workspace_id(workspace_id)?;
     git_worktree::git_status(fixture, workspace_id)
 }
 
