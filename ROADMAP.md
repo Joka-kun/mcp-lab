@@ -79,6 +79,8 @@ private operator journal holds deployment receipts and rollback details.
 
 - [x] Prepare the Scout runtime only when a native coverage or graph query
   will run; status-only requests still check the binary, receipt and Git.
+- [x] Skip unused diff statistics in workspace orientation while
+  retaining exact Git freshness and Scout coverage checks.
 - [x] Reuse the validated change directory for OpenSpec artifact reads and
   writes, including spec deltas, and reject a moved destination before write.
 
