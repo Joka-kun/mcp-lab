@@ -654,7 +654,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         )
                         self.assertEqual(unwrap_result(outcome), {"status": "verified"})
                         results.assert_called_once_with(
-                            "r1", principal=principal,
+                            "r1", principal=principal, can_write=True,
                         )
 
                         depth = await client.call_tool("dev_queue", {})

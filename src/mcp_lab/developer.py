@@ -896,7 +896,7 @@ def run_context(
         if text_field is not None or text_offset != 0 or text_limit != 2000:
             raise ValueError("task text pagination requires a Beads task ID")
         run_id = _validate_run(target)
-        run = get_run(run_id)
+        run = get_run(run_id, read_only=not can_write)
         request = str(run.get("request") or "")
         return {
             "kind": "run",
@@ -1265,16 +1265,16 @@ def record_publication(
 
 
 def run_results(
-    run_id: str, *, principal: str | None = None,
+    run_id: str, *, principal: str | None = None, can_write: bool = True,
 ) -> dict[str, Any]:
     """Execution and review results for one run.
 
-    A pure read: it never refreshes the ownership lease and never discloses
-    the attempt token.
+    Never refresh the ownership lease or disclose the attempt token. Only
+    the full profile can migrate legacy state during lookup.
     """
     _validate_run(run_id)
     _validate_principal(principal)
-    run = get_run(run_id)
+    run = get_run(run_id, read_only=not can_write)
     attempts = run.get("attempts") or []
     review = run.get("review") or {}
     delivery = run.get("delivery") or {}
