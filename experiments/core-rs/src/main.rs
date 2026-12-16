@@ -75,6 +75,7 @@ enum FixtureTool {
     ProjectAttach,
     ProjectGitBranches,
     ProjectGitHistory,
+    ProjectGitValidate,
     WorkspaceRename,
     DevSessionOpen,
     DevResults,
@@ -84,7 +85,7 @@ enum FixtureTool {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 20] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 21] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -135,6 +136,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 20] = [
         include_str!("../project_git_history.json"),
         FixtureTool::ProjectGitHistory,
         "Error executing tool project_git_history",
+    ),
+    (
+        include_str!("../project_git_validate.json"),
+        FixtureTool::ProjectGitValidate,
+        "Error executing tool project_git_validate",
     ),
     (
         include_str!("../dev_test_profiles.json"),
@@ -375,6 +381,11 @@ impl ServerHandler for Spike {
             }
             FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
+            }),
+            FixtureTool::ProjectGitValidate => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = workspace_argument(&args)?;
+                project_catalog::validate(&Fixture::open_rollback_snapshot(&dir)?, workspace_id)
             }),
             FixtureTool::ProjectGitBranches | FixtureTool::ProjectGitHistory => {
                 tokio::task::spawn_blocking(move || {

@@ -229,11 +229,11 @@ fn git_oid(oid: &str) -> bool {
 // Git's legacy line projections are split using Python str.splitlines().
 fn python_git_lines(raw: &str) -> impl Iterator<Item = &str> {
     raw.split(|c| matches!(c, '\n'..='\r' | '\x1c'..='\x1e' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
-        .filter(|line| {
-            !line
-                .trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-                .is_empty()
-        })
+        .filter(|line| !python_git_strip(line).is_empty())
+}
+
+fn python_git_strip(raw: &str) -> &str {
+    raw.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
 }
 
 fn exact_git_fields<const N: usize>(line: &str, separator: char) -> Option<[&str; N]> {
@@ -342,12 +342,11 @@ impl RefKind {
 fn registered_repository(
     fixture: &Fixture<'_>,
     workspace_id: &str,
-) -> Result<(PathBuf, Directory), Failure> {
+) -> Result<(String, PathBuf, Directory), Failure> {
     check_workspace_id(workspace_id)?;
-    let path = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
-        .ok_or("unknown or unavailable registered workspace")?
-        .path;
-    let path = PathBuf::from(checked_path(path)?);
+    let workspace = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
+        .ok_or("unknown or unavailable registered workspace")?;
+    let path = PathBuf::from(checked_path(workspace.path)?);
     let gitdir = fixture_git_directory(fixture, &path)?;
     // History and tracking counts traverse commits: no shared object store,
     // even one named in an otherwise valid fixture's alternates file.
@@ -358,16 +357,76 @@ fn registered_repository(
     }
     // An unborn repository can still be a registered repository root.
     git_root(&path, &gitdir, false, PROJECT_READ_TIMEOUT)?;
-    Ok((path, gitdir))
+    Ok((workspace.id, path, gitdir))
 }
 
 pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
-    let (path, gitdir) = registered_repository(fixture, workspace_id)?;
+    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
     let local = RefKind::Local.read(&path, &gitdir)?;
     let remote = RefKind::Remote.read(&path, &gitdir)?;
     Payload::object(Branches {
         local: RefKind::Local.parse(&local)?,
         remote: RefKind::Remote.parse(&remote)?,
+    })
+}
+
+#[derive(Serialize)]
+struct Validation<'a> {
+    workspace_id: String,
+    head_sha: &'a str,
+    ref_count: usize,
+    integrity: &'static str,
+    integrity_detail: Option<String>,
+    rollback_available: bool,
+}
+
+pub(super) fn validate(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    let (workspace_id, path, gitdir) = registered_repository(fixture, workspace_id)?;
+    let run = |arguments: &[&str], timeout| -> Result<_, Failure> {
+        let mut command = git_command(&path, &gitdir)?;
+        command.args(arguments);
+        bounded(&mut command, &[gitdir.fd()], timeout, PROJECT_READ_OUTPUT)
+            .map_err(|_| "bounded fixture Git validation failed".into())
+    };
+    let revision = run(&["rev-parse", "HEAD"], PROJECT_READ_TIMEOUT)?;
+    let head_sha = python_git_strip(&revision.stdout);
+    if revision.returncode != 0 || !git_oid(head_sha) {
+        return Err("Git did not return a valid HEAD object ID".into());
+    }
+    let refs = run(
+        &["for-each-ref", "--format=%(refname)"],
+        PROJECT_READ_TIMEOUT,
+    )?;
+    if refs.returncode != 0 {
+        return Err("Git did not return repository refs".into());
+    }
+    // The fixed Git command checks reachability in the mounted .git only.
+    // Do not request --lost-found or expose sandbox startup diagnostics.
+    let fsck = run(
+        &["fsck", "--connectivity-only", "--no-dangling"],
+        GIT_TIMEOUT,
+    )?;
+    if fsck.stderr.starts_with("bwrap:") {
+        return Err("fixture Git connectivity check could not run".into());
+    }
+    let healthy = fsck.returncode == 0;
+    let detail = if fsck.stderr.is_empty() {
+        &fsck.stdout
+    } else {
+        &fsck.stderr
+    };
+    let reflog = run(
+        &["rev-parse", "--verify", "--quiet", "HEAD@{1}^{commit}"],
+        PROJECT_READ_TIMEOUT,
+    )?;
+    let previous = python_git_strip(&reflog.stdout);
+    Payload::object(Validation {
+        workspace_id,
+        head_sha,
+        ref_count: python_git_lines(&refs.stdout).count(),
+        integrity: if healthy { "ok" } else { "failed" },
+        integrity_detail: (!healthy).then(|| python_git_strip(detail).chars().take(1000).collect()),
+        rollback_available: reflog.returncode == 0 && git_oid(previous) && previous != head_sha,
     })
 }
 
@@ -478,7 +537,7 @@ pub(super) fn history(
     workspace_id: &str,
     query: HistoryQuery<'_>,
 ) -> Result<Payload, Failure> {
-    let (path, gitdir) = registered_repository(fixture, workspace_id)?;
+    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
     let mut command = git_command(&path, &gitdir)?;
     command
         .args(["log", HISTORY_FORMAT, "--no-merges"])

@@ -1,9 +1,9 @@
-# Rust: 20 инструментов MCP stdio на фикстуре
+# Rust: 21 инструмент MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`project_git_branches`, `project_git_history`, `dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`project_git_branches`, `project_git_history`, `project_git_validate`, `dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -42,6 +42,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 .venv/bin/python experiments/core-rs/check_project_catalog.py -v
 .venv/bin/python experiments/core-rs/check_project_git_branches.py -v
 .venv/bin/python experiments/core-rs/check_project_git_history.py -v
+.venv/bin/python experiments/core-rs/check_project_git_validate.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
@@ -169,6 +170,12 @@ Compose cutover и восстановление реестра вместе с B
   неизвестный путь внутри репозитория может вернуть пустую историю.
   Показываются автор и subject из синтетических коммитов, не данные
   remote; `project_git_remotes` не объявлен.
+- `project_git_validate` через ту же изолированную копию возвращает HEAD,
+  количество refs, результат `git fsck --connectivity-only --no-dangling`
+  и наличие отличного от HEAD коммита в предыдущей записи reflog.
+  Проверка достижимости ограничена 120 с и 512 КиБ; диагностика синтетического
+  Git ограничена 1000 символами. Рабочее дерево не открывается.
+  Это не разрешение на откат и не команда изменения истории.
 - `workspace_rename` доступен только в `full` на той же явно writable v10
   фикстуре. Отказ в `read_only`, `project_management` и без opt-in происходит
   до разбора аргументов и открытия фикстуры. Rename не читает путь workspace и
