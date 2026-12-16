@@ -8,6 +8,7 @@ use std::fs::File;
 use std::{
     io::{Read, Write},
     os::fd::{AsRawFd, OwnedFd},
+    os::unix::fs::MetadataExt,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -17,7 +18,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
     time::timeout,
 };
@@ -45,8 +46,6 @@ const BACKUP_DIR: &str = "backups";
 const BACKUP_ID_PREFIX: &str = "backup-";
 const MANIFEST: &str = "manifest.json";
 const MAX_MANIFEST: u64 = 1024 * 1024;
-#[allow(dead_code)]
-const MAX_COPY_FILE: u64 = 64 * 1024 * 1024;
 // The spike has no absolute state path; restore compares against this stamp.
 const STATE_DIR_STAMP: &str = "/fixture-state";
 const SCHEMA_VERSION: i32 = 10;
@@ -242,14 +241,9 @@ fn resolve_backup(fixture: &Fixture<'_>, reference: &str) -> Result<OwnedFd, Fai
 }
 
 fn read_manifest(bundle: &OwnedFd) -> Result<Map<String, Value>, Failure> {
-    let mut file = File::from(rustix::fs::openat(
-        bundle,
-        MANIFEST,
-        OFlags::RDONLY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
+    let file = open_regular(bundle, MANIFEST)?;
     let mut raw = Vec::new();
-    file.read_to_end(&mut raw)?;
+    file.take(MAX_MANIFEST + 1).read_to_end(&mut raw)?;
     if raw.len() as u64 > MAX_MANIFEST {
         return Err(LabError("backup manifest is oversized").into());
     }
@@ -271,6 +265,36 @@ fn read_manifest(bundle: &OwnedFd) -> Result<Map<String, Value>, Failure> {
     Ok(manifest)
 }
 
+fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure> {
+    let file = File::from(rustix::fs::openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    if !file.metadata()?.is_file() {
+        return Err(LabError("backup entry is not a regular file").into());
+    }
+    Ok(file)
+}
+
+fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 fn inventory(fd: &OwnedFd) -> Result<Map<String, Value>, Failure> {
     let mut records = Map::new();
     for entry in rustix::fs::Dir::read_from(fd)? {
@@ -283,23 +307,14 @@ fn inventory(fd: &OwnedFd) -> Result<Map<String, Value>, Failure> {
             let child = rustix::fs::openat(
                 fd,
                 &name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
             for (key, value) in inventory(&child)? {
                 records.insert(format!("{name}/{key}"), value);
             }
         } else {
-            let mut file = File::from(rustix::fs::openat(
-                fd,
-                &name,
-                OFlags::RDONLY | OFlags::CLOEXEC,
-                Mode::empty(),
-            )?);
-            let mut raw = Vec::new();
-            file.read_to_end(&mut raw)?;
-            let digest = Sha256::digest(&raw);
-            let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            let hex = hash_reader(open_regular(fd, &name)?)?;
             records.insert(name, json!(hex));
         }
     }
@@ -338,7 +353,7 @@ fn copy_tree(
             let child = rustix::fs::openat(
                 source,
                 &name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
             // A restore merges into a live fixture that already holds these dirs.
@@ -346,26 +361,34 @@ fn copy_tree(
             let created = rustix::fs::openat(
                 dest,
                 &name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
             copy_tree(&child, &created, skip)?;
         } else {
-            let mut input = File::from(rustix::fs::openat(
-                source,
-                &name,
-                OFlags::RDONLY | OFlags::CLOEXEC,
-                Mode::empty(),
-            )?);
-            let mut raw = Vec::new();
-            input.read_to_end(&mut raw)?;
+            let mut input = open_regular(source, &name)?;
             let mut output = File::from(rustix::fs::openat(
                 dest,
                 &name,
-                OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC,
+                OFlags::WRONLY
+                    | OFlags::CREATE
+                    | OFlags::NOFOLLOW
+                    | OFlags::NONBLOCK
+                    | OFlags::CLOEXEC,
                 Mode::from_raw_mode(0o600),
             )?);
-            output.write_all(&raw)?;
+            let src = input.metadata()?;
+            let dst = output.metadata()?;
+            if !dst.is_file()
+                || dst.nlink() != 1
+                || (src.dev(), src.ino()) == (dst.dev(), dst.ino())
+            {
+                return Err(
+                    LabError("backup destination is not an independent regular file").into(),
+                );
+            }
+            output.set_len(0)?;
+            std::io::copy(&mut input, &mut output)?;
         }
     }
     Ok(())
@@ -563,7 +586,7 @@ async fn update_call(action: &str, fields: Map<String, Value>) -> Result<Value, 
     let exchange = async {
         writer.write_all(&raw).await?;
         let mut line = Vec::new();
-        tokio::io::BufReader::new(&mut reader)
+        tokio::io::BufReader::new((&mut reader).take((REPLY_LIMIT + 1) as u64))
             .read_until(b'\n', &mut line)
             .await?;
         Ok::<_, Failure>(line)
@@ -692,4 +715,44 @@ pub(super) async fn lab_update_history(args: Map<String, Value>) -> Result<Paylo
         )
         .await?,
     )
+}
+
+#[cfg(test)]
+mod bounded_io_tests {
+    use super::*;
+
+    #[test]
+    fn streaming_hash_matches_reference_across_chunks() {
+        for size in [0, 1, 65535, 65536, 65537, 200000] {
+            let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            let expected: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(hash_reader(bytes.as_slice()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn backup_copy_and_hash_reject_symlink() {
+        let path = std::env::temp_dir().join(format!("mcp-lab-backup-test-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        {
+            let src = path.join("src");
+            let dst = path.join("dst");
+            std::fs::create_dir(&src).unwrap();
+            std::fs::create_dir(&dst).unwrap();
+            std::fs::write(src.join("payload"), vec![42; 200000]).unwrap();
+            let src_fd =
+                rustix::fs::open(&src, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+            let dst_fd =
+                rustix::fs::open(&dst, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
+            copy_tree(&src_fd, &dst_fd, "").unwrap();
+            assert_eq!(inventory(&src_fd).unwrap(), inventory(&dst_fd).unwrap());
+            std::os::unix::fs::symlink(src.join("payload"), src.join("link")).unwrap();
+            assert!(inventory(&src_fd).is_err());
+            assert!(copy_tree(&src_fd, &dst_fd, "").is_err());
+        }
+        std::fs::remove_dir_all(&path).unwrap();
+    }
 }
