@@ -19,6 +19,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_migration_receipt.py -v
 .venv/bin/python experiments/core-rs/check_workspace_rename.py -v
 .venv/bin/python experiments/core-rs/check_workspace_lifecycle.py -v
+.venv/bin/python experiments/core-rs/check_workflow_contract.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
 # Только для отдельной квалификации нативных чтений на Linux amd64:
@@ -126,6 +127,19 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   workspace ID и HEAD. Явная CLI-регистрация по ссылке использует канонический
   путь; MCP attachment по такой ссылке или вне синтетического каталога
   отклоняется без чтения Git. Это проверка границы, не перенос операторской CLI.
+- `check_workflow_contract.py` сравнивает выбранные поля реального Python
+  MCP с тестовой Rust-проекцией закрытой SQLite v10. Проверены ожидающий
+  кандидат, отложенный queued-run, verified с незавершённой публикацией,
+  failed и cancelled. Scoped unfinished-page привязан к workspace, HEAD,
+  view и event watermark; скрытое событие делает старый курсор непригодным.
+  Git-HEAD и сырой `base64`-курсор здесь проверяет Python, Rust получает
+  уже разобранный курсор. Снимок не сообщает живую вместимость Broker.
+  `dev_results`, `dev_queue` и `dev_session_open` не объявлены в Rust:
+  Python `dev_results` проверяется на legacy `run.json` только в профиле
+  `full` и одноразовой базе. После исправления Python нужна отдельная
+  проверка, что `read_only` и `project_management` не создают строки run/event
+  и не меняют каталоги. Этот тест не закрепляет старое поведение ограниченных
+  профилей. Обычная сборка не включает тестовый адаптер.
 - Общая граница временных файлов находится в `src/fixture.rs`: приватный корень
   открывается без переходов по симлинкам, режим по умолчанию только для чтения.
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и

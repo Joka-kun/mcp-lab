@@ -400,3 +400,6 @@ async fn main() -> Result<(), Failure> {
     server.serve(stdio()).await?.waiting().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod workflow_contract;
