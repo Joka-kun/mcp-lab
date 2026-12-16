@@ -1339,6 +1339,10 @@ def work_queue(
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
                     skipped: OrderedDict[str, None] = OrderedDict()
+                    # Budgets are stable within a dispatch cycle; memoize per
+                    # run so deferred runs are not reloaded from SQLite every
+                    # cycle.
+                    budget_memo: dict[str, tuple[int, float]] = {}
                     while not stopping:
                         if len(active) >= fd_slots or (desired and len(active) >= desired):
                             break
@@ -1370,7 +1374,7 @@ def work_queue(
                             break
                         if run_id in skipped or run_id in active or run_id in rejected:
                             continue
-                        budget, cpus = _run_budgets(run_id)
+                        budget, cpus = budget_memo.setdefault(run_id, _run_budgets(run_id))
                         if _impossible_budget(hard_limits, budget, cpus) is not None:
                             try:
                                 if _fail_impossible_queued(run_id):

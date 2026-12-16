@@ -22,7 +22,7 @@ from typing import Iterator
 
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 _DATABASE_NAME = "state.sqlite3"
-_SCHEMA_VERSION = 9
+_SCHEMA_VERSION = 10
 _MAX_WORKSPACE_NAME = 80
 WORKFLOW_SCRATCH = "workflow-scratch"
 _ANY_COMPONENT_STATE = object()
@@ -458,6 +458,26 @@ def _open_database() -> sqlite3.Connection:
                 )
                 connection.execute("PRAGMA user_version = 9")
                 version = 9
+            if 0 <= version < 10:
+                # dev_queue and unregister-preview scan workflow_runs by
+                # workspace and join workflow_events by run_id; both were
+                # full scans. These additive indexes turn them into seeks.
+                def _has_table(name: str) -> bool:
+                    return connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,),
+                    ).fetchone() is not None
+                if _has_table("workflow_runs"):
+                    connection.execute(
+                        """CREATE INDEX IF NOT EXISTS workflow_runs_workspace ON workflow_runs(
+                               json_extract(payload, '$.workspace_id')
+                           ) WHERE json_extract(payload, '$.workspace_id') IS NOT NULL"""
+                    )
+                if _has_table("workflow_events"):
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS workflow_events_run ON workflow_events(run_id, sequence)"
+                    )
+                connection.execute("PRAGMA user_version = 10")
+                version = 10
             connection.commit()
         except Exception:
             connection.rollback()
