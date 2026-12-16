@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab import developer, run_store
+from mcp_lab import delivery, developer, run_store
 from mcp_lab.integration import prepare_integration
 from mcp_lab.orchestrator import _directory
 from mcp_lab.state import register_workspace
@@ -85,6 +85,85 @@ class IntegrationPreparationTests(unittest.TestCase):
         self.assertIn("one.txt", result["patch"])
         self.assertIn("two.txt", result["patch"])
         self.assertEqual(len(result["tree"]), len(self.base))
+
+    def commit_files(self, **files: str) -> str:
+        for name, content in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content + "\n")
+        self.git("add", "--all")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "move")
+        return self.git("rev-parse", "HEAD")
+
+    def test_preview_recovery_distinguishes_content_from_delivery(self):
+        run_id = "5" * 32
+        self.add_run(run_id, "a/new.txt", "expected")
+        self.assertEqual(developer.publish_preview(run_id)["head_preflight"],
+                         {"head_sha": self.base, "status": "current"})
+        original = run_store.load(_directory(run_id))
+        for files, expected in (
+            ({"a/other.txt": "sibling"}, "unchanged_paths"),
+            ({"a/new.txt": "different"}, "overlapping_changes"),
+            ({"a/new.txt": "expected"}, "content_present"),
+        ):
+            with self.subTest(expected):
+                head = self.commit_files(**files)
+                (self.repo / "base.txt").write_text("staged\n")
+                self.git("add", "base.txt")
+                (self.repo / "base.txt").write_text("private\n")
+                index = self.git("write-tree")
+                preview = developer.publish_preview(run_id)
+                self.assertEqual(preview["head_preflight"], {"head_sha": head, "status": expected})
+                self.assertFalse(preview["publication_started"])
+                self.assertEqual(preview["base_commit"], self.base)
+                self.assertEqual(self.git("rev-parse", "HEAD"), head)
+                self.assertEqual(self.git("write-tree"), index)
+                self.assertEqual((self.repo / "base.txt").read_text(), "private\n")
+                self.assertEqual(run_store.load(_directory(run_id)), original)
+
+    def test_preview_recovery_checks_path_boundaries_and_modes(self):
+        for number, name in enumerate(("data/new", "out", "mode", "data2"), 6):
+            self.add_run(str(number) * 32, name, "expected")
+        (self.repo / "mode").write_text("expected\n")
+        (self.repo / "mode").chmod(0o755)
+        head = self.commit_files(**{"data": "blocks parent", "out/child": "blocks file"})
+        for number in (6, 7, 8, 9):
+            status = "unchanged_paths" if number == 9 else "overlapping_changes"
+            self.assertEqual(developer.publish_preview(str(number) * 32)["head_preflight"],
+                             {"head_sha": head, "status": status})
+
+    def test_preview_recovery_fails_closed_without_breaking_original_preview(self):
+        run_id = "f" * 32
+        tree = self.add_run(run_id, "new", "value")
+        self.commit_files(unrelated="unrelated")
+        with patch("mcp_lab.delivery._compare_rebase_paths", side_effect=ValueError("private")):
+            result = developer.publish_preview(run_id)
+            self.assertEqual(result["head_preflight"], {"status": "unknown"})
+            self.assertEqual(result["verified_tree"], tree)
+            self.assertNotIn("head_preflight", developer.publish_preview(run_id, page_offset=0))
+        run = run_store.load(_directory(run_id))
+        run["status"] = "cancelled"
+        run_store.save(run)
+        with self.assertRaisesRegex(ValueError, "verification"):
+            developer.publish_preview(run_id)
+
+    def test_preflight_refuses_non_ancestor_wrong_head_and_malformed_deltas(self):
+        run_id = "e" * 32
+        self.add_run(run_id, "new", "value")
+        previous = self.commit_files(first="first")
+        self.commit_files(second="second")
+        work = self.root / f"work-{run_id}"
+        for base, head in ((self.base, previous), ("HEAD", previous), (self.base, self.base)):
+            with self.subTest(head=head), self.assertRaises(ValueError):
+                delivery._compare_rebase_paths(self.repo, self.root, base, head, work)
+        self.git("checkout", "--orphan", "other-root")
+        self.commit_files(unrelated="orphan")
+        self.assertEqual(developer.publish_preview(run_id)["head_preflight"], {"status": "unknown"})
+        for width in (40, 64):
+            change = f":100644 100755 {'a' * width} {'b' * width} M\0file\0"
+            for bad in (change[:-1], change + change, change.replace(" M", " R100"), "junk\0x\0"):
+                with self.subTest(width=width, bad=bad), self.assertRaises(ValueError):
+                    delivery._raw_changes(bad, width)
 
     def test_rejects_stale_workspace_head_and_unapproved_receipt(self):
         run_id = "a" * 32

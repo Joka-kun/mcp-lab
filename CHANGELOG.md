@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- MCP interface 15 compares candidate changes against workspace HEAD and can
+  explicitly requeue an eligible stale candidate on the original Bead, without
+  transferring approval or changing the workspace checkout.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added
