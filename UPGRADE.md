@@ -2,6 +2,37 @@
 
 [Update from a private MCP session using GitHub main or committed local HEAD](docs/self-update.md).
 
+## Beads 1.4.0 is opt-in
+
+The checksum-pinned Linux amd64 and arm64 binaries can be staged in a source
+installation. The default and the Compose bundle remain on 1.3.4. Staging
+neither changes the active binary nor opens any Beads store:
+
+```bash
+./mcp-lab components install beads --version 1.4.0
+```
+
+In a dedicated source installation with **no existing Beads stores**, the
+operator can select the installed binary with
+`./mcp-lab components activate beads 1.4.0 --confirm`. The embedded Dolt
+2.6.0 engine is part of the binary; an external Dolt client and server at
+2.6.0 or newer are required only for server or proxied-server mode.
+
+**Existing stores need separate maintenance.** Beads 1.4.0 refuses to read or
+write an unmigrated 1.3.x store. The schema change is one-way. Before activating
+1.4.0, stop every writer, make a cold backup of each workspace-local or
+MCP Lab-managed Beads store using the old version, and rehearse restoring
+those copies with 1.3.4. For an external server, back up each database on that
+server. Keep backups private and outside the stores and the deployment state.
+Remove `BD_ALLOW_MIGRATE` and `BD_ALLOW_REMOTE_MIGRATE` from every environment
+that runs Beads. Follow the
+[upstream 1.4.0 upgrade procedure](https://github.com/gastownhall/beads/releases/tag/v1.4.0)
+for the operator's explicit migration, then verify the migrated database with
+1.4.0 before resuming writers.
+
+Switching back to 1.3.4 or rolling back the Docker image does not restore Beads
+data. If a migrated store needs to be rolled back, restore its pre-upgrade
+copy before any 1.3.x binary opens it.
 
 ## One command
 

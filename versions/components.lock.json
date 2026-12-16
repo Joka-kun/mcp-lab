@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-06",
+  "updated_at": "2026-12-16",
   "product": "MCP Lab",
   "policy": "Exact upstream candidates only. No component is installed or qualified until artifact verification and native workflow tests pass.",
   "components": [
@@ -51,6 +51,20 @@
         "mcp_server_policy": "CLI for shell-capable agents; beads-mcp only for MCP-only clients"
       },
       "version_catalog": {
+        "1.4.0": {
+          "linux/amd64": {
+            "name": "beads_1.4.0_linux_amd64.tar.gz",
+            "size_bytes": 56216877,
+            "sha256": "aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.4.0/beads_1.4.0_linux_amd64.tar.gz"
+          },
+          "linux/arm64": {
+            "name": "beads_1.4.0_linux_arm64.tar.gz",
+            "size_bytes": 52055818,
+            "sha256": "aeeb3adf3bec5d6d85a682d6e45db42f674d0f874e4dd17b8cc75047dd233ad0",
+            "url": "https://github.com/gastownhall/beads/releases/download/v1.4.0/beads_1.4.0_linux_arm64.tar.gz"
+          }
+        },
         "1.3.4": {
           "linux/amd64": {
             "name": "beads_1.3.4_linux_amd64.tar.gz",

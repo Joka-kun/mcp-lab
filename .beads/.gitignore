@@ -30,5 +30,7 @@ daemon.*
 *.corrupt.backup/
 .beads-credential-key
 proxied_server_client_info.json
+http_target.json
+http_local_metadata.json
 .local_version
 backup/

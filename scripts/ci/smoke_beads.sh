@@ -271,4 +271,5 @@ git clone -q "$sync_remote" "$sync_reader"
   grep -Eiq 'closed|done' <<< "$updated"
 )
 
-echo "Beads v1.3.4 task/dependency lifecycle, native claim/heartbeat contention (4 actors), 2x/8x/16x/32x ownership sweeps, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
+version="$(cd "$workspace" && "$BEADS_BIN" version)"
+echo "$version: task/dependency lifecycle, native claim/heartbeat contention (4 actors), 2x/8x/16x/32x ownership sweeps, Dolt backup/restore and local-remote push/bootstrap/pull: PASS"
