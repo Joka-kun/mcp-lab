@@ -1,9 +1,13 @@
 name: Rust Core parity
 on:
-  push:
-    branches: [experiment/core-rs-workspace-list]
   pull_request:
-    branches: [experiment/core-rs-workspace-list]
+    branches: [main]
+    paths:
+      - "experiments/core-rs/**"
+      - ".github/workflows/core-rs-parity.yml"
+      - "src/mcp_lab/**"
+      - "pyproject.toml"
+      - "uv.lock"
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,9 +36,10 @@ jobs:
       - name: Rust unit tests, clippy gate and release build
         working-directory: experiments/core-rs
         run: |
-          cargo test
-          cargo clippy --all-targets -- -D warnings
-          cargo build --release
+          cargo fmt --all -- --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo build --locked --release
       - name: Differential parity suite
         working-directory: experiments/core-rs
         env:
