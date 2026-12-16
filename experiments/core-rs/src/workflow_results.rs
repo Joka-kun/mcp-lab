@@ -376,4 +376,20 @@ mod tests {
             assert_eq!(normalized_excerpt(&text), reference(&text));
         }
     }
+
+    #[test]
+    fn unit_counts_pattern_matches_summary_line() {
+        let line = "FAILED (tests=3, errors=1)";
+        let caps = UNIT_COUNTS.captures(line).unwrap();
+        assert_eq!(caps.get(1).unwrap().as_str(), "tests=3, errors=1");
+        assert!(UNIT_COUNTS.captures("FAILED (no caps)").is_none());
+    }
+
+    #[test]
+    fn rust_counts_pattern_matches_result_line() {
+        let line = "test result: FAILED. 12 passed; 2 failed; 0 ignored;";
+        let caps = RUST_COUNTS.captures(line).unwrap();
+        assert_eq!(caps.get(1).unwrap().as_str(), "12");
+        assert_eq!(caps.get(2).unwrap().as_str(), "2");
+    }
 }
