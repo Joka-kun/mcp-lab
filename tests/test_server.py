@@ -80,6 +80,7 @@ _DEV_WRITE_TOOLS = {
     "dev_claim",
     "dev_handoff",
     "dev_submit_patch",
+    "dev_rebase",
     "dev_review",
     "dev_record_publication",
     "dev_publish_local",

@@ -535,6 +535,184 @@ def _saved_candidate(directory: Path, run: dict[str, Any]) -> Path | None:
     return saved if saved.exists() else None
 
 
+def _rebase_checkout(run: dict[str, Any], head: str, branch: str) -> Path:
+    from mcp_lab.workspace_files import _git as inspect_git, _workspace
+
+    _, root, actual_head, actual_branch = _workspace(run["workspace_id"], include_branch=True)
+    if str(root) != run["workspace_path"] or head != actual_head or actual_branch != branch:
+        raise ValueError("the workspace path, branch or HEAD changed; inspect it again")
+    if inspect_git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal",
+                   "--ignore-submodules=none"):
+        raise ValueError("candidate rebase requires a clean workspace checkout")
+    return root
+
+
+def _rebase_owner(run: dict[str, Any], principal: str | None) -> None:
+    from datetime import datetime
+
+    from mcp_lab import beads
+
+    admission = run["beads_admission"]
+    try:
+        manifest = Path(admission["manifest"]) if admission["manifest"] else None
+        with beads._reader(Path(admission["root"]), run["workspace_id"], manifest) as read:
+            task = beads._exact_task(read, run["beads_task"])
+        lease = datetime.fromisoformat(task.get("lease_expires_at", ""))
+        live = lease.tzinfo is not None and lease.timestamp() > time.time()
+    except (OSError, RuntimeError, TypeError, ValueError, OverflowError):
+        raise ValueError("the native task or its lease could not be verified; inspect dev_context") from None
+    if not principal or not live or task.get("status") != "in_progress" or task.get("assignee") != principal:
+        raise ValueError("the task is not owned by this session under a live lease; inspect dev_context")
+    if beads._request(task) != run["request"]:
+        raise ValueError("the Beads requirements no longer match the recorded run")
+
+
+def queue_rebase(
+    directory: Path, run: dict[str, Any], *, principal: str, expected_base: str,
+    expected_head: str, expected_branch: str, expected_revision: int, expected_candidate_sha256: str,
+) -> dict[str, Any]:
+    """With the caller holding the run lock and current token, queue an exact replay."""
+    from mcp_lab.delivery import _compare_rebase_paths
+    from mcp_lab.developer import resolve_claim_profile
+    from mcp_lab.openspec import check_spec_evidence
+    from mcp_lab.projects import get_project
+
+    if (
+        not isinstance(expected_base, str) or not _COMMIT.fullmatch(expected_base)
+        or not isinstance(expected_head, str) or not _COMMIT.fullmatch(expected_head)
+        or len(expected_head) != len(expected_base) or expected_head == expected_base
+        or not isinstance(expected_branch, str) or not 1 <= len(expected_branch) <= 255
+        or not isinstance(expected_candidate_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", expected_candidate_sha256)
+        or type(expected_revision) is not int or expected_revision < 0
+    ):
+        raise ValueError("use distinct full Git base and HEAD IDs, branch, candidate SHA-256 and checkpoint revision")
+    if (
+        run["status"] not in {"failed", "verified"} or not run.get("beads_admission")
+        or not run.get("beads_task") or not run.get("worker_image") or run.get("beads_principal") != principal
+        or any(key in run for key in ("delivery", "local_publication", "beads_outcome"))
+        or (run.get("review") or {}).get("decision") == "running"
+    ):
+        raise ValueError("only a failed or verified, unpublished and unfinished Beads run can be rebased")
+    if run.get("request_key") != f"beads:{run['beads_task']}" or run["base_commit"] != expected_base:
+        raise ValueError("the task run or its base changed; refresh dev_context")
+    attempts = run["attempts"]
+    history = run.setdefault("base_rebases", [])
+    if len(attempts) >= _MAX_ATTEMPTS or len(history) >= _MAX_ATTEMPTS:
+        raise ValueError("the attempt or rebase limit has been reached")
+    checkpoint = run.get("checkpoint") or {}
+    if checkpoint.get("revision", 0) != expected_revision:
+        raise ValueError("the checkpoint changed; refresh dev_context")
+    destination = (run.get("mcp_workflow") or {}).get("destination")
+    if destination is not None and (
+        not isinstance(destination, list) or len(destination) != 2 or destination[1] != expected_branch
+    ):
+        raise ValueError("the selected branch does not match the run's configured destination")
+    _rebase_owner(run, principal)
+    root = _rebase_checkout(run, expected_head, expected_branch)
+    if run.get("project_id"):
+        project = get_project(run["project_id"])
+        if project.workspace_id != run["workspace_id"] or project.path not in {None, str(root)}:
+            raise ValueError("the run's project no longer matches this workspace")
+    resolve_claim_profile(run["beads_task"], run["workspace_id"])
+    check_spec_evidence(run)
+    _clear_dispatch_wait(run)
+    latest = attempts[-1] if attempts and not run.get("pending_input") else {}
+    try:
+        if run["status"] == "verified":
+            old_tree = latest.get("verified_tree")
+            if latest.get("status") != "verified" or not isinstance(old_tree, str) or not _COMMIT.fullmatch(old_tree):
+                raise ValueError("the latest verified tree cannot be proved")
+            candidate = _verified_patch(directory, run)
+            if run.get("result_sha256") != expected_candidate_sha256:
+                raise ValueError("the verified candidate digest changed or is unavailable")
+        else:
+            saved = _saved_candidate(directory, run)
+            if saved is None or checkpoint.get("sha256") != expected_candidate_sha256:
+                raise ValueError("the failed candidate is not bound to the exact saved draft")
+            candidate = _read_patch(saved)
+    except OSError:
+        raise ValueError("the saved candidate is unavailable") from None
+    if (
+        hashlib.sha256(candidate).hexdigest() != expected_candidate_sha256
+        or checkpoint.get("sha256", expected_candidate_sha256) != expected_candidate_sha256
+    ):
+        raise ValueError("the saved candidate differs from the requested digest or checkpoint")
+    try:
+        with _workflow_scratch(directory) as stage:
+            patch_path = stage / "saved.patch"
+            _write(patch_path, candidate)
+            checkout, home = _checkout(root, stage, expected_base)
+            _git(checkout, home, "apply", "--index", "--", str(patch_path))
+            previous_tree = _git(checkout, home, "write-tree")
+            if run["status"] == "verified":
+                _require_checkout(checkout, home, latest["verified_tree"], expected_base)
+            comparison = _compare_rebase_paths(root, home, expected_base, expected_head, checkout)
+            if comparison == "unchanged_paths":
+                successor = stage / "successor"
+                successor.mkdir(mode=0o700)
+                new_checkout, new_home = _checkout(root, successor, expected_head)
+                _git(new_checkout, new_home, "apply", "--index", "--", str(patch_path))
+                proposed_tree = _git(new_checkout, new_home, "write-tree")
+                _require_checkout(new_checkout, new_home, proposed_tree, expected_head)
+                if proposed_tree == _git(new_checkout, new_home, "rev-parse", "HEAD^{tree}"):
+                    comparison = "content_present"
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("cannot replay the exact saved candidate on the compared Git bases") from None
+    if comparison == "content_present":
+        raise ValueError("candidate content is already present; verify that evidence separately")
+    if comparison != "unchanged_paths":
+        raise ValueError("candidate paths overlap changes on HEAD; reconcile the patch separately")
+    # Repeat the mutable checks after staging. No committed input file was
+    # overwritten. The queue checks the same immutable proposal before testing.
+    check_spec_evidence(run)
+    _rebase_owner(run, principal)
+    _rebase_checkout(run, expected_head, expected_branch)
+    for attempt in attempts:
+        attempt.setdefault("base_commit", expected_base)
+    history.append({
+        "from_base": expected_base, "to_base": expected_head, "branch": expected_branch,
+        "from_status": run["status"], "source_attempt_id": latest.get("id"),
+        "source_attempt_base": latest.get("base_commit"), "source_tree": previous_tree,
+        "candidate_sha256": expected_candidate_sha256, "proposed_tree": proposed_tree,
+        "checkpoint": checkpoint, "review": run.pop("review", None),
+        "error": run.get("error"), "saved_at": int(time.time()),
+    })
+    for key in ("result_patch", "result_sha256", "error"):
+        run.pop(key, None)
+    run.update(
+        status="queued", base_commit=expected_head,
+        rebase_check={"candidate_sha256": expected_candidate_sha256, "tree": proposed_tree, "branch": expected_branch},
+    )
+    _stage_checkpoint(directory, run, "Exact candidate rebased; prior verification is historical",
+                      "Wait for verification in dev_results, then review the new tree.", None)
+    _save(directory, run)
+    return {
+        "run_id": run["id"], "task_id": run["beads_task"], "status": "queued",
+        "base_commit": expected_head, "proposed_tree": proposed_tree, "verified": False,
+        "checkpoint_revision": run["checkpoint"]["revision"],
+    }
+
+
+def _read_rebase_input(directory: Path, run: dict[str, Any]) -> bytes:
+    from mcp_lab.developer import resolve_claim_profile
+    from mcp_lab.openspec import check_spec_evidence
+
+    plan = run["rebase_check"]
+    saved = _saved_candidate(directory, run)
+    try:
+        candidate = _read_patch(saved) if saved is not None else None
+    except OSError:
+        raise ValueError("the saved rebase candidate is unavailable") from None
+    if candidate is None or hashlib.sha256(candidate).hexdigest() != plan["candidate_sha256"]:
+        raise ValueError("the saved rebase candidate is missing or changed")
+    _rebase_checkout(run, run["base_commit"], plan["branch"])
+    _rebase_owner(run, run.get("beads_principal"))
+    resolve_claim_profile(run["beads_task"], run["workspace_id"])
+    check_spec_evidence(run)
+    return candidate
+
+
 def retry_run(run_id: str, *, require_beads_attempt: str | None = None) -> dict[str, Any]:
     """Return a failed Docker run to the queue using its saved inputs."""
     with _locked_run(run_id) as (directory, run):
@@ -547,11 +725,14 @@ def retry_run(run_id: str, *, require_beads_attempt: str | None = None) -> dict[
         if len(run["attempts"]) >= _MAX_ATTEMPTS:
             raise ValueError("attempt limit reached; retained evidence is available through status")
         _clear_dispatch_wait(run)
-        saved = _saved_candidate(directory, run)
-        if saved is not None:
-            _read_patch(saved)
-        elif not run.get("executor"):
-            raise ValueError("workflow has no saved patch or executor")
+        if run.get("rebase_check"):
+            _read_rebase_input(directory, run)
+        else:
+            saved = _saved_candidate(directory, run)
+            if saved is not None:
+                _read_patch(saved)
+            elif not run.get("executor"):
+                raise ValueError("workflow has no saved patch or executor")
         run.pop("error", None)
         run["status"] = "queued"
         _save(directory, run)
@@ -709,6 +890,9 @@ def resume_run(
         supplied = sum(item is not None for item in (patch, executor, patch_content))
         if supplied > 1:
             raise ValueError("choose either a patch or an executor")
+        rebase = run.get("rebase_check")
+        if rebase and supplied:
+            raise ValueError("the exact rebased candidate is awaiting verification; inspect dev_results")
         if run["status"] == "verified":
             if not supplied:
                 return run
@@ -738,6 +922,17 @@ def resume_run(
         if candidate is not None and not 0 < len(candidate) <= _MAX_PATCH:
             raise ValueError("candidate must be a non-empty patch of at most 2 MiB")
         admission_retries = _clear_dispatch_wait(run)
+        if rebase:
+            try:
+                candidate = _read_rebase_input(directory, run)
+            except (OSError, RuntimeError, ValueError):
+                if not recover:
+                    raise
+                if resumable and attempts:
+                    attempts[-1]["status"] = "interrupted"
+                run.update(status="failed", error="rebase preconditions changed; inspect HEAD and saved candidate")
+                _save(directory, run)
+                return run
         if candidate is None and selected_executor is None:
             saved = _saved_candidate(directory, run)
             if saved is not None:
@@ -773,6 +968,8 @@ def resume_run(
             "id": uuid.uuid4().hex, "status": "running", "directory": str(attempt_dir),
             "input": "patch" if candidate is not None else "executor",
         }
+        if run.get("base_rebases"):
+            attempt["base_commit"] = run["base_commit"]
         attempts.append(attempt)
         if patch_content is not None and require_beads_attempt is not None:
             _stage_checkpoint(
@@ -794,6 +991,9 @@ def resume_run(
             with tempfile.TemporaryDirectory(prefix="checkout-", dir=attempt_dir) as scratch:
                 _verify(root, directory, attempt_dir, Path(scratch), run, attempt, candidate, selected_executor)
             check_spec_evidence(run)
+            if rebase:
+                _rebase_checkout(run, run["base_commit"], rebase["branch"])
+                _rebase_owner(run, run.get("beads_principal"))
         except BrokerError as exc:
             watch.stop()
             if exc.code in {"admission", "resource_impossible"}:
@@ -838,6 +1038,13 @@ def resume_run(
                 status="interrupted",
                 error="the task ownership was transferred during verification",
             )
+        if rebase:
+            if attempt["status"] == "verified" or attempt.get("check_exit_code", 0) != 0:
+                run.pop("rebase_check", None)
+            if attempt["status"] != "verified":
+                attempt.pop("verified_tree", None)
+                run.pop("result_patch", None)
+                run.pop("result_sha256", None)
         run["status"] = attempt["status"]
         run_store.save(run, completing=attempt["id"])
         return run
@@ -1000,6 +1207,11 @@ def _verify(
     expected_tree = _git(checkout, home, "write-tree")
     if expected_tree == _git(checkout, home, "rev-parse", "HEAD^{tree}"):
         raise ValueError("candidate does not change the recorded Git tree")
+    rebase = run.get("rebase_check")
+    if rebase:
+        if expected_tree != rebase["tree"]:
+            raise ValueError("the queued rebase did not reproduce its proposed tree")
+        _rebase_checkout(run, run["base_commit"], rebase["branch"])
     result = _launch(
         run["check"], checkout, home, image=run.get("worker_image"),
         memory_bytes=run.get("resource_memory_bytes"),

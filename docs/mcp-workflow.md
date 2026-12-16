@@ -56,6 +56,39 @@ Register infrastructure targets from an operator channel and grant only the need
 4. Integration replays the selected changes in disposable Git checkouts and rejects a different workspace, stale base or unresolved conflict. The proposal has `verified=false`. Reuse or create the integration task for the selected candidates and send the combined diff through `dev_submit_patch`. Require the same base and proposed tree in the result and obtain independent review. Resolve conflicts in a new candidate and repeat verification. Never reuse source approvals for another tree.
 5. Present the final preview and obtain publication confirmation. Use the bound publication path once. Retain the publication receipt and full run, base, published head and tree IDs.
 
+### Recover a stale candidate on the same Bead
+
+For a verified run, `dev_publish_preview(run_id=...)` without paging compares the
+reconstructed candidate with the registered checkout's **committed** HEAD. Its
+`head_preflight` is advisory; it neither checks remote main nor reports delivery.
+Read `status` alongside the observed `head_sha`:
+
+- `current`: no base change. Follow the normal review and publication workflow.
+- `unchanged_paths`: HEAD descends from the recorded base and the candidate's
+  paths are untouched. A replay still requires fresh verification and review.
+- `content_present`: the exact file changes, including modes, are already in
+  HEAD. Check the original task and PR evidence instead of replaying them.
+- `overlapping_changes` or `unknown`: inspect manually. Partial matches, path
+  collisions, missing history or insufficient evidence never authorize replay.
+
+To requeue a stale failed or verified run, claim the original Bead with a full
+connection. Check that the selected **clean named branch** is the intended
+target. For a GitHub project, verify the remote branch, SHA and publication
+history independently. Core only sees recorded receipts.
+Inspect the saved patch and verify its SHA-256 from the checkpoint draft or
+verified preview. A failed run must have its input bound to the saved draft.
+With a current lease, call `dev_rebase` with `run_id`,
+`attempt_id`, `expected_base`, `expected_head`, `expected_branch`,
+`expected_revision` (zero if there is no checkpoint), `expected_candidate_sha256`
+and the same private `session_token` used for the claim.
+
+This rechecks the exact candidate in isolation. It does not edit the workspace
+or its Git index, transfer an approval, publish, or reopen cancelled work.
+Completed runs, publication in progress and exhausted attempts are not eligible.
+Success means **queued**, not verified. Retain the returned `base_commit`,
+`proposed_tree` and `checkpoint_revision`. Check `dev_results` before retrying
+and obtain a new review on the resulting tree.
+
 ### MCP Lab repository release
 
 For this repository only, use the operator checkout with an authenticated GitHub CLI after the Draft PR receipt exists. Run the following without flags for a read-only plan.

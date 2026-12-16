@@ -62,7 +62,7 @@ async def main() -> None:
                 "infrastructure_plan", "infrastructure_confirm",
                 "infrastructure_recovery", "infrastructure_execute",
                 "infrastructure_reconcile",
-                "dev_claim", "dev_handoff", "dev_submit_patch", "dev_review",
+                "dev_claim", "dev_handoff", "dev_submit_patch", "dev_review", "dev_rebase",
                 "dev_record_publication", "dev_publish_local", "dev_task_create", "dev_task_update",
                 "dev_task_dependency", "dev_task_complete", "openspec_create_change",
                 "openspec_write_artifact", "openspec_archive", "codebase_index",
