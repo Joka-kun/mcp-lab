@@ -72,6 +72,8 @@ private operator journal holds deployment receipts and rollback details.
   allowing one standard worker when at least one CPU is available.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
+- [x] Specify when a CPU-wide job can pause queue refills. The default of
+  zero keeps backfill unlimited.
 - [x] Reduce repeat reads in host diagnostics and receipt counts without
   changing how unreadable directories and symlinked receipts are handled.
 - [x] Reuse the lightweight version probe during CLI startup without building
