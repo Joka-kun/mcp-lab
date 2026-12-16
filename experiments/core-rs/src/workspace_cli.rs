@@ -134,6 +134,5 @@ mod tests {
         assert!(parse_args(&["add", "proj"]).is_err());
         assert!(parse_args(&["add"]).is_err());
         assert!(parse_args(&["add", "proj", "/tmp/proj", "extra"]).is_err());
-
     }
 }
