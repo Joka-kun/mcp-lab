@@ -1977,28 +1977,15 @@ fn expires_at(ttl: i64) -> String {
 }
 
 fn sha256_hex(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    crate::lower_hex(&Sha256::digest(text.as_bytes()))
 }
 
 fn canonical_json(value: &Value) -> String {
-    // serde_json with preserve_order keeps insertion order; Python uses
-    // sort_keys=True. Sort object keys recursively for byte-stable digests.
-    fn sort(v: &Value) -> Value {
-        match v {
-            Value::Object(map) => {
-                Value::Object(map.iter().map(|(k, v)| (k.clone(), sort(v))).collect())
-            }
-            Value::Array(items) => Value::Array(items.iter().map(sort).collect()),
-            other => other.clone(),
-        }
-    }
-    serde_json::to_string(&sort(value)).unwrap()
+    // preserve_order retains input order; sort every object for Python's
+    // ensure_ascii=False, sort_keys=True, compact digest contract.
+    let mut sorted = value.clone();
+    sorted.sort_all_objects();
+    serde_json::to_string(&sorted).unwrap()
 }
 
 fn event(
@@ -3286,5 +3273,30 @@ mod host_frame_tests {
         let frame = read_host_frame(Cursor::new(b"{\"ok\":true}\nignored")).unwrap();
         assert_eq!(parse_reply(&frame).unwrap(), json!({"ok": true}));
         assert!(parse_reply(&read_host_frame(Cursor::new(b"{\"ok\":true}")).unwrap()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod canonical_json_tests {
+    use super::*;
+
+    #[test]
+    fn infrastructure_canonical_json_sorts_recursively() {
+        let a: Value =
+            serde_json::from_str(r#"{"z":[{"β":2,"a":1},3],"a":{"y":true,"x":null}}"#).unwrap();
+        let b: Value =
+            serde_json::from_str(r#"{"a":{"x":null,"y":true},"z":[{"a":1,"β":2},3]}"#).unwrap();
+        let expected = r#"{"a":{"x":null,"y":true},"z":[{"a":1,"β":2},3]}"#;
+        assert_eq!(canonical_json(&a), expected);
+        assert_eq!(canonical_json(&a), canonical_json(&b));
+        assert_eq!(
+            sha256_hex(&canonical_json(&a)),
+            sha256_hex(&canonical_json(&b))
+        );
+        assert_eq!(
+            sha256_hex(expected),
+            "10ce1010eb866d813c4d2cf1e0cc242b4e6bf3c44511ac3ffb70e7cbe46c8ffd"
+        );
+        assert_eq!(a.as_object().unwrap().keys().next().unwrap(), "z");
     }
 }
