@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -1117,6 +1118,66 @@ class BrokerBindingStrengtheningTests(_BrokerTestCase):
             with self.assertRaisesRegex(BrokerError, "changed during staging"):
                 _handle(self.service, self.start_request())
         self.assertEqual(self.launches, [])
+
+    def test_partial_stage_copy_failure_removes_only_that_attempt(self):
+        stage_root = self.service._staging_root
+        neighbor = stage_root / "neighbor"
+        neighbor.mkdir()
+        marker = neighbor / "keep.txt"
+        marker.write_text("neighbor\n")
+        copy_file = self.service._copy_stage_file
+        copied = []
+
+        def partial_copy(source, destination):
+            if Path(source) == self.checkout / "value.txt":
+                raise OSError(errno.ENOSPC, "fixture disk full")
+            copied.append(copy_file(source, destination))
+            return copied[-1]
+
+        with patch.object(self.service, "_copy_stage_file", side_effect=partial_copy):
+            with self.assertRaisesRegex(BrokerError, "fixture disk full"):
+                _handle(self.service, self.start_request())
+        self.assertTrue(copied, "the native copytree must have copied some files")
+        self.assertEqual(list(stage_root.iterdir()), [neighbor])
+        self.assertEqual(marker.read_text(), "neighbor\n")
+        self.assertEqual(self.launches, [])
+
+    def test_completed_copy_is_removed_if_staged_git_probe_fails(self):
+        from mcp_lab import broker
+
+        stage_root = self.service._staging_root
+        git_state = broker._checkout_git_state
+
+        def probe(checkout):
+            if checkout.is_relative_to(stage_root):
+                self.assertEqual((checkout / "value.txt").read_text(), "before\n")
+                raise BrokerError("fixture staged Git probe failed", code="binding")
+            return git_state(checkout)
+
+        with patch.object(broker, "_checkout_git_state", side_effect=probe):
+            with self.assertRaisesRegex(BrokerError, "fixture staged Git probe failed"):
+                _handle(self.service, self.start_request())
+        self.assertEqual(list(stage_root.iterdir()), [])
+        self.assertEqual(self.launches, [])
+
+    def test_stage_refuses_preexisting_destination_without_cleanup(self):
+        stage_root = self.service._staging_root
+        existing = stage_root / "prior-stage"
+        existing.mkdir()
+        marker = existing / "keep.txt"
+        marker.write_text("existing\n")
+        link = stage_root / "prior-link"
+        link.symlink_to(existing, target_is_directory=True)
+        dangling = stage_root / "dangling"
+        dangling.symlink_to(stage_root / "not-present", target_is_directory=True)
+
+        for path in (existing, link, dangling):
+            with self.subTest(path=path.name), self.assertRaises(FileExistsError):
+                self.service._stage_checkout(self.checkout, path.name, self.expected_tree)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(dangling.is_symlink())
+        self.assertEqual(link.readlink(), existing)
+        self.assertEqual(marker.read_text(), "existing\n")
 
     def test_a_staged_copy_substituted_before_mount_never_reaches_the_worker(self):
         # The substitution window between the binding probe and the Docker

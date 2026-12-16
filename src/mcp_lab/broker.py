@@ -1817,26 +1817,28 @@ class BrokerService:
 
         stage_root = self._staging_root
         destination = stage_root / worker_id
-        shutil.copytree(
-            checkout, destination, symlinks=True, copy_function=self._copy_stage_file,
-        )
-        self._make_stage_tree_daemon_readable(destination)
-        copied_state = _checkout_git_state(destination)
-        original_state = _checkout_git_state(checkout)
-        if copied_state != original_state:
-            shutil.rmtree(destination, ignore_errors=True)
-            raise BrokerError(
-                "the worker checkout changed during staging and was refused",
-                code="binding")
-        copied_head, copied_tree, copied_status = copied_state
-        if copied_tree != expected_tree:
-            shutil.rmtree(destination, ignore_errors=True)
-            raise BrokerError(
-                "the staged copy does not match the tree verified for this attempt",
-                code="binding")
+        # Claim the name before cleanup can run: never reuse or remove a
+        # pre-existing stage (even a dangling symlink).
+        destination.mkdir(mode=0o700)
         try:
+            shutil.copytree(
+                checkout, destination, symlinks=True, copy_function=self._copy_stage_file,
+                dirs_exist_ok=True,
+            )
+            self._make_stage_tree_daemon_readable(destination)
+            copied_state = _checkout_git_state(destination)
+            original_state = _checkout_git_state(checkout)
+            if copied_state != original_state:
+                raise BrokerError(
+                    "the worker checkout changed during staging and was refused",
+                    code="binding")
+            copied_head, copied_tree, copied_status = copied_state
+            if copied_tree != expected_tree:
+                raise BrokerError(
+                    "the staged copy does not match the tree verified for this attempt",
+                    code="binding")
             _require_staged_only_differences(copied_status)
-        except BrokerError:
+        except BaseException:
             shutil.rmtree(destination, ignore_errors=True)
             raise
         return destination, copied_head
