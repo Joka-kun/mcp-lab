@@ -25,7 +25,7 @@ class LauncherTests(unittest.TestCase):
             root.mkdir()
             launcher = root / "mcp-lab"
             launcher.write_bytes((ROOT / "mcp-lab").read_bytes())
-            (root / "pyproject.toml").write_text('[tool.uv]\nrequired-version = "==0.13.13"\n')
+            (root / "pyproject.toml").write_text('[tool.uv]\nrequired-version = "==0.13.16"\n')
             fake_bin = root / "bin"
             fake_bin.mkdir()
             uv = fake_bin / "uv"
@@ -33,7 +33,7 @@ class LauncherTests(unittest.TestCase):
                 '#!/bin/sh\n'
                 'set -eu\n'
                 ': > uv-ran\n'
-                'if [ "$1" = "--version" ]; then echo "uv 0.13.13"; exit 0; fi\n'
+                'if [ "$1" = "--version" ]; then echo "uv 0.13.16"; exit 0; fi\n'
                 'test "$1" = sync\n'
                 'test "$SKIP_ENTRYPOINT" != 1 || exit 0\n'
                 'mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"\n'

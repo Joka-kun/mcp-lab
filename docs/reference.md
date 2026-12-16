@@ -256,7 +256,7 @@ The script touches only each repository's `.git/objects`, `.git/refs` and `.git/
 
 ## Install and run
 
-Source installation requires Python 3.12 or 3.13 and uv 0.13.13. Use the checked-in dependency lock to reproduce the runtime.
+Source installation requires Python 3.12 or 3.13 and uv 0.13.16. Use the checked-in dependency lock to reproduce the runtime.
 
 ~~~sh
 uv sync --locked --no-dev
