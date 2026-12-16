@@ -1,0 +1,151 @@
+"""The release command must refuse incomplete or schema-only STDIO candidates."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from catalog_parity import HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED
+
+
+CLI = [sys.executable, HERE / "catalog_parity.py"]
+FAKE_MARKER = "test-stub-diagnostic-must-not-leak"
+CONTROL = """
+import sys
+from mcp import types
+from mcp_lab.server import create_server
+
+read_only = "--read-only" in sys.argv
+# The changed-role fixture simulates an accidental full-access connection.
+server = create_server(read_only=read_only and MODE != "changed_read_only",
+                       project_management="--project-management" in sys.argv)
+lowlevel = server._lowlevel_server
+
+if MODE == "empty":
+    async def empty(_ctx, _params):
+        print(MARKER, file=sys.stderr)
+        return types.CallToolResult(content=[], structuredContent={})
+    lowlevel.add_request_handler("tools/call", types.CallToolRequestParams, empty)
+elif MODE == "changed_read_only" and read_only:
+    entry = lowlevel.get_request_handler("tools/list")
+    async def changed(ctx, params):
+        response = await entry.handler(ctx, params)
+        tools = [t for t in response.tools if t.name != "codebase_trace"]
+        tools[0] = tools[0].model_copy(update={"description": "changed in one profile"})
+        return response.model_copy(update={"tools": list(reversed(tools))})
+    lowlevel.add_request_handler("tools/list", entry.params_type, changed)
+
+server.run(transport="stdio")
+"""
+
+
+class ReleaseGate(unittest.TestCase):
+    def execute(self, *args):
+        return subprocess.run([*CLI, *args], env={
+            "HOME": os.environ["HOME"], "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1",
+        }, capture_output=True, text=True, timeout=30)
+
+    def report(self, *args):
+        result = self.execute("--release-gate", *args)
+        self.assertEqual(result.returncode, RELEASE_BLOCKED, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn(FAKE_MARKER, result.stdout)
+        # Neither the real short-lived capabilities nor their signatures
+        # belong in this process's machine-readable output.
+        self.assertNotRegex(result.stdout, r"[0-9a-f]{32}\.[0-9a-f]{64}")
+        report = json.loads(result.stdout)
+        self.assertIs(report["release_ready"], False)
+        self.assertEqual(set(report["stdio_by_profile"]), set(PROFILES))
+        return report
+
+    def test_existing_subset_and_real_candidate_release_refusal(self):
+        default = self.execute()
+        self.assertEqual(default.returncode, 0, default.stderr)
+        subset = json.loads(default.stdout)
+        declared = set(subset["rust"]["tools"])
+        self.assertEqual(declared, set(PORTED_TOOLS))
+        # The canonical catalog includes future additions without any manual
+        # inventory update. Dump remains a list-only path that does not start Rust.
+        dumped = self.execute("--dump-python-catalog", "--rust", "/not-a-test-binary")
+        self.assertEqual(dumped.returncode, 0, dumped.stderr)
+        reference = {tool["name"] for tool in json.loads(dumped.stdout)["tools"]}
+        gate = self.report()
+        groups = gate["missing_tools_in_all_profiles_by_feature"]
+        missing = [name for names in groups.values() for name in names]
+        self.assertEqual(len(set(missing)), len(missing))
+        self.assertEqual(set(missing), reference - declared)
+        self.assertEqual(gate["python_tool_count"], len(reference))
+        self.assertEqual([entry["dev_session_open"] for entry in gate["stdio_by_profile"].values()],
+                         ["issuance_verified", "denial_verified", "denial_verified"])
+        for entry in gate["stdio_by_profile"].values():
+            self.assertEqual(entry["tool_count"], len(declared))
+            self.assertTrue(entry["relative_order_matches"])
+            self.assertFalse(any(entry["catalog_difference"].values()))
+            self.assertEqual(entry["capability_difference"]["missing"],
+                             subset["python_only_capabilities"])
+
+    def test_canonical_catalog_without_handlers_still_refused(self):
+        with tempfile.TemporaryDirectory(prefix="core-gate-controls-", dir="/tmp") as tmp:
+            candidate = self.write_control(tmp, "empty")
+            gate = self.report("--rust", candidate)
+        self.assertEqual(gate["missing_tools_in_all_profiles_by_feature"], {})
+        self.assertEqual([row["dev_session_open"] for row in gate["stdio_by_profile"].values()],
+                         ["expected_distinct_process_local_capabilities",
+                          "expected_permission_denial", "expected_permission_denial"])
+        for entry in gate["stdio_by_profile"].values():
+            self.assertEqual(entry["tool_count"], gate["python_tool_count"])
+            self.assertTrue(entry["relative_order_matches"])
+            self.assertFalse(any(entry["catalog_difference"].values()))
+            self.assertFalse(any(entry["capability_difference"].values()))
+
+    def test_even_matching_stdio_keeps_other_release_requirements_missing(self):
+        with tempfile.TemporaryDirectory(prefix="core-gate-controls-", dir="/tmp") as tmp:
+            candidate = self.write_control(tmp, "canonical")
+            gate = self.report("--rust", candidate)
+        self.assertEqual(gate["missing_tools_in_all_profiles_by_feature"], {})
+        self.assertEqual([entry["dev_session_open"] for entry in gate["stdio_by_profile"].values()],
+                         ["issuance_verified", "denial_verified", "denial_verified"])
+        remaining = gate["not_exercised_release_requirements"]
+        self.assertIn("native_beads_task_and_lease_lifecycle", remaining["features"])
+        self.assertIn("complete_full_read_only_project_management_invocation_matrix", remaining["permissions"])
+        self.assertTrue({"streamable_http_mcp", "tunnel_end_to_end"} <= set(remaining["transport"]))
+        self.assertTrue({"native_broker_docker_worker_lifecycle", "compose_install_and_single_cutover",
+                         "registry_and_beads_backup_restore_with_transactional_rollback"}
+                        <= set(remaining["deployment"]))
+
+    def test_profile_only_drift_not_mislabeled_as_globally_missing(self):
+        with tempfile.TemporaryDirectory(prefix="core-gate-controls-", dir="/tmp") as tmp:
+            gate = self.report("--rust", self.write_control(tmp, "changed_read_only"))
+        self.assertEqual(gate["missing_tools_in_all_profiles_by_feature"], {})
+        changed = gate["stdio_by_profile"]["read_only"]
+        self.assertEqual(changed["catalog_difference"], {
+            "missing": ["codebase_trace"], "extra": [], "changed": ["lab_status"],
+        })
+        self.assertFalse(changed["relative_order_matches"])
+        self.assertTrue(gate["stdio_by_profile"]["project_management"]["relative_order_matches"])
+        self.assertEqual(changed["dev_session_open"], "expected_permission_denial")
+        self.assertEqual(gate["stdio_by_profile"]["project_management"]["dev_session_open"], "denial_verified")
+
+    def test_cli_cannot_substitute_a_subset_for_release(self):
+        for flag, *values in (("--expect-tool", "lab_status"), ("--dump-python-catalog",)):
+            with self.subTest(flag=flag):
+                result = self.execute("--release-gate", flag, *values)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+        missing_binary = self.execute("--release-gate", "--rust", "/not-a-test-binary")
+        self.assertEqual(missing_binary.returncode, 1, missing_binary.stderr)
+        self.assertEqual(missing_binary.stdout, "")
+
+    @staticmethod
+    def write_control(directory, mode):
+        executable = Path(directory) / "mcp-fixture"
+        executable.write_text(f"#!{sys.executable}\nMODE={mode!r}\nMARKER={FAKE_MARKER!r}\n{CONTROL}")
+        executable.chmod(0o700)
+        return executable
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,13 +2,15 @@
 
 Run with the repository's Python environment after the locked Rust release build.
 Use --dump-python-catalog to extract fresh descriptors without running Rust.
-Only initialize/list is exercised: no tool calls, live registry or credentials.
+Subset mode only initializes/lists. --release-gate also exercises one
+process-local capability route in all three roles. No live state or credentials.
 """
 
 import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -32,6 +34,45 @@ TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}
 MAX_FRAME = 1024 * 1024
 MAX_PAGES = 16
+RELEASE_BLOCKED = 3
+SESSION_TOOL = "dev_session_open"
+SESSION_DENIAL = "Error executing tool dev_session_open: this connection does not authorize the requested operation"
+SESSION_TOKEN = re.compile(r"([0-9a-f]{32})\.[0-9a-f]{64}")
+
+# These are missing integration proofs, not declarations that can be supplied
+# by the candidate, an environment variable or an operator assertion. Replace
+# each with a measured check when the real release path exists.
+NOT_EXERCISED = {
+    "features": (
+        "every_tool_invocation_result_errors_and_state_effects",
+        "mcp_prompts_and_resources_runtime",
+        "native_beads_task_and_lease_lifecycle",
+    ),
+    "permissions": (
+        "complete_full_read_only_project_management_invocation_matrix",
+        "authenticated_http_and_tunnel_workspace_scope",
+    ),
+    "transport": ("streamable_http_mcp", "tunnel_end_to_end"),
+    "deployment": (
+        "native_broker_docker_worker_lifecycle",
+        "compose_install_and_single_cutover",
+        "registry_and_beads_backup_restore_with_transactional_rollback",
+    ),
+}
+
+# Classify canonical names for the report, never source a second tool catalog.
+FEATURES = (
+    ("project_git", ("project_git_", "dev_git_")),
+    ("workspace_and_project_registry", ("workspace_", "project_")),
+    ("requirements", ("openspec_",)),
+    ("codebase", ("codebase_",)),
+    ("skills", ("developer_skill",)),
+    ("tasks", ("dev_task",)),
+    ("workflows", ("dev_",)),
+    ("core_lifecycle", ("lab_", "developer_components")),
+    ("infrastructure", ("host_", "docker_", "infrastructure_")),
+    ("documents", ("documents_",)),
+)
 
 
 def require(condition, message):
@@ -125,7 +166,6 @@ class Session:
             params = {"cursor": cursor}
         raise ValueError("tools/list exceeded its page budget")
 
-
     def close(self, seconds):
         self.process.stdin.close()
         require(self.process.wait(timeout=seconds) == 0, "server did not shut down cleanly")
@@ -160,7 +200,44 @@ def stdio(command, env, seconds, *, cwd=None, stderr=None, shutdown_seconds=2):
         signal.signal(signal.SIGALRM, handler)
 
 
-def probe(command, directory, seconds):
+def session_token(reply):
+    if not isinstance(reply, dict) or reply.get("isError") is not False:
+        return None
+    data = reply.get("structuredContent")
+    chunks = reply.get("content")
+    if not isinstance(data, dict) or set(data) != {"session_id", "session_token"}:
+        return None
+    if not isinstance(chunks, list) or len(chunks) != 1 or not isinstance(chunks[0], dict):
+        return None
+    text = chunks[0].get("text")
+    if chunks[0].get("type") != "text" or not isinstance(text, str):
+        return None
+    try:
+        if json.loads(text) != data:
+            return None
+    except (ValueError, RecursionError):
+        return None
+    token = data["session_token"]
+    match = SESSION_TOKEN.fullmatch(token) if isinstance(token, str) else None
+    return token if match and data["session_id"] == f"mcplab-session-{match[1]}" else None
+
+
+def session_smoke(session, tools, profile):
+    # No registry setup, file reads, authenticated external traffic, or token
+    # logging. Full is the positive control for both restricted refusals.
+    if SESSION_TOOL not in tools:
+        return "missing_descriptor"
+    params = {"name": SESSION_TOOL, "arguments": {}}
+    first = session.rpc("tools/call", params).get("result")
+    if profile != "full":
+        denied = {"isError": True, "content": [{"text": SESSION_DENIAL, "type": "text"}]}
+        return "denial_verified" if first == denied else "expected_permission_denial"
+    a = session_token(first)
+    b = session_token(session.rpc("tools/call", params).get("result"))
+    return "issuance_verified" if a and b and a != b else "expected_distinct_process_local_capabilities"
+
+
+def probe(command, directory, seconds, *, release_profile=None):
     directory.mkdir(mode=0o700)
     env = {
         "HOME": str(directory),
@@ -171,13 +248,66 @@ def probe(command, directory, seconds):
         "MCP_LAB_SPIKE_DIR": str(directory),
     }
     started = perf_counter()
-    with stdio(command, env, seconds, cwd=directory) as (session, _):
+    with stdio(command, env, seconds, cwd=directory,
+               stderr=subprocess.DEVNULL if release_profile else None) as (session, _):
         caps = session.initialize("mcp-lab-catalog-parity")
         require(session.list_changed, "missing tools.listChanged capability")
         session.send("notifications/initialized", {})
         tools = session.list_tools()
-    require(not any(directory.iterdir()), "discovery unexpectedly wrote state")
-    return tools, caps, round((perf_counter() - started) * 1000, 2)
+        smoke = session_smoke(session, tools, release_profile) if release_profile else None
+    require(not any(directory.iterdir()), "stdio probe unexpectedly wrote state")
+    return tools, caps, round((perf_counter() - started) * 1000, 2), smoke
+
+
+def differences(reference, candidate):
+    return {
+        "missing": sorted(reference.keys() - candidate.keys()),
+        "extra": sorted(candidate.keys() - reference.keys()),
+        "changed": [name for name in reference if name in candidate
+                    and canonical(reference[name]) != canonical(candidate[name])],
+    }
+
+
+def order_matches(reference, candidate):
+    return [k for k in reference if k in candidate] == [k for k in candidate if k in reference]
+
+
+def expected_session_smoke(profile):
+    return "issuance_verified" if profile == "full" else "denial_verified"
+
+
+def release_report(reference, reference_caps, candidates):
+    require(candidates.keys() == PROFILES.keys(), "not all required STDIO profiles were checked")
+    missing_everywhere = set(reference).difference(*(c[0] for c in candidates.values()))
+    missing_features = {}
+    for name in reference:
+        if name in missing_everywhere:
+            label = next((domain for domain, prefixes in FEATURES if name.startswith(prefixes)), "unclassified")
+            missing_features.setdefault(label, []).append(name)
+
+    ready = not missing_features and not any(NOT_EXERCISED.values())
+    stdio_profiles = {}
+    for profile, (tools, caps, _, smoke) in candidates.items():
+        tool_delta = differences(reference, tools)
+        tool_delta["missing"] = sorted(set(tool_delta["missing"]) - missing_everywhere)
+        cap_delta = differences(reference_caps, caps)
+        ordered = order_matches(reference, tools)
+        smoke_ok = smoke == expected_session_smoke(profile)
+        result = {
+            "tool_count": len(tools), "catalog_difference": tool_delta, "relative_order_matches": ordered,
+            "capability_difference": cap_delta, SESSION_TOOL: smoke,
+        }
+        ready &= ordered and smoke_ok and not any(tool_delta.values()) and not any(cap_delta.values())
+        stdio_profiles[profile] = result
+
+    return {
+        "release_ready": ready,
+        "protocol_version": PROTOCOL,
+        "python_tool_count": len(reference),
+        "missing_tools_in_all_profiles_by_feature": missing_features,
+        "stdio_by_profile": stdio_profiles,
+        "not_exercised_release_requirements": NOT_EXERCISED,
+    }
 
 
 def main():
@@ -187,9 +317,14 @@ def main():
                         help="override the default Rust catalog; repeat for each expected tool")
     parser.add_argument("--timeout", type=int, default=10, metavar="SECONDS",
                         help="deadline for each stdio session, including startup and shutdown (default: 10)")
-    parser.add_argument("--dump-python-catalog", action="store_true",
-                        help="emit the canonical Python tools/list result as JSON and skip Rust")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dump-python-catalog", action="store_true",
+                      help="emit the canonical Python tools/list result as JSON and skip Rust")
+    mode.add_argument("--release-gate", action="store_true",
+                      help="report release blockers across all stdio roles; exit 3 if not qualified")
     args = parser.parse_args()
+    if args.release_gate and args.expect_tool:
+        parser.error("--expect-tool cannot narrow the release gate")
     if not 1 <= args.timeout <= 30:
         parser.error("--timeout must be between 1 and 30 seconds")
 
@@ -202,7 +337,12 @@ def main():
             for profile, flags in PROFILES.items():
                 label = f"Python {profile}"
                 command = [sys.executable, "-m", "mcp_lab.cli", "--root", str(ROOT), "server", "run", *flags]
-                tools, caps, python_ms[profile] = probe(command, root / profile, args.timeout)
+                tools, caps, python_ms[profile], smoke = probe(
+                    command, root / profile, args.timeout,
+                    release_profile=profile if args.release_gate else None,
+                )
+                if args.release_gate:
+                    require(smoke == expected_session_smoke(profile), "canonical capability smoke did not pass")
                 servers[profile] = tools, caps
             reference, reference_caps = servers["full"]
             for profile in ("read_only", "project_management"):
@@ -216,17 +356,28 @@ def main():
                 print(json.dumps({"tools": descriptors}, ensure_ascii=False, indent=2))
                 return 0
 
+            if args.release_gate:
+                candidates = {}
+                for profile, flags in PROFILES.items():
+                    label = f"release candidate {profile}"
+                    candidates[profile] = probe(
+                        [args.rust.resolve(), *flags], root / f"candidate-{profile}", args.timeout,
+                        release_profile=profile,
+                    )
+                report = release_report(reference, reference_caps, candidates)
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+                return 0 if report["release_ready"] else RELEASE_BLOCKED
+
             label = "Rust spike"
-            rust, rust_caps, rust_ms = probe([args.rust.resolve()], root / "rust", args.timeout)
+            rust, rust_caps, rust_ms, _ = probe([args.rust.resolve()], root / "rust", args.timeout)
             expected = set(args.expect_tool or PORTED_TOOLS)
             require(set(rust) == expected, f"unexpected tool set (missing: {sorted(expected - rust.keys())}; "
                     f"extra: {sorted(rust.keys() - expected)})")
             require(expected < reference.keys(), "not a strict subset of the Python catalog")
-            require(list(rust) == [name for name in reference if name in expected],
-                    "Rust tools/list order differs from the Python subset")
+            require(order_matches(reference, rust), "Rust tools/list order differs from the Python subset")
             require(canonical(rust_caps) == canonical(TOOL_CAPABILITIES),
                     "Rust announced capabilities outside its tools-only scope")
-            drift = [name for name in rust if canonical(rust[name]) != canonical(reference[name])]
+            drift = differences(reference, rust)["changed"]
             require(not drift, f"tool descriptors differ from Python: {', '.join(drift)}")
         print(json.dumps({
             "protocol_version": PROTOCOL,

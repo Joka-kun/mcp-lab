@@ -15,6 +15,9 @@ rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregiste
 uv sync --locked --no-dev
 (cd experiments/core-rs && cargo fmt --check && cargo build --release --locked -j2 && cargo test --release --locked -j2)
 .venv/bin/python experiments/core-rs/catalog_parity.py
+# Проверка релиза: ожидаемый exit 3, пока Core не заменяет Python полностью.
+.venv/bin/python experiments/core-rs/catalog_parity.py --release-gate
+.venv/bin/python experiments/core-rs/check_release_gate.py -v
 .venv/bin/python experiments/core-rs/check.py -v
 .venv/bin/python experiments/core-rs/check_migration_receipt.py -v
 .venv/bin/python experiments/core-rs/check_workspace_metadata.py -v
@@ -42,6 +45,32 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
+
+### Проверка перед единым релизом
+
+Обычный `catalog_parity.py` проверяет текущий Rust-поднабор и завершается с
+кодом 0 при совпадении. Отдельный `catalog_parity.py --release-gate` сверяет
+все дескрипторы, их порядок и MCP capabilities с реальным Python Core,
+в каждом из профилей `full`, `read_only`, `project_management`. Общие пропуски
+сгруппированы по области; `stdio_by_profile.catalog_difference.missing`
+содержит только пропуски конкретного профиля сверх общих.
+
+В тех же STDIO-процессах через `tools/call` проверяется повторная выдача
+двух разных временных `dev_session_open` capabilities в `full` и точный
+отказ в остальных профилях. Токены не выводятся. Это проверка фактического
+вызова, не всех сценариев или разрешений. Даже 89 совпадающих схем и эта
+проверка не дают разрешения на релиз: поведение всего каталога, prompts/
+resources, матрица прав, native Beads и Broker/Docker, HTTP и tunnel,
+Compose cutover и восстановление реестра вместе с Beads остаются
+явными неподтверждёнными требованиями. Опций, которые засчитывают
+непроведённые проверки или разрешают релиз поднабора, нет.
+
+Код 3 означает «не готово к релизу», код 1 — недостоверную проверку
+(например, ошибку STDIO), код 2 — неверные аргументы. Сейчас ожидается код 3.
+Проверка работает только на временных каталогах, не меняет production CI и
+ничего не развёртывает. Весь переход остаётся в одном PR и одном будущем
+релизе.
+
 
 - Тесты реестра сами создают пустой и заполненный временные реестры штатным
   Python API. Среди проектов есть local, github и hybrid, имена с одинаковым
@@ -234,7 +263,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   образы и лимиты не возвращаются. `check_dev_test_profiles.py` сверяет
   ответы и ошибки в трёх ролях; неверный тип аргумента отклоняется без эха
   значения, в отличие от полного сообщения Pydantic. Дескриптор не меняется
-  при отключённой фикстуре. Это 19 из 89 инструментов, не готовый переход.
+  при отключённой фикстуре; общий поднабор эксперимента не означает готовность релиза.
 - `workspace_metadata_status` проверяет только известные пути Beads и
   OpenSpec через дескрипторы без перехода по ссылкам. Имя файла и путь не
   берутся из аргументов. Выбор workspace/private OpenSpec совпадает с
