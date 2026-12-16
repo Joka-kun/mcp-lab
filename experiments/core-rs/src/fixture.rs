@@ -543,6 +543,33 @@ impl Directory {
     }
 }
 
+// Compare inode identity and metadata without access time, which reads may update.
+pub(super) fn same_file_version(a: &Stat, b: &Stat) -> bool {
+    (
+        a.st_dev,
+        a.st_ino,
+        a.st_uid,
+        a.st_mode,
+        a.st_nlink,
+        a.st_size,
+        a.st_mtime,
+        a.st_mtime_nsec,
+        a.st_ctime,
+        a.st_ctime_nsec,
+    ) == (
+        b.st_dev,
+        b.st_ino,
+        b.st_uid,
+        b.st_mode,
+        b.st_nlink,
+        b.st_size,
+        b.st_mtime,
+        b.st_mtime_nsec,
+        b.st_ctime,
+        b.st_ctime_nsec,
+    )
+}
+
 fn read_bounded(file: File, max_bytes: u64) -> Result<Vec<u8>, Failure> {
     let mut data = Vec::new();
     file.take(max_bytes + 1).read_to_end(&mut data)?;
@@ -630,6 +657,26 @@ pub(super) fn is_canonical_uuid(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_version_includes_security_metadata_but_not_access_time() {
+        let before = fstat(File::open("/dev/null").unwrap()).unwrap();
+        let mut after = before;
+        after.st_atime ^= 1;
+        assert!(same_file_version(&before, &after));
+        after = before;
+        after.st_mode ^= 0o100;
+        assert!(!same_file_version(&before, &after));
+        after = before;
+        after.st_uid ^= 1;
+        assert!(!same_file_version(&before, &after));
+        after = before;
+        after.st_nlink ^= 1;
+        assert!(!same_file_version(&before, &after));
+        after = before;
+        after.st_size ^= 1;
+        assert!(!same_file_version(&before, &after));
+    }
 
     #[test]
     fn checked_path_accepts_absolute_clean_paths() {

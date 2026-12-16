@@ -2,7 +2,7 @@
 use std::{fs::File, io::Read, os::fd::AsRawFd, time::Duration};
 
 use rustix::{
-    fs::{FileType, Stat, fstat},
+    fs::{FileType, fstat},
     io::Errno,
 };
 use serde::Serialize;
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     ArgumentError, Failure, Payload,
-    fixture::{Directory, Fixture},
+    fixture::{Directory, Fixture, same_file_version},
     native_process::{ProcessError, bounded_utf8},
     project_catalog::{RegisteredGit, fixture_git_command, git_oid, registered_git},
     project_name::fold,
@@ -234,26 +234,6 @@ fn regular_entry(directory: &Directory, name: &str) -> Result<(), ReadError> {
     Ok(())
 }
 
-fn same_file_version(a: &Stat, b: &Stat) -> bool {
-    (
-        a.st_dev,
-        a.st_ino,
-        a.st_size,
-        a.st_mtime,
-        a.st_mtime_nsec,
-        a.st_ctime,
-        a.st_ctime_nsec,
-    ) == (
-        b.st_dev,
-        b.st_ino,
-        b.st_size,
-        b.st_mtime,
-        b.st_mtime_nsec,
-        b.st_ctime,
-        b.st_ctime_nsec,
-    )
-}
-
 fn worktree_bytes(root: &Directory, parts: &[&str]) -> Result<Vec<u8>, ReadError> {
     let (name, parents) = parts.split_last().ok_or(PATH_ESCAPE)?;
     let mut current = None;
@@ -294,10 +274,7 @@ fn worktree_bytes(root: &Directory, parts: &[&str]) -> Result<Vec<u8>, ReadError
         return Err(ReadError("file exceeds the 256 KiB read limit"));
     }
     let after = fstat(&file).map_err(|_| changed)?;
-    if !same_file_version(&before, &after)
-        || after.st_nlink != 1
-        || after.st_size != output.len() as i64
-    {
+    if !same_file_version(&before, &after) || after.st_size != output.len() as i64 {
         return Err(changed);
     }
     Ok(output)

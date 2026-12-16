@@ -1,13 +1,13 @@
 //! Bounded, read-only migration preview on private disposable fixtures.
 use crate::{
     Failure, Payload,
-    fixture::{Fixture, checked_path, is_canonical_uuid},
+    fixture::{CLOSED_TREE, Fixture, checked_path, is_canonical_uuid, same_file_version},
     inventory::workspace_unregister_preview_counts,
     lower_hex,
 };
 use rusqlite::OptionalExtension;
 use rustix::{
-    fs::{Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat, openat2},
+    fs::{Dir, FileType, Mode, OFlags, Stat, fstat, openat, openat2},
     io::Errno,
     process::getuid,
 };
@@ -69,7 +69,7 @@ fn pin(parent: BorrowedFd<'_>, path: &Path) -> rustix::io::Result<OwnedFd> {
         path,
         OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        CLOSED_TREE,
     )
 }
 
@@ -127,32 +127,6 @@ fn target_exists(state: BorrowedFd<'_>, kind: &str, id: &str) -> Result<bool, Fa
     Ok(optional(parent.as_fd(), id)?.is_some())
 }
 
-fn same_version(a: &Stat, b: &Stat) -> bool {
-    (
-        a.st_dev,
-        a.st_ino,
-        a.st_uid,
-        a.st_mode,
-        a.st_nlink,
-        a.st_size,
-        a.st_mtime,
-        a.st_mtime_nsec,
-        a.st_ctime,
-        a.st_ctime_nsec,
-    ) == (
-        b.st_dev,
-        b.st_ino,
-        b.st_uid,
-        b.st_mode,
-        b.st_nlink,
-        b.st_size,
-        b.st_mtime,
-        b.st_mtime_nsec,
-        b.st_ctime,
-        b.st_ctime_nsec,
-    )
-}
-
 #[derive(Default)]
 struct Budget {
     entries: usize,
@@ -168,7 +142,7 @@ fn file_digest(fd: OwnedFd, info: &Stat, budget: &mut Budget) -> Result<String, 
     }
     // Reopen only this regular inode through the kernel's own pinned FD.
     let file = File::open(format!("/proc/self/fd/{}", fd.as_raw_fd()))?;
-    if !same_version(info, &fstat(&file)?) {
+    if !same_file_version(info, &fstat(&file)?) {
         return Err("fixture changed before hashing".into());
     }
     let mut read = (&file).take(size + 1);
@@ -183,7 +157,7 @@ fn file_digest(fd: OwnedFd, info: &Stat, budget: &mut Budget) -> Result<String, 
         bytes += count as u64;
         digest.update(&buffer[..count]);
     }
-    if bytes != size || !same_version(info, &fstat(&file)?) {
+    if bytes != size || !same_file_version(info, &fstat(&file)?) {
         return Err("fixture changed while hashing".into());
     }
     budget.bytes += bytes;
@@ -249,7 +223,7 @@ fn tree(
             }
         }
     }
-    if !same_version(&before, &fstat(fd)?) {
+    if !same_file_version(&before, &fstat(fd)?) {
         return Err("fixture changed while enumerating its tree".into());
     }
     if beads && !(embedded && config) {
@@ -425,7 +399,7 @@ pub(super) fn preview(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Paylo
             });
         }
     }
-    if !same_version(&root_info, &fstat(pin(base, relative)?)?) {
+    if !same_file_version(&root_info, &fstat(pin(base, relative)?)?) {
         return Err("registered fixture changed during migration preview".into());
     }
     let plan = Plan {
