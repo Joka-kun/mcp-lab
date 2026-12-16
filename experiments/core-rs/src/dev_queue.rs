@@ -269,3 +269,36 @@ pub(super) fn read(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(value: serde_json::Value) -> Map<String, Value> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn parse_routes_global_scoped_and_capacity() {
+        assert!(matches!(parse(args(json!({})).clone()), Ok(Route::Global)));
+        let scoped = parse(args(json!({"workspace_id": "w", "view": "unfinished"})).clone());
+        assert!(matches!(scoped, Ok(Route::Scoped { .. })));
+        let capacity = parse(args(json!({"workspace_id": "w", "view": "capacity"})).clone());
+        assert!(matches!(capacity, Ok(Route::Capacity(_))));
+    }
+
+    #[test]
+    fn parse_rejects_capacity_paging_and_bad_limits() {
+        // Capacity requires workspace_id and forbids paging.
+        assert!(
+            parse(args(json!({"workspace_id": "w", "view": "capacity", "limit": 5})).clone())
+                .is_err()
+        );
+        assert!(parse(args(json!({"view": "capacity"})).clone()).is_err());
+        // Limits must be integers in 1..=100; unknown views are rejected.
+        assert!(parse(args(json!({"limit": 0})).clone()).is_err());
+        assert!(parse(args(json!({"limit": 101})).clone()).is_err());
+        assert!(parse(args(json!({"view": "bogus"})).clone()).is_err());
+    }
+}
