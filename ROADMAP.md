@@ -45,6 +45,9 @@ private operator journal holds deployment receipts and rollback details.
   when recent events suffice, without changing existing cursors or schema.
 - [x] Use the existing event index for unfinished queue pages without changing
   pagination or schema. Read deployment settings once per host snapshot.
+- [x] Give new chats one Beads workflow: discover overlapping work, help its
+  owner or resume the same task, and verify compatible integration candidates
+  separately. Show first-task provisioning guidance on an empty workspace.
 
 ## Next qualification
 

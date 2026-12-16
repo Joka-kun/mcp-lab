@@ -54,6 +54,25 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
                 self.assertFalse((self.root / "openspec").exists())
                 self.assertFalse((Path(os.environ["MCP_LAB_STATE_DIR"]) / "beads" / self.ws.id).exists())
 
+    async def test_missing_beads_guides_first_authorized_write_without_provisioning(self):
+        workspace = {"workspace_id": self.ws.id}
+        for read_only in (False, True):
+            with self.subTest(read_only=read_only):
+                async with Client(create_server(read_only=read_only)) as client:
+                    context = await client.call_tool("dev_workspace_context", workspace)
+                    self.assertFalse(context.is_error, context.content)
+                    self.assertEqual("dev_task_create" in context.structured_content["next_tools"], not read_only)
+                    for tool in ("dev_tasks", "dev_task_search"):
+                        result = await client.call_tool(tool, workspace)
+                        self.assertTrue(result.is_error)
+                        message = result.content[0].text
+                        self.assertIn("beads.metadata_missing", message)
+                        self.assertIn("first authorized dev_task_create", message)
+        state = Path(os.environ["MCP_LAB_STATE_DIR"])
+        self.assertFalse((state / "beads").exists())
+        self.assertFalse((state / f"beads-{self.ws.id}.lock").exists())
+        self.assertFalse((self.root / ".beads").exists())
+
     async def test_context_only_reads_the_selected_workspace_project(self):
         projects.attach_project("Other", path=None, repository="owner/other", remote=None)
         self.git("remote", "add", "origin", "https://github.com/owner/sample.git")

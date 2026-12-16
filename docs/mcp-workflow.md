@@ -1,6 +1,6 @@
 # MCP repository-to-review workflow
 
-Begin with [workspace orientation](agent-navigation.md) and check the returned profile, Git state and native dependencies.
+Begin with [workspace orientation](agent-navigation.md) and check the returned profile, Git state and native dependencies. [Check task scope](agent-navigation.md#match-the-scope-before-starting-work) before starting or duplicating work.
 
 Keep the ownership `attempt_id` from `dev_claim` for every subsequent mutation. The `attempt.id` in the verification result identifies evidence only.
 
@@ -38,7 +38,7 @@ Register infrastructure targets from an operator channel and grant only the need
 1. Open a separate logical session per chat. Keep its token private. Use the same token on the claim, submission, review and delivery calls. Clients without a token cannot rotate another live legacy claim by repeating it.
 2. Call `dev_queue(workspace_id=...)` and continue with `cursor=next_cursor`. Use the representative `run_id` for each base/tree pair. Check `stale_base`, `conflict`, `review_decision` and publication before selecting work. The queue is a discovery view. A recorded PR alone proves neither merge nor deployment.
 3. For a single approved patch, request `dev_publish_preview(run_id=..., page_offset=0)`. For 2–8 compatible approved runs, give the first ID as `run_id` and the others in `combine_with`. Keep that ordered selection fixed. Decode each page's base64 `data`, use the returned `next_offset` as `page_offset`, and pass the initial `payload_sha256` as `expected_payload_sha256`. Stop at a null offset. Check the digest of the joined bytes before decoding UTF-8.
-4. Integration replays the selected changes in disposable Git checkouts and rejects a different workspace, stale base or unresolved conflict. The proposal has `verified=false`. Claim a separate integration task and send the combined diff through `dev_submit_patch`. Require the same base and proposed tree in the result and obtain independent review. Resolve conflicts in a new candidate and repeat verification. Never reuse source approvals for another tree.
+4. Integration replays the selected changes in disposable Git checkouts and rejects a different workspace, stale base or unresolved conflict. The proposal has `verified=false`. Reuse or create the integration task for the selected candidates and send the combined diff through `dev_submit_patch`. Require the same base and proposed tree in the result and obtain independent review. Resolve conflicts in a new candidate and repeat verification. Never reuse source approvals for another tree.
 5. Present the final preview and obtain publication confirmation. Use the bound publication path once. Retain the publication receipt and full run, base, published head and tree IDs.
 
 ### MCP Lab repository release

@@ -245,6 +245,22 @@ class RealBeadsIntegrationTests(unittest.IsolatedAsyncioTestCase):
             saved = unwrap(await client.call_tool("dev_handoff", {
                 **auth, "action": "save", "progress": "Draft only", "next_step": "Run tests", "patch": PATCH,
             }))
+            task_args = {"target": agent_task_id, "workspace_id": workspace_id}
+            task_view = unwrap(await client.call_tool("dev_context", {**task_args, "session_token": two}))["task"]
+            evidence = "Helper evidence: checked the task scope independently"
+            note = {
+                "task_id": agent_task_id, "workspace_id": workspace_id, "session_token": two,
+                "append_notes": evidence, "expected_notes_sha256": task_view["notes_sha256"],
+                "expected_status": task_view["status"], "expected_assignee": task_view["assignee"],
+            }
+            added = unwrap(await client.call_tool("dev_task_update", note))
+            self.assertTrue(added["changed"])
+            self.assertEqual(added["task"]["status"], task_view["status"])
+            self.assertEqual(added["task"]["assignee"], owner["agent_id"])
+            self.assertTrue((await client.call_tool("dev_task_update", note)).is_error)
+            owner_view = unwrap(await client.call_tool("dev_context", {**task_args, "session_token": one}))
+            self.assertEqual(owner_view["task"]["notes"], "Native note receipt\n" + evidence)
+
             busy = unwrap(await client.call_tool("dev_claim", {**task, "session_token": two}))
             self.assertEqual(busy["status"], "claimed_by_agent")
             self.assertTrue(busy["lease_expires_at"])
