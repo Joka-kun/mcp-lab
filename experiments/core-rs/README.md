@@ -20,6 +20,8 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_workspace_rename.py -v
 .venv/bin/python experiments/core-rs/check_workspace_lifecycle.py -v
 .venv/bin/python experiments/core-rs/check_workflow_contract.py -v
+# Отдельная квалификация scoped queue с тем же rootless bwrap, что и у каталога:
+.venv/bin/python experiments/core-rs/check_workflow_contract.py --with-fixture-git -v
 .venv/bin/python experiments/core-rs/check_broker_transport.py -v
 .venv/bin/python experiments/core-rs/check_dev_results.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
@@ -129,15 +131,20 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   workspace ID и HEAD. Явная CLI-регистрация по ссылке использует канонический
   путь; MCP attachment по такой ссылке или вне синтетического каталога
   отклоняется без чтения Git. Это проверка границы, не перенос операторской CLI.
-- `check_workflow_contract.py` сравнивает выбранные поля реального Python
-  MCP с тестовой Rust-проекцией закрытой SQLite v10. Проверены ожидающий
-  кандидат, отложенный queued-run, verified с незавершённой публикацией,
-  failed и cancelled. Scoped unfinished-page привязан к workspace, HEAD,
-  view и event watermark; скрытое событие делает старый курсор непригодным.
-  Git-HEAD и сырой `base64`-курсор здесь проверяет Python, Rust получает
-  уже разобранный курсор. Снимок не сообщает живую вместимость Broker.
-  Тестовая проекция использует тот же reader строки run, что и `dev_results`.
-  Обычная сборка не включает page/cursor-адаптер. `dev_queue` не объявлен.
+- `check_workflow_contract.py` сверяет выбранные поля run с реальным Python
+  MCP через тот же Rust reader, что использует `dev_results`. Режим
+  `--with-fixture-git` дополнительно квалифицирует нативное чтение
+  `candidates` и `unfinished` на закрытой SQLite v10. Rust получает
+  актуальный HEAD из синтетического Git через тот же изолированный probe,
+  что и каталог проектов; курсоры без padding совпадают побайтово и
+  принимаются в обе стороны. В `candidates` поле `view` отсутствует;
+  курсоры обеих веток отклоняются при смене scope или watermark.
+  Моментальный снимок SQLite общий для watermark и страницы. План
+  ограничен индексом выбранного workspace и событиями его run ID;
+  добавление 24 000 событий в другом workspace не меняет VM-работу.
+  Это тесты канонического UTF-8 JSON wire, а не поддержка всех расширений
+  Python `json.loads`. Изоляция Git требуется только для этой квалификации.
+  Обычная сборка не включает page/cursor-адаптер; `dev_queue` не объявлен.
 - `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
   настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
   Фиксированный запрос `health` различает `null` (нет лимита по числу

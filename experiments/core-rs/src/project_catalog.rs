@@ -214,6 +214,21 @@ fn git_root(
     Err("unexpected fixture Git output".into())
 }
 
+// The queue proof reuses exactly the same descriptor-mounted Git policy.
+#[cfg(test)]
+pub(super) fn fixture_git_head(fixture: &Fixture<'_>, path: &Path) -> Result<String, Failure> {
+    let workspace = fixture
+        .workspace_directory(path)
+        .map_err(|_| "unknown or unavailable registered workspace")?
+        .ok_or("unknown or unavailable registered workspace")?;
+    let gitdir = workspace
+        .optional_subdir(".git")
+        .map_err(|_| "expected a self-contained synthetic Git directory")?
+        .ok_or("expected a self-contained synthetic Git directory")?;
+    git_root(path, &gitdir, true, Duration::from_secs(3))?
+        .ok_or_else(|| "Git did not return a valid HEAD object ID".into())
+}
+
 pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payload, Failure> {
     let (catalog, directory) = catalog(fixture)?;
     let query = query(&request.query)?;

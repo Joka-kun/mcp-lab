@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -24,14 +25,17 @@ BLOCKED, PENDING, VERIFIED, TERMINAL, FAILED, OTHER, LEGACY = [c * 32 for c in "
 MODEL_FIELDS = ("run_id", "status", "task_id", "review_decision", "review_verified_tree")
 BAD_SCOPE = "queue cursor does not match this workspace and HEAD"
 STALE = "queue changed since the cursor was issued; restart paging"
+BAD_CURSOR = "invalid queue cursor"
+UNKNOWN = "unknown or unavailable registered workspace"
+WITH_FIXTURE_GIT = False
 
 
 def cursor_from_wire(token):
     return json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))) if token else None
 
 
-def scope(workspace, head):
-    return {"workspace_id": workspace, "head_sha": head, "view": "unfinished"}
+def cursor_to_wire(value):
+    return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode().rstrip("=")
 
 
 def state_env(home, database_dir):
@@ -50,18 +54,48 @@ def snapshot(database, destination):
     return path
 
 
-def native_fixture_test(root):
+def native_fixture_test(root, test, *, binary):
     decoy = root / "must-not-open"
     env = {"HOME": str(root), "PATH": os.defpath, "MCP_LAB_WORKFLOW_FIXTURE": str(root),
            "MCP_LAB_STATE_DIR": str(decoy)}
     result = subprocess.run(
-        [native_test_binary(), "--ignored", "--exact", "workflow_contract::matches_actual_python_workflow_fixtures"],
-        env=env, capture_output=True, text=True, timeout=15,
+        [binary, "--ignored", "--exact", f"workflow_contract::{test}", "--nocapture"],
+        env=env, capture_output=True, text=True, timeout=60,
     )
     if result.returncode or "1 passed" not in result.stdout:
         raise AssertionError(result.stdout + result.stderr)
     if decoy.exists():
         raise AssertionError("native reader opened a registry outside its snapshots")
+    cursors = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("QUEUE_CURSOR "):
+            _, label, cursor = line.split()
+            cursors[label] = cursor
+        elif line.startswith("QUEUE_PLAN "):
+            print(line)
+    return cursors
+
+
+def native_queue(root, binary, requests, *, plan_workspace=None):
+    if not WITH_FIXTURE_GIT:
+        return None
+    (root / "queue.json").write_text(json.dumps({"requests": requests, "plan_workspace": plan_workspace}))
+    return native_fixture_test(root, "matches_actual_scoped_queue", binary=binary)
+
+
+def add_foreign_history(database, workspace):
+    """Grow the unrelated workspace only, using the existing v10 tables."""
+    ids = [f"{number:032x}" for number in range(1, 2001)]
+    with closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.executemany("INSERT INTO workflow_runs(id,status,payload) VALUES (?,'verified',?)", (
+            (run_id, json.dumps({"id": run_id, "status": "verified", "workspace_id": workspace,
+                                 "base_commit": "b" * 40, "attempts": [{"verified_tree": "e" * 40}]}))
+            for run_id in ids
+        ))
+        conn.executemany("INSERT INTO workflow_events(run_id,status) VALUES (?,'verified')",
+                         ((run_id,) for run_id in ids for _ in range(12)))
+        conn.execute("ANALYZE")
 
 
 @contextmanager
@@ -108,15 +142,33 @@ def workflow_fixture():
                 "private fixture log\n"
                 "test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
             )
-            for run in (blocked, pending, verified, terminal, failed, unrelated):
+            # No Beads task on these extra receipts: only the candidate page
+            # changes. Retained status history also has a formerly verified row.
+            def candidate(suffix, base_sha, tree, **receipt):
+                return {"id": suffix * 32, "workspace_id": first.id, "status": "verified",
+                        "base_commit": base_sha, "attempts": [{"verified_tree": tree}], **receipt}
+
+            opposed = candidate("e", head, verified_tree,
+                                review={"decision": "rejected"},
+                                delivery={"pull_request": {"url": "https://example.invalid/fixture-pr"}})
+            published = candidate("3", alt_base, "3" * 40,
+                                  local_publication={"status": "published", "branch": "synthetic",
+                                                     "commit_sha": "4" * 40, "tree_sha": "3" * 40,
+                                                     "attempt_id": "ce" * 16})
+            mismatch = candidate("4", head, "4" * 40, review={"decision": "approved", "verified_tree": "5" * 40})
+            bad_oid = candidate("7", head, "E" * 40)
+            former = candidate("5", head, "5" * 40)
+            for run in (blocked, pending, verified, terminal, failed, unrelated, opposed, published, mismatch, bad_oid, former):
                 run_store.save(run)
+            former = former | {"status": "cancelled"}
+            run_store.save(former)
             if (run_store.ready_status(BLOCKED), run_store.ready_status(OTHER)) != (None, "queued"):
                 raise AssertionError("fixture blocked run is unexpectedly ready")
             receipt = next(item for item in run_store.recent_runs(10) if item["id"] == VERIFIED)
             if receipt["delivery_status"] != "pending":
                 raise AssertionError("fixture falsely appears published")
         database = source / "state.sqlite3"
-        yield base, env, database, checkout, first.id, second.id, head, other_head, terminal
+        yield base, env, database, checkout, first.id, second.id, head, terminal, former
 
 
 class WorkflowContract(unittest.TestCase):
@@ -200,9 +252,10 @@ class WorkflowContract(unittest.TestCase):
 
     def test_recorded_status_and_scoped_queue_against_actual_stdio(self):
         with workflow_fixture() as data:
-            base, env, database, checkout, workspace, other, head, other_head, terminal = data
+            base, env, database, checkout, workspace, other, head, terminal, former = data
             before = snapshot(database, base / "before")
             original = before.read_bytes()
+            binary = native_test_binary()
             ordered = {}
             token = None
             wanted = {BLOCKED: "queued", PENDING: "awaiting_candidate", VERIFIED: "verified",
@@ -227,12 +280,28 @@ class WorkflowContract(unittest.TestCase):
                         self.refusal(s, "dev_results", {"run_id": VERIFIED, "session_token": token},
                                      "invalid or expired logical session capability")
 
-            pages, refusals = [], []
-            with server("core", env, [*CORE, "--read-only"], stderr=subprocess.DEVNULL) as (s, _):
-                args = {"workspace_id": workspace, "view": "unfinished", "limit": 2}
-                first = self.checked(s, "dev_queue", args)
-                raw = first["next_cursor"]
-                second = self.checked(s, "dev_queue", args | {"cursor": raw})
+            cases = []
+            args = {view: {"workspace_id": workspace, "view": view, "limit": size}
+                    for view, size in (("unfinished", 2), ("candidates", 1))}
+
+            def fields(view, cursor, **override):
+                return args[view] | {"cursor": cursor} | override
+
+            def page(session, name, view, cursor=None, *, emit=None, **override):
+                request = fields(view, cursor, **override)
+                result = self.checked(session, "dev_queue", request)
+                cases.append({"snapshot": name, **request, "expected": result, "emit": emit})
+                return result
+
+            def reject(session, name, view, cursor, reason, **override):
+                request = fields(view, cursor, **override)
+                self.refusal(session, "dev_queue", request, reason)
+                cases.append({"snapshot": name, **request, "reason": reason})
+
+            with server("core", env, [*CORE, "--read-only"], stderr=subprocess.DEVNULL) as (session, _):
+                first = page(session, "before", "unfinished")
+                unfinished = first["next_cursor"]
+                second = page(session, "before", "unfinished", unfinished)
                 self.assertEqual([x["run_id"] for x in first["runs"] + second["runs"]],
                                  [FAILED, VERIFIED, PENDING, BLOCKED])
                 self.assertTrue(first["runs"][0]["stale_base"])
@@ -240,52 +309,119 @@ class WorkflowContract(unittest.TestCase):
                 self.assertTrue(second["runs"][0]["has_draft"])
                 self.assertNotIn("private fixture checkpoint", json.dumps(second))
                 self.assertIsNone(second["next_cursor"])
-                candidate = self.checked(s, "dev_queue", {"workspace_id": workspace, "limit": 2})["candidates"]
-                self.assertEqual([x["run_id"] for x in candidate], [VERIFIED])
-                self.assertFalse(candidate[0]["published"])
-                self.assertIsNone(candidate[0]["merged"])
-                self.assertIsNone(candidate[0]["deployed"])
 
-                cursor = cursor_from_wire(raw)
+                c1 = page(session, "before", "candidates")
+                candidate = c1["next_cursor"]
+                c2 = page(session, "before", "candidates", candidate)
+                c3 = page(session, "before", "candidates", c2["next_cursor"])
+                self.assertIsNone(c3["next_cursor"])
+                self.assertNotIn("view", c1)
+                self.assertNotIn("view", cursor_from_wire(candidate))
+                candidates = c1["candidates"] + c2["candidates"] + c3["candidates"]
+                self.assertEqual([(r["base_sha"], r["tree_sha"]) for r in candidates],
+                                 sorted((r["base_sha"], r["tree_sha"]) for r in candidates))
+                by_id = {r["run_id"]: r for r in candidates}
+                self.assertEqual(set(by_id), {VERIFIED, "3" * 32, "4" * 32})
+                chosen = by_id[VERIFIED]
+                self.assertEqual((chosen["duplicate_count"], chosen["publication_count"], chosen["published"]),
+                                 (1, 1, True))
+                self.assertTrue(chosen["conflict"])
+                self.assertIsNone(chosen["review_decision"])
+                self.assertIsNone(chosen["merged"])
+                self.assertIsNone(chosen["deployed"])
+                self.assertTrue(by_id["4" * 32]["conflict"])
+                self.assertTrue(by_id["3" * 32]["stale_base"])
+                self.assertTrue(by_id["3" * 32]["published"])
+                self.assertEqual(page(session, "before", "candidates", workspace_id=" SYNTHETIC WORKFLOW "), c1)
+                same_head = page(session, "before", "candidates", workspace_id=other)
+                self.assertEqual(same_head["head_sha"], head)
 
-                def add_page(name, current_scope, input_cursor, result):
-                    pages.append({"snapshot": name, "scope": current_scope, "limit": 2,
-                                  "cursor": input_cursor,
-                                  "expected": result | {"next_cursor": cursor_from_wire(result["next_cursor"])}})
+                for view, token in (("unfinished", unfinished), ("candidates", candidate)):
+                    reject(session, "before", view, token, BAD_SCOPE, workspace_id=other)
+                    missing_id = "00000000-0000-4000-8000-000000000000"
+                    reject(session, "before", view, token, UNKNOWN, workspace_id=missing_id)
+                    for raw in ("", "not+urlsafe!", "A" * 513, token + "=", "eHw"):
+                        reject(session, "before", view, raw, BAD_CURSOR)
+                    decoded = cursor_from_wire(token)
+                    for change in ({"offset": True}, {"offset": -1}, {"offset": 1 << 63},
+                                   {"head_sha": "0" * 40}, {"extra": True}, {"sequence": 1.0}):
+                        reject(session, "before", view, cursor_to_wire(decoded | change), BAD_SCOPE)
+                    for key in ("sequence", "offset", "workspace_id", "head_sha"):
+                        reject(session, "before", view, cursor_to_wire({k: v for k, v in decoded.items() if k != key}), BAD_SCOPE)
+                    reject(session, "before", view, cursor_to_wire(decoded | {"sequence": 10**80}), STALE)
 
-                def reject(name, current_scope, reason, supplied=cursor):
-                    refusals.append({"snapshot": name, "scope": current_scope, "cursor": supplied, "reason": reason})
+                reject(session, "before", "unfinished", candidate, BAD_SCOPE)
+                reject(session, "before", "candidates", unfinished, BAD_SCOPE)
 
-                initial = scope(workspace, head)
-                add_page("before", initial, None, first)
-                add_page("before", initial, cursor, second)
-                self.refusal(s, "dev_queue", args | {"workspace_id": other, "cursor": raw}, BAD_SCOPE)
-                reject("before", scope(other, other_head), BAD_SCOPE)
-                self.refusal(s, "dev_queue", args | {"view": "candidates", "cursor": raw}, BAD_SCOPE)
-                reject("before", initial | {"view": "candidates"}, "expected a bounded unfinished view for a synthetic workspace and HEAD")
-                self.refusal(s, "dev_queue", args | {"cursor": "not+urlsafe!"}, "invalid queue cursor")
+                add_foreign_history(database, other)
+                foreign = snapshot(database, base / "foreign")
+                foreign_original = foreign.read_bytes()
+                self.assertEqual(page(session, "foreign", "unfinished", unfinished), second)
+                self.assertEqual(page(session, "foreign", "candidates", candidate), c2)
 
-                # A hidden, cancelled run still advances this workspace's watermark.
+                # Unfinished includes hidden activity; candidates only tracks
+                # currently or previously verified runs in this workspace.
                 with patch.dict(os.environ, env):
                     run_store.save(terminal)
                 after = snapshot(database, base / "after")
                 after_data = after.read_bytes()
-                self.refusal(s, "dev_queue", args | {"cursor": raw}, STALE)
-                reject("after", initial, STALE)
-                refresh = self.checked(s, "dev_queue", args)
+                reject(session, "after", "unfinished", unfinished, STALE)
+                self.assertEqual(page(session, "after", "candidates", candidate), c2)
+                refresh = page(session, "after", "unfinished")
                 self.assertEqual(refresh["runs"], first["runs"])
-                self.assertGreater(cursor_from_wire(refresh["next_cursor"])["sequence"], cursor["sequence"])
-                add_page("after", initial, None, refresh)
+                self.assertGreater(cursor_from_wire(refresh["next_cursor"])["sequence"],
+                                   cursor_from_wire(unfinished)["sequence"])
 
+                # Check that a symlinked registered root is refused by the
+                # native boundary even though its target stays in this fixture.
+                if WITH_FIXTURE_GIT:
+                    linked_git = base / "linked-git"
+                    linked_git.symlink_to(checkout, target_is_directory=True)
+                    wrong = base / "misbound"
+                    wrong.mkdir(mode=0o700)
+                    wrong_db = wrong / SNAPSHOT
+                    shutil.copyfile(before, wrong_db)
+                    wrong_db.chmod(0o600)
+                    with closing(sqlite3.connect(wrong_db)) as db, db:
+                        db.execute("UPDATE workspaces SET root_path=? WHERE id=?", (str(linked_git), workspace))
+                    cases.append({"snapshot": "misbound", **fields("unfinished", None), "reason": UNKNOWN})
+
+                # These candidate and unfinished cursors must be issued by the
+                # native adapter and then consumed by the actual Python MCP.
+                page(session, "after", "unfinished", emit="unfinished")
+                page(session, "after", "candidates", emit="candidates")
+                emitted = native_queue(base, binary, cases, plan_workspace=workspace)
+                if emitted is not None:
+                    self.assertEqual(set(emitted), {"candidates", "unfinished"})
+                    self.assertEqual(
+                        self.checked(session, "dev_queue", fields("unfinished", emitted["unfinished"])), second
+                        | {"next_cursor": None}
+                    )
+                    self.assertEqual(self.checked(session, "dev_queue", fields("candidates", emitted["candidates"])), c2)
+
+                cases = []
+                with patch.dict(os.environ, env):
+                    run_store.save(former)
+                updated = snapshot(database, base / "updated")
+                updated_data = updated.read_bytes()
+                reject(session, "updated", "candidates", candidate, STALE)
+                refreshed_candidate = page(session, "updated", "candidates")
+                self.assertEqual(refreshed_candidate["candidates"], c1["candidates"])
+                self.assertGreater(cursor_from_wire(refreshed_candidate["next_cursor"])["sequence"],
+                                   cursor_from_wire(candidate)["sequence"])
+
+                # Issue cursors on the current HEAD before moving the actual Git ref.
+                refreshed_unfinished = page(session, "updated", "unfinished")
+                native_queue(base, binary, cases)
+                cases = []
                 git(base, checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                     "-c", "commit.gpgSign=false", "commit", "--quiet", "--allow-empty", "-m", "move synthetic HEAD")
-                self.refusal(s, "dev_queue", args | {"cursor": refresh["next_cursor"]}, BAD_SCOPE)
-                changed = self.checked(s, "dev_queue", args)
-                moved = scope(workspace, changed["head_sha"])
-                self.assertNotEqual(moved["head_sha"], head)
-                self.assertTrue(all(row["stale_base"] for row in changed["runs"]))
-                reject("after", moved, BAD_SCOPE, cursor_from_wire(refresh["next_cursor"]))
-                add_page("after", moved, None, changed)
+                for view, previous in (("unfinished", refreshed_unfinished), ("candidates", refreshed_candidate)):
+                    reject(session, "updated", view, previous["next_cursor"], BAD_SCOPE)
+                    moved = page(session, "updated", view)
+                    self.assertNotEqual(moved["head_sha"], head)
+                    self.assertTrue(all(item["stale_base"] for item in moved["runs" if view == "unfinished" else "candidates"]))
+                native_queue(base, binary, cases)
 
             (base / "linked").symlink_to(base / "before", target_is_directory=True)
             version = snapshot(database, base / "old-schema")
@@ -299,12 +435,17 @@ class WorkflowContract(unittest.TestCase):
                 db.commit()
 
             contract = {"runs": [{key: value[key] for key in MODEL_FIELDS} for value in ordered.values()],
-                        "blocked": BLOCKED, "pages": pages, "refusals": refusals, "bad_run": VERIFIED}
+                        "blocked": BLOCKED, "bad_run": VERIFIED}
             (base / "contract.json").write_text(json.dumps(contract))
-            native_fixture_test(base)
+            native_fixture_test(base, "matches_actual_python_workflow_fixtures", binary=binary)
             self.assertEqual(before.read_bytes(), original)
+            self.assertEqual(foreign.read_bytes(), foreign_original)
             self.assertEqual(after.read_bytes(), after_data)
+            self.assertEqual(updated.read_bytes(), updated_data)
 
 
 if __name__ == "__main__":
+    if "--with-fixture-git" in sys.argv:
+        WITH_FIXTURE_GIT = True
+        sys.argv.remove("--with-fixture-git")
     unittest.main()

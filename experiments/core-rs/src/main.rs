@@ -485,4 +485,6 @@ async fn main() -> Result<(), Failure> {
 mod broker_health;
 
 #[cfg(test)]
+mod scoped_queue;
+#[cfg(test)]
 mod workflow_contract;
