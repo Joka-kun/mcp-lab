@@ -752,7 +752,7 @@ def index_workspace(
         if expected_head_sha is not None and before["head_sha"] != expected_head_sha:
             raise CodebaseMemoryError("Git HEAD differs from expected_head_sha; refresh the workspace context before indexing")
         if reuse_fresh:
-            status, _, _ = _index_status_resolved(product, workspace, coverage_paths=paths)
+            status, _ = _index_status_resolved(product, workspace, coverage_paths=paths)
             receipt = status.get("receipt")
             if status["fresh"] and receipt and receipt["index_mode"] == mode:
                 after = _git_snapshot(workspace)
@@ -817,7 +817,7 @@ def _index_status_resolved(
     workspace: Path,
     *,
     coverage_paths: tuple[str, ...] = (),
-) -> tuple[dict[str, Any], Path | None, dict[str, str] | None]:
+) -> tuple[dict[str, Any], Path | None]:
     """Check a previously resolved workspace without reopening the registry or resolving paths again."""
     try:
         root_info = workspace.lstat()
@@ -828,7 +828,7 @@ def _index_status_resolved(
     _, receipt_path, _ = _state(product, workspace, create=False)
     receipt = _read_receipt(receipt_path)
     if receipt is None:
-        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None, None
+        return {"status": "missing", "fresh": False, "reasons": ["no_index_receipt"]}, None
 
     reasons: list[str] = []
     try:
@@ -864,13 +864,14 @@ def _index_status_resolved(
     requested = tuple(dict.fromkeys(coverage_paths))
     if len(requested) > 128:
         raise CodebaseMemoryError("at most 128 exact coverage paths can be checked in one request")
-    env: dict[str, str] | None = None
-    if not reasons:
-        env = _env(product, workspace)
+    if requested and not reasons:
         for path in requested:
             if receipt["coverage"].get(path) != "metadata_match":
                 reasons.append(f"coverage_not_recorded:{path}")
-        if requested and not reasons:
+        if not reasons:
+            # Preparing Scout creates directories and reaps daemon locks.
+            # Only do this when a native coverage check will actually run.
+            env = _env(product, workspace)
             try:
                 _coverage_status_map(binary, workspace, env, project_id, requested)
             except CodebaseMemoryError:
@@ -881,21 +882,7 @@ def _index_status_resolved(
         "fresh": not reasons,
         "reasons": reasons,
         "receipt": receipt,
-    }, binary, env
-
-
-def _index_status(
-    product_root: Path,
-    workspace_id: str,
-    *,
-    coverage_paths: tuple[str, ...] = (),
-) -> tuple[dict[str, Any], Path | None]:
-    """Resolve and verify a workspace for standalone CLI status checks."""
-    product = _root(product_root)
-    _, workspace = _registered_workspace(workspace_id)
-    requested = tuple(dict.fromkeys(_coverage_path(workspace, path) for path in coverage_paths))
-    result, binary, _ = _index_status_resolved(product, workspace, coverage_paths=requested)
-    return result, binary
+    }, binary
 
 
 def index_status(
@@ -905,7 +892,10 @@ def index_status(
     coverage_paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Fail closed unless receipt, Git revision, installed binary and requested coverage match."""
-    result, _ = _index_status(product_root, workspace_id, coverage_paths=coverage_paths)
+    product = _root(product_root)
+    _, workspace = _registered_workspace(workspace_id)
+    requested = tuple(dict.fromkeys(_coverage_path(workspace, path) for path in coverage_paths))
+    result, _ = _index_status_resolved(product, workspace, coverage_paths=requested)
     return result
 
 
@@ -954,7 +944,7 @@ def query_graph(
     else:
         raise CodebaseMemoryError(f"unsupported graph operation: {operation}")
 
-    status, binary, env = _index_status_resolved(product, workspace, coverage_paths=())
+    status, binary = _index_status_resolved(product, workspace)
     if not status["fresh"]:
         raise CodebaseMemoryError("Codebase Memory evidence is stale: " + ", ".join(status["reasons"]))
     if binary is None:
@@ -979,12 +969,10 @@ def query_graph(
             "depth": depth,
             "limit": limit,
         })
-    if env is None:
-        raise CodebaseMemoryError("verified Codebase Memory environment is unavailable")
     raw = _scout_query(
         binary,
         workspace,
-        env,
+        _env(product, workspace),
         receipt["project_id"],
         paths,
         operation,

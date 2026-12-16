@@ -15,6 +15,7 @@ from mcp_lab.openspec import (
     _MAX_ARCHIVE_SCAN_DEPTH,
     _MAX_ARCHIVE_SCAN_ENTRIES,
     _child_environment,
+    _read_at,
     _run_native,
     _workspace_root,
     archive_change,
@@ -506,6 +507,49 @@ class OpenSpecAdapterTests(unittest.TestCase):
             capability="example-capability",
         )
         self.assertEqual(read["sha256"], result["sha256"])
+
+    def _replace_after_metadata(self, parent_fd, filename):
+        data = _read_at(parent_fd, filename)
+        if filename == ".openspec.yaml":
+            self.change.rename(self.changes / "original")
+            self.change.mkdir()
+            (self.change / "proposal.md").write_bytes(b"replacement")
+        return data
+
+    def test_artifact_read_stays_in_the_validated_change_directory(self):
+        (self.change / "proposal.md").write_bytes(b"original\r\n")
+        with patch("mcp_lab.openspec._read_at", side_effect=self._replace_after_metadata):
+            result = read_artifact(self.workspace_id, "add-feature", "proposal")
+        self.assertEqual(result["content"], "original\r\n")
+        with self.assertRaisesRegex(OpenSpecError, "not a native OpenSpec change"):
+            read_artifact(self.workspace_id, "add-feature", "proposal")
+
+    def test_spec_delta_write_rejects_renamed_change_before_creating_directories(self):
+        with patch("mcp_lab.openspec._read_at", side_effect=self._replace_after_metadata):
+            with self.assertRaisesRegex(OpenSpecError, "directory changed"):
+                write_artifact(self.workspace_id, "add-feature", "spec_delta", "delta", capability="example")
+        self.assertFalse((self.change / "specs").exists())
+        self.assertFalse((self.changes / "original" / "specs").exists())
+
+    def test_artifact_write_rejects_parent_replaced_after_staging(self):
+        moved = self.changes / "original"
+
+        def move_change(_fd):
+            if not moved.exists():
+                self.change.rename(moved)
+                self.change.mkdir()
+
+        with patch("mcp_lab.openspec.os.fsync", side_effect=move_change):
+            with self.assertRaisesRegex(OpenSpecError, "directory changed"):
+                write_artifact(self.workspace_id, "add-feature", "proposal", "content")
+        self.assertEqual(list(self.change.iterdir()), [])
+        self.assertEqual(list(moved.iterdir()), [moved / ".openspec.yaml"])
+
+    def test_spec_delta_write_validates_change_before_creating_directories(self):
+        (self.change / ".openspec.yaml").unlink()
+        with self.assertRaisesRegex(OpenSpecError, "not a native OpenSpec change"):
+            write_artifact(self.workspace_id, "add-feature", "spec_delta", "delta", capability="example")
+        self.assertFalse((self.change / "specs").exists())
 
     def test_artifact_reader_rejects_hardlinks_and_oversized_files(self):
         outside = self.root / "shared.md"

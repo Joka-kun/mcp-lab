@@ -74,6 +74,11 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Reuse the lightweight version probe during CLI startup without building
   the full parser or recomputing an explicitly configured environment path.
 
+- [x] Prepare the Scout runtime only when a native coverage or graph query
+  will run; status-only requests still check the binary, receipt and Git.
+- [x] Reuse the validated change directory for OpenSpec artifact reads and
+  writes, including spec deltas, and reject a moved destination before write.
+
 ## Next qualification
 
 - Compare v10 queue reads and write costs on representative datasets.
