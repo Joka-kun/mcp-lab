@@ -228,10 +228,10 @@ pub(super) fn read(
     enabled: bool,
     args: Map<String, Value>,
 ) -> Result<Payload, Failure> {
-    let route = parse(args)?;
     if !enabled {
         return Err(QueueError("dev_queue requires an explicitly enabled closed fixture").into());
     }
+    let route = parse(args)?;
     // Never open the writable fixture, production names, or an arbitrary
     // checkout; this root also bounds the only permitted Broker socket.
     let fixture = Fixture::open_rollback_snapshot(path).map_err(|_| unavailable())?;
