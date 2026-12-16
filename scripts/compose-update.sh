@@ -163,6 +163,7 @@ rollback_ref="mcp-lab:rollback"
 backup_path="$state_root/upgrade-backup-$stamp"
 baseline_tagged=false
 snapshot_ready=false
+rollback_registry_blocked=false
 stop_attempted=false
 core_stopped=false
 broker_stop_attempted=false
@@ -420,10 +421,40 @@ if not capacity or capacity.get("status") != "ok":
     fi
 }
 
+check_registry_before_rollback() {
+    # A registry-only bundle cannot restore these live entries. Check them
+    # with both Compose services stopped, before touching the registry, Broker
+    # or active image tag. Do not inspect their contents or run Beads.
+    "${compose[@]}" run --rm --no-deps --entrypoint /opt/mcp-lab/.venv/bin/python mcp -I -S -B -c '
+import os, stat
+from pathlib import Path
+
+state = Path(os.environ.get("MCP_LAB_STATE_DIR", ""))
+try:
+    if not state.is_absolute() or state == state.parent or not stat.S_ISDIR(state.lstat().st_mode):
+        raise ValueError()
+    for name in ("beads", "migrated"):
+        try:
+            (state / name).lstat()
+        except FileNotFoundError:
+            continue
+        raise SystemExit(
+            "Automatic rollback blocked: private Beads state or migration receipts are not in the snapshot. "
+            "Keep the active registry and the backup. Verify compatibility before recovery (docs/recovery.md)."
+        )
+except (OSError, ValueError):
+    raise SystemExit("Automatic rollback blocked: cannot inspect the active registry (docs/recovery.md).")
+'
+}
+
 rollback_state() {
     stop_core || return
     if [[ "$sidecar" == true ]]; then
         stop_sidecar || return
+    fi
+    if ! check_registry_before_rollback; then
+        rollback_registry_blocked=true
+        return 1
     fi
     docker tag "$baseline_id" "$image_ref" || return
     if [[ "$sidecar" == true ]]; then
@@ -464,8 +495,10 @@ recover_on_error() {
             echo "Core stop could not be verified; refusing automatic restart or state changes" >&2
         fi
     fi
-    # Rollback broker if it was updated
-    rollback_broker || echo "WARNING: Broker rollback failed. Manual intervention may be required." >&2
+    # Do not roll back only the legacy Broker if the registry gate refused.
+    if [[ "$rollback_registry_blocked" != true ]]; then
+        rollback_broker || echo "WARNING: Broker rollback failed. Manual intervention may be required." >&2
+    fi
     exit "$code"
 }
 trap 'recover_on_error "$?"' ERR
