@@ -16,6 +16,11 @@ The [release changelog](CHANGELOG.md) lists the shipped interfaces. Release and
 production qualification are tracked separately from implementation. The
 private operator journal holds deployment receipts and rollback details.
 
+## Unreleased
+
+- [x] Order `workflow list` and `dev_queue` receipts by last activity, counting
+  each run once even after repeated updates.
+
 ## Next qualification
 
 - Exercise real cross-chat interruptions and recovery over a shared transport.

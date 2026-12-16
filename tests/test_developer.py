@@ -821,6 +821,18 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in view["recent_runs"]], [run_id])
         self.assertEqual(view["failure_counts"], {})
 
+    def test_queue_orders_unique_runs_by_last_activity_before_applying_limit(self):
+        first = {"id": "a" * 32, "workspace_id": self.workspace, "status": "queued", "attempts": []}
+        second = {**first, "id": "b" * 32}
+        run_store.save(first)
+        run_store.save(second)
+        run_store.save({**first, "status": "running"})
+        run_store.save({**first, "status": "verified"})
+        with patch("mcp_lab.developer.RECENT_RUN_LIMIT", 2):
+            view = developer.queue_view()
+        self.assertEqual(view["counts"], {"queued": 1, "verified": 1})
+        self.assertEqual([row["id"] for row in view["recent_runs"]], [first["id"], second["id"]])
+
     def test_queue_classifies_failed_runs_without_rewriting_history(self):
         examples = [
             {"error": "resource request is impossible: private detail"},

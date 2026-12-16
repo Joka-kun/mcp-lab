@@ -125,15 +125,28 @@ class LocalWorkflowTests(unittest.TestCase):
         return str(executable)
 
     def test_list_returns_recent_run_receipts_without_request_content(self):
-        older = self.start("print('checked')")
-        latest, _ = self.verified()
+        resumed = self.start("print('checked')")
+        waiting = self.start("print('checked')")
+        code, result = self.call("resume", resumed, "--patch", str(self.patch))
+        self.assertEqual(code, 0, result)
         code, rows = self.call("list", "--limit", "1")
         self.assertEqual(code, 0)
         self.assertEqual(rows, [{
-            "id": latest, "status": "verified", "project_id": None,
+            "id": resumed, "status": "verified", "project_id": None,
             "workspace_id": self.workspace, "attempts": 1,
         }])
-        self.assertEqual([row["id"] for row in self.call("list")[1]], [latest, older])
+        self.assertEqual([row["id"] for row in self.call("list")[1]], [resumed, waiting])
+
+    def test_recent_runs_keep_receipts_without_events_last_in_creation_order(self):
+        active, first, second = ("a" * 32, "b" * 32, "c" * 32)
+        run_store.save({"id": active, "status": "verified", "attempts": []})
+        with run_store._database() as db:
+            db.executemany(
+                "INSERT INTO workflow_runs(id, status, payload) VALUES (?, 'verified', '{}')",
+                [(first,), (second,)],
+            )
+        self.assertEqual([row["id"] for row in run_store.recent_runs(2)], [active, second])
+        self.assertEqual([row["id"] for row in run_store.recent_runs(5)], [active, second, first])
 
     def test_patch_is_verified_on_recorded_base_without_changing_original_worktree(self):
         run_id = self.start(
