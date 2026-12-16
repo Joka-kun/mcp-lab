@@ -72,7 +72,7 @@ class RollbackTests(unittest.TestCase):
    f=p/"bin"/name; f.write_text(body); f.chmod(0o755)
   env=os.environ.copy(); env.update(PATH=str(p/"bin")+":"+env["PATH"],FAKE_DIR=temp,FAKE_LOG=str(p/"log"),FAKE_RESTORE=str(p/"restore"),MCP_LAB_STATE_DIR=str(p/"state"),SLOW_CONFIG=str(int(slow)))
   return p,env
- def run_scenario(self,candidate=False,sudo=False,restore=False,stop_at=0,container_state="exited",no_container=False,fail_ps=False,fail_inspect=False,sidecar=False,no_broker=False,broker_drift=False,broker_health="healthy",broker_busy=False,broker_busy_after_stop=False):
+ def run_scenario(self,candidate=False,sudo=False,restore=False,stop_at=0,container_state="exited",no_container=False,fail_ps=False,fail_inspect=False,sidecar=False,no_broker=False,broker_drift=False,broker_health="healthy",broker_busy=False,broker_busy_after_stop=False,before_update=None):
   temp=tempfile.TemporaryDirectory()
   self.addCleanup(temp.cleanup)
   p,env=self.setup(temp.name,sudo=sudo)
@@ -84,6 +84,8 @@ class RollbackTests(unittest.TestCase):
    with sqlite3.connect(p/"state"/"broker"/"broker.sqlite3") as db:
     db.executescript("CREATE TABLE broker_reservations(worker_id TEXT); CREATE TABLE broker_intents(state TEXT); CREATE TABLE marker(value TEXT);")
     db.execute("INSERT INTO marker VALUES (?)",("baseline",))
+  if before_update is not None:
+   before_update(Path(env["MCP_LAB_STATE_DIR"]))
   run=subprocess.run([str(p/"scripts/compose-update.sh"),"--confirm"]+(["--include-broker"] if sudo else []),env=env,capture_output=True,text=True,timeout=30)
   log=[json.loads(line) for line in (p/"log").read_text().splitlines()]
   return run,log,(p/"restore").read_text() if (p/"restore").exists() else None,p
@@ -119,6 +121,38 @@ class RollbackTests(unittest.TestCase):
   self.assertNotEqual(run.returncode,0); self.assertIsNone(restore)
   self.assertIn("Automatic Core rollback failed",run.stderr)
   self.assertFalse(list((p/"state").glob("broker-candidate-failed-*")))
+ def test_rollback_leaves_private_registry_and_broker_untouched(self):
+  for name,link in (("beads",False),("migrated",False),("beads",True)):
+   with self.subTest(name=name,link=link):
+    def prepare(registry):
+     nonlocal inode
+     private=registry/name
+     if link:
+      private.symlink_to("missing",target_is_directory=True)
+     else:
+      private.mkdir(mode=0o700)
+      (private/"dummy").write_text("private fixture")
+     inode=private.lstat().st_ino
+    inode=None
+    run,log,restore,p=self.run_scenario(sidecar=True,candidate=True,before_update=prepare)
+    self.assertEqual(run.returncode,7,run.stderr)
+    self.assertIn("Automatic rollback blocked",run.stderr)
+    self.assertIn("docs/recovery.md",run.stderr)
+    self.assertNotIn("Restored baseline image",run.stdout)
+    self.assertIsNone(restore)
+    self.assertEqual([e[-1] for e in log if "stop" in e],["mcp","broker","mcp","broker"])
+    self.assertEqual(sum("up" in e for e in log),1)
+    self.assertEqual((p/"current-image").read_text(),"sha256:candidate")
+    self.assertFalse(list((p/"state").glob("*-candidate-failed-*")))
+    self.assertTrue(list((p/"state").glob("upgrade-backup-*-broker/sha256")))
+    private=p/"state"/"registry"/name
+    self.assertEqual(private.lstat().st_ino,inode)
+    if link:
+     self.assertEqual(private.readlink(),Path("missing"))
+    else:
+     self.assertEqual((private/"dummy").read_text(),"private fixture")
+    with sqlite3.connect(p/"state"/"broker"/"broker.sqlite3") as db:
+     self.assertEqual(db.execute("SELECT value FROM marker").fetchone()[0],"candidate")
  def git_fixture(self,p):
   (p/".gitignore").write_text("/*\n!/.gitignore\n!/scripts/\n")
   def git(*args):

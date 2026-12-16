@@ -129,6 +129,20 @@ class ComponentManifestTests(unittest.TestCase):
         self.assertIn("1.3.3", catalog)
         self.assertEqual(catalog[beads["version"]], beads["artifacts"])
 
+    def test_beads_1_4_is_catalogued_without_switching_existing_deployments(self):
+        manifest = load_manifest(ROOT / "versions/components.lock.json")
+        beads = next(item for item in manifest["components"] if item["id"] == "beads")
+        self.assertEqual(beads["version"], "1.3.4")
+        staged = beads["version_catalog"]["1.4.0"]
+        self.assertEqual(set(staged), {"linux/amd64", "linux/arm64"})
+        for arch in ("amd64", "arm64"):
+            artifact = staged[f"linux/{arch}"]
+            self.assertEqual(artifact["name"], f"beads_1.4.0_linux_{arch}.tar.gz")
+            self.assertEqual(
+                artifact["url"],
+                f"https://github.com/gastownhall/beads/releases/download/v1.4.0/{artifact['name']}",
+            )
+
     def test_version_catalog_rejects_bad_digest_and_unpinned_current_version(self):
         data = load_manifest(ROOT / "versions/components.lock.json")
         beads = next(item for item in data["components"] if item["id"] == "beads")

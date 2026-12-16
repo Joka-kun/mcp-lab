@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1492,16 +1493,30 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertIsNotNone(cursor)
 
         # Move the recent slice beyond all relevant events, with a gap in its IDs.
+        # The fallback must not scan the foreign workspace's verification history.
         with run_store._database() as db:
+            db.execute("BEGIN")
             db.execute("INSERT INTO workflow_events(sequence, run_id, status) VALUES (4096, ?, 'verified')",
                        (foreign,))
+            db.executemany("INSERT INTO workflow_events(run_id, status) VALUES (?, 'verified')",
+                           [(foreign,)] * 8192)
             db.executemany("INSERT INTO workflow_events(run_id, status) VALUES (?, ?)",
                            [(foreign, "verified"), (never, "failed")] * 128)
-        second = developer.queue_view(self.workspace, cursor, limit=1)
+            db.commit()
+            db.execute("PRAGMA query_only = ON")
+            # Use a generous VM instruction budget rather than timing the query.
+            db.set_progress_handler(lambda: 1, 16000)
+            with patch.object(run_store, "_database", return_value=nullcontext(db)):
+                second = developer.queue_view(self.workspace, cursor, limit=1)
         self.assertEqual([row["run_id"] for row in second["candidates"]], [second_id])
         self.assertIsNone(second["next_cursor"])
 
         save(3, "failed")  # Historically verified, even though not visible as a candidate.
+        with run_store._database() as db:
+            db.execute("BEGIN")
+            db.executemany("INSERT INTO workflow_events(run_id, status) VALUES (?, 'verified')",
+                           [(foreign,)] * 129)
+            db.commit()
         with self.assertRaisesRegex(ValueError, "queue changed since the cursor was issued; restart paging"):
             developer.queue_view(self.workspace, cursor, limit=1)
         latest, _ = run_store.candidate_page(self.workspace, None, 0, 1)
