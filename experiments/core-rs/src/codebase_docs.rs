@@ -573,8 +573,15 @@ const CBM_INDEX_TIMEOUT: Duration = Duration::from_secs(900);
 static CBM_SHA256: once_like::Regex = once_like::Regex::new(r"^[0-9a-f]{64}$");
 static CBM_GIT_SHA: once_like::Regex = once_like::Regex::new(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$");
 
+const HEX: [u8; 16] = *b"0123456789abcdef";
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0xf) as usize] as char);
+    }
+    out
 }
 
 fn git_snapshot(workspace: &Path) -> Result<Value, Failure> {

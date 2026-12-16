@@ -49,9 +49,16 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 
+const HEX: [u8; 16] = *b"0123456789abcdef";
+
 /// Lowercase hex encoding of a byte slice.
 fn lower_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0xf) as usize] as char);
+    }
+    out
 }
 
 /// Lossy UTF-8 decode that consumes the owned buffer.

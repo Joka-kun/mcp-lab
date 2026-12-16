@@ -14,6 +14,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -96,12 +97,19 @@ fn library(name: &str) -> Option<PathBuf> {
 }
 
 fn git_libraries() -> Result<(PathBuf, Vec<PathBuf>), Failure> {
-    let loader = library("ld-linux-x86-64.so.2").ok_or("missing fixture Git loader")?;
+    static CACHE: OnceLock<(PathBuf, Vec<PathBuf>)> = OnceLock::new();
+    if let Some(cached) = CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let loader = library("ld-linux-x86-64.so.2")
+        .ok_or_else(|| -> Failure { "missing fixture Git loader".into() })?;
     let libs = ["libc.so.6", "libpcre2-8.so.0", "libz-ng.so.2", "libz.so.1"]
         .into_iter()
         .filter_map(library)
         .collect();
-    Ok((loader, libs))
+    let value = (loader, libs);
+    CACHE.set(value.clone()).ok();
+    Ok(value)
 }
 
 // Scratch repositories need a writable .git mount; reader commands stay read-only.
