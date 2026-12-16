@@ -51,6 +51,18 @@ impl std::fmt::Display for ArgumentError {
 
 impl std::error::Error for ArgumentError {}
 
+/// Reject any argument key outside the tool's declared set with a fixed message.
+fn reject_undeclared(
+    args: &serde_json::Map<String, serde_json::Value>,
+    allowed: &[&str],
+    message: &'static str,
+) -> Result<(), ErrorData> {
+    if args.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err(ErrorData::invalid_params(message, None));
+    }
+    Ok(())
+}
+
 fn workspace_argument(
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<&str, ArgumentError> {
@@ -417,15 +429,11 @@ impl ServerHandler for Spike {
             }
             FixtureTool::DevResults => {
                 let args = params.arguments.unwrap_or_default();
-                if args
-                    .keys()
-                    .any(|key| !workflow_results::ARGUMENTS.contains(&key.as_str()))
-                {
-                    return Err(ErrorData::invalid_params(
-                        "dev_results accepts only declared arguments",
-                        None,
-                    ));
-                }
+                reject_undeclared(
+                    &args,
+                    &workflow_results::ARGUMENTS,
+                    "dev_results accepts only declared arguments",
+                )?;
                 let Ok(request) = serde_json::from_value::<workflow_results::Request>(
                     serde_json::Value::Object(args),
                 ) else {
@@ -500,12 +508,11 @@ impl ServerHandler for Spike {
                     &["query"]
                 };
                 let params = params.arguments.unwrap_or_default();
-                if params.keys().any(|key| !keys.contains(&key.as_str())) {
-                    return Err(ErrorData::invalid_params(
-                        "project tool accepts only declared arguments",
-                        None,
-                    ));
-                }
+                reject_undeclared(
+                    &params,
+                    keys,
+                    "project tool accepts only declared arguments",
+                )?;
                 let params = serde_json::Value::Object(params);
                 tokio::task::spawn_blocking(move || {
                     if attach {
@@ -519,15 +526,11 @@ impl ServerHandler for Spike {
             }
             FixtureTool::WorkspaceRename => {
                 let args = params.arguments.unwrap_or_default();
-                if args
-                    .keys()
-                    .any(|key| !inventory::RENAME_ARGUMENTS.contains(&key.as_str()))
-                {
-                    return Err(ErrorData::invalid_params(
-                        "workspace_rename accepts only declared arguments",
-                        None,
-                    ));
-                }
+                reject_undeclared(
+                    &args,
+                    &inventory::RENAME_ARGUMENTS,
+                    "workspace_rename accepts only declared arguments",
+                )?;
                 tokio::task::spawn_blocking(move || {
                     let request = serde_json::from_value(serde_json::Value::Object(args))?;
                     inventory::workspace_rename(&Fixture::open(&dir, writable)?, &request)
@@ -577,15 +580,11 @@ impl ServerHandler for Spike {
             }
             FixtureTool::OpenSpecArtifact => {
                 let args = params.arguments.unwrap_or_default();
-                if args
-                    .keys()
-                    .any(|key| !openspec::ARGUMENTS.contains(&key.as_str()))
-                {
-                    return Err(ErrorData::invalid_params(
-                        "openspec_read_artifact accepts only declared arguments",
-                        None,
-                    ));
-                }
+                reject_undeclared(
+                    &args,
+                    openspec::ARGUMENTS,
+                    "openspec_read_artifact accepts only declared arguments",
+                )?;
                 let Ok(request) = serde_json::from_value(serde_json::Value::Object(args)) else {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         "openspec_read_artifact requires workspace_id, change and artifact strings; capability is optional",
