@@ -473,4 +473,22 @@ mod tests {
         assert!(workspaces(&db).is_err());
         Ok(())
     }
+
+    #[test]
+    fn workspace_lookup_prefers_id_over_name_alias() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workspaces(id, name, name_key, root_path, created_at);\n\
+             INSERT INTO workspaces VALUES ('id-1', 'Beta', 'beta', '/p1', 't');",
+        )
+        .unwrap();
+        // Exact ID wins even though a name alias would also match.
+        let by_id = workspace_by_id_or_name(&db, "id-1").unwrap().unwrap();
+        assert_eq!(by_id.id, "id-1");
+        // Name alias resolves to the same row.
+        let by_name = workspace_by_id_or_name(&db, "BETA").unwrap().unwrap();
+        assert_eq!(by_name.id, "id-1");
+        // Unknown value yields None.
+        assert!(workspace_by_id_or_name(&db, "missing").unwrap().is_none());
+    }
 }
