@@ -114,6 +114,37 @@ class MigrationPreview(unittest.TestCase):
                 self.assertTrue(expected["isError"])
                 self.assertEqual(inventory(rust_env), before)
 
+    def test_registered_workspace_cannot_escape_private_fixture(self):
+        for shape in ("outside", "intermediate-link"):
+            with self.subTest(shape=shape), prepared() as (_, env, source, _, workspace_id), tempfile.TemporaryDirectory(
+                prefix="core-spike-outside-", dir="/tmp"
+            ) as external:
+                outside = Path(external)
+                marker = outside / "openspec" / "spec.md"
+                marker.parent.mkdir()
+                marker.write_text("synthetic outside data", encoding="utf-8")
+                root = Path(env["MCP_LAB_SPIKE_DIR"])
+                if shape == "outside":
+                    escaped = outside
+                else:
+                    alias = root / "alias"
+                    alias.symlink_to(outside.parent, target_is_directory=True)
+                    escaped = alias / outside.name
+                database = root / "workspace-fixture-write.sqlite3"
+                with closing(sqlite3.connect(database)) as conn:
+                    conn.execute(
+                        "UPDATE workspaces SET root_path=? WHERE id=?",
+                        (str(escaped), workspace_id),
+                    )
+                    conn.commit()
+                before = inventory(env)
+                with session_for([TEST_RUST], env) as rust:
+                    result = call(rust, workspace_id)
+                    self.assertTrue(result["isError"])
+                    self.assertNotIn("structuredContent", result)
+                self.assertEqual(inventory(env), before)
+                self.assertEqual(marker.read_text(encoding="utf-8"), "synthetic outside data")
+
     def test_unsafe_fixture_shapes_fail_closed_without_state_changes(self):
         for shape in ("linked-file", "linked-directory", "too-large", "overlap"):
             with self.subTest(shape=shape), prepared() as (_, env, source, state, workspace_id):
