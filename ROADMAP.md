@@ -42,6 +42,8 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Preserve run and event history when adding the schema v10 workspace
   and event indexes. Resolve current worker image permissions on each call
   and drop the redundant per-cycle budget cache.
+- [x] Validate skipped Beads search rows but build previews and hash descriptions
+  only for the requested page.
 - [x] Run local CI `all` once against a single SHA-stamped Compose build;
   check both lifecycle scripts and tag only the tested image ID.
 - [x] Keep local Beads completion tied to the exact reviewed artifact and
