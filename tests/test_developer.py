@@ -43,6 +43,7 @@ class FakeBeads:
     def __init__(self, owner: str | None = None):
         self.owner = owner
         self.lease_expired = False
+        self.lease_expires_at = "2099-01-01T00:00:00Z"
         self.closed_reason: str | None = None
         self.notes = ""
         self.calls: list[list[str]] = []
@@ -75,6 +76,7 @@ class FakeBeads:
             }
             if self.owner and not self.closed_reason:
                 task["assignee"] = self.owner
+                task["lease_expires_at"] = self.lease_expires_at
             if self.notes:
                 task["notes"] = self.notes
             elif self.closed_reason:
@@ -628,7 +630,7 @@ class DeveloperServiceTests(unittest.TestCase):
         tree = "c" * 64
         verified = {"status": "verified", "attempts": [{"verified_tree": tree}]}
         approved = {**verified, "review": {"decision": "approved", "verified_tree": tree}}
-        published = {**approved, "delivery": {"tree": tree, "pull_request": {"number": 1}}}
+        published = {**approved, "delivery": {"tree": tree, "pull_request": {"url": "https://github.com/x/y/pull/1"}}}
         completed = {**published, "beads_outcome": {"task_id": self.TASK}}
         cases = [
             ({"status": "awaiting_candidate"}, "dev_submit_patch", "dev_claim"),
@@ -645,10 +647,10 @@ class DeveloperServiceTests(unittest.TestCase):
              "dev_submit_patch", "dev_claim"),
             ({**approved, "attempts": [{"verified_tree": "e" * 64}]}, "dev_review", "dev_claim"),
             (approved, "dev_publish_preview", "dev_publish_preview"),
-            (published, "dev_complete", "dev_claim"),
+            (published, "dev_results", "dev_results"),
             ({**approved, "delivery": {"tree": "f" * 64, "pull_request": {"number": 2}}},
              "dev_results", "dev_results"),
-            ({**approved, "local_publication": {"status": "published", "tree_sha": tree}}, "dev_complete", "dev_claim"),
+            ({**approved, "local_publication": {"status": "published", "tree_sha": tree}}, "dev_results", "dev_results"),
             (completed, "dev_results", "dev_results"),
         ]
         for fields, current, foreign in cases:
@@ -662,6 +664,112 @@ class DeveloperServiceTests(unittest.TestCase):
                     self.assertEqual(context["handoff"]["tool"], expected)
                     self.assertEqual(context["handoff"]["run_id"], run_id)
                     self.assertNotIn("not-public", repr(context))
+
+    def test_search_only_projects_exact_submissions_onto_native_page(self):
+        source = [
+            {"id": "untouched", "title": "Unbound", "status": "open"},
+            {"id": self.TASK, "title": "Original", "status": "in_progress"},
+            {"id": "mismatch", "title": "Other", "status": "open"},
+        ]
+        other_workspace = register_workspace("other", self.root).id
+        for i, (workspace_id, key, task, status) in enumerate((
+            (self.workspace, self.TASK, self.TASK, "verified"),
+            (other_workspace, self.TASK, self.TASK, "failed"),
+            (self.workspace, "mismatch", "wrong", "verified"),
+            (self.workspace, "not-in-page", "not-in-page", "verified"),
+        )):
+            run_store.save({
+                "id": f"{i:032x}", "status": status, "workspace_id": workspace_id, "attempts": [],
+                "request_key": "beads:" + key, "beads_task": task, "beads_attempt": "private-token",
+            })
+        with patch("mcp_lab.beads.search_tasks", return_value=source) as native:
+            results = developer.search_tasks(self.workspace, "filter", limit=3, offset=10, brief=True)
+        self.assertEqual(native.call_args.kwargs["offset"], 10)
+        self.assertEqual([row["id"] for row in results], [row["id"] for row in source])
+        self.assertEqual(results[1]["run"], {"id": "0" * 32, "status": "verified"})
+        self.assertNotIn("run", results[0])
+        self.assertNotIn("run", results[2])
+        self.assertNotIn("private-token", repr(results))
+
+    def test_bead_handoff_reports_every_execution_stage_without_writes(self):
+        principal = "mcplab-session-a"
+        verified = self.verified_run(principal)
+        heartbeats = len(self.beads.commands("heartbeat"))
+        original = get_run(verified["run_id"])
+        tree = original["attempts"][-1]["verified_tree"]
+        approved = {"decision": "approved", "verified_tree": tree}
+        pr = {"url": "https://github.com/example/project/pull/1", "draft": True}
+        cases = [
+            ({"status": "awaiting_candidate"}, "awaiting_candidate", "dev_submit_patch"),
+            ({"status": "queued"}, "queued", "dev_results"),
+            ({"status": "running"}, "running", "dev_results"),
+            ({"status": "failed"}, "failed", "dev_resume"),
+            ({"status": "failed", "attempts": [{}] * 3}, "failed", "dev_results"),
+            ({"status": "interrupted"}, "interrupted", "dev_resume"),
+            ({"status": "cancelled"}, "cancelled", "dev_results"),
+            ({}, "needs_review", "dev_review"),
+            ({"review": {"decision": "running"}}, "review_running", "dev_results"),
+            ({"review": {"decision": "changes_requested", "verified_tree": tree}},
+             "changes_requested", "dev_submit_patch"),
+            ({"review": approved}, "needs_publication_approval", "dev_publish_preview"),
+            ({"review": approved, "delivery": {"branch": "old-intent"}},
+             "publication_pending", "dev_results"),
+            ({"review": approved, "delivery": {"tree": tree, "pull_request": pr}},
+             "pr_recorded", "dev_results"),
+            ({"review": approved, "delivery": {"tree": "wrong", "pull_request": pr}},
+             "publication_conflict", "dev_results"),
+            ({"beads_outcome": {"task_id": self.TASK}}, "closed", "dev_results"),
+        ]
+        for fields, stage, tool in cases:
+            with self.subTest(stage=stage):
+                stored = {**original, **fields}
+                run_store.save(stored)
+                with run_store._database() as db:
+                    before = db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0]
+                context = developer.run_context(self.TASK, principal=principal, workspace_id=self.workspace)
+                self.assertEqual(context["task"]["status"], "in_progress")
+                self.assertEqual(context["run"]["id"], verified["run_id"])
+                self.assertEqual(context["handoff"]["stage"], stage)
+                self.assertEqual(context["handoff"]["tool"], tool)
+                self.assertEqual(context["run"]["status"], stored["status"])
+                self.assertNotIn(verified["attempt_id"], repr(context))
+                if stage == "pr_recorded":
+                    self.assertIsNone(context["handoff"]["merged"])
+                    self.assertIsNone(context["handoff"]["deployed"])
+                with run_store._database() as db:
+                    after = db.execute("SELECT COUNT(*) FROM workflow_events").fetchone()[0]
+                self.assertEqual(after, before)
+        self.assertEqual(len(self.beads.commands("heartbeat")), heartbeats)
+        self.assertFalse(self.beads.commands("unclaim"))
+
+    def test_verified_task_handoff_requires_live_matching_native_owner_and_base(self):
+        principal = "mcplab-session-a"
+        verified = self.verified_run(principal)
+
+        def context(caller=principal, **options):
+            return developer.run_context(self.TASK, principal=caller, workspace_id=self.workspace, **options)
+
+        self.assertEqual(context()["handoff"]["tool"], "dev_review")
+        for hint in (context("another")["handoff"], context(can_write=False)["handoff"]):
+            self.assertEqual(hint["stage"], "needs_review")
+            self.assertEqual(hint["tool"], "dev_results")
+        self.beads.lease_expires_at = "unparseable"
+        self.assertEqual(context()["handoff"]["tool"], "dev_results")
+        self.beads.lease_expires_at = "2000-01-01T00:00:00Z"
+        self.assertEqual(context()["handoff"]["tool"], "dev_claim")
+        self.beads.owner = None
+        reopened = context()
+        self.assertEqual(reopened["task"]["status"], "open")
+        self.assertEqual(reopened["run"]["id"], verified["run_id"])
+        self.assertEqual(reopened["handoff"]["tool"], "dev_claim")
+        self.assertEqual(reopened["handoff"]["after_claim"], "dev_review")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "move")
+        stale = context()["handoff"]
+        self.assertTrue(stale["stale_base"])
+        self.assertEqual(stale["stage"], "needs_review")
+        self.assertEqual(stale["tool"], "dev_results")
+        self.beads.closed_reason = "closed outside the coordinator"
+        self.assertEqual(context()["handoff"]["stage"], "closed")
 
     def test_submit_verifies_and_reports_bounded_results(self):
         verified = self.verified_run()

@@ -154,6 +154,26 @@ def submitted_keys(workspace_id: str, keys: list[str]) -> set[str]:
         }
 
 
+def task_run_statuses(workspace_id: str, task_ids: list[str]) -> dict[str, dict[str, str]]:
+    """Project existing submissions onto this page of native tasks; no run payloads leave SQLite."""
+    if not task_ids:
+        return {}
+    with _database() as db:
+        # Iterate the returned native IDs and use the existing workspace/request-key index.
+        return {
+            task_id: {"id": run_id, "status": status}
+            for task_id, run_id, status in db.execute(
+                """SELECT task.value, r.id, r.status
+                   FROM json_each(?) task CROSS JOIN workflow_runs r
+                   WHERE json_extract(r.payload, '$.workspace_id') = ?
+                     AND json_type(r.payload, '$.request_key') = 'text'
+                     AND json_extract(r.payload, '$.request_key') = 'beads:' || task.value
+                     AND json_extract(r.payload, '$.beads_task') = task.value""",
+                (json.dumps(task_ids), workspace_id),
+            )
+        }
+
+
 def enqueue_once(run: dict[str, Any]) -> dict[str, Any] | None:
     """Insert a queued run or return the existing receipt for its workspace key."""
     with _database() as db:

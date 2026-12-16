@@ -18,6 +18,8 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Continue verified and other runs from their original Beads issue,
+  with review, revision, approval and evidence shown separately from task status.
 - [x] Check native readiness before claiming Beads work, release failed
   first admissions and distinguish waiting for a patch from active verification.
 - [x] Return actionable MCP errors for workspace file refusals and expose

@@ -607,6 +607,18 @@ def inspect_task(
     project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
     text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
 ) -> dict[str, Any]:
+    view, _ = _task_with_submission(
+        project_root, workspace_id, task_id, manifest_path=manifest_path,
+        text_field=text_field, text_offset=text_offset, text_limit=text_limit,
+    )
+    return view
+
+
+def _task_with_submission(
+    project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
+    text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return the public Bead view and internal receipt from the same observation."""
     from mcp_lab.run_store import find_submission
 
     if not TASK_ID.fullmatch(task_id):
@@ -623,7 +635,9 @@ def inspect_task(
         raise ValueError("select description or notes before setting text pagination")
     record = find_submission(workspace_id, f"beads:{task_id}")
     run = None
-    if record is not None and record.get("beads_task") == task_id:
+    if record is not None and record.get("beads_task") != task_id:
+        record = None
+    if record is not None:
         run = {
             "id": record["id"], "status": record["status"], "attempts": len(record["attempts"]),
             "spec_change": record.get("spec_change"),
@@ -635,7 +649,7 @@ def inspect_task(
     result = {"task": task, "run": run}
     if text is not None:
         result["text"] = text
-    return result
+    return result, record
 
 
 @contextmanager
@@ -911,6 +925,9 @@ def _task_text(task: dict[str, Any], field: str, offset: int, limit: int) -> dic
 
 def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
     result = {field: task[field] for field in _TASK_FIELDS if field in task}
+    lease = task.get("lease_expires_at")
+    if detailed and isinstance(lease, str) and len(lease) <= 40:
+        result["lease_expires_at"] = lease
     for direction in ("dependencies", "dependents"):
         if direction not in task:
             continue

@@ -11,6 +11,14 @@ the diff with `dev_submit_patch`. No Worker is running at this stage.
 and cancelled runs rather than retrying them. A completed check is not review,
 publication or task closure.
 
+Find the issue in `dev_task_search`, then pass its ID and workspace ID to
+`dev_context`. The same Bead shows `run.status` and `handoff.stage` while
+its native `task.status` still controls Beads readiness and ownership.
+A verified run moves to review, a revised patch or a publication preview
+as appropriate. A recorded PR leads to checking that PR and its CI on GitHub,
+not opening another PR or assuming a merge or deployment. `dev_queue`
+remains an execution diagnostic, not another task list.
+
 Use the same authenticated stdio endpoint for all registered workspaces with `mcp-lab server run`. Configure the worker once in the trusted launch environment.
 
 | Variable | Example or requirement |
