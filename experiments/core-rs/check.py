@@ -141,7 +141,7 @@ def server(kind, env, command=None, *, stderr=None):
         tools = session.list_tools()
         listed = perf_counter_ns()
         # The small timing control is not a registry writer or issuer.
-        timing_excluded = {"workspace_rename", "dev_session_open", "dev_results"}
+        timing_excluded = {"workspace_rename", "dev_session_open", "dev_results", "dev_queue"}
         expected = TOOLS if kind != "python" else {k: v for k, v in TOOLS.items() if k not in timing_excluded}
         if any(tools.get(name) != descriptor for name, descriptor in expected.items()):
             raise AssertionError("inventory tool descriptor drift")

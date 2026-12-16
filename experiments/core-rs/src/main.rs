@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 //! Isolated MCP stdio experiment on disposable fixtures. Never consult MCP_LAB_STATE_DIR.
+mod broker_health;
+mod capacity;
+mod dev_queue;
 mod fixture;
 mod inventory;
 mod migration_receipt;
@@ -9,6 +12,9 @@ mod openspec;
 mod openspec_native;
 mod project_catalog;
 mod project_name;
+mod queue_ledger;
+mod resource_report;
+mod scoped_queue;
 mod sessions;
 mod skills;
 mod workflow_results;
@@ -44,10 +50,11 @@ enum FixtureTool {
     WorkspaceRename,
     DevSessionOpen,
     DevResults,
+    DevQueue,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 15] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 16] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -132,6 +139,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 15] = [
         FixtureTool::DevResults,
         "Error executing tool dev_results",
     ),
+    (
+        include_str!("../dev_queue.json"),
+        FixtureTool::DevQueue,
+        "Error executing tool dev_queue",
+    ),
 ];
 
 // Keep old clients' text and structured representations without leaking MCP
@@ -183,6 +195,7 @@ enum Profile {
 struct Spike {
     dir: PathBuf,
     writable: bool,
+    queue_fixture: bool,
     profile: Profile,
     sessions: sessions::Sessions,
     tools: Vec<Entry>,
@@ -310,6 +323,12 @@ impl ServerHandler for Spike {
                     )
                 })
             }
+            FixtureTool::DevQueue => {
+                let queue_fixture = self.queue_fixture;
+                tokio::task::spawn_blocking(move || {
+                    dev_queue::read(&dir, queue_fixture, params.arguments.unwrap_or_default())
+                })
+            }
             FixtureTool::ProjectDiscover | FixtureTool::ProjectAttach => {
                 let attach = matches!(read, FixtureTool::ProjectAttach);
                 let keys: &[&str] = if attach {
@@ -426,6 +445,8 @@ impl ServerHandler for Spike {
                     error
                         .downcast_ref::<openspec_native::ReadError>()
                         .map_or_else(|| unavailable.into(), ToString::to_string)
+                } else if let Some(domain) = error.downcast_ref::<dev_queue::QueueError>() {
+                    format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {
                     format!("{unavailable}: {domain}")
@@ -464,6 +485,7 @@ async fn main() -> Result<(), Failure> {
             .ok_or("MCP_LAB_SPIKE_DIR is required")?
             .into(),
         writable,
+        queue_fixture: env::var_os("MCP_LAB_SPIKE_QUEUE").is_some_and(|value| value == "1"),
         profile,
         sessions: sessions::Sessions::new()?,
         tools: DESCRIPTORS
@@ -481,16 +503,5 @@ async fn main() -> Result<(), Failure> {
     Ok(())
 }
 
-#[cfg(all(test, target_os = "linux"))]
-mod broker_health;
-
-#[cfg(all(test, target_os = "linux"))]
-mod capacity;
-#[cfg(test)]
-mod queue_ledger;
-#[cfg(all(test, target_os = "linux"))]
-mod resource_report;
-#[cfg(test)]
-mod scoped_queue;
 #[cfg(test)]
 mod workflow_contract;

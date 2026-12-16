@@ -377,6 +377,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom",
  "hmac",
+ "jiff",
  "percent-encoding",
  "regex-lite",
  "rmcp",

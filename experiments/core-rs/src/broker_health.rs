@@ -1,8 +1,6 @@
 //! Experimental proof of the fixed Core→Broker health wire, not a queue handler.
 use std::{
-    env,
     os::fd::{AsFd, AsRawFd, OwnedFd},
-    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -41,6 +39,7 @@ pub(super) enum HealthError {
     Rejected,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize, PartialEq)]
 struct Usage {
     workers: u64,
@@ -49,6 +48,7 @@ struct Usage {
     pids: u64,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize, PartialEq)]
 struct Limits {
     max_concurrent_workers: u64,
@@ -57,10 +57,12 @@ struct Limits {
     max_total_pids: u64,
 }
 
+#[cfg(test)]
 fn nullable_worker_cap<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     Option::deserialize(d)
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize, PartialEq)]
 struct Available {
     // The field must be present. Null means "resource-only", not zero workers.
@@ -71,6 +73,7 @@ struct Available {
     pids: u64,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize, PartialEq)]
 struct Health {
     status: String,
@@ -105,6 +108,7 @@ fn decode_reply<T: serde::de::DeserializeOwned>(frame: &[u8]) -> Result<T, Healt
     }
 }
 
+#[cfg(test)]
 fn decode(frame: &[u8]) -> Result<Health, HealthError> {
     let h: Health = decode_reply(frame)?;
     if h.status == "ok"
@@ -158,7 +162,7 @@ fn ready(fd: &OwnedFd, interest: PollFlags, deadline: Instant) -> Result<(), Hea
 
 fn connect_fixture(
     fixture: &Fixture<'_>,
-    peer: Pid,
+    peer: Option<Pid>,
     deadline: Instant,
 ) -> Result<OwnedFd, HealthError> {
     let before = socket_stat(fixture)?;
@@ -190,7 +194,7 @@ fn connect_fixture(
         return Err(HealthError::UnsafeEndpoint);
     }
     let identity = sockopt::socket_peercred(&fd).map_err(|_| HealthError::WrongPeer)?;
-    if identity.uid != getuid() || identity.pid != peer {
+    if identity.uid != getuid() || peer.is_some_and(|expected| identity.pid != expected) {
         return Err(HealthError::WrongPeer);
     }
     Ok(fd)
@@ -245,15 +249,16 @@ fn read_frame(fd: &OwnedFd, deadline: Instant) -> Result<Vec<u8>, HealthError> {
     }
 }
 
-fn exchange(fixture: &Fixture<'_>, peer: Pid) -> Result<Vec<u8>, HealthError> {
+fn exchange(fixture: &Fixture<'_>, peer: Option<Pid>) -> Result<Vec<u8>, HealthError> {
     let deadline = Instant::now() + Duration::from_secs(1);
     let fd = connect_fixture(fixture, peer, deadline)?;
     send_health(&fd, deadline)?;
     read_frame(&fd, deadline)
 }
 
+#[cfg(test)]
 fn query(fixture: &Fixture<'_>, peer: Pid) -> Result<Health, HealthError> {
-    decode(&exchange(fixture, peer)?)
+    decode(&exchange(fixture, Some(peer))?)
 }
 
 // The capacity projection validates its fields independently: a partial
@@ -261,9 +266,58 @@ fn query(fixture: &Fixture<'_>, peer: Pid) -> Result<Health, HealthError> {
 // above continues to validate the entire canonical Broker response.
 pub(super) fn capacity_payload(
     fixture: &Fixture<'_>,
-    peer: Pid,
+    peer: Option<Pid>,
 ) -> Result<serde_json::Value, HealthError> {
     decode_reply(&exchange(fixture, peer)?)
+}
+
+pub(super) fn public_capacity(value: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::{Map, Value};
+    if value["status"] != "ok" || value.get("stale").is_some_and(|flag| !flag.is_boolean()) {
+        return None;
+    }
+    let mut metadata = Map::new();
+    for (key, item) in value.as_object()? {
+        match key.as_str() {
+            "status" | "stale" => {
+                metadata.insert(key.clone(), item.clone());
+            }
+            "effective_worker_slots" if item.as_u64().is_some() => {
+                metadata.insert(key.clone(), item.clone());
+            }
+            "current" | "limits" | "available" => {
+                if let Some(object) = item.as_object() {
+                    let mut fields = Map::new();
+                    for (field, scalar) in object {
+                        let valid = match (key.as_str(), field.as_str()) {
+                            ("current" | "available", "workers" | "memory_bytes" | "pids")
+                            | (
+                                "limits",
+                                "max_concurrent_workers"
+                                | "max_total_memory_bytes"
+                                | "max_total_pids",
+                            ) => {
+                                scalar.as_u64().is_some()
+                                    || key == "available" && field == "workers" && scalar.is_null()
+                            }
+                            ("current" | "available", "cpus") | ("limits", "max_total_cpus") => {
+                                scalar
+                                    .as_f64()
+                                    .is_some_and(|cpu| cpu.is_finite() && cpu >= 0.0)
+                            }
+                            _ => false,
+                        };
+                        if valid {
+                            fields.insert(field.clone(), scalar.clone());
+                        }
+                    }
+                    metadata.insert(key.clone(), Value::Object(fields));
+                }
+            }
+            _ => (),
+        }
+    }
+    Some(Value::Object(metadata))
 }
 
 #[test]
@@ -324,6 +378,7 @@ fn missing_worker_cap_is_not_resource_only() {
     assert!(serde_json::from_value::<Available>(available).is_err());
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(tag = "expect", rename_all = "snake_case")]
 enum Oracle {
@@ -334,6 +389,7 @@ enum Oracle {
 #[test]
 #[ignore = "check_broker_transport.py starts the real Python Broker on a disposable Unix socket"]
 fn matches_actual_broker_health() {
+    use std::{env, path::PathBuf};
     let path =
         PathBuf::from(env::var_os("MCP_LAB_BROKER_HEALTH_FIXTURE").expect("disposable fixture"));
     let pid = env::var("MCP_LAB_BROKER_HEALTH_PID")

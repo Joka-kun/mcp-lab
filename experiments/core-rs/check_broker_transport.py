@@ -21,11 +21,11 @@ HEALTH_DIGEST = hashlib.sha256(b'{"operation":"health"}').hexdigest()
 
 
 @contextmanager
-def broker_fixture(allowed_peer_uids):
+def broker_fixture(allowed_peer_uids, *, socket_dir=None):
     with tempfile.TemporaryDirectory(prefix="core-broker-", dir="/tmp") as tmp:
         root = Path(tmp)
         config = broker.BrokerConfig(
-            socket_path=root / "broker.sock",
+            socket_path=(root if socket_dir is None else socket_dir) / "broker.sock",
             execution_root=root / "execution",
             data_dir=root / "broker-state",
             docker_endpoint=f"unix://{root / 'must-not-open-docker.sock'}",

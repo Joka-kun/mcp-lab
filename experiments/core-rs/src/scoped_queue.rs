@@ -1,7 +1,7 @@
 //! Fixture-only scoped queue read. No global overview, capacity or MCP route.
 use std::{collections::BTreeMap, path::Path};
 
-use rusqlite::{Connection, OptionalExtension, Row, StatementStatus, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 
@@ -337,6 +337,7 @@ fn read_page(
 // The differential harness compares VM work for these exact statements before
 // and after adding unrelated history. The EXPLAIN rows also check the seeks
 // selected by the bundled SQLite, rather than a copy of the native SQL.
+#[cfg(test)]
 pub(super) fn planned_steps(fixture: &Fixture<'_>, workspace_id: &str, view: View) -> Vec<i32> {
     let db = fixture.database().unwrap();
     let mut steps = Vec::new();
@@ -385,7 +386,7 @@ pub(super) fn planned_steps(fixture: &Fixture<'_>, workspace_id: &str, view: Vie
         let mut rows = statement.query(rusqlite::params_from_iter(&args)).unwrap();
         while rows.next().unwrap().is_some() {}
         drop(rows);
-        steps.push(statement.get_status(StatementStatus::VmStep));
+        steps.push(statement.get_status(rusqlite::StatementStatus::VmStep));
     }
     steps
 }

@@ -1,12 +1,9 @@
 //! One-shot Linux resources from trusted kernel files and the selected fixture FD.
 //! This test-only adapter does not compute worker slots or dispatch work.
 use std::{
-    collections::BTreeMap,
-    env,
     fs::File,
-    io::{self, Read, Write},
+    io::Read,
     os::fd::{BorrowedFd, OwnedFd},
-    path::{Path, PathBuf},
 };
 
 use rustix::{
@@ -15,12 +12,14 @@ use rustix::{
         readlinkat,
     },
     thread::sched_getaffinity,
-    time::{ClockId, clock_gettime},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
-use crate::{Failure, fixture::Fixture};
+#[cfg(test)]
+use crate::Failure;
+use crate::fixture::Fixture;
+#[cfg(test)]
+use std::path::Path;
 
 const RESERVE: i128 = 128 * 1024 * 1024;
 const V1_NO_LIMIT: i128 = 1 << 50;
@@ -91,6 +90,7 @@ impl Input {
         }
     }
 
+    #[cfg(test)]
     fn oracle_path(self, group: &str) -> Option<String> {
         let (source, name, _) = self.source();
         let base = match source {
@@ -383,10 +383,12 @@ impl Probe for LinuxProbe<'_> {
 }
 
 /// Validates the fixture once and keeps its exact directory FD for statvfs.
+#[cfg(test)]
 pub(super) struct RegistrySampler<'a> {
     fixture: Fixture<'a>,
 }
 
+#[cfg(test)]
 impl<'a> RegistrySampler<'a> {
     pub(super) fn open(path: &'a Path) -> Result<Self, Failure> {
         let fixture = Fixture::open_disposable(path, false)?;
@@ -397,17 +399,24 @@ impl<'a> RegistrySampler<'a> {
     }
 
     pub(super) fn observe(&self) -> ResourceReport {
-        report(&LinuxProbe::new(self.fixture.root().fd()))
+        observe_validated_snapshot(&self.fixture)
     }
 }
 
+/// The caller must have validated its closed database through the same fixture.
+pub(super) fn observe_validated_snapshot(fixture: &Fixture<'_>) -> ResourceReport {
+    report(&LinuxProbe::new(fixture.root().fd()))
+}
+
+#[cfg(test)]
 #[derive(Deserialize)]
 struct RecordedProbe {
-    files: BTreeMap<String, String>,
+    files: std::collections::BTreeMap<String, String>,
     affinity: Option<u32>,
     disk: Option<u64>,
 }
 
+#[cfg(test)]
 impl Probe for RecordedProbe {
     fn text(&self, input: Input, group: &str) -> Option<String> {
         let path = input.oracle_path(group)?;
@@ -422,6 +431,7 @@ impl Probe for RecordedProbe {
     }
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Oracle {
     name: String,
@@ -430,7 +440,9 @@ struct Oracle {
     expected: ResourceReport,
 }
 
+#[cfg(test)]
 fn monotonic_ns() -> u64 {
+    use rustix::time::{ClockId, clock_gettime};
     let clock = clock_gettime(ClockId::Monotonic);
     (clock.tv_sec as u64) * 1_000_000_000 + clock.tv_nsec as u64
 }
@@ -438,6 +450,12 @@ fn monotonic_ns() -> u64 {
 #[test]
 #[ignore = "check_resource_report.py supplies real Python oracles and a private registry"]
 fn matches_actual_resource_report() {
+    use serde_json::json;
+    use std::{
+        env,
+        io::{self, Write},
+        path::PathBuf,
+    };
     let path = PathBuf::from(env::var_os("MCP_LAB_RESOURCE_FIXTURE").expect("disposable fixture"));
     let sampler = RegistrySampler::open(&path).unwrap();
     let fixture = &sampler.fixture;

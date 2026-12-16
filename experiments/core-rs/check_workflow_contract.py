@@ -101,11 +101,14 @@ def add_foreign_history(database, workspace):
 
 
 @contextmanager
-def workflow_fixture():
+def workflow_fixture(*, checkout_inside_registry=False):
     with tempfile.TemporaryDirectory(prefix="core-spike-workflow-", dir="/tmp") as tmp:
         base = Path(tmp).resolve()
         source = base / "python-state"
-        checkout, other = base / "primary", base / "secondary"
+        checkout_root = source if checkout_inside_registry else base
+        if checkout_inside_registry:
+            source.mkdir(mode=0o700)
+        checkout, other = checkout_root / "primary", checkout_root / "secondary"
         head = repo_at(base, checkout)
         # Match HEAD across two distinct workspace IDs: a cross-workspace
         # rejection must not get a free pass from a different commit.

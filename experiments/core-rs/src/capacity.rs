@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value, json, value::RawValue};
+use serde_json::{Number, Value, value::RawValue};
 
 use crate::{
     Failure,
@@ -26,7 +26,7 @@ const OVERLAY: [(&str, &str); 3] = [
 const PAGING: &str = "capacity requires workspace_id and does not support paging";
 const WORKSPACE: &str = "unknown or unavailable registered workspace";
 
-type Config = BTreeMap<String, String>;
+pub(super) type Config = BTreeMap<String, String>;
 
 // Python uses Fraction(str(value)), not binary f64 subtraction/division.
 // Keep a finite f64's shortest decimal (or an exact bounded JSON integer)
@@ -310,24 +310,24 @@ fn configured(
 }
 
 #[derive(Deserialize)]
-struct Request {
-    workspace_id: Option<String>,
-    cursor: Option<String>,
+pub(super) struct Request {
+    pub(super) workspace_id: Option<String>,
+    pub(super) cursor: Option<String>,
     #[serde(default = "default_limit")]
-    limit: i64,
+    pub(super) limit: i64,
 }
 
 fn default_limit() -> i64 {
     20
 }
 
-struct Prepared {
+pub(super) struct Prepared {
     workspace_id: String,
     profiles: BTreeMap<String, Budget>,
     default_profile_id: Option<String>,
 }
 
-fn prepare(
+pub(super) fn prepare(
     registry: &Fixture<'_>,
     checkout_root: &Fixture<'_>,
     request: &Request,
@@ -366,7 +366,6 @@ fn prepare(
 struct BrokerSignal {
     remaining: Option<Remaining>,
     reserved_cpu: Option<Decimal>,
-    effective_worker_slots: Option<u64>,
     missing_worker_cap: bool,
 }
 
@@ -410,7 +409,6 @@ fn broker_signal(value: Option<&Value>) -> BrokerSignal {
         reserved_cpu: value["current"]["cpus"]
             .as_number()
             .and_then(Decimal::from_number),
-        effective_worker_slots: value["effective_worker_slots"].as_u64(),
         missing_worker_cap: available.is_none_or(|fields| !fields.contains_key("workers")),
     }
 }
@@ -421,6 +419,8 @@ struct Estimate<'a> {
     view: &'static str,
     default_profile_id: Option<&'a str>,
     advisory: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sampled_at: Option<&'a str>,
     unknown_sources: Vec<&'static str>,
     standard_worker_slots: Option<u64>,
     profile_slots: BTreeMap<&'a str, Option<u64>>,
@@ -430,6 +430,7 @@ fn estimate<'a>(
     prepared: &'a Prepared,
     host: &ResourceReport,
     broker: &BrokerSignal,
+    sampled_at: Option<&'a str>,
 ) -> Estimate<'a> {
     let cpu = host.cpu_slots.and_then(Decimal::from_float);
     let host_unknown = cpu.is_none() || host.memory_bytes.is_none() || host.disk_bytes.is_none();
@@ -494,6 +495,7 @@ fn estimate<'a>(
         view: "capacity",
         default_profile_id: prepared.default_profile_id.as_deref(),
         advisory: true,
+        sampled_at,
         unknown_sources,
         standard_worker_slots: ceiling(STANDARD),
         profile_slots: prepared
@@ -511,18 +513,43 @@ fn standard_host_slots(host: &ResourceReport) -> u64 {
     cpu.min(memory).min(disk)
 }
 
-fn global_slots(host: Option<&ResourceReport>, broker: &BrokerSignal) -> Value {
-    // Match canonical success and no-Broker fallback. Stale/non-canonical
-    // replies are never used as trusted global capacity in this prototype.
+#[derive(Serialize)]
+pub(super) struct GlobalSlots {
+    pub(super) worker_capacity: u64,
+    pub(super) host_resource_slots: u64,
+    pub(super) effective_worker_capacity: u64,
+}
+
+pub(super) fn global_slots(host: Option<&ResourceReport>, broker: Option<&Value>) -> GlobalSlots {
     let host_slots = host.map_or(1, standard_host_slots);
     let effective = broker
-        .effective_worker_slots
+        .and_then(|capacity| capacity["effective_worker_slots"].as_u64())
         .map_or(host_slots, |slot| host_slots.min(slot));
-    json!({
-        "worker_capacity": effective,
-        "host_resource_slots": host_slots,
-        "effective_worker_capacity": effective,
-    })
+    GlobalSlots {
+        worker_capacity: effective,
+        host_resource_slots: host_slots,
+        effective_worker_capacity: effective,
+    }
+}
+
+pub(super) fn profile_view(
+    prepared: &Prepared,
+    host: Option<&ResourceReport>,
+    reply: Option<&Value>,
+    sampled_at: Option<&str>,
+) -> Result<Value, Failure> {
+    let broker = broker_signal(reply);
+    let unknown = ResourceReport {
+        cpu_slots: None,
+        memory_bytes: None,
+        disk_bytes: None,
+    };
+    Ok(serde_json::to_value(estimate(
+        prepared,
+        host.unwrap_or(&unknown),
+        &broker,
+        sampled_at,
+    ))?)
 }
 
 #[test]
@@ -551,6 +578,7 @@ fn cpu_comparison_keeps_decimal_boundaries_and_extreme_f64_quotients() {
     assert!(!fits_sum(tied, reserve, decimal(0.1).scaled(3)));
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Endpoint {
@@ -559,6 +587,7 @@ enum Endpoint {
     Unconfigured,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Sources {
@@ -574,12 +603,14 @@ enum Sources {
     },
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Comparison {
     profile: Value,
     global: Value,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Oracle {
     name: String,
@@ -589,6 +620,7 @@ struct Oracle {
     expected: Option<Comparison>,
 }
 
+#[cfg(test)]
 fn evaluate(
     request: &Request,
     config: &Config,
@@ -598,18 +630,14 @@ fn evaluate(
 ) -> Result<(Value, Value), Failure> {
     let prepared = prepare(registry, root, request, config)?;
     let (observed, reply) = probe();
-    let broker = broker_signal(reply.as_ref());
-    let unknown = ResourceReport {
-        cpu_slots: None,
-        memory_bytes: None,
-        disk_bytes: None,
-    };
-    let profile = serde_json::to_value(estimate(
-        &prepared,
-        observed.as_ref().unwrap_or(&unknown),
-        &broker,
-    ))?;
-    Ok((profile, global_slots(observed.as_ref(), &broker)))
+    let profile = profile_view(&prepared, observed.as_ref(), reply.as_ref(), None)?;
+    let broker = reply
+        .as_ref()
+        .and_then(crate::broker_health::public_capacity);
+    Ok((
+        profile,
+        serde_json::to_value(global_slots(observed.as_ref(), broker.as_ref()))?,
+    ))
 }
 
 #[test]
@@ -663,7 +691,7 @@ fn matches_actual_queue_capacity() {
                                     .unwrap(),
                             )
                             .unwrap();
-                            match (endpoint, capacity_payload(&broker_fixture, pid)) {
+                            match (endpoint, capacity_payload(&broker_fixture, Some(pid))) {
                                 (Endpoint::Real, Ok(reply)) => Some(reply),
                                 (Endpoint::Missing, Err(HealthError::Missing)) => None,
                                 _ => {

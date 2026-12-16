@@ -25,7 +25,7 @@ PORTED_TOOLS = (
     "project_list", "project_discover", "project_attach",
     "openspec_list", "openspec_show", "openspec_read_artifact", "openspec_validate",
     "developer_skills_list", "developer_skill_read",
-    "dev_session_open", "dev_results",
+    "dev_session_open", "dev_results", "dev_queue",
 )
 TOOL_CAPABILITIES = {"tools": {"listChanged": True}}
 PROFILES = {"full": (), "read_only": ("--read-only",), "project_management": ("--project-management",)}

@@ -91,11 +91,11 @@ impl From<Failure> for Unavailable {
 
 #[derive(Debug, Serialize)]
 pub(super) struct Snapshot {
-    counts: Map<String, Value>,
-    failure_counts: Map<String, Value>,
-    queued: i64,
-    running: i64,
-    recent_runs: Vec<Value>,
+    pub(super) counts: Map<String, Value>,
+    pub(super) failure_counts: Map<String, Value>,
+    pub(super) queued: i64,
+    pub(super) running: i64,
+    pub(super) recent_runs: Vec<Value>,
 }
 
 pub(super) fn read(fixture: &Fixture<'_>, deadline: Instant) -> Result<Snapshot, Unavailable> {

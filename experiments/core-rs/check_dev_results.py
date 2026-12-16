@@ -174,7 +174,10 @@ class DevResults(unittest.TestCase):
                         call(s, RESULTS, args("pending", "not-a-token")),
                     ]
                 with self.subTest(rust_profile=profile), server("rust", rust, [RUST, *flags]) as (s, _):
-                    self.assertNotIn("dev_queue", s.list_tools())
+                    self.assertIn("dev_queue", s.list_tools())
+                    queue = call(s, "dev_queue", {})
+                    self.assertTrue(queue["isError"])
+                    self.assertIn("requires an explicitly enabled closed fixture", queue["content"][0]["text"])
                     actual = {key: self.success(s, RESULTS, args(key)) for key in checks}
                     self.assertEqual(actual, expected)
                     self.assertEqual([

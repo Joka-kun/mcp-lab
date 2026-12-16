@@ -101,7 +101,7 @@ def python_recorded(env, request, config, sample, reply, *, stale_global_fallbac
             native_report.return_value = resources.ResourceReport(**sample)
         profile = developer.queue_view(view="capacity", **request)
         if stale_global_fallback:
-            # The prototype deliberately discards stale/non-canonical global
+            # The prototype deliberately discards non-canonical global
             # values; compare with the authoritative no-Broker fallback.
             query.return_value = None
         return comparison(profile, developer.queue_view())
@@ -148,7 +148,7 @@ class QueueCapacity(unittest.TestCase):
                 ("missing reservation but available CPU zero", host(4), unknown_reservation, left, False),
                 ("bad PID type can't prove zero", host(4), health(pids=True), left, False),
                 ("bad integer memory type can't prove shortage", host(4), health(memory=0.0), left, False),
-                ("stale even with worker zero", host(4), health(workers=0, effective=0) | {"stale": True}, left, True),
+                ("stale even with worker zero", host(4), health(workers=0, effective=0) | {"stale": True}, left, False),
                 ("unknown status", host(4), health(workers=0, effective=0) | {"status": "old"}, left, True),
                 ("known disk zero without Broker", host(4, disk=0), None, left, False),
                 ("missing Broker with host fallback", host(4), None, left, False),

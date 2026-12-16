@@ -1,10 +1,10 @@
-# Rust: 15 инструментов MCP stdio на фикстуре
+# Rust: 16 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
 `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
-`developer_skills_list`, `developer_skill_read`, `dev_session_open` и `dev_results`.
+`developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
 `null` и `structuredContent`.
@@ -25,6 +25,9 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_broker_transport.py -v
 .venv/bin/python experiments/core-rs/check_resource_report.py -v
 .venv/bin/python experiments/core-rs/check_capacity.py -v
+.venv/bin/python experiments/core-rs/check_dev_queue.py -v
+# Дополнительно подтверждает null на реальной fixture, требуется ≥640 MiB свободного места:
+.venv/bin/python experiments/core-rs/check_dev_queue.py QueueStdio.test_unavailable_broker_and_fail_closed_fixture --require-profile-null -v
 .venv/bin/python experiments/core-rs/check_dev_results.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
@@ -145,8 +148,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   ограничен индексом выбранного workspace и событиями его run ID;
   добавление 24 000 событий в другом workspace не меняет VM-работу.
   Это тесты канонического UTF-8 JSON wire, а не поддержка всех расширений
-  Python `json.loads`. Изоляция Git требуется только для этой квалификации.
-  Обычная сборка не включает page/cursor-адаптер; `dev_queue` не объявлен.
+  Python `json.loads`. Этот же адаптер обслуживает scoped-вызовы `dev_queue`
+  в обычной сборке эксперимента; для scoped-чтения всё ещё нужна изоляция Git.
 - Тот же harness сравнивает global/default ledger с Python MCP во всех
   трёх профилях: статусы, причины ошибок и до 10 последних уникальных
   run ID. Сначала идёт обратный обход событий с ранней остановкой, затем
@@ -169,8 +172,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   Нестандартные ссылки контроллеров и выход из cgroup-дерева запрещены;
   если affinity недоступна, Rust читает фиксированный sysfs online list,
   а при его отсутствии не угадывает число CPU. Других платформ и
-  фактической машины с v1 этот тест не квалифицирует. Сэмплер не применён
-  к роутингу, статусовому CLI или dispatch, `dev_queue` не объявлен.
+  фактической машины с v1 этот тест не квалифицирует. Сэмплер используется
+  только в read-only `dev_queue` на фикстуре, не в статусном CLI или dispatch.
 - `check_capacity.py` отдельно проверяет advisory capacity по разрешённым
   fixture profiles и их operator defaults. До опроса проверяются запрос,
   приватный workspace и конфигурация; аргументы команд не выполняются и не
@@ -179,18 +182,31 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   округление ровно на границе, и учитывает PID, память, диск и лимит
   workers. Неизвестные/устаревшие поля не превращаются в запас; достоверный
   ноль остаётся нулём. Определение глобальных слотов использует host
-  fallback, не запуская scheduler. Тест сравнивает расчёты и конфигурацию
-  с Python MCP трёх профилей, но не публикует MCP handler и не переносит
-  упаковку `sampled_at`. Неподдерживаемые целые CPU сверх `u64` не
-  округляются молча; для некорректного или stale глобального сообщения
-  используется host fallback.
+  fallback, не запуская scheduler. Неподдерживаемые целые CPU сверх `u64`
+  не округляются молча. Global читает действительный числовой предел Broker
+  так же, как Python: stale-ответ помечен, его advisory cap не может
+  увеличить host slots. Профильный расчёт считает stale Broker неизвестным.
+- `check_dev_queue.py` сравнивает четыре ветки по реальному stdio во всех
+  профилях. Дескриптор виден всегда; вызов требует `MCP_LAB_SPIKE_QUEUE=1`,
+  приватный корень под `/tmp` и закрытую rollback SQLite v10
+  `workspace-snapshot.sqlite3`. Открытие read-only учитывает настоящую
+  SQLite-блокировку; WAL и существующие sidecars отклоняются.
+  `capacity` читает там же owner-private
+  `queue-operator.json` со строковыми значениями разрешённых MCP Lab
+  operator env-ключей, не окружение продукта. Строка `sampled_at` берётся
+  из часов процесса и передаётся в UTC. Scoped-workspace должен находиться
+  внутри той же фикстуры. Никакого перехода на writable SQLite, живой
+  реестр или произвольный путь Broker.
 - `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
   настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
   Фиксированный запрос `health` различает `null` (нет лимита по числу
   воркеров), ноль (ресурс исчерпан) и отказ. Аудит запроса остаётся в
   тестовой БД Broker; чтение не меняет резервирования и не открывает
-  реестр Core. Код включается только в тестовой сборке и не заменяет
-  определение вместимости хоста или `dev_queue`.
+  реестр Core. `dev_queue` использует тот же транспорт, только
+  `broker.sock` в закреплённом приватном корне и с проверкой UID peer.
+  PID — дополнительная проверка старого теста, не параметр запуска.
+  Такие границы годятся для фикстуры; модель доверия к Broker в рабочем
+  развёртывании ещё нужно проверить отдельно перед релизом.
 - `dev_session_open` выдаёт capability только в `full`, не открывая фикстуру.
   Как у Python, токен HMAC-SHA256 действителен только в выдавшем его процессе,
   без отдельного таймера. Перезапуск отзывает прежние токены. Токен выбирает
@@ -216,8 +232,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
   строит метаданные. Только `main.rs` знает про MCP-транспорт.
 - Проверяется handshake `2025-11-25` и уведомление смены каталога. Неизвестные
-  инструменты и дополнительные аргументы отклоняются. Последнее строже
-  штатного поведения Python, который игнорирует лишние поля. Отсутствующий
+  инструменты отклоняются; `dev_queue` игнорирует дополнительные поля, как
+  Python, остальной Rust-каталог проверяет свой allowlist. Отсутствующий
   или нестроковый обязательный аргумент возвращает `isError` без деталей
   Pydantic и без эха пользовательского ввода.
 - Для каждой реализации замеряются 20 новых процессов по очереди, без очистки
@@ -226,7 +242,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `project_list`, второй весь каталог из 15 навыков. Время в мс включает
   stdio и разбор ответа клиентом. RSS в КиБ из /proc сразу после первого
   вызова, не пик. p50 — медиана, p95 — ближайший верхний ранг.
-- Оба стенда читают одну и ту же фикстуру. Rust объявляет 15 инструментов;
+- Оба стенда читают одну и ту же фикстуру. В приведённых замерах Rust объявлял 15 инструментов;
   контрольный Python сохраняет прежние 12 (без `workspace_rename`, `dev_session_open` и `dev_results`),
   не объявляет смену каталога и не повторяет часть дополнительных проверок Rust.
   Поэтому каталог замера не равноразмерен. Полный Python Core используется как эталон
@@ -249,7 +265,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | Домен | Python | Rust на фикстуре | Осталось |
 | --- | ---: | ---: | ---: |
 | `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 7 | 17 |
-| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 2 | 18 |
+| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 3 | 17 |
 | `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
 | `openspec_*`: нативные чтения, записи и валидация | 8 | 4 | 4 |
 | `codebase_*`: индекс, подтверждение ревизии и границы покрытия | 4 | 0 | 4 |
@@ -257,7 +273,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
 | `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
 | `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **15** | **74** |
+| **Всего** | **89** | **16** | **73** |
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 

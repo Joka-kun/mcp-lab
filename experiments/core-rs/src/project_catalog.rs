@@ -215,7 +215,6 @@ fn git_root(
 }
 
 // The queue proof reuses exactly the same descriptor-mounted Git policy.
-#[cfg(test)]
 pub(super) fn fixture_git_head(fixture: &Fixture<'_>, path: &Path) -> Result<String, Failure> {
     let workspace = fixture
         .workspace_directory(path)

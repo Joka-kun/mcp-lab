@@ -53,6 +53,7 @@ pub(super) struct Fixture<'a> {
     path: &'a Path,
     root: Directory,
     writable: bool,
+    queue_snapshot: bool,
 }
 
 impl<'a> Fixture<'a> {
@@ -62,6 +63,12 @@ impl<'a> Fixture<'a> {
 
     pub(super) fn open_disposable(path: &'a Path, writable: bool) -> Result<Self, Failure> {
         Self::open_scoped(path, writable, true)
+    }
+
+    pub(super) fn open_queue_snapshot(path: &'a Path) -> Result<Self, Failure> {
+        let mut fixture = Self::open_disposable(path, false)?;
+        fixture.queue_snapshot = true;
+        Ok(fixture)
     }
 
     fn open_scoped(path: &'a Path, writable: bool, under_tmp: bool) -> Result<Self, Failure> {
@@ -101,6 +108,7 @@ impl<'a> Fixture<'a> {
             path,
             root,
             writable,
+            queue_snapshot: false,
         })
     }
 
@@ -174,18 +182,38 @@ impl<'a> Fixture<'a> {
             }
         }
 
-        // Snapshot files are never modified or replaced while this test runs.
-        // Do not open a live SQLite registry with immutable=1.
+        let mode = if self.queue_snapshot {
+            // SQLite immutable mode ignores writers' locks. Queue reads
+            // use a real read-only rollback reader, and reject a WAL header
+            // even if its sidecars were removed (ro WAL can create sidecars).
+            let mut header = [0u8; 20];
+            self.root
+                .open_checked_file(DATABASE, MAX_SNAPSHOT, true)?
+                .read_exact(&mut header)?;
+            if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
+                return Err("expected a closed rollback snapshot".into());
+            }
+            "mode=ro"
+        } else {
+            // Older immutable tests do not change or replace their snapshots.
+            "mode=ro&immutable=1"
+        };
+
         const ESCAPE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC.remove(b'/');
         let path = self.path.join(DATABASE);
         let encoded = percent_encode(path.as_os_str().as_bytes(), ESCAPE);
         let db = Connection::open_with_flags(
-            format!("file:{encoded}?mode=ro&immutable=1"),
+            format!("file:{encoded}?{mode}"),
             OpenFlags::SQLITE_OPEN_READ_ONLY
                 | OpenFlags::SQLITE_OPEN_URI
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        db.busy_timeout(busy_wait)?;
+        let wait = if self.queue_snapshot {
+            busy_wait.min(Duration::from_millis(150))
+        } else {
+            busy_wait
+        };
+        db.busy_timeout(wait)?;
         db.execute_batch(
             "PRAGMA trusted_schema = OFF; PRAGMA query_only = ON; PRAGMA temp_store = MEMORY;",
         )?;
