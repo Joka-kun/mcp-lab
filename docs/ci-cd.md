@@ -49,6 +49,17 @@ validation, Gitleaks, dependency checks, Docker image build, qualification of
 the exact Git tree, version management, release-artifact publication,
 deployment, and backup/rollback.
 
+`all` and `qualify` require a clean checkout and check it again before
+finishing. Both honour `MCP_LAB_CI_RECEIPT` (default
+`.state/ci-receipt-<sha>.json`); use an ignored path or one outside the checkout.
+`all` rejects explicit skips. It builds the Compose `mcp` service once under a
+unique CI tag, verifies the embedded SHA offline, and passes the immutable
+image ID to the Docker qualification tests in the single unit-suite run.
+Only after the checks pass is that ID tagged as the configured Compose image.
+The receipt includes the ID and the build, stamp and tag outcomes. No service is
+started or updated. Compose overrides must honour `MCP_LAB_IMAGE` and must not
+add build tags. Other check modes still use the standard Docker build.
+
 Independent review, version management and release-artifact publication run
 through the MCP developer workflow (`dev_review`, the version bump,
 `dev_publish_local` / `dev_publish_export`); the Broker and Workers execute the

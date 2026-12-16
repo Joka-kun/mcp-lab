@@ -32,7 +32,10 @@ from pathlib import Path
 
 # Ensure src is in PYTHONPATH
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from tests.docker_probe import qualification_image
 
 from mcp_lab.state import register_workspace
 from mcp_lab.orchestrator import start_run, get_run
@@ -48,20 +51,7 @@ class TestContinuousCoordinator(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        # Host-level acceptance tests require a prebuilt worker image.
-        # Keep them separate from the default unit suite when Docker is absent.
-        try:
-            image = subprocess.run(
-                ["docker", "image", "inspect", "mcp-lab:local"],
-                capture_output=True, text=True, timeout=10,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise unittest.SkipTest(
-                "requires a reachable Docker daemon and prebuilt mcp-lab:local image"
-            ) from exc
-        if image.returncode:
-            raise unittest.SkipTest("requires a prebuilt mcp-lab:local Docker worker image")
-        """Set up isolated test environment with broker."""
+        cls.image = qualification_image()
         cls.tmpdir = tempfile.mkdtemp(prefix="mcp-lab-coord-qual-")
         cls.root = Path(cls.tmpdir)
 
@@ -78,7 +68,7 @@ class TestContinuousCoordinator(unittest.TestCase):
         os.environ["MCP_LAB_STATE_DIR"] = str(cls.state_dir)
         os.environ["MCP_LAB_BROKER_SOCKET"] = str(cls.broker_socket)
         os.environ["MCP_LAB_EXECUTION_MODE"] = "broker"
-        os.environ["MCP_LAB_IMAGE"] = "mcp-lab:local"
+        os.environ["MCP_LAB_IMAGE"] = cls.image
 
         # Register workspace
         cls.repo = cls.root / "test-repo"
@@ -112,7 +102,7 @@ class TestContinuousCoordinator(unittest.TestCase):
                 "--socket", str(cls.broker_socket),
                 "--execution-root", str(cls.state_root),  # Contains state_dir
                 "--data-dir", str(cls.data_dir),
-                "--image", "mcp-lab:local",
+                "--image", cls.image,
                 "--max-concurrent-workers", "2",
                 "--max-total-cpus", "4",
                 "--max-total-memory-mib", "2048",
@@ -199,11 +189,11 @@ class TestContinuousCoordinator(unittest.TestCase):
         _log("Step 1: Submitting runs A and B")
         run_a = start_run(
             self.workspace_id, "Run A", check,
-            worker_image="mcp-lab:local", queue=True, patch=self.patch, request_key="coord-A"
+            worker_image=self.image, queue=True, patch=self.patch, request_key="coord-A"
         )
         run_b = start_run(
             self.workspace_id, "Run B", check,
-            worker_image="mcp-lab:local", queue=True, patch=self.patch, request_key="coord-B"
+            worker_image=self.image, queue=True, patch=self.patch, request_key="coord-B"
         )
         _log(f"  Run A: {run_a['id']}")
         _log(f"  Run B: {run_b['id']}")
@@ -232,7 +222,7 @@ class TestContinuousCoordinator(unittest.TestCase):
         _log("Step 3: Submitting run C (should be queued)")
         run_c = start_run(
             self.workspace_id, "Run C", check,
-            worker_image="mcp-lab:local", queue=True, patch=self.patch, request_key="coord-C"
+            worker_image=self.image, queue=True, patch=self.patch, request_key="coord-C"
         )
         _log(f"  Run C: {run_c['id']}")
 
