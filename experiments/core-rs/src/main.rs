@@ -211,9 +211,12 @@ struct Payload {
 
 impl Payload {
     fn object(value: impl Serialize) -> Result<Self, Failure> {
+        // Serialize once: the pretty text is derived from the structured value
+        // (serde_json preserves key order), halving per-call serialization.
+        let structured = serde_json::to_value(value)?;
         Ok(Self {
-            text: vec![serde_json::to_string_pretty(&value)?],
-            structured: serde_json::to_value(value)?,
+            text: vec![serde_json::to_string_pretty(&structured)?],
+            structured,
         })
     }
 
