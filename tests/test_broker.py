@@ -60,6 +60,7 @@ class _BrokerTestCase(unittest.TestCase):
         self.workspace_id = register_workspace("local", self.repo).id
         self.execution_root = self.root / "execution"
         self.execution_root.mkdir()
+        self.execution_root.chmod(0o750)
         self.checkout = self.execution_root / "checkout"
         # The coordinator stages attempt checkouts with `git init` plus a
         # depth-1 fetch from the registered workspace root; the broker
