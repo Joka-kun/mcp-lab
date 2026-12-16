@@ -518,24 +518,46 @@ pub(super) fn validate(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payl
         bounded(&mut command, &[gitdir.fd()], timeout, PROJECT_READ_OUTPUT)
             .map_err(|_| "bounded fixture Git validation failed".into())
     };
-    let revision = run(&["rev-parse", "HEAD"], PROJECT_READ_TIMEOUT)?;
+    // The four probes are independent; run them concurrently to cut wall time.
+    let (revision, refs, fsck, reflog) = std::thread::scope(|scope| {
+        let rev = scope.spawn(|| run(&["rev-parse", "HEAD"], PROJECT_READ_TIMEOUT));
+        let refs = scope.spawn(|| {
+            run(
+                &["for-each-ref", "--format=%(refname)"],
+                PROJECT_READ_TIMEOUT,
+            )
+        });
+        let fsck = scope.spawn(|| {
+            run(
+                &["fsck", "--connectivity-only", "--no-dangling"],
+                GIT_TIMEOUT,
+            )
+        });
+        let reflog = scope.spawn(|| {
+            run(
+                &["rev-parse", "--verify", "--quiet", "HEAD@{1}^{commit}"],
+                PROJECT_READ_TIMEOUT,
+            )
+        });
+        (
+            rev.join().unwrap(),
+            refs.join().unwrap(),
+            fsck.join().unwrap(),
+            reflog.join().unwrap(),
+        )
+    });
+    let revision = revision?;
+    let refs = refs?;
+    let fsck = fsck?;
+    let reflog = reflog?;
     let head_sha = python_git_strip(&revision.stdout);
     if revision.returncode != 0 || !git_oid(head_sha) {
         return Err("Git did not return a valid HEAD object ID".into());
     }
-    let refs = run(
-        &["for-each-ref", "--format=%(refname)"],
-        PROJECT_READ_TIMEOUT,
-    )?;
     if refs.returncode != 0 {
         return Err("Git did not return repository refs".into());
     }
     // The fixed Git command checks reachability in the mounted .git only.
-    // Do not request --lost-found or expose sandbox startup diagnostics.
-    let fsck = run(
-        &["fsck", "--connectivity-only", "--no-dangling"],
-        GIT_TIMEOUT,
-    )?;
     if fsck.stderr.starts_with("bwrap:") {
         return Err("fixture Git connectivity check could not run".into());
     }
@@ -545,10 +567,6 @@ pub(super) fn validate(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payl
     } else {
         &fsck.stderr
     };
-    let reflog = run(
-        &["rev-parse", "--verify", "--quiet", "HEAD@{1}^{commit}"],
-        PROJECT_READ_TIMEOUT,
-    )?;
     let previous = python_git_strip(&reflog.stdout);
     Payload::object(Validation {
         workspace_id,
