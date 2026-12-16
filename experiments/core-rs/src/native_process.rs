@@ -373,6 +373,17 @@ mod tests {
     }
 
     #[test]
+    fn kill_escalation_closes_pipes_from_a_term_ignoring_descendant() {
+        let start = Instant::now();
+        let mut command = python(
+            "import os,signal,time; child=os.fork(); (signal.signal(signal.SIGTERM, signal.SIG_IGN), time.sleep(20), os._exit(0)) if child == 0 else (os.write(1,b'done'), os._exit(0))",
+        );
+        let output = bounded(&mut command, &[], Duration::from_secs(4), 32).unwrap();
+        assert_eq!((output.returncode, output.stdout.as_str()), (0, "done"));
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
     fn exited_leader_does_not_leave_an_inherited_pipe_open() {
         let start = Instant::now();
         let mut command = python(
