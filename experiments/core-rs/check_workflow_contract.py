@@ -14,10 +14,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from catalog_parity import PROFILES
-from check import CORE, HERE, SNAPSHOT, git, server
+from check import CORE, SNAPSHOT, git, server
 from check_project_catalog import call, repo_at
 from mcp_lab import run_store
 from mcp_lab.state import list_workspaces, register_workspace
+from native_test_binary import native_test_binary
 
 BLOCKED, PENDING, VERIFIED, TERMINAL, FAILED, OTHER, LEGACY = [c * 32 for c in "abcd126"]
 MODEL_FIELDS = ("run_id", "status", "task_id", "review_decision", "review_verified_tree")
@@ -50,26 +51,11 @@ def snapshot(database, destination):
 
 
 def native_fixture_test(root):
-    # Find this exact Cargo test artifact, not a pre-existing runtime binary.
-    build = subprocess.run(
-        ["cargo", "test", "--release", "--locked", "--offline", "--no-run", "--message-format=json"],
-        cwd=HERE, capture_output=True, text=True, timeout=100,
-    )
-    if build.returncode:
-        raise AssertionError(build.stderr or build.stdout)
-    artifacts = [json.loads(line) for line in build.stdout.splitlines()]
-    targets = [
-        item["executable"] for item in artifacts if item.get("reason") == "compiler-artifact"
-        and item.get("executable") and item["target"]["name"] == "mcp-lab-core-spike"
-        and item["profile"]["test"]
-    ]
-    if len(targets) != 1:
-        raise AssertionError("expected one test-only Rust binary")
     decoy = root / "must-not-open"
     env = {"HOME": str(root), "PATH": os.defpath, "MCP_LAB_WORKFLOW_FIXTURE": str(root),
            "MCP_LAB_STATE_DIR": str(decoy)}
     result = subprocess.run(
-        [targets[0], "--ignored", "--exact", "workflow_contract::matches_actual_python_workflow_fixtures"],
+        [native_test_binary(), "--ignored", "--exact", "workflow_contract::matches_actual_python_workflow_fixtures"],
         env=env, capture_output=True, text=True, timeout=15,
     )
     if result.returncode or "1 passed" not in result.stdout:

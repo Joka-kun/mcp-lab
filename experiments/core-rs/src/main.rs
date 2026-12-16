@@ -481,5 +481,8 @@ async fn main() -> Result<(), Failure> {
     Ok(())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod broker_health;
+
 #[cfg(test)]
 mod workflow_contract;

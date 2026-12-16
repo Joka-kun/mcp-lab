@@ -1,0 +1,337 @@
+//! Experimental proof of the fixed Core→Broker health wire, not a queue handler.
+use std::{
+    env,
+    os::fd::{AsFd, AsRawFd, OwnedFd},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fs::{AtFlags, FileType, Stat, statat},
+    io::Errno,
+    net::{
+        AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect,
+        recv, send, socket_with, sockopt,
+    },
+    process::{Pid, getuid},
+};
+use serde::Deserialize;
+
+use crate::fixture::Fixture;
+
+const NAME: &str = "broker.sock";
+const REQUEST: &[u8] = b"{\"operation\":\"health\"}\n";
+// The common Broker bound is 4 MiB for patch transfer. This typed, fixed health
+// reply needs no patch-sized allocation, even from a broken fixture peer.
+const HEALTH_FRAME: usize = 16 * 1024;
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum HealthError {
+    Missing,
+    UnsafeEndpoint,
+    WrongPeer,
+    Unavailable,
+    Timeout,
+    Oversize,
+    Malformed,
+    Busy,
+    Forbidden,
+    Rejected,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Usage {
+    workers: u64,
+    cpus: f64,
+    memory_bytes: u64,
+    pids: u64,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Limits {
+    max_concurrent_workers: u64,
+    max_total_cpus: f64,
+    max_total_memory_bytes: u64,
+    max_total_pids: u64,
+}
+
+fn nullable_worker_cap<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Option::deserialize(d)
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Available {
+    // The field must be present. Null means "resource-only", not zero workers.
+    #[serde(deserialize_with = "nullable_worker_cap")]
+    workers: Option<u64>,
+    cpus: f64,
+    memory_bytes: u64,
+    pids: u64,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Health {
+    status: String,
+    current: Usage,
+    limits: Limits,
+    available: Available,
+    effective_worker_slots: u64,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    ok: bool,
+    result: Option<Health>,
+    error: Option<Refusal>,
+}
+
+fn decode(frame: &[u8]) -> Result<Health, HealthError> {
+    let reply: Reply = serde_json::from_slice(frame).map_err(|_| HealthError::Malformed)?;
+    match (reply.ok, reply.result, reply.error) {
+        (true, Some(h), None)
+            if h.status == "ok"
+                && [h.current.cpus, h.limits.max_total_cpus, h.available.cpus]
+                    .iter()
+                    .all(|v| v.is_finite() && *v >= 0.0) =>
+        {
+            Ok(h)
+        }
+        (false, None, Some(error)) => Err(match error.code.as_str() {
+            "admission" => HealthError::Busy,
+            "forbidden" => HealthError::Forbidden,
+            _ => HealthError::Rejected,
+        }),
+        _ => Err(HealthError::Malformed),
+    }
+}
+
+fn socket_stat(fixture: &Fixture<'_>) -> Result<Stat, HealthError> {
+    let stat = statat(fixture.root().fd(), NAME, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| {
+        if error == Errno::NOENT {
+            HealthError::Missing
+        } else {
+            HealthError::UnsafeEndpoint
+        }
+    })?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Socket
+        || stat.st_mode & 0o7777 != 0o600
+        || stat.st_uid != getuid().as_raw()
+        || stat.st_nlink != 1
+    {
+        return Err(HealthError::UnsafeEndpoint);
+    }
+    Ok(stat)
+}
+
+fn ready(fd: &OwnedFd, interest: PollFlags, deadline: Instant) -> Result<(), HealthError> {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(HealthError::Timeout);
+        }
+        let timeout = Timespec {
+            tv_sec: i64::try_from(left.as_secs()).map_err(|_| HealthError::Timeout)?,
+            tv_nsec: left.subsec_nanos().into(),
+        };
+        let mut fds = [PollFd::from_borrowed_fd(fd.as_fd(), interest)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => return Err(HealthError::Timeout),
+            Ok(_) => return Ok(()),
+            Err(Errno::INTR) => (),
+            Err(_) => return Err(HealthError::Unavailable),
+        }
+    }
+}
+
+fn connect_fixture(
+    fixture: &Fixture<'_>,
+    peer: Pid,
+    deadline: Instant,
+) -> Result<OwnedFd, HealthError> {
+    let before = socket_stat(fixture)?;
+    // Linux connect has no dirfd argument. The opened, owner-private fixture
+    // FD anchors the only socket name, independent of path aliases.
+    let path = format!("/proc/self/fd/{}/{}", fixture.root().fd().as_raw_fd(), NAME);
+    let addr = SocketAddrUnix::new(path.as_str()).map_err(|_| HealthError::UnsafeEndpoint)?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )
+    .map_err(|_| HealthError::Unavailable)?;
+    match connect(&fd, &addr) {
+        Ok(()) => (),
+        Err(Errno::INPROGRESS | Errno::ALREADY | Errno::INTR) => {
+            ready(&fd, PollFlags::OUT, deadline)?;
+            sockopt::socket_error(&fd)
+                .and_then(|result| result)
+                .map_err(|_| HealthError::Unavailable)?;
+        }
+        Err(Errno::AGAIN) => return Err(HealthError::Busy),
+        Err(_) => return Err(HealthError::Unavailable),
+    }
+    // Send no bytes until the endpoint and fixture process are verified.
+    let after = socket_stat(fixture)?;
+    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) {
+        return Err(HealthError::UnsafeEndpoint);
+    }
+    let identity = sockopt::socket_peercred(&fd).map_err(|_| HealthError::WrongPeer)?;
+    if identity.uid != getuid() || identity.pid != peer {
+        return Err(HealthError::WrongPeer);
+    }
+    Ok(fd)
+}
+
+fn send_health(fd: &OwnedFd, deadline: Instant) -> Result<(), HealthError> {
+    let mut pending = REQUEST;
+    while !pending.is_empty() {
+        ready(fd, PollFlags::OUT, deadline)?;
+        match send(fd, pending, SendFlags::NOSIGNAL) {
+            Ok(0) => return Err(HealthError::Unavailable),
+            Ok(written) => pending = &pending[written..],
+            Err(Errno::AGAIN | Errno::INTR) => (),
+            Err(_) => return Err(HealthError::Unavailable),
+        }
+    }
+    Ok(())
+}
+
+fn read_frame(fd: &OwnedFd, deadline: Instant) -> Result<Vec<u8>, HealthError> {
+    let mut frame = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        ready(fd, PollFlags::IN, deadline)?;
+        let size = chunk
+            .len()
+            .min(HEALTH_FRAME.saturating_sub(frame.len()) + 1);
+        let count = match recv(fd, &mut chunk[..size], RecvFlags::empty()) {
+            Ok((0, _)) => return Err(HealthError::Malformed),
+            Ok((count, _)) => count,
+            Err(Errno::AGAIN | Errno::INTR) => continue,
+            Err(_) => return Err(HealthError::Unavailable),
+        };
+        let bytes = &chunk[..count];
+        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
+            if frame.len() + newline + 1 > HEALTH_FRAME {
+                return Err(HealthError::Oversize);
+            }
+            if bytes[newline + 1..]
+                .iter()
+                .any(|byte| !byte.is_ascii_whitespace())
+            {
+                return Err(HealthError::Malformed);
+            }
+            frame.extend_from_slice(&bytes[..newline]);
+            return Ok(frame);
+        }
+        if frame.len() + count >= HEALTH_FRAME {
+            return Err(HealthError::Oversize);
+        }
+        frame.extend_from_slice(bytes);
+    }
+}
+
+fn query(fixture: &Fixture<'_>, peer: Pid) -> Result<Health, HealthError> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let fd = connect_fixture(fixture, peer, deadline)?;
+    send_health(&fd, deadline)?;
+    decode(&read_frame(&fd, deadline)?)
+}
+
+#[test]
+fn rejects_malformed_or_unbounded_frames_on_one_deadline() {
+    assert_eq!(decode(b"not an envelope"), Err(HealthError::Malformed));
+    assert_eq!(
+        decode(br#"{"ok":true,"result":{}}"#),
+        Err(HealthError::Malformed)
+    );
+    let (reader, writer) = rustix::net::socketpair(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    assert_eq!(send(&writer, b"{", SendFlags::NOSIGNAL).unwrap(), 1);
+    assert_eq!(
+        read_frame(&reader, Instant::now() + Duration::from_millis(40)),
+        Err(HealthError::Timeout),
+    );
+    let (reader, writer) = rustix::net::socketpair(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    let data = vec![b'x'; HEALTH_FRAME + 1];
+    assert_eq!(
+        send(&writer, &data, SendFlags::NOSIGNAL).unwrap(),
+        data.len()
+    );
+    assert_eq!(
+        read_frame(&reader, Instant::now() + Duration::from_millis(100)),
+        Err(HealthError::Oversize),
+    );
+}
+
+#[test]
+fn missing_worker_cap_is_not_resource_only() {
+    let mut available =
+        serde_json::json!({"workers": null, "cpus": 1.0, "memory_bytes": 4, "pids": 2});
+    assert_eq!(
+        serde_json::from_value::<Available>(available.clone())
+            .unwrap()
+            .workers,
+        None
+    );
+    available["workers"] = serde_json::json!(0);
+    assert_eq!(
+        serde_json::from_value::<Available>(available.clone())
+            .unwrap()
+            .workers,
+        Some(0)
+    );
+    available.as_object_mut().unwrap().remove("workers");
+    assert!(serde_json::from_value::<Available>(available).is_err());
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "expect", rename_all = "snake_case")]
+enum Oracle {
+    Health { result: Health },
+    Error { error: HealthError },
+}
+
+#[test]
+#[ignore = "check_broker_transport.py starts the real Python Broker on a disposable Unix socket"]
+fn matches_actual_broker_health() {
+    let path =
+        PathBuf::from(env::var_os("MCP_LAB_BROKER_HEALTH_FIXTURE").expect("disposable fixture"));
+    let pid = env::var("MCP_LAB_BROKER_HEALTH_PID")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let peer = Pid::from_raw(pid).expect("fixture Broker PID");
+    let fixture = Fixture::open_disposable(&path, false).unwrap();
+    let oracle: Oracle = serde_json::from_slice(
+        &fixture
+            .root()
+            .read_file("oracle.json", HEALTH_FRAME as u64)
+            .unwrap(),
+    )
+    .unwrap();
+    let result = query(&fixture, peer);
+    match oracle {
+        Oracle::Health { result: expected } => assert_eq!(result, Ok(expected)),
+        Oracle::Error { error } => assert_eq!(result, Err(error)),
+    }
+}

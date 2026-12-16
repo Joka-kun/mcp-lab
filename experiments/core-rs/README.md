@@ -20,6 +20,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_workspace_rename.py -v
 .venv/bin/python experiments/core-rs/check_workspace_lifecycle.py -v
 .venv/bin/python experiments/core-rs/check_workflow_contract.py -v
+.venv/bin/python experiments/core-rs/check_broker_transport.py -v
 .venv/bin/python experiments/core-rs/check_dev_results.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
@@ -137,6 +138,13 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   уже разобранный курсор. Снимок не сообщает живую вместимость Broker.
   Тестовая проекция использует тот же reader строки run, что и `dev_results`.
   Обычная сборка не включает page/cursor-адаптер. `dev_queue` не объявлен.
+- `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
+  настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
+  Фиксированный запрос `health` различает `null` (нет лимита по числу
+  воркеров), ноль (ресурс исчерпан) и отказ. Аудит запроса остаётся в
+  тестовой БД Broker; чтение не меняет резервирования и не открывает
+  реестр Core. Код включается только в тестовой сборке и не заменяет
+  определение вместимости хоста или `dev_queue`.
 - `dev_session_open` выдаёт capability только в `full`, не открывая фикстуру.
   Как у Python, токен HMAC-SHA256 действителен только в выдавшем его процессе,
   без отдельного таймера. Перезапуск отзывает прежние токены. Токен выбирает
