@@ -109,6 +109,9 @@ class BackupTestCase(unittest.TestCase):
         stores = private_state_dir() / "beads"
         stores.mkdir(mode=0o700)
         (stores / "data").write_text("live")
+        migrations = private_state_dir() / "migrated"
+        migrations.mkdir(mode=0o700)
+        (migrations / "receipt").write_text("current")
         newer = self.root / "new"
         newer.mkdir()
         second = register_workspace("new", newer)
@@ -123,6 +126,7 @@ class BackupTestCase(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "Beads handoff failed"):
                 backup.restore_backup(bundle)
         self.assertEqual((stores / "data").read_text(), "live")
+        self.assertEqual((migrations / "receipt").read_text(), "current")
         self.assertEqual(marker.read_text(), "current")
         self.assertEqual({w.id for w in list_workspaces()}, {workspace.id, second.id})
 
@@ -143,6 +147,15 @@ class BackupTestCase(unittest.TestCase):
         (bundle / "state" / "beads").mkdir(mode=0o700)
         for operation in (backup.verify_backup, backup.restore_backup):
             with self.subTest(operation=operation.__name__), self.assertRaisesRegex(ValueError, "Beads"):
+                operation(bundle)
+        self.assertFalse(list(self.root.glob("pre-restore-*")))
+
+    def test_registry_bundle_cannot_replace_live_migration_receipts(self):
+        self.register()
+        bundle = backup.create_backup()
+        (bundle / "state" / "migrated").mkdir(mode=0o700)
+        for operation in (backup.verify_backup, backup.restore_backup):
+            with self.subTest(operation=operation.__name__), self.assertRaisesRegex(ValueError, "migration"):
                 operation(bundle)
         self.assertFalse(list(self.root.glob("pre-restore-*")))
 

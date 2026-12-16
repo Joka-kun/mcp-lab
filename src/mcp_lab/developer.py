@@ -835,11 +835,14 @@ def submit_result(
         patch_content=patch_content,
     )
     attempts = result.get("attempts") or []
+    # Refused submissions have no attempt yet. Earlier attempts are history,
+    # not verification evidence for the newly submitted candidate.
+    attempt = attempts[-1] if attempts and not result.get("pending_input") else None
     return {
         "run_id": run_id,
         "status": result.get("status"),
-        "attempt": _bounded_attempt(attempts[-1]) if attempts else None,
-        "verified_tree": attempts[-1].get("verified_tree") if attempts else None,
+        "attempt": _bounded_attempt(attempt) if attempt else None,
+        "verified_tree": attempt.get("verified_tree") if attempt and result["status"] == "verified" else None,
     }
 
 

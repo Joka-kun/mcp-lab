@@ -49,6 +49,7 @@ def _git(
     timeout: int = _GIT_TIMEOUT,
     output: int = _GIT_OUTPUT,
     input_data: bytes | None = None,
+    stdout_errors: str = "replace",
 ) -> ProcessResult:
     executable = shutil.which("git", path=os.defpath)
     if executable is None:
@@ -67,8 +68,10 @@ def _git(
             argv, cwd=root,
             environment=environment or git_environment(private_state_dir()),
             timeout_seconds=timeout, max_total_output_bytes=output,
-            input=input_data,
+            input=input_data, stdout_errors=stdout_errors,
         )
+    except UnicodeDecodeError as exc:
+        raise ProjectGitError("Git returned a non-UTF-8 path") from exc
     except (OSError, RuntimeError) as exc:
         raise ProjectGitError(f"bounded Git operation failed: {exc}") from exc
 
@@ -165,8 +168,8 @@ def inspect_source(workspace_id: str) -> dict[str, Any]:
     head = _sha(_checked(root, "rev-parse", "HEAD"))
     branch_name = _checked(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
     branch = None if branch_name == "HEAD" else branch_name
-    status = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-    dirty = bool(status.stdout)
+    status = _checked(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    dirty = bool(status)
     commits = _checked(root, "rev-list", "--count", "HEAD").strip()
     roots = _checked(root, "rev-list", "--max-parents=0", "HEAD").split()
     object_format = _checked(root, "rev-parse", "--show-object-format").strip()
@@ -203,7 +206,7 @@ def list_branches(workspace_id: str) -> dict[str, Any]:
             refname, oid, upstream, track = line.split("\t")
             branches.append({
                 "ref": refname,
-                "name": refname.rsplit("/", 1)[-1],
+                "name": refname.split("/", 2)[2],
                 "commit": oid,
                 "upstream": upstream or None,
                 "tracking": track or None,
@@ -353,22 +356,17 @@ def _compute_merge(
                               GIT_COMMITTER_NAME="MCP Lab",
                               GIT_COMMITTER_EMAIL="mcp-lab@localhost"),
         ).strip()
-    arguments = ["merge-tree", "--write-tree", "--name-only"]
+    arguments = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
     if merge_base is None:
         arguments.append("--allow-unrelated-histories")
     arguments += [target_ref, merge_ref]
-    result = _git(scratch, *arguments)
+    result = _git(scratch, *arguments, stdout_errors="strict")
     if result.returncode not in (0, 1) or result.stdout_truncated or result.stderr_truncated:
         raise ProjectGitError("Git merge-tree failed or returned incomplete output")
-    lines = result.stdout.splitlines()
-    if not lines or not _SHA.fullmatch(lines[0].strip()):
+    tree, _, paths = result.stdout.partition("\0")
+    if not result.stdout.endswith("\0") or not _SHA.fullmatch(tree):
         raise ProjectGitError("Git merge-tree did not return a result tree")
-    tree = lines[0].strip()
-    conflicts: list[str] = []
-    for line in lines[1:]:
-        if not line.strip():
-            break
-        conflicts.append(line.strip())
+    conflicts = [path for path in paths.split("\0") if path]
     if bool(conflicts) != (result.returncode == 1):
         raise ProjectGitError("Git merge-tree returned inconsistent conflict evidence")
     resolved: list[str] = []
@@ -377,22 +375,19 @@ def _compute_merge(
         index = scratch / "resolve.index"
         environment = dict(git_environment(private_state_dir()), GIT_INDEX_FILE=str(index))
         _checked(scratch, "read-tree", tree, environment=environment)
-        for path in conflicts:
-            listing = _git(scratch, "ls-tree", side, "--", path)
-            if listing.returncode or not listing.stdout.strip():
-                # The chosen side does not carry this path (modify/delete):
-                # removing it is the resolution that side implies.
-                _checked(scratch, "update-index", "--force-remove", "--", path, environment=environment)
-                continue
-            mode, _kind, blob = listing.stdout.split()[0:3]
-            _checked(
-                scratch, "update-index", "--add", "--cacheinfo",
-                f"{mode},{blob},{path}", environment=environment,
-            )
+        # Feed Git's exact NUL-delimited paths back as literals. Restore only
+        # the scratch index, including deletions on the selected side.
+        restored = _git(
+            scratch, "--literal-pathspecs", "restore", "--staged", f"--source={side}",
+            "--pathspec-from-file=-", "--pathspec-file-nul",
+            environment=environment, input_data=paths.encode("utf-8"),
+        )
+        if restored.returncode:
+            raise ProjectGitError("Git could not resolve the conflicted paths")
         tree = _checked(scratch, "write-tree", environment=environment).strip()
         resolved = list(conflicts)
         conflicts = []
-    changed = _git(scratch, "diff", "--name-only", target_ref, tree)
+    changed = _git(scratch, "diff", "--name-only", "-z", target_ref, tree, stdout_errors="strict")
     if changed.returncode or changed.stdout_truncated or changed.stderr_truncated:
         raise ProjectGitError("Git merge diff failed or returned incomplete output")
     return {
@@ -400,7 +395,7 @@ def _compute_merge(
         "merge_base": merge_base,
         "conflicts": conflicts,
         "resolved": resolved,
-        "changed_files": [line for line in changed.stdout.splitlines() if line.strip()][:_MAX_PATHS],
+        "changed_files": [path for path in changed.stdout.split("\0") if path][:_MAX_PATHS],
     }
 
 
@@ -491,7 +486,15 @@ def merge_apply(plan_id: str, *, confirmed: bool = False) -> dict[str, Any]:
         raise ProjectGitError("merge apply requires explicit confirmation")
     plan = _load_plan(plan_id)
     if plan.get("status") == "applied":
-        return {"plan_id": plan_id, "status": "existing", "receipt": plan.get("receipt")}
+        receipt = plan.get("receipt")
+        if not isinstance(receipt, dict) or receipt.get("plan_id") != plan_id:
+            raise ProjectGitError("invalid saved merge receipt")
+        _, root = _repository(plan["target_workspace_id"])
+        branch = _branch_name(receipt.get("branch"), "result branch")
+        current = _git(root, "show-ref", "--verify", "--hash", f"refs/heads/{branch}")
+        if current.returncode or _sha(current.stdout) != receipt.get("commit_sha"):
+            raise ProjectGitError("merge result branch is missing or has changed; no branch was written")
+        return {"plan_id": plan_id, "status": "existing", "receipt": receipt}
     if time.time() > float(plan["expires_at"]):
         raise ProjectGitError("merge plan has expired")
     from mcp_lab.broker import BrokerClient, broker_socket_from_environment

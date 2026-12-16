@@ -27,6 +27,7 @@ from mcp_lab.state import (
     list_workspaces, maintenance_lock, private_state_dir, remove_workflow_scratch,
     resolve_workspace,
 )
+from mcp_lab.store_migration import RECEIPT_DIRNAME, receipt as migration_receipt
 
 BACKUP_DIRNAME = "backups"
 BACKUP_ID_PREFIX = "backup-"
@@ -430,6 +431,8 @@ def _read_manifest(bundle: Path) -> dict:
         raise ValueError("backup manifest or file checksums do not match")
     if os.path.lexists(bundle / "state" / "beads"):
         raise ValueError("Beads data must be a separate native backup outside the registry")
+    if os.path.lexists(bundle / "state" / RECEIPT_DIRNAME):
+        raise ValueError("registry backup cannot replace live migration receipts")
     beads = bundle / "beads"
     stores = _manifest_beads_stores(manifest)
     if stores is not None:
@@ -544,6 +547,34 @@ def _check_restore_compatibility(manifest: dict, bundle: Path) -> None:
         )
 
 
+def _check_live_migrations(directory: Path, staged: Path) -> None:
+    """Keep live quarantines reachable by their registered workspace ID and path."""
+    from mcp_lab.beads import _WORKSPACE_ID
+
+    # A project move updates the registry, not the historical receipt. Read
+    # the current mapping without initializing or upgrading a damaged registry.
+    live = directory.parent / "state.sqlite3"
+    try:
+        _assert_owned_private(live, directory=False)
+        with closing(sqlite3.connect(live.as_uri() + "?mode=ro", uri=True)) as db:
+            registered = dict(db.execute("SELECT id, root_path FROM workspaces"))
+    except (FileNotFoundError, sqlite3.Error):
+        registered = None  # Disaster recovery: fall back to the recorded path.
+
+    with closing(sqlite3.connect((staged / "state.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+        for child in directory.iterdir():
+            if not _WORKSPACE_ID.fullmatch(child.name):
+                continue  # Inactive staging and cleanup directories.
+            _assert_owned_private(child, directory=True)
+            recorded = migration_receipt(child.name)
+            if recorded is None:
+                continue
+            expected = registered.get(child.name) if registered is not None else recorded.get("path")
+            row = db.execute("SELECT root_path FROM workspaces WHERE id=?", (child.name,)).fetchone()
+            if recorded.get("workspace_id") != child.name or (expected is not None and row != (expected,)):
+                raise ValueError("backup omits or relocates a workspace with a live migration receipt")
+
+
 def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT_SECONDS) -> Path:
     bundle = resolve_backup(reference)
     manifest = _read_manifest(bundle)
@@ -576,15 +607,17 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
             if _inventory(staged_cbm, owner_only=False) != manifest["codebase_memory_files"]:
                 raise ValueError("Codebase Memory backup checksums do not match")
 
-        # Registry restore must keep live external stores, even if an optional
-        # native export is present. Only restore_beads may roll back tasks.
-        stores = destination / "beads"
-        try:
-            _assert_owned_private(stores, directory=True)
-        except FileNotFoundError:
-            has_stores = False
-        else:
-            has_stores = True
+        # Neither the workspace quarantines nor live Beads stores are rolled
+        # back by a registry restore. Keep the corresponding receipts live too.
+        keep = []
+        for path in (destination / RECEIPT_DIRNAME, destination / "beads"):
+            try:
+                _assert_owned_private(path, directory=True)
+            except FileNotFoundError:
+                continue
+            if path.name == RECEIPT_DIRNAME:
+                _check_live_migrations(path, staged)
+            keep.append(path)
         saved_state = destination.parent / f"pre-restore-{stamp}"
         # Register compensation only after each successful rename. ExitStack
         # unwinds in reverse order, even when one compensation itself fails.
@@ -600,10 +633,10 @@ def restore_backup(reference: Path | str, *, lock_timeout: float = _LOCK_TIMEOUT
                     rollback.callback(saved.rename, active)
                 incoming.rename(active)
                 rollback.callback(_remove, active)
-            # Last operation under the exclusive barrier. On rename failure
-            # the stores are still inside saved_state and roll back with it.
-            if has_stores:
-                (saved_state / "beads").rename(stores)
+            for path in keep:
+                previous = saved_state / path.name
+                previous.rename(path)
+                rollback.callback(path.rename, previous)
             rollback.pop_all()
     return destination
 

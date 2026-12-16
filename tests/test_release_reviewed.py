@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -89,7 +91,7 @@ class ReleaseReviewedTests(unittest.TestCase):
 
     def test_local_checks_are_offline_and_bind_clean_head_before_and_after(self):
         a = self.args
-        with (patch.object(release, "git", side_effect=["", a.head, a.tree] * 2),
+        with (patch.object(release, "git", side_effect=["", f"{a.head}\n{a.tree}\n{a.base}"] * 2),
               patch.object(release, "gh", side_effect=AssertionError),
               patch.object(release, "run_bounded_process") as runner):
             runner.return_value.returncode = 0
@@ -97,20 +99,70 @@ class ReleaseReviewedTests(unittest.TestCase):
             runner.return_value.stdout_truncated = runner.return_value.stderr_truncated = False
             self.assertEqual(self.invoke("--ci", "local"), 0)
             self.assertIn("MCP_LAB_STATE_DIR", runner.call_args.kwargs["environment"])
-            self.assertEqual(runner.call_args.args[0][1:], ["-m", "unittest", "discover", "-s", "tests"])
+            self.assertEqual(Path(runner.call_args.args[0][-1]), SCRIPT.parents[1] / "src/mcp_lab/unittest_check.py")
 
     def test_local_refuses_mutations_empty_suites_and_drift(self):
         a = self.args
         with patch.object(release, "git", side_effect=AssertionError):
             for flag in ("--confirm-merge", "--confirm-sync", "--confirm-deploy"):
                 self.assertEqual(self.invoke("--ci", "local", flag), 1)
+        evidence = f"{a.head}\n{a.tree}\n{a.base}"
         for exit_code, count, after in ((1, 2, ""), (0, 0, ""), (0, 2, "dirty")):
-            with (patch.object(release, "git", side_effect=["", a.head, a.tree, after, a.head, a.tree]),
+            with (patch.object(release, "git", side_effect=["", evidence, after, evidence]),
                   patch.object(release, "run_bounded_process") as runner):
                 runner.return_value.returncode = exit_code
                 runner.return_value.stdout_truncated = runner.return_value.stderr_truncated = False
                 runner.return_value.stderr = f"Ran {count} tests in 0.1s\n\nOK\n"
                 self.assertEqual(self.invoke("--ci", "local"), 1)
+
+    def test_local_checks_require_the_exact_single_parent_before_and_after(self):
+        a = self.args
+        evidence = f"{a.head}\n{a.tree}\n{a.base}"
+        for parents in ("", "d" * 40, a.base + "\n" + "d" * 40):
+            bad = f"{a.head}\n{a.tree}\n{parents}"
+            for before, after in ((bad, evidence), (evidence, bad)):
+                with (patch.object(release, "git", side_effect=["", before, "", after]),
+                      patch.object(release, "run_bounded_process") as runner):
+                    runner.return_value.returncode = 0
+                    runner.return_value.stderr = "Ran 1 test in 0.1s\n\nOK\n"
+                    runner.return_value.stdout_truncated = runner.return_value.stderr_truncated = False
+                    self.assertEqual(self.invoke("--ci", "local"), 1)
+                    self.assertEqual(runner.call_count, int(before == evidence))
+
+    def test_local_acceptance_rejects_all_skips_and_unrelated_base_offline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tests, package = root / "tests", root / "src/mcp_lab"
+            tests.mkdir()
+            package.mkdir(parents=True)
+            shutil.copy(SCRIPT.parents[1] / "src/mcp_lab/unittest_check.py", package)
+
+            def git(*args):
+                return release.git(root, "-c", "user.name=Test", "-c", "user.email=t@example.test",
+                                   "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args)
+
+            git("init", "-q")
+            git("add", "src")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            test = tests / "test_fixture.py"
+            test.write_text("import unittest\nclass Tests(unittest.TestCase):\n"
+                            "    @unittest.skip('skip')\n    def test_skip(self): pass\n")
+            git("add", "tests")
+            git("commit", "-qm", "all skipped")
+            skipped, tree = git("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+            with self.assertRaises(release.ReleaseError):
+                release.local_checks(root, base, skipped, tree)
+            test.write_text(test.read_text() + "    def test_success(self): pass\n")
+            git("commit", "-qam", "one passed")
+            head, tree = git("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+            for wrong_base in (base, "f" * len(head)):
+                with self.assertRaises(release.ReleaseError):
+                    release.local_checks(root, wrong_base, head, tree)
+            index = root / ".git/index"
+            original = index.read_bytes()
+            self.assertEqual(release.local_checks(root, skipped, head, tree), 2)
+            self.assertEqual(index.read_bytes(), original)
 
     def test_deploy_requires_green_and_returns_only_structured_evidence(self):
         tip = "d" * 40

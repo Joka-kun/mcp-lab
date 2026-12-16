@@ -169,12 +169,20 @@ def require_checkout(root: Path, head: str, tree: str) -> None:
         raise ReleaseError("expected a clean checkout at the exact head and tree")
 
 
-def local_checks(root: Path, head: str, tree: str) -> int:
-    require_checkout(root, head, tree)
+def local_checks(root: Path, base: str, head: str, tree: str) -> int:
+    def require_candidate() -> None:
+        # HEAD^@ lists every parent: neither an older ancestor nor the first
+        # parent of a merge is the published candidate's single reviewed base.
+        flags = ("--no-optional-locks", "--no-replace-objects")
+        if (git(root, *flags, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+                or git(root, *flags, "rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@").splitlines() != [head, tree, base]):
+            raise ReleaseError("expected a clean checkout at the exact head, tree and sole approved base")
+
+    require_candidate()
     with tempfile.TemporaryDirectory(prefix="mcp-lab-ci-") as temp:
         try:
             result = run_bounded_process(
-                [sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=root,
+                [sys.executable, "-B", str(root / "src/mcp_lab/unittest_check.py")], cwd=root,
                 environment={"PATH": os.defpath, "HOME": temp, "TMPDIR": temp, "LC_ALL": "C.UTF-8",
                              "MCP_LAB_STATE_DIR": str(Path(temp) / "state"), "MCP_LAB_ROOT": str(root)},
                 timeout_seconds=900, max_total_output_bytes=OUTPUT_LIMIT,
@@ -183,8 +191,8 @@ def local_checks(root: Path, head: str, tree: str) -> int:
             raise ReleaseError("local test process failed") from exc
     counts = re.findall(r"^Ran ([1-9][0-9]*) tests? in ", result.stderr, re.MULTILINE)
     if result.returncode or result.stdout_truncated or result.stderr_truncated or not counts:
-        raise ReleaseError("local unittest discovery failed or found no tests")
-    require_checkout(root, head, tree)
+        raise ReleaseError("local unittest discovery failed or found no passing tests")
+    require_candidate()
     return int(counts[-1])
 
 
@@ -220,9 +228,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.ci == "local":
             if args.confirm_merge or args.confirm_sync or args.confirm_deploy:
                 raise ReleaseError("local CI cannot merge, sync or deploy")
-            count = local_checks(root, args.head, args.tree)
+            count = local_checks(root, args.base, args.head, args.tree)
             print(json.dumps({"status": "local-green", "run_id": args.run_id, "tests": count,
-                              "head": args.head, "tree": args.tree, "deployment_executed": False}))
+                              "base": args.base, "head": args.head, "tree": args.tree, "deployment_executed": False}))
             return 0
         args.repo = repo = repository(root)
         state = inspect(root, args, branch)

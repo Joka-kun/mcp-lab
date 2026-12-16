@@ -60,14 +60,18 @@ Restore accepts an ID or absolute path. It checks manifest and schema
 compatibility, takes the exclusive maintenance barrier and verifies the
 staged files before moving live directories. It saves the previous registry
 under `<state-root>/pre-restore-<stamp>`, installs the staged registry, runs
-and any captured Codebase Memory data, then moves the existing external
-`registry/beads/` directory back into the active registry. A delegated
-restore starts the `mcp` service again on exit.
+and any captured Codebase Memory data, then moves the current migration
+receipts (`registry/migrated/`) and external stores (`registry/beads/`) back
+into the active registry. A delegated restore starts the `mcp` service again
+on exit.
 
 If a directory swap or the final Beads rename fails, the saved directories
 are moved back. After success, `pre-restore-*` holds the previous registry
-and optionally the previous index. The live Beads directory stays with the
-active registry. Preserve it separately during a manual rollback.
+and optionally the previous index. Preserve both live directories separately
+during a manual rollback. The migration receipts belong to the quarantined
+workspace originals, not the snapshot. Restore refuses a snapshot that drops
+or changes the registered path of a workspace with a live migration receipt.
+A store rollback still checks both copies against the recorded digests.
 
 Tasks remain at their current revision. Restoring an older registry can
 leave newer stores without a matching workspace ID. Keep those stores until

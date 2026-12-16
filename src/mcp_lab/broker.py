@@ -970,7 +970,7 @@ class BrokerService:
         attempt_id = request.get("attempt_id")
         base_commit = request.get("base_commit")
         verified_tree = request.get("verified_tree")
-        patch_b64 = request.get("patch_b64")
+        expected_commit = request.get("expected_commit")
         if not isinstance(run_id, str) or not _RUN_ID.fullmatch(run_id):
             raise BrokerError("run_id must be a canonical 32-character hexadecimal ID", code="invalid")
         if not isinstance(attempt_id, str) or not _RUN_ID.fullmatch(attempt_id):
@@ -979,18 +979,28 @@ class BrokerService:
             raise BrokerError("base_commit must be a full Git commit SHA", code="invalid")
         if not isinstance(verified_tree, str) or not _COMMIT_SHA.fullmatch(verified_tree):
             raise BrokerError("verified_tree must be a full Git tree SHA", code="invalid")
-        if (
-            not isinstance(patch_b64, str)
-            or not patch_b64
-            or len(patch_b64) > _MAX_LOCAL_PATCH_B64_CHARS
-        ):
-            raise BrokerError("candidate patch is missing or exceeds the transfer limit", code="invalid")
-        try:
-            patch = base64.b64decode(patch_b64, validate=True)
-        except (ValueError, TypeError) as exc:
-            raise BrokerError("candidate patch is not valid base64", code="invalid") from exc
-        if not patch or len(patch) > _MAX_LOCAL_PATCH_BYTES or b"\0" in patch:
-            raise BrokerError("candidate patch is empty or exceeds the 2 MiB limit", code="invalid")
+        patch = None
+        if "expected_commit" in request:
+            if (
+                not isinstance(expected_commit, str)
+                or not _COMMIT_SHA.fullmatch(expected_commit)
+                or "patch_b64" in request
+            ):
+                raise BrokerError("receipt replay requires a full commit SHA and no patch", code="invalid")
+        else:
+            patch_b64 = request.get("patch_b64")
+            if (
+                not isinstance(patch_b64, str)
+                or not patch_b64
+                or len(patch_b64) > _MAX_LOCAL_PATCH_B64_CHARS
+            ):
+                raise BrokerError("candidate patch is missing or exceeds the transfer limit", code="invalid")
+            try:
+                patch = base64.b64decode(patch_b64, validate=True)
+            except (ValueError, TypeError) as exc:
+                raise BrokerError("candidate patch is not valid base64", code="invalid") from exc
+            if not patch or len(patch) > _MAX_LOCAL_PATCH_BYTES or b"\0" in patch:
+                raise BrokerError("candidate patch is empty or exceeds the 2 MiB limit", code="invalid")
 
         configured_workspace_root = self.config.workspace_root
         if configured_workspace_root is None:
@@ -1012,6 +1022,7 @@ class BrokerService:
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_OPTIONAL_LOCKS": "0",
             "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_NO_REPLACE_OBJECTS": "1",
             "LC_ALL": "C",
         }
 
@@ -1093,25 +1104,30 @@ class BrokerService:
         branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
         branch_ref = f"refs/heads/{branch}"
 
-        # Repeated publication for the same run is idempotent. Never move an
-        # existing branch unless it already contains this exact parent/tree.
-        existing = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
-        if existing.returncode == 0:
-            existing_commit = existing.stdout.strip()
-            existing_tree = checked(["rev-parse", f"{existing_commit}^{{tree}}"])
-            existing_parent = checked(["rev-parse", f"{existing_commit}^"])
-            if existing_tree == verified_tree and existing_parent == base_commit:
-                return {
-                    "status": "existing", "workspace_id": workspace_id, "attempt_id": attempt_id,
-                    "branch": branch, "commit_sha": existing_commit,
-                    "base_commit": base_commit, "tree_sha": verified_tree,
-                    "worktree_modified": False, "index_modified": False,
-                    "conflicts_checked": True,
-                }
-            raise BrokerError("the deterministic local branch already exists with different content", code="conflict")
-        if existing.returncode != 1:
-            detail = (existing.stderr or existing.stdout).strip()[:1000]
-            raise BrokerError(f"could not inspect the local publication branch: {detail}", code="git_failed")
+        def published_commit() -> str | None:
+            # Inspect one ref snapshot. A symbolic alias, a prefix match or a
+            # merge with the expected first parent is not our direct branch.
+            # for-each-ref omits dangling symbolic refs, so detect them first.
+            alias = git_run(["symbolic-ref", "--quiet", branch_ref])
+            if alias.returncode != 1:
+                raise BrokerError("local publication branch must not be a symbolic ref", code="conflict")
+            fields = checked([
+                "for-each-ref", "--format=%(refname) %(objectname) %(tree) %(parent) %(symref)", branch_ref,
+            ]).split()
+            if not fields:
+                return None
+            if len(fields) != 4 or fields[0] != branch_ref or fields[2:] != [verified_tree, base_commit]:
+                raise BrokerError("the deterministic local branch already exists with different content", code="conflict")
+            return fields[1]
+
+        def receipt(status: str, commit: str) -> dict[str, Any]:
+            return {
+                "status": status, "workspace_id": workspace_id, "attempt_id": attempt_id,
+                "branch": branch, "commit_sha": commit,
+                "base_commit": base_commit, "tree_sha": verified_tree,
+                "worktree_modified": False, "index_modified": False,
+                "conflicts_checked": True,
+            }
 
         current_head = checked(["rev-parse", "HEAD"])
         if current_head != base_commit:
@@ -1119,6 +1135,11 @@ class BrokerService:
                 "workspace HEAD changed since verification; no local branch was created",
                 code="conflict",
             )
+        existing = published_commit()
+        if existing is not None and (expected_commit is None or existing == expected_commit):
+            return receipt("existing", existing)
+        if patch is None:
+            raise BrokerError("published local branch is missing or moved; no branch was created", code="conflict")
 
         from mcp_lab.workspace_files import WorkspaceFileError, _safe_relative_path
 
@@ -1183,8 +1204,9 @@ class BrokerService:
                 if stage_index != "0" or mode not in {"100644", "100755"}:
                     raise BrokerError("candidate contains a symlink, submodule or non-regular file", code="invalid")
                 staged_paths.add(path)
+            # Match candidate_paths: a rename is a deletion and an addition.
             deleted_result = git_run(
-                ["diff", "--cached", "--diff-filter=D", "--name-only", "-z"],
+                ["diff", "--cached", "--no-renames", "--diff-filter=D", "--name-only", "-z"],
                 env=index_environment,
                 output_limit=256 * 1024,
             )
@@ -1268,9 +1290,15 @@ class BrokerService:
             # Verify the source HEAD and create the new branch in one Git ref
             # transaction. A plain HEAD check followed by update-ref leaves a
             # race in which another process can advance HEAD between the two.
+            # Recheck after staging, since some Git versions can replace a
+            # dangling symbolic ref even with no-deref.
+            alias = git_run(["symbolic-ref", "--quiet", branch_ref])
+            if alias.returncode != 1:
+                raise BrokerError("local publication branch must not be a symbolic ref", code="conflict")
             transaction = (
                 f"start\n"
                 f"verify HEAD {base_commit}\n"
+                "option no-deref\n"
                 f"create {branch_ref} {commit}\n"
                 "prepare\n"
                 "commit\n"
@@ -1287,33 +1315,14 @@ class BrokerService:
                         code="conflict",
                     )
                 # A concurrent identical request may have won the ref race.
-                raced = git_run(["rev-parse", "--verify", "--quiet", branch_ref])
-                if raced.returncode == 0:
-                    raced_commit = raced.stdout.strip()
-                    raced_tree = checked(["rev-parse", f"{raced_commit}^{{tree}}"])
-                    raced_parent = checked(["rev-parse", f"{raced_commit}^"])
-                    if raced_tree == verified_tree and raced_parent == base_commit:
-                        return {
-                            "status": "existing", "workspace_id": workspace_id, "attempt_id": attempt_id,
-                            "branch": branch, "commit_sha": raced_commit,
-                            "base_commit": base_commit, "tree_sha": verified_tree,
-                            "worktree_modified": False, "index_modified": False,
-                            "conflicts_checked": True,
-                        }
-                detail = (updated.stderr or updated.stdout).strip()[:1000]
+                raced = published_commit()
+                if raced is not None and checked(["rev-parse", "HEAD"]) == base_commit:
+                    return receipt("existing", raced)
                 raise BrokerError(f"could not create the local publication branch: {detail}", code="conflict")
 
-            final_tree = checked(["rev-parse", f"{branch_ref}^{{tree}}"])
-            final_parent = checked(["rev-parse", f"{branch_ref}^"])
-            if final_tree != verified_tree or final_parent != base_commit:
+            if published_commit() != commit:
                 raise BrokerError("local branch receipt failed its post-write verification", code="error")
-            return {
-                "status": "created", "workspace_id": workspace_id, "attempt_id": attempt_id,
-                "branch": branch, "commit_sha": commit,
-                "base_commit": base_commit, "tree_sha": verified_tree,
-                "worktree_modified": False, "index_modified": False,
-                "conflicts_checked": True,
-            }
+            return receipt("created", commit)
 
     def _merge_workspace_branch(self, request: dict[str, Any]) -> dict[str, Any]:
         """Create one merge branch in the target repository; never touch a worktree."""
@@ -1347,7 +1356,7 @@ class BrokerService:
         def observe(root: Path, branch: str) -> str:
             reference = "HEAD" if branch == "HEAD" else f"refs/heads/{branch}"
             try:
-                return _sha(self._git_checked(root, "rev-parse", reference))
+                return _sha(self._git_checked(root, "show-ref", "--verify", "--hash", reference))
             except ProjectGitError as exc:
                 raise BrokerError(str(exc), code="conflict") from exc
 
@@ -1398,9 +1407,31 @@ class BrokerService:
             self._git_checked(target_root, "fetch", "--no-tags", "--no-write-fetch-head",
                               str(scratch), "refs/heads/result")
             target_ref = "HEAD" if target_branch == "HEAD" else f"refs/heads/{target_branch}"
+            source_ref = "HEAD" if source_branch == "HEAD" else f"refs/heads/{source_branch}"
+            # Older Git versions can replace a dangling symref even with no-deref.
+            alias = self._git_run(target_root, ["symbolic-ref", "--quiet", branch_ref])
+            if alias.returncode != 1:
+                raise BrokerError("result branch must not be a symbolic ref", code="conflict")
+            checks = f"verify {target_ref} {expected_target_head}\n"
+            if target_root == source_root:
+                # A transaction cannot verify HEAD and its referent twice.
+                distinct = source_ref != target_ref
+                if distinct and expected_target_head == expected_source_head:
+                    names = self._git_checked(
+                        target_root, "rev-parse", "--symbolic-full-name", target_ref, source_ref,
+                    ).splitlines()
+                    if len(names) != 2:
+                        raise BrokerError("could not resolve merge refs", code="conflict")
+                    distinct = names[0] != names[1]
+                if distinct:
+                    checks += f"verify {source_ref} {expected_source_head}\n"
+            # Git cannot lock two repositories together. Recheck the other
+            # source after the potentially long computation and transfer.
+            elif observe(source_root, source_branch) != expected_source_head:
+                raise BrokerError("source HEAD changed during merge; no branch was created", code="conflict")
             transaction = (
-                "start\n"
-                f"verify {target_ref} {expected_target_head}\n"
+                f"start\n{checks}"
+                "option no-deref\n"
                 f"create {branch_ref} {commit}\n"
                 "prepare\ncommit\n"
             ).encode("ascii")
@@ -1414,8 +1445,7 @@ class BrokerService:
                 # target ref, verified together; never overwrite another branch.
                 if branch_ref != target_ref:
                     verification = (
-                        "start\n"
-                        f"verify {target_ref} {expected_target_head}\n"
+                        f"start\n{checks}"
                         f"verify {branch_ref} {commit}\n"
                         "prepare\ncommit\n"
                     ).encode("ascii")
@@ -1427,8 +1457,12 @@ class BrokerService:
                     if "already exists" in detail:
                         raise BrokerError(f"result branch {branch} already exists; it was not overwritten", code="conflict")
                     raise BrokerError(f"could not create the merge branch: {detail}", code="conflict")
-            written = self._git_checked(target_root, "rev-parse", f"{branch_ref}^{{tree}}")
-            if written != expected_tree:
+            written = self._git_checked(
+                target_root, "--no-replace-objects", "for-each-ref", "--count=2",
+                "--format=%(refname)%09%(symref)%09%(objectname)%09%(tree)%09%(parent)", branch_ref,
+            )
+            parents = " ".join(dict.fromkeys((expected_target_head, expected_source_head)))
+            if written.split("\t") != [branch_ref, "", commit, expected_tree, parents]:
                 raise BrokerError("merge branch failed its post-write verification", code="error")
             return {
                 "status": status, "plan_id": plan_id,

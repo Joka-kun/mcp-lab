@@ -143,6 +143,14 @@ MCP Lab MUST record the run identity, source base commit and approved verified t
 - **AND** a task closed with a different receipt is not silently adopted
 - **AND** when a local publication exists, its attempt-bound branch and commit are included in the Beads completion receipt
 
+#### Scenario: Check local publication evidence before a fresh close
+
+- **WHEN** a completion would use an existing local publication receipt for the first native close
+- **THEN** the recorded commit must still have the exact verified tree and sole approved base parent
+- **AND** the commit must be present at the recorded ref or already be part of the checkout's history
+- **AND** past completion receipts remain retryable without recreating a removed branch
+- **AND** a review-only task can be completed without publishing a branch
+
 ### Requirement: ChatGPT can author OpenSpec changes
 
 MCP Lab MUST expose bounded OpenSpec authoring over registered workspaces using the pinned upstream CLI and safe content writes.

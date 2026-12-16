@@ -189,6 +189,75 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified", result)
         return {"run_id": result["run_id"], "attempt_id": first["attempt_id"]}
 
+    def published_local_run(self):
+        verified = self.verified_run()
+        run_id = verified["run_id"]
+        record = get_run(run_id)
+        attempt = record["attempts"][-1]
+        tree, base = attempt["verified_tree"], record["base_commit"]
+        branch = f"mcp-lab/run-{run_id}-attempt-{attempt['id']}"
+        env = {**os.environ, "GIT_INDEX_FILE": str(self.root / "publication.index")}
+        for args in (("read-tree", base), ("apply", "--cached", str(self.patch_file))):
+            subprocess.run(["git", *args], cwd=self.repo, env=env, check=True, timeout=10)
+        written = subprocess.check_output(
+            ["git", "write-tree"], cwd=self.repo, env=env, text=True, timeout=10,
+        ).strip()
+        self.assertEqual(written, tree)
+        commit = self.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                          "commit-tree", tree, "-p", base, "-m", "Reviewed local branch")
+        self.git("update-ref", f"refs/heads/{branch}", commit)
+        receipt = {"workspace_id": self.workspace, "attempt_id": attempt["id"],
+                   "branch": branch, "commit_sha": commit, "base_commit": base, "tree_sha": tree}
+        with _locked_run(run_id) as (directory, run):
+            run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
+            run["local_publication"] = {**receipt, "status": "published", "worktree_modified": False,
+                                        "index_modified": False, "conflicts_checked": True}
+            from mcp_lab.orchestrator import _save
+            _save(directory, run)
+        return verified, receipt
+
+    def test_complete_rejects_missing_or_moved_published_local_branch(self):
+        verified, receipt = self.published_local_run()
+        ref = f"refs/heads/{receipt['branch']}"
+        self.git("update-ref", ref, receipt["base_commit"])
+        for operation in ("moved", "delete", "similarly_named_tag"):
+            if operation == "delete":
+                self.git("update-ref", "-d", ref)
+            elif operation == "similarly_named_tag":
+                self.git("update-ref", f"refs/tags/{ref}", receipt["commit_sha"])
+            with self.assertRaisesRegex(ValueError, "local publication evidence"):
+                developer.complete_work(verified["run_id"], principal="mcplab-session-a",
+                                        attempt_id=verified["attempt_id"])
+            self.assertFalse(self.beads.closed_reason)
+            self.assertNotIn("beads_outcome", get_run(verified["run_id"]))
+
+    def test_complete_records_integrated_local_commit_after_cleanup_of_branch(self):
+        verified, receipt = self.published_local_run()
+        self.git("merge", "--ff-only", receipt["commit_sha"])
+        self.git("update-ref", "-d", f"refs/heads/{receipt['branch']}")
+        result = developer.complete_work(verified["run_id"], principal="mcplab-session-a",
+                                         attempt_id=verified["attempt_id"])
+        self.assertEqual(result["beads_outcome"]["local_publication"], receipt)
+
+    def test_complete_does_not_accept_wrong_local_tree_or_extra_parent(self):
+        verified, receipt = self.published_local_run()
+        ref = f"refs/heads/{receipt['branch']}"
+        for tree, parents in (
+            (self.git("rev-parse", "HEAD^{tree}"), ("-p", receipt["base_commit"])),
+            (receipt["tree_sha"], ("-p", receipt["base_commit"], "-p", receipt["commit_sha"])),
+        ):
+            wrong = self.git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                             "commit-tree", tree, *parents, "-m", "Not the reviewed publication")
+            self.git("update-ref", ref, wrong)
+            with _locked_run(verified["run_id"]) as (directory, run):
+                run["local_publication"]["commit_sha"] = wrong
+                from mcp_lab.orchestrator import _save
+                _save(directory, run)
+            with self.assertRaisesRegex(ValueError, "local publication evidence"):
+                developer.complete_work(verified["run_id"], principal="mcplab-session-a",
+                                        attempt_id=verified["attempt_id"])
+            self.assertFalse(self.beads.closed_reason)
+
     def test_inline_patch_forwards_validated_bytes_without_intermediate_file(self):
         run_id = "a" * 32
         owner = developer.server_principal()
@@ -210,6 +279,45 @@ class DeveloperServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 developer.submit_patch(run_id, "wrong", payload)
             submit.assert_not_called()
+
+    def test_verified_submission_replays_only_the_exact_patch(self):
+        keys = self.verified_run(developer.server_principal())
+        with (
+            patch.dict(os.environ, {"MCP_LAB_REVIEWER": "/opt/reviewer"}),
+            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+                stdout='{"decision":"approved","summary":"ok"}', stderr="", returncode=0,
+            )) as launch,
+        ):
+            for approved in (False, True):
+                if approved:
+                    self.assertEqual(developer.review_work(**keys)["decision"], "approved")
+                prior = get_run(keys["run_id"])
+                replay = developer.submit_patch(**keys, patch_content=PATCH)
+                self.assertEqual(replay["verified_tree"], prior["attempts"][-1]["verified_tree"])
+                with self.assertRaisesRegex(ValueError, "different candidate"):
+                    developer.submit_patch(**keys, patch_content=PATCH.replace("+after", "+new"))
+                self.assertEqual(get_run(keys["run_id"]), prior)
+            launch.assert_called_once()
+
+    def test_deferred_revision_does_not_report_the_previous_verified_tree(self):
+        from mcp_lab.broker import BrokerError
+
+        keys = self.verified_run(developer.server_principal())
+        prior = developer.run_results(keys["run_id"])["attempts"]
+        with (
+            patch.dict(os.environ, {"MCP_LAB_REVIEWER": "/opt/reviewer"}),
+            patch("mcp_lab.docker_worker.launch", side_effect=[
+                SimpleNamespace(stdout='{"decision":"changes_requested","summary":"revise"}', stderr="", returncode=0),
+                BrokerError("busy", code="admission"),
+            ]),
+        ):
+            self.assertEqual(developer.review_work(**keys)["decision"], "changes_requested")
+            deferred = developer.submit_patch(**keys, patch_content=PATCH.replace("+after", "+new"))
+        self.assertEqual(deferred["status"], "queued")
+        self.assertIsNone(deferred["attempt"])
+        self.assertIsNone(deferred["verified_tree"])
+        self.assertEqual(developer.run_results(keys["run_id"])["attempts"], prior)
+        self.assertEqual(developer.run_context(keys["run_id"])["handoff"]["tool"], "dev_results")
 
     def test_submit_during_verification_explains_how_to_send_a_new_patch(self):
         owner = developer.server_principal()
@@ -308,6 +416,34 @@ class DeveloperServiceTests(unittest.TestCase):
             self.assertEqual(result["decision"], "approved")
             review.assert_called_once_with("a" * 32, "/opt/reviewer",
                                            require_beads_attempt="token", memory_bytes=3221225472)
+
+    def test_review_only_completion_locks_approval_and_remains_retryable(self):
+        owner = developer.server_principal()
+        verified = self.verified_run(owner)
+        run_id = verified["run_id"]
+        with (
+            patch.dict(os.environ, {"MCP_LAB_REVIEWER": "/opt/reviewer"}),
+            patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(
+                stdout='{"decision":"approved","summary":"ok"}', stderr="", returncode=0,
+            )) as launch,
+        ):
+            self.assertEqual(developer.review_work(**verified)["decision"], "approved")
+            # Native close may succeed before the local outcome commits.
+            with patch("mcp_lab.orchestrator._save", side_effect=OSError("interrupted outcome")):
+                with self.assertRaisesRegex(OSError, "interrupted outcome"):
+                    developer.complete_work(**verified, principal=owner)
+            self.assertTrue(self.beads.closed_reason)
+            self.assertNotIn("beads_outcome", get_run(run_id))
+            launch.return_value.stdout = '{"decision":"changes_requested","summary":"late"}'
+            with self.assertRaisesRegex(ValueError, "not ready"):
+                developer.review_work(**verified)
+            closed = developer.complete_work(**verified, principal=owner)
+            receipt = get_run(run_id)
+            with self.assertRaisesRegex(ValueError, "review is locked"):
+                developer.review_work(**verified)
+            launch.assert_called_once()
+            self.assertEqual(get_run(run_id), receipt)
+            self.assertEqual(developer.complete_work(**verified, principal=owner), closed)
 
     def test_fractional_cpu_profile_and_reclaim(self):
         profile = {"worker_image": "mcp-lab:test-worker",
@@ -758,35 +894,11 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertEqual(stored["beads_task"], self.TASK)
 
     def test_complete_work_requires_the_current_owner(self):
-        verified = self.verified_run()
+        verified, local_receipt = self.published_local_run()
         run_id, token = verified["run_id"], verified["attempt_id"]
-        verified_record = get_run(run_id)
-        attempt_record_id = verified_record["attempts"][-1]["id"]
-        tree = verified_record["attempts"][-1]["verified_tree"]
-        base_commit = verified_record["base_commit"]
-        local_branch = f"mcp-lab/run-{run_id}-attempt-{attempt_record_id}"
-        local_commit = "a" * 40
-        local_receipt = {
-            "workspace_id": verified_record["workspace_id"],
-            "attempt_id": attempt_record_id,
-            "branch": local_branch,
-            "commit_sha": local_commit,
-            "base_commit": base_commit,
-            "tree_sha": tree,
-        }
-        with _locked_run(run_id) as (directory, run):
-            run["review"] = {"decision": "approved", "verified_tree": tree, "summary": "ok"}
-            run["local_publication"] = {
-                "status": "published",
-                "workspace_id": run["workspace_id"],
-                **local_receipt,
-                "worktree_modified": False,
-                "index_modified": False,
-                "conflicts_checked": True,
-            }
-            from mcp_lab.orchestrator import _save
-
-            _save(directory, run)
+        tree, base_commit = local_receipt["tree_sha"], local_receipt["base_commit"]
+        local_branch, local_commit = local_receipt["branch"], local_receipt["commit_sha"]
+        from mcp_lab.orchestrator import _save
         # A receipt from another workspace must never close this workspace's task.
         with _locked_run(run_id) as (directory, run):
             run["local_publication"]["workspace_id"] = "other-workspace"
@@ -795,7 +907,7 @@ class DeveloperServiceTests(unittest.TestCase):
             developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertFalse(self.beads.closed_reason)
         with _locked_run(run_id) as (directory, run):
-            run["local_publication"]["workspace_id"] = verified_record["workspace_id"]
+            run["local_publication"]["workspace_id"] = local_receipt["workspace_id"]
             _save(directory, run)
         # A missing or superseded token is refused, never bypassed.
         with self.assertRaisesRegex(ValueError, "required"):
@@ -822,6 +934,7 @@ class DeveloperServiceTests(unittest.TestCase):
         })
         expected_notes = "Prior engineering evidence\n" + result["beads_outcome"]["reason"]
         self.assertEqual(self.beads.notes, expected_notes)
+        self.git("update-ref", "-d", f"refs/heads/{local_branch}")
         repeated = developer.complete_work(run_id, principal="mcplab-session-a", attempt_id=token)
         self.assertEqual(repeated["beads_outcome"], result["beads_outcome"])
         self.assertEqual(self.beads.notes, expected_notes)

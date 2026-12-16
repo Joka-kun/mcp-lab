@@ -893,12 +893,14 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         return move_project(workspace_id, destination, confirm=confirmed)
 
     @server.tool()
+    @_structured_errors
     def project_git_merge_preview(
         target_workspace_id: str, source_workspace_id: str,
         target_branch: str = "HEAD", source_branch: str = "HEAD",
         destination: str | None = None, strategy: str = "refuse", branch: str | None = None,
     ) -> dict[str, Any]:
-        """Preview a merge in a disposable scratch repository and persist a plan."""
+        """Preview a merge in a disposable scratch repository and persist a plan. Full access only."""
+        require_write()
         from mcp_lab.project_git import merge_preview
 
         return merge_preview(
@@ -911,9 +913,26 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     def project_git_merge_apply(plan_id: str, confirmed: bool = False) -> dict[str, Any]:
         """Apply a previewed merge as one new branch through the Host Execution Broker."""
         require_write()
-        from mcp_lab.project_git import merge_apply
+        from mcp_lab.project_git import ProjectGitError, merge_apply
 
-        return merge_apply(plan_id, confirmed=confirmed)
+        try:
+            return merge_apply(plan_id, confirmed=confirmed)
+        except ProjectGitError as exc:
+            # Git and Broker diagnostics may contain private paths or credentials.
+            from mcp_lab.broker import BrokerError
+
+            cause = exc.__cause__
+            if isinstance(cause, BrokerError):
+                hint = "Merge conflict; review the target and source branches." if cause.code == "conflict" else None
+            else:
+                hint = {
+                    "merge apply requires explicit confirmation": "Merge apply requires explicit confirmation.",
+                    "unknown merge plan": "Unknown merge plan; check the ID from project_git_merge_preview.",
+                    "merge plan has expired": "Expired plan; run project_git_merge_preview and obtain fresh approval.",
+                    "merge result branch is missing or has changed; no branch was written":
+                        "The saved result branch is missing or has changed. Inspect project_git_branches.",
+                }.get(str(exc))
+            raise ToolError(hint or "Merge not verified; check the result before retrying.") from None
     @server.tool()
     @_structured_errors
     def dev_test_profiles(workspace_id: str | None = None) -> dict[str, Any]:

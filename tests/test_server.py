@@ -350,6 +350,51 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                     })
                     self.assertTrue(denied.is_error)
 
+    async def test_persistent_merge_preview_requires_full_access_but_comparison_does_not(self):
+        pair = {"target_workspace_id": "target", "source_workspace_id": "source"}
+        with (
+            patch("mcp_lab.project_git.merge_preview", return_value={"plan_id": "example"}) as preview,
+            patch("mcp_lab.project_git.compare_repositories", return_value={"duplicate_clone": False}),
+        ):
+            for profile in ({"read_only": True}, {"project_management": True}):
+                with self.subTest(profile=profile):
+                    async with Client(create_server(**profile)) as client:
+                        compared = await client.call_tool("project_git_compare", pair)
+                        refused = await client.call_tool("project_git_merge_preview", pair)
+                    self.assertFalse(compared.is_error)
+                    self.assertTrue(refused.is_error)
+                    self.assertIn("does not authorize", refused.content[0].text)
+                    preview.assert_not_called()
+            async with Client(create_server()) as client:
+                allowed = await client.call_tool("project_git_merge_preview", pair)
+            self.assertEqual(unwrap_result(allowed)["plan_id"], "example")
+            preview.assert_called_once()
+
+    async def test_merge_apply_reports_safe_refusals_without_native_diagnostics(self):
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.project_git import ProjectGitError
+
+        args = {"plan_id": "0" * 32, "confirmed": True}
+        conflict = ProjectGitError("private diagnostic")
+        conflict.__cause__ = BrokerError("private diagnostic", code="conflict")
+        async with Client(create_server()) as client:
+            unconfirmed = await client.call_tool("project_git_merge_apply", {"plan_id": args["plan_id"]})
+            self.assertTrue(unconfirmed.is_error)
+            self.assertIn("explicit confirmation", unconfirmed.content[0].text)
+            missing = await client.call_tool("project_git_merge_apply", args)
+            self.assertTrue(missing.is_error)
+            self.assertIn("project_git_merge_preview", missing.content[0].text)
+            for failure, hint in (
+                (ProjectGitError("merge result branch is missing or has changed; no branch was written"), "branch"),
+                (conflict, "conflict"),
+                (ProjectGitError("merge plan has expired: private diagnostic"), "check the result"),
+            ):
+                with self.subTest(hint=hint), patch("mcp_lab.project_git.merge_apply", side_effect=failure):
+                    response = await client.call_tool("project_git_merge_apply", args)
+                    self.assertTrue(response.is_error)
+                    self.assertIn(hint, response.content[0].text)
+                    self.assertNotIn("private diagnostic", str(response))
+
     async def test_workspace_rename_preserves_project_and_workspace_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

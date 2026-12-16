@@ -20,14 +20,14 @@ import shutil
 import sqlite3
 import stat
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from mcp_lab.state import (
     _assert_owned_private, _database, _workspace_unregister_preview,
-    maintenance_lock, private_state_dir, resolve_workspace,
+    guarded_operation, maintenance_lock, private_state_dir, resolve_workspace,
 )
 
 RECEIPT_DIRNAME = "migrated"
@@ -138,6 +138,7 @@ def preview(workspace_id: str) -> dict[str, Any]:
         return _plan(db, workspace_id)
 
 
+@guarded_operation
 def receipt(workspace_id: str) -> dict[str, Any] | None:
     """The recorded migration receipt, if one exists."""
     path = _receipt_path(workspace_id)
@@ -291,22 +292,6 @@ def _write_receipt(workspace_id: str, recorded: dict[str, Any]) -> Path:
     return path
 
 
-def _drop_receipt(workspace_id: str) -> None:
-    """Delete the receipt and, when nothing else lives in it, its directory.
-
-    Leaving the directory behind is the state a later migration must tolerate, but
-    an empty directory has no reason to survive a completed rollback.
-    """
-    path = _receipt_path(workspace_id)
-    path.unlink()
-    try:
-        path.parent.rmdir()
-    except OSError:
-        # A crashed run can leave staged scratch here; migration owns that cleanup
-        # and rollback must not delete files it did not create.
-        pass
-
-
 def _apply_locked(stage: Path, plan: dict[str, Any]) -> dict[str, Any]:
     from mcp_lab import spec_storage
     from mcp_lab.beads import _external_store_is_valid, _write_external_store_ready_marker, workspace_store_path
@@ -443,7 +428,7 @@ def rollback(workspace_id: str, *, confirm: bool = False) -> dict[str, Any]:
     """
     if confirm is not True:
         raise MigrationError("migration rollback requires explicit confirmation")
-    with maintenance_lock(exclusive=True), _workspace_store_lock(workspace_id, exclusive=True):
+    with maintenance_lock(exclusive=True) as state, _workspace_store_lock(workspace_id, exclusive=True):
         recorded = receipt(workspace_id)
         if recorded is None:
             raise MigrationError("this workspace has no recorded migration")
@@ -453,15 +438,30 @@ def rollback(workspace_id: str, *, confirm: bool = False) -> dict[str, Any]:
         kinds = recorded["kinds"]
         if not isinstance(kinds, dict) or not kinds:
             raise MigrationError("the migration receipt lists no relocated trees")
+        if not kinds.keys() <= {_BEADS_KIND, _SPECS_KIND}:
+            raise MigrationError("the migration receipt lists an unknown tree")
         with _database() as db:
             db.execute("BEGIN")
             _reject_active_work(db, workspace_id)
         restored: dict[str, str] = {}
+        receipt_path = _receipt_path(workspace_id)
         with ExitStack() as undo:
+            # Everything before the binding commit must be reversible, including
+            # retiring the first store when the second one cannot be moved.
+            parent = _staged_parent(workspace_id)
+            retired = Path(tempfile.mkdtemp(dir=parent, prefix=f"{workspace_id}-rollback-"))
+            undo.callback(retired.rmdir)
+
+            def move(old: Path, new: Path) -> None:
+                old.rename(new)
+                undo.callback(new.rename, old)
+
             for kind, entry in kinds.items():
                 target = Path(entry["target"])
                 quarantine = Path(entry["quarantine"])
                 source = root / _source_name(kind)
+                if target != state / kind / workspace_id:
+                    raise MigrationError("the private store path changed since the migration")
                 if not quarantine.is_absolute() or not quarantine.is_relative_to(root):
                     raise MigrationError("quarantine is outside the workspace")
                 if os.path.lexists(source):
@@ -474,22 +474,27 @@ def rollback(workspace_id: str, *, confirm: bool = False) -> dict[str, Any]:
                     )
                 if _tree_digest(quarantine) != entry["snapshot"]:
                     raise MigrationError(f"{kind} quarantine changed after migration; inspect both paths")
-                quarantine.rename(source)
-                undo.callback(source.rename, quarantine)
+                move(quarantine, source)
+                move(target, retired / kind)
                 restored[kind] = str(source)
-            # Restore the registry binding before touching the private copies: a
-            # failed removal must never leave private_specs=1 pointing at a tree
-            # that is gone.
-            _restore_binding(workspace_id, recorded.get("binding"))
-            # Both originals are back in place, and the private copies were verified
-            # unchanged, so removing them cannot discard anything.
-            for entry in kinds.values():
-                _remove(Path(entry["target"]))
+            marker = _state_marker(workspace_id)
+            if recorded.get("marker_added") and os.path.lexists(marker):
+                move(marker, retired / "ready")
+            move(receipt_path, retired / "receipt.json")
+            # A Beads-only migration never changed the binding. OpenSpec may
+            # have acquired its own private store in the meantime.
+            if _SPECS_KIND in kinds:
+                _restore_binding(workspace_id, recorded.get("binding"))
             undo.pop_all()
-        _drop_receipt(workspace_id)
-        if recorded.get("marker_added"):
-            _state_marker(workspace_id).unlink(missing_ok=True)
-    return {"status": "rolled back", "workspace_id": workspace_id, "restored": restored}
+        # A cleanup error must never send the originals back into quarantine.
+        with suppress(OSError):
+            receipt_path.parent.rmdir()  # Leave unrelated files alone.
+        result = {"status": "rolled back", "workspace_id": workspace_id, "restored": restored}
+        try:
+            _remove(retired)
+        except OSError:
+            result["cleanup_pending"] = str(retired)
+        return result
 
 
 def _workspace_store_lock(workspace_id: str, *, exclusive: bool = True):

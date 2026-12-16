@@ -509,11 +509,19 @@ def _stage_checkpoint(
     run["checkpoint"] = checkpoint
 
 
+def _clear_dispatch_wait(run: dict[str, Any]) -> int:
+    """Keep the saved input independent of transient Broker/Beads wait reasons."""
+    wait = run.pop("dispatch_wait", None) or {}
+    # Older queued receipts identified the pending input only by this reason.
+    # A committed running attempt always owns its own input instead.
+    if run["status"] in {"queued", "failed"} and wait.get("reason") == "broker_admission":
+        run["pending_input"] = True
+    return wait.get("retry_count", 0)
+
+
 def _saved_candidate(directory: Path, run: dict[str, Any]) -> Path | None:
-    # A deferred submission may be newer than the last completed attempt.
-    if (run.get("dispatch_wait") or {}).get("reason") == "broker_admission":
-        saved = directory / "candidate.patch"
-        return saved if not run.get("executor") and saved.exists() else None
+    if run.get("pending_input"):
+        return None if run.get("executor") else directory / "candidate.patch"
     attempts = run["attempts"]
     if attempts and attempts[-1].get("input") in {"patch", "executor"}:
         saved = directory / f"attempt-{len(attempts)}" / "candidate.patch"
@@ -535,6 +543,7 @@ def retry_run(run_id: str, *, require_beads_attempt: str | None = None) -> dict[
             raise ValueError("only a failed Docker workflow run can be queued for retry")
         if len(run["attempts"]) >= _MAX_ATTEMPTS:
             raise ValueError("attempt limit reached; retained evidence is available through status")
+        _clear_dispatch_wait(run)
         saved = _saved_candidate(directory, run)
         if saved is not None:
             _read_patch(saved)
@@ -588,7 +597,6 @@ def _wait_for_beads(directory: Path, run: dict[str, Any], *, defer: bool) -> boo
                 manifest_path=manifest,
             )
         if ready:
-            run.pop("dispatch_wait", None)
             return False
     except _TransferredOwnership as transferred:
         raise OwnershipError(
@@ -695,9 +703,21 @@ def resume_run(
         resumable = run["status"] in {"running", "interrupted"}
         if run["status"] == "cancelled":
             raise ValueError("cancelled workflow runs cannot be resumed")
+        supplied = sum(item is not None for item in (patch, executor, patch_content))
+        if supplied > 1:
+            raise ValueError("choose either a patch or an executor")
         if run["status"] == "verified":
-            revising = run.get("review", {}).get("decision") == "changes_requested"
-            if not revising or (patch is None and executor is None and patch_content is None):
+            if not supplied:
+                return run
+            if (run.get("review") or {}).get("decision") != "changes_requested":
+                # Never return the old verified tree as proof for a different submission.
+                if executor is not None:
+                    same = executor == run.get("executor")
+                else:
+                    retry = _read_patch(patch) if patch is not None else patch_content
+                    same = retry == _verified_patch(directory, run)
+                if not same:
+                    raise ValueError("this run verified a different candidate; replacement requires changes_requested")
                 return run
         attempts = run["attempts"]
         if resumable and attempts:
@@ -710,12 +730,11 @@ def resume_run(
                 _save(directory, run)
                 return run
             raise ValueError("attempt limit reached; retained evidence is available through status")
-        if sum(item is not None for item in (patch, executor, patch_content)) > 1:
-            raise ValueError("choose either a patch or an executor")
         selected_executor = _workflow_executable(executor, run.get("worker_image")) if executor is not None else None
         candidate = _read_patch(patch) if patch is not None else patch_content
         if candidate is not None and not 0 < len(candidate) <= _MAX_PATCH:
             raise ValueError("candidate must be a non-empty patch of at most 2 MiB")
+        admission_retries = _clear_dispatch_wait(run)
         if candidate is None and selected_executor is None:
             saved = _saved_candidate(directory, run)
             if saved is not None:
@@ -760,6 +779,8 @@ def resume_run(
         run.pop("review", None)
         run.pop("result_patch", None)
         run.pop("result_sha256", None)
+        run.pop("pending_input", None)
+        run.pop("error", None)
         run["status"] = "running"
         _save(directory, run)
         watch = _LeaseWatchdog(run)
@@ -772,43 +793,39 @@ def resume_run(
             check_spec_evidence(run)
         except BrokerError as exc:
             watch.stop()
-            if exc.code == "resource_impossible":
-                # The requested resources exceed the broker's maximum budget.
-                # This is a HARD FAILURE that will never succeed regardless of
-                # current usage. Mark as failed immediately without retrying.
-                attempts.pop()
-                shutil.rmtree(attempt_dir, ignore_errors=True)
-                attempt.update(status="failed", error=(
-                    f"resource request is impossible: {exc}. "
-                    f"The worker's requested resources exceed the broker's maximum budget. "
-                    f"Reduce the worker's CPU/memory/PID request or increase the broker's limits."
-                ))
-                run["status"] = "failed"
-                run["error"] = attempt["error"]
-                run.pop("dispatch_wait", None)
-                _save(directory, run)
-                return run
-            elif exc.code == "admission":
-                # Keep the exact pending patch (or recorded executor) before
-                # dropping the unadmitted attempt. No attempt is consumed.
+            if exc.code in {"admission", "resource_impossible"}:
+                # The check can be refused after the executor emitted a patch.
+                # Retry those exact bytes, not a new invocation of the executor.
+                generated = attempt_dir / "candidate.patch"
+                if candidate is None and generated.exists():
+                    candidate = _read_patch(generated)
                 if candidate is not None:
                     _write(directory / "candidate.patch", candidate)
-                elif selected_executor is not None:
+                    run.pop("executor", None)
+                else:
                     (directory / "candidate.patch").unlink(missing_ok=True)
+                run["pending_input"] = True
                 attempts.pop()
-                shutil.rmtree(attempt_dir, ignore_errors=True)
-                prior_wait = run.get("dispatch_wait") or {}
-                retry_count = prior_wait.get("retry_count", 0) + 1
-                delay = min(_MAX_ADMISSION_BACKOFF_SECONDS,
-                            _ADMISSION_RETRY_SECONDS * 2 ** min(retry_count - 1, 3))
-                run["status"] = "queued"
-                run["dispatch_wait"] = {
-                    "reason": "broker_admission",
-                    "retry_after": int(time.time()) + delay,
-                    "retry_count": retry_count,
-                    "detail": str(exc),
-                }
+                if exc.code == "resource_impossible":
+                    run["status"] = "failed"
+                    run["error"] = (
+                        f"resource request is impossible: {exc}. "
+                        "The worker's requested resources exceed the broker's maximum budget. "
+                        "Reduce the worker's CPU/memory/PID request or increase the broker's limits."
+                    )
+                else:
+                    delay = min(_MAX_ADMISSION_BACKOFF_SECONDS,
+                                _ADMISSION_RETRY_SECONDS * 2 ** min(admission_retries, 3))
+                    run["status"] = "queued"
+                    run["dispatch_wait"] = {
+                        "reason": "broker_admission",
+                        "retry_after": int(time.time()) + delay,
+                        "retry_count": admission_retries + 1,
+                        "detail": str(exc),
+                    }
+                # Until the new receipt commits, recovery still reads attempt_dir.
                 _save(directory, run)
+                shutil.rmtree(attempt_dir, ignore_errors=True)
                 return run
             attempt.update(status="failed", error=str(exc))
         except (OSError, ValueError, RuntimeError) as exc:
@@ -819,7 +836,6 @@ def resume_run(
                 error="the task ownership was transferred during verification",
             )
         run["status"] = attempt["status"]
-        run.pop("dispatch_wait", None)
         run_store.save(run, completing=attempt["id"])
         return run
 
@@ -893,8 +909,14 @@ def review_run(
         reviewer = _workflow_executable(reviewer, run.get("worker_image"))
         if run.get("delivery") or run.get("local_publication"):
             raise ValueError("review is locked after publication starts")
+        if run.get("beads_outcome") is not None:
+            raise ValueError("review is locked after Beads completion")
         if run["status"] != "verified":
             raise ValueError("the workflow must pass verification first")
+        if require_beads_attempt is not None and run.get("beads_admission"):
+            # The native close can precede its local receipt. Do not replace
+            # the approval needed for a retry if the agent no longer owns it.
+            _wait_for_beads(directory, run, defer=False)
         stage = Path(tempfile.mkdtemp(prefix="review-", dir=directory))
         review = {"decision": "running", "directory": str(stage)}
         run["review"] = review
@@ -1078,7 +1100,7 @@ def _fail_impossible_queued(run_id: str) -> bool:
     with _locked_run(run_id) as (directory, run):
         if run["status"] != "queued":
             return False
-        previous_wait = run.get("dispatch_wait") or {}
+        _clear_dispatch_wait(run)
         if run.get("beads_admission") and _wait_for_beads(directory, run, defer=True):
             return False
         memory, cpus = _run_budgets(run)
@@ -1087,12 +1109,6 @@ def _fail_impossible_queued(run_id: str) -> bool:
             return False
         run["status"] = "failed"
         run["error"] = f"resource request is impossible: {reason}"
-        # The existing admission marker selects the newer saved pending patch
-        # on explicit retry; keep it when no attempt has consumed that patch.
-        if previous_wait.get("reason") == "broker_admission":
-            run["dispatch_wait"] = previous_wait
-        else:
-            run.pop("dispatch_wait", None)
         _save(directory, run)
         return True
 

@@ -1669,7 +1669,8 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
             text=True, timeout=30,
         ).strip()
 
-    def _candidate(self, *, changed="value.txt", add="new.txt", delete="deleted.txt"):
+    def _candidate(self, *, changed="value.txt", add="new.txt", delete="deleted.txt",
+                   added_text="candidate new file\n"):
         with tempfile.TemporaryDirectory(prefix="candidate-", dir=self.root) as temporary:
             checkout = Path(temporary) / "checkout"
             subprocess.run(
@@ -1685,7 +1686,7 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
             if add:
                 added_path = checkout / add
                 added_path.parent.mkdir(parents=True, exist_ok=True)
-                added_path.write_text("candidate new file\n")
+                added_path.write_text(added_text)
             if delete:
                 (checkout / delete).unlink()
             subprocess.run(["git", "add", "-A"], cwd=checkout, check=True, timeout=30)
@@ -1767,6 +1768,62 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(first["commit_sha"], second["commit_sha"])
         self.assertEqual(second["status"], "existing")
 
+    def test_receipt_replay_never_creates_or_replaces_a_branch(self):
+        request = self._request(*self._candidate())
+        first = _handle(self.service, request)
+        replay = {**request, "expected_commit": first["commit_sha"]}
+        del replay["patch_b64"]
+        self.assertEqual(_handle(self.service, replay), {**first, "status": "existing"})
+
+        ref = f"refs/heads/{first['branch']}"
+        git = ["git", "-C", str(self.publish_repo)]
+        subprocess.run([*git, "update-ref", "-d", ref, first["commit_sha"]], check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "missing or moved"):
+            _handle(self.service, replay)
+        self.assertEqual(subprocess.check_output([*git, "for-each-ref", ref], timeout=30), b"")
+
+        # A different commit with the right tree and sole parent is still
+        # not the commit that the saved publication receipt identifies.
+        other = _handle(self.service, {**request, "run_id": "c" * 32})
+        subprocess.run([*git, "update-ref", ref, other["commit_sha"]], check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "missing or moved"):
+            _handle(self.service, replay)
+        self.assertEqual(
+            subprocess.check_output([*git, "rev-parse", ref], text=True, timeout=30).strip(),
+            other["commit_sha"],
+        )
+
+    def test_existing_publication_requires_a_single_parent_and_current_base(self):
+        request = self._request(*self._candidate())
+        first = _handle(self.service, request)
+        ref = f"refs/heads/{first['branch']}"
+        git = ["git", "-C", str(self.publish_repo), "-c", "user.name=T", "-c", "user.email=t@example.test"]
+        merge = subprocess.check_output(
+            [*git, "commit-tree", first["tree_sha"], "-p", self.base_commit,
+             "-p", first["commit_sha"], "-m", "unrelated merge"],
+            text=True, timeout=30,
+        ).strip()
+        subprocess.run([*git, "update-ref", ref, merge, first["commit_sha"]], check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "different content"):
+            _handle(self.service, request)
+        subprocess.run([*git, "update-ref", ref, first["commit_sha"], merge], check=True, timeout=30)
+        subprocess.run([*git, "commit", "--allow-empty", "-qm", "advance base"], check=True, timeout=30)
+        with self.assertRaisesRegex(BrokerError, "HEAD changed since verification"):
+            _handle(self.service, request)
+
+    def test_local_publication_does_not_follow_dangling_symbolic_branch(self):
+        request = self._request(*self._candidate())
+        ref = f"refs/heads/mcp-lab/run-{request['run_id']}-attempt-{request['attempt_id']}"
+        other = "refs/heads/user-branch"
+        git = ["git", "-C", str(self.publish_repo)]
+        subprocess.run([*git, "symbolic-ref", ref, other], check=True, timeout=30)
+        with self.assertRaises(BrokerError):
+            _handle(self.service, request)
+        self.assertEqual(subprocess.check_output([*git, "for-each-ref", other], timeout=30), b"")
+        self.assertEqual(
+            subprocess.check_output([*git, "symbolic-ref", ref], text=True, timeout=30).strip(), other,
+        )
+
     def test_local_publication_preserves_unrelated_nested_ignored_and_untracked_files(self):
         candidate, tree = self._candidate(changed=None, add="parent/child.txt", delete=None)
         parent = self.publish_repo / "parent"
@@ -1829,6 +1886,24 @@ class BrokerLocalGitPublishTests(_BrokerTestCase):
         self.assertEqual(result["tree_sha"], tree)
         self.assertEqual((parent / "sibling.txt").read_text(), "before\n")
         self.assertEqual((self.publish_repo / ".git" / "index").read_bytes(), index_before)
+
+    def test_candidate_rename_publishes_but_still_checks_both_paths(self):
+        candidate, tree = self._candidate(
+            changed=None, add="renamed.txt", delete="value.txt", added_text="before\n",
+        )
+        result = _handle(self.service, self._request(candidate, tree))
+        self.assertEqual(result["tree_sha"], tree)
+        source = self.publish_repo / "value.txt"
+        target = self.publish_repo / "renamed.txt"
+        self.assertEqual(source.read_text(), "before\n")
+        self.assertFalse(target.exists())
+        for path in (source, target):
+            with self.subTest(path=path.name):
+                path.write_text("local edits\n")
+                with self.assertRaisesRegex(BrokerError, "overlap existing dirty"):
+                    _handle(self.service, self._request(candidate, tree, run_id="c" * 32))
+                self.assertEqual(path.read_text(), "local edits\n")
+                source.write_text("before\n")
 
     def test_local_publication_refuses_candidate_over_staged_rename_source(self):
         candidate, tree = self._candidate(changed="value.txt", add=None, delete=None)
