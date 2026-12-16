@@ -53,7 +53,7 @@ pub(super) struct Fixture<'a> {
     path: &'a Path,
     root: Directory,
     writable: bool,
-    queue_snapshot: bool,
+    rollback_snapshot: bool,
 }
 
 impl<'a> Fixture<'a> {
@@ -65,9 +65,9 @@ impl<'a> Fixture<'a> {
         Self::open_scoped(path, writable, true)
     }
 
-    pub(super) fn open_queue_snapshot(path: &'a Path) -> Result<Self, Failure> {
+    pub(super) fn open_rollback_snapshot(path: &'a Path) -> Result<Self, Failure> {
         let mut fixture = Self::open_disposable(path, false)?;
-        fixture.queue_snapshot = true;
+        fixture.rollback_snapshot = true;
         Ok(fixture)
     }
 
@@ -108,7 +108,7 @@ impl<'a> Fixture<'a> {
             path,
             root,
             writable,
-            queue_snapshot: false,
+            rollback_snapshot: false,
         })
     }
 
@@ -182,7 +182,7 @@ impl<'a> Fixture<'a> {
             }
         }
 
-        let mode = if self.queue_snapshot {
+        let mode = if self.rollback_snapshot {
             // SQLite immutable mode ignores writers' locks. Queue reads
             // use a real read-only rollback reader, and reject a WAL header
             // even if its sidecars were removed (ro WAL can create sidecars).
@@ -208,7 +208,7 @@ impl<'a> Fixture<'a> {
                 | OpenFlags::SQLITE_OPEN_URI
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        let wait = if self.queue_snapshot {
+        let wait = if self.rollback_snapshot {
             busy_wait.min(Duration::from_millis(150))
         } else {
             busy_wait
@@ -299,6 +299,37 @@ impl<'a> Fixture<'a> {
 pub(super) struct Directory(OwnedFd);
 
 impl Directory {
+    pub(super) fn entry_fd(&self, name: &str) -> Result<OwnedFd, Failure> {
+        Ok(openat(
+            &self.0,
+            segment(name.as_ref())?,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)
+    }
+
+    // Status probes need lstat semantics even if a known directory is not
+    // readable. The pinned FD never follows a link or reads file contents.
+    pub(super) fn optional_stat_subdir(
+        &self,
+        name: &str,
+        private: bool,
+    ) -> Result<Option<Self>, Failure> {
+        let fd = match self.entry_fd(name) {
+            Ok(fd) => fd,
+            Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::NOENT) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let stat = fstat(&fd)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+            return Err(Errno::NOTDIR.into());
+        }
+        if private {
+            require_owner_only(&stat)?;
+        }
+        Ok(Some(Self(fd)))
+    }
+
     pub(super) fn subdir(&self, name: impl AsRef<OsStr>) -> Result<Self, Failure> {
         Ok(Self(openat(
             &self.0,

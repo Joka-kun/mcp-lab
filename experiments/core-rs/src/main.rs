@@ -20,6 +20,7 @@ mod skills;
 mod test_profiles;
 mod workflow_results;
 mod workflow_runs;
+mod workspace_metadata;
 
 use std::{env, error::Error, path::PathBuf};
 
@@ -53,10 +54,11 @@ enum FixtureTool {
     DevResults,
     DevQueue,
     DevTestProfiles,
+    WorkspaceMetadata,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 17] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 18] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -102,6 +104,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 17] = [
         include_str!("../dev_test_profiles.json"),
         FixtureTool::DevTestProfiles,
         "Error executing tool dev_test_profiles",
+    ),
+    (
+        include_str!("../workspace_metadata_status.json"),
+        FixtureTool::WorkspaceMetadata,
+        "Error executing tool workspace_metadata_status",
     ),
     (
         include_str!("../openspec_list.json"),
@@ -330,6 +337,9 @@ impl ServerHandler for Spike {
                     )
                 })
             }
+            FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
+                workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
+            }),
             FixtureTool::DevQueue | FixtureTool::DevTestProfiles => {
                 let queue_fixture = self.queue_fixture;
                 let args = params.arguments.unwrap_or_default();
@@ -457,6 +467,10 @@ impl ServerHandler for Spike {
                 } else if let Some(domain) = error.downcast_ref::<dev_queue::QueueError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<test_profiles::ProfileError>() {
+                    format!("{unavailable}: {domain}")
+                } else if let Some(domain) =
+                    error.downcast_ref::<workspace_metadata::ArgumentError>()
+                {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {

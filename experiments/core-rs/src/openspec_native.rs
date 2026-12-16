@@ -150,7 +150,10 @@ impl From<StoreError> for ReadError {
         match error {
             StoreError::Workspace => Self::Workspace,
             StoreError::Inaccessible => Self::Inaccessible,
-            StoreError::Unsafe => Self::Unsafe,
+            StoreError::Unsafe
+            | StoreError::Unavailable
+            | StoreError::Conflict
+            | StoreError::Incomplete => Self::Unsafe,
         }
     }
 }

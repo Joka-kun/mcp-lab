@@ -1,9 +1,9 @@
-# Rust: 17 инструментов MCP stdio на фикстуре
+# Rust: 18 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`dev_test_profiles`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -17,6 +17,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/catalog_parity.py
 .venv/bin/python experiments/core-rs/check.py -v
 .venv/bin/python experiments/core-rs/check_migration_receipt.py -v
+.venv/bin/python experiments/core-rs/check_workspace_metadata.py -v
 .venv/bin/python experiments/core-rs/check_workspace_rename.py -v
 .venv/bin/python experiments/core-rs/check_workspace_lifecycle.py -v
 .venv/bin/python experiments/core-rs/check_workflow_contract.py -v
@@ -208,7 +209,17 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   образы и лимиты не возвращаются. `check_dev_test_profiles.py` сверяет
   ответы и ошибки в трёх ролях; неверный тип аргумента отклоняется без эха
   значения, в отличие от полного сообщения Pydantic. Дескриптор не меняется
-  при отключённой фикстуре. Это 17 из 89 инструментов, не готовый переход.
+  при отключённой фикстуре. Это 18 из 89 инструментов, не готовый переход.
+- `workspace_metadata_status` проверяет только известные пути Beads и
+  OpenSpec через дескрипторы без перехода по ссылкам. Имя файла и путь не
+  берутся из аргументов. Выбор workspace/private OpenSpec совпадает с
+  остальными OpenSpec reads; отдельного правила для статуса нет. Проверки
+  используют реальные права UID/GID и флаг read-only файловой системы,
+  не открывают содержимое хранилищ, не создают каталог или lock и не
+  вызывают Beads, OpenSpec, Git или Broker. `ready` означает готовность
+  путей, а не успешное нативное чтение Beads. Тест сравнивает три профиля
+  с Python, в том числе на реальных read-only mounts; bwrap нужен лишь
+  для этой части теста.
 - `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
   настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
   Фиксированный запрос `health` различает `null` (нет лимита по числу
@@ -244,8 +255,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
   строит метаданные. Только `main.rs` знает про MCP-транспорт.
 - Проверяется handshake `2025-11-25` и уведомление смены каталога. Неизвестные
-  инструменты отклоняются; `dev_queue` и `dev_test_profiles` игнорируют дополнительные
-  поля, как Python, остальной Rust-каталог проверяет свой allowlist. Отсутствующий
+  инструменты отклоняются; `dev_queue`, `dev_test_profiles` и `workspace_metadata_status`
+  игнорируют дополнительные поля, как Python, остальной Rust-каталог проверяет свой allowlist. Отсутствующий
   или нестроковый обязательный аргумент возвращает `isError` без деталей
   Pydantic и без эха пользовательского ввода.
 - Для каждой реализации замеряются 20 новых процессов по очереди, без очистки

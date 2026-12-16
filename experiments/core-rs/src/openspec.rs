@@ -46,17 +46,23 @@ pub(super) enum StoreError {
     Workspace,
     Inaccessible,
     Unsafe,
+    Unavailable,
+    Conflict,
+    Incomplete,
 }
 
 fn access_error(error: Failure) -> StoreError {
-    if matches!(
-        error.downcast_ref::<Errno>().copied(),
-        Some(Errno::ACCESS | Errno::PERM)
-    ) {
-        StoreError::Inaccessible
-    } else {
-        StoreError::Unsafe
+    match error.downcast_ref::<Errno>().copied() {
+        Some(Errno::ACCESS | Errno::PERM) => StoreError::Inaccessible,
+        Some(Errno::NOTDIR | Errno::LOOP) | None => StoreError::Unsafe,
+        Some(_) => StoreError::Unavailable,
     }
+}
+
+pub(super) struct Registered {
+    pub(super) workspace: PathBuf,
+    pub(super) source: Directory,
+    binding: bool,
 }
 
 pub(super) struct Selected {
@@ -64,10 +70,10 @@ pub(super) struct Selected {
     pub(super) workspace: PathBuf,
 }
 
-pub(super) fn select(
+pub(super) fn registered(
     fixture: &Fixture<'_>,
     workspace_id: &str,
-) -> Result<Option<Selected>, StoreError> {
+) -> Result<Registered, StoreError> {
     let unavailable = |_| StoreError::Workspace;
     check_workspace_id(workspace_id).map_err(unavailable)?;
     let db = fixture.database().map_err(unavailable)?;
@@ -77,7 +83,7 @@ pub(super) fn select(
          FROM workspaces AS w LEFT JOIN workspace_bindings AS b ON w.id = b.workspace_id
          WHERE w.id = ?1",
             [workspace_id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
         )
         .map_err(|_| StoreError::Workspace)?;
     let workspace = PathBuf::from(checked_path(path).map_err(unavailable)?);
@@ -85,46 +91,80 @@ pub(super) fn select(
         .workspace_directory(&workspace)
         .map_err(unavailable)?
         .ok_or(StoreError::Workspace)?;
-    let local = source.optional_subdir("openspec").map_err(access_error)?;
+    Ok(Registered {
+        workspace,
+        source,
+        binding,
+    })
+}
+
+fn selected(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    known: &Registered,
+    metadata_only: bool,
+) -> Result<Option<Selected>, StoreError> {
+    let dir = |parent: &Directory, name, private| {
+        if metadata_only {
+            parent.optional_stat_subdir(name, private)
+        } else if private {
+            parent.optional_private_subdir(name)
+        } else {
+            parent.optional_subdir(name)
+        }
+        .map_err(access_error)
+    };
+    let local = dir(&known.source, "openspec", false)?;
+    let local_home = |openspec| Selected {
+        openspec,
+        workspace: known.workspace.clone(),
+    };
     // A non-canonical legacy ID cannot select a private state directory.
     if !is_canonical_uuid(workspace_id) {
         return local
-            .map(|openspec| {
-                Some(Selected {
-                    openspec,
-                    workspace,
-                })
-            })
+            .map(|openspec| Some(local_home(openspec)))
             .ok_or(StoreError::Unsafe);
     }
-    let private = match fixture
-        .root()
-        .optional_private_subdir("specs")
-        .map_err(access_error)?
-    {
-        Some(dir) => dir
-            .optional_private_subdir(workspace_id)
-            .map_err(access_error)?,
+    let private = match dir(fixture.root(), "specs", true)? {
+        Some(parent) => dir(&parent, workspace_id, true)?,
         None => None,
     };
-    match (local, private, binding) {
-        (Some(openspec), None, 0) => Ok(Some(Selected {
-            openspec,
-            workspace,
-        })),
-        (None, None, 0) => Ok(None),
-        (None, Some(private), 1) => {
-            private.subdir(".git").map_err(access_error)?;
-            let openspec = private.subdir("openspec").map_err(access_error)?;
-            openspec.subdir("changes").map_err(access_error)?;
-            openspec.subdir("specs").map_err(access_error)?;
+    match (local, private, known.binding) {
+        (Some(openspec), None, false) => Ok(Some(local_home(openspec))),
+        (Some(_), _, _) => Err(StoreError::Conflict),
+        (None, None, false) => Ok(None),
+        (None, Some(private), true) => {
+            dir(&private, ".git", false)?.ok_or(StoreError::Incomplete)?;
+            let openspec = dir(&private, "openspec", false)?.ok_or(StoreError::Incomplete)?;
+            dir(&openspec, "changes", false)?.ok_or(StoreError::Incomplete)?;
+            dir(&openspec, "specs", false)?.ok_or(StoreError::Incomplete)?;
             Ok(Some(Selected {
                 openspec,
                 workspace: fixture.path().join("specs").join(workspace_id),
             }))
         }
-        _ => Err(StoreError::Unsafe),
+        _ => Err(StoreError::Incomplete),
     }
+}
+
+pub(super) fn probe_store(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+    known: &Registered,
+) -> Result<Option<Selected>, StoreError> {
+    selected(fixture, workspace_id, known, true)
+}
+
+pub(super) fn select(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<Option<Selected>, StoreError> {
+    selected(
+        fixture,
+        workspace_id,
+        &registered(fixture, workspace_id)?,
+        false,
+    )
 }
 
 pub(super) fn read_artifact(

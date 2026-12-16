@@ -234,7 +234,7 @@ pub(super) fn read(
     }
     // Never open the writable fixture, production names, or an arbitrary
     // checkout; this root also bounds the only permitted Broker socket.
-    let fixture = Fixture::open_queue_snapshot(path).map_err(|_| unavailable())?;
+    let fixture = Fixture::open_rollback_snapshot(path).map_err(|_| unavailable())?;
     match route {
         Route::Global => global(&fixture),
         Route::Scoped {
