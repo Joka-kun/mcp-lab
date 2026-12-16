@@ -131,6 +131,13 @@ impl Drop for Group {
     }
 }
 
+// Reuse the captured allocation for normal UTF-8 output. Invalid bytes retain
+// exactly the existing lossy decoding contract.
+fn decode_output(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
 pub(super) fn bounded(
     command: &mut Command,
     pass: &[BorrowedFd<'_>],
@@ -176,8 +183,8 @@ pub(super) fn bounded(
                 returncode: status
                     .code()
                     .unwrap_or_else(|| -status.signal().unwrap_or(1)),
-                stdout: String::from_utf8_lossy(&out).into_owned(),
-                stderr: String::from_utf8_lossy(&err).into_owned(),
+                stdout: decode_output(out),
+                stderr: decode_output(err),
             });
         }
         let left = deadline.saturating_duration_since(Instant::now());
@@ -225,6 +232,23 @@ mod tests {
         let mut command = Command::new("/usr/bin/python3");
         command.env_clear().args(["-I", "-B", "-S", "-c", script]);
         command
+    }
+
+    #[test]
+    fn output_decoding_reuses_valid_buffer_and_preserves_lossy_bytes() {
+        let bytes = "stdout: Я🙂".as_bytes().to_vec();
+        let allocation = bytes.as_ptr();
+        let decoded = decode_output(bytes);
+        assert_eq!(decoded, "stdout: Я🙂");
+        assert_eq!(decoded.as_ptr(), allocation);
+        for bytes in [
+            vec![],
+            vec![0xff, b'a', 0xe2, 0x82],
+            vec![0xf0, 0x28, 0x8c, 0xbc],
+        ] {
+            let expected = String::from_utf8_lossy(&bytes).into_owned();
+            assert_eq!(decode_output(bytes), expected);
+        }
     }
 
     #[test]
