@@ -18,6 +18,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check.py -v
 .venv/bin/python experiments/core-rs/check_migration_receipt.py -v
 .venv/bin/python experiments/core-rs/check_workspace_rename.py -v
+.venv/bin/python experiments/core-rs/check_workspace_lifecycle.py -v
 .venv/bin/python experiments/core-rs/check_skills.py -v
 .venv/bin/python experiments/core-rs/check_openspec.py -v
 # Только для отдельной квалификации нативных чтений на Linux amd64:
@@ -116,6 +117,15 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   метка, ID, путь, отметка создания и Git-привязка сохраняются.
   Проверены Unicode-конфликты, отказ после обновления метки проекта, откат,
   следующий запуск процесса и фактический отказ профилей до I/O.
+- `mcp-lab workspace add NAME ABSOLUTE_PATH` остаётся локальной командой
+  оператора Python. У Python нет MCP-инструмента `workspace_register`; Rust
+  его тоже не объявляет. Сквозной тест выполняет штатную CLI-регистрацию в
+  отдельной временной базе, в том числе два конкурентных повтора и сверку путей.
+  Затем на копии базы реально вызывает MCP `project_attach` и
+  `workspace_rename`, читает результат после перезапуска и сверяет прежний
+  workspace ID и HEAD. Явная CLI-регистрация по ссылке использует канонический
+  путь; MCP attachment по такой ссылке или вне синтетического каталога
+  отклоняется без чтения Git. Это проверка границы, не перенос операторской CLI.
 - Общая граница временных файлов находится в `src/fixture.rs`: приватный корень
   открывается без переходов по симлинкам, режим по умолчанию только для чтения.
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
