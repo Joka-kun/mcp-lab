@@ -216,7 +216,7 @@ fn send_health(fd: &OwnedFd, deadline: Instant) -> Result<(), HealthError> {
 
 fn read_frame(fd: &OwnedFd, deadline: Instant) -> Result<Vec<u8>, HealthError> {
     let mut frame = Vec::new();
-    let mut chunk = [0; 4096];
+    let mut chunk = [0; HEALTH_FRAME + 1];
     loop {
         ready(fd, PollFlags::IN, deadline)?;
         let size = chunk
