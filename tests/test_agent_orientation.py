@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mcp import Client
-from mcp_lab import beads, projects
+from mcp_lab import beads, projects, workspace_files
 from mcp_lab.server import create_server
 from mcp_lab.state import register_workspace
 from tests import HermeticStateMixin
@@ -87,15 +87,26 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
         materialize.assert_called_once()
 
     async def test_dirty_workspace_never_suggests_index_or_graph_use(self):
-        (self.root / "source.py").write_text("modified")
+        (self.root / "README.md").write_text("staged change")
+        self.git("add", "README.md")
+        (self.root / "pyproject.toml").write_text("[changed]")
+        args = {"workspace_id": self.ws.id}
         async with Client(create_server()) as client:
-            response = await client.call_tool("dev_workspace_context", {"workspace_id": self.ws.id})
+            with patch.object(workspace_files, "_diff_stat", wraps=workspace_files._diff_stat) as stats:
+                response = await client.call_tool("dev_workspace_context", args)
+                stats.assert_not_called()
             self.assertFalse(response.is_error, response.content)
             data = response.structured_content
             self.assertFalse(data["git"]["clean"])
             self.assertNotIn("codebase_index", data["next_tools"])
             self.assertNotIn("codebase_search", data["next_tools"])
             self.assertIn("dev_read_file", data["next_tools"])
+            detailed = await client.call_tool("dev_git_status", args)
+            self.assertFalse(detailed.is_error, detailed.content)
+            status = detailed.structured_content
+            self.assertEqual(data["git"], {key: status[key] for key in ("head_sha", "branch", "clean", "truncated")})
+            self.assertIn("README.md", status["staged_diff_stat"])
+            self.assertIn("pyproject.toml", status["unstaged_diff_stat"])
 
     async def test_uncapped_search_and_offset(self):
         rows = [{"id": f"sample-{n}", "title": f"Task {n}"} for n in range(117)]

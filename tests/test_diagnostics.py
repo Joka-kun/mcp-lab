@@ -69,6 +69,23 @@ class HostStatusTests(unittest.TestCase):
                         self.assertNotIn("./mcp-lab start", json.dumps(report["findings"]))
         self.runner.assert_not_called()
 
+    def test_cli_reads_one_fresh_config_per_command_without_explicit_state(self):
+        with (
+            patch.dict(os.environ, {"MCP_LAB_STATE_DIR": ""}),
+            patch("mcp_lab.infrastructure._container_scope", return_value=False),
+            patch("mcp_lab.diagnostics.host_snapshot", return_value={"docker_cli": False}),
+            patch("mcp_lab.deploy.read_env", wraps=deploy.read_env) as read_env,
+        ):
+            for command, code in (("status", 1), ("doctor", 0)):
+                with self.subTest(command=command), redirect_stdout(StringIO()) as output:
+                    image = f"example/mcp-lab:{command}"
+                    (self.root / ".env").write_text(f"MCP_LAB_STATE_ROOT={self.state_root}\nMCP_LAB_IMAGE={image}\n")
+                    read_env.reset_mock()
+                    self.assertEqual(main(["--root", str(self.root), command]), code)
+                    report = json.loads(output.getvalue())
+                    self.assertEqual(report.get("deployment", report)["installation"]["image"], image)
+                    read_env.assert_called_once_with(self.root)
+
     def test_host_snapshot_reads_deployment_config_once_and_refreshes(self):
         env_file = self.root / ".env"
         with (

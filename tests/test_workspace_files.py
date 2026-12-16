@@ -108,8 +108,11 @@ class WorkspaceFileTests(unittest.TestCase):
             return original_git(root, *args, **kwargs)
 
         with patch.object(wf, "_git", side_effect=changed_head):
-            with self.assertRaisesRegex(WorkspaceFileError, "HEAD changed"):
-                git_status(self.workspace_id)
+            for include_diff_stats in (False, True):
+                with self.subTest(include_diff_stats=include_diff_stats), self.assertRaisesRegex(
+                    WorkspaceFileError, "HEAD changed",
+                ):
+                    git_status(self.workspace_id, include_diff_stats=include_diff_stats)
 
     def test_reads_committed_file_by_default_and_returns_hash(self):
         result = read_file(self.workspace_id, "source.py")
@@ -222,11 +225,12 @@ class WorkspaceFileTests(unittest.TestCase):
     def test_flat_overflow_cannot_report_clean_when_only_untracked_changes_exist(self):
         for index in range(600):
             (self.repo / (f"{index:04}-" + "x" * 115 + ".txt")).write_text("new", encoding="utf-8")
-        result = git_status(self.workspace_id)
-        self.assertFalse(result["clean"])
-        self.assertTrue(result["truncated"])
-        self.assertEqual(result["status_detail"], "tracked-only")
-        self.assertEqual(result["changed_files"], [])
+        for include_diff_stats in (False, True):
+            result = git_status(self.workspace_id, include_diff_stats=include_diff_stats)
+            self.assertFalse(result["clean"])
+            self.assertTrue(result["truncated"])
+            self.assertEqual(result["status_detail"], "tracked-only")
+            self.assertEqual(result["changed_files"], [])
 
     def test_large_diff_stat_is_bounded_and_flagged(self):
         for index in range(300):
