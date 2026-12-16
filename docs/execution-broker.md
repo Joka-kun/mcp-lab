@@ -431,6 +431,32 @@ rmdir "$empty"
 
 Set `release` to a unique release label. Set `RUST_TOOLCHAIN` to the exact
 directory in the Rust source, such as `1.99.1-x86_64-unknown-linux-gnu`.
+
+**Optional: build the three initial images in one Bake invocation.** Use
+Buildx 0.39.1 or later and the native host's default builder, with all three
+source images available to it by verified `repository@sha256:…` references.
+Set `WORKER_PLATFORM` to the host's `linux/amd64` or `linux/arm64` and use a
+distinct `release` for each architecture. From the reviewed checkout:
+
+```bash
+(
+    set -euo pipefail
+    plan="$PWD/deploy/workers.bake.hcl"
+    work=$(mktemp -d)
+    trap 'rm -f -- "$work/Dockerfile.worker"; rmdir -- "$work/context" "$work"' EXIT
+    mkdir "$work/context"
+    cp Dockerfile.worker "$work/"
+    export LAB_IMAGE NODE_IMAGE RUST_IMAGE RUST_TOOLCHAIN WORKER_PLATFORM
+    export WORKER_RELEASE="$release"
+    (cd "$work" && docker buildx bake --builder default -f "$plan" --print workers)
+)
+```
+
+Review the plan, then rerun the block without `--print` to build and load the
+three images locally. It does not publish images or enable profiles. Use the
+individual build commands above if the builder cannot resolve the digest-pinned
+inputs. Qualify and pin each result on its own architecture as usual.
+
 For a previously qualified language image with the same OS, Python ABI,
 architecture and component manifest, refresh its installed runtime and
 reviewer without reinstalling its toolchain. Verify the source image IDs

@@ -10,6 +10,8 @@ Updated 2026-12-16 · [Changelog](CHANGELOG.md) · [Architecture](docs/architect
 - [x] Stable workspace identity and private Beads/OpenSpec store migration.
 - [x] Owner-controlled update previews, durable outcomes and rollback.
 - [x] Opt-in Node, Rust and mixed-language verification profiles.
+- [x] Optional single-platform Bake batch for the three initial language
+  Worker images; Compose and offline refresh remain unchanged.
 - [x] Multilingual onboarding and public metadata checks.
 
 The [release changelog](CHANGELOG.md) lists the shipped interfaces. Release and
