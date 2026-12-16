@@ -239,7 +239,8 @@ class Contract(unittest.TestCase):
             self.assertIn(b"MCP_LAB_SPIKE_DIR", result.stderr)
 
     def test_invalid_snapshots_fail_closed(self):
-        for case in ("missing", "symlink", "public", "journal", "old", "new", "relative", "traversal"):
+        for case in ("missing", "symlink", "public", "journal", "dangling_journal",
+                     "old", "new", "relative", "traversal"):
             with self.subTest(case=case), fixture() as env:
                 db = Path(env["MCP_LAB_SPIKE_DIR"]) / SNAPSHOT
                 if case in ("missing", "symlink"):
@@ -250,6 +251,8 @@ class Contract(unittest.TestCase):
                     db.chmod(0o644)
                 elif case == "journal":
                     db.with_name(SNAPSHOT + "-wal").touch()
+                elif case == "dangling_journal":
+                    db.with_name(SNAPSHOT + "-wal").symlink_to(db.with_name("absent"))
                 else:
                     with closing(sqlite3.connect(db)) as conn:
                         if case in ("old", "new"):

@@ -1,0 +1,210 @@
+//! Metadata of the pinned, inert Git skill assets; no state or transport.
+use std::{collections::HashSet, fmt::Write as _, sync::LazyLock};
+
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+
+use crate::{
+    Failure, Payload,
+    fixture::{Directory, Fixture},
+};
+
+const MAX_SKILL_BYTES: u64 = 64 * 1024;
+const ASSET_MANIFEST: &str = include_str!("../../../versions/components.lock.json");
+#[derive(Deserialize)]
+struct SkillPin {
+    id: String,
+    path: String,
+    blob_sha: String,
+}
+
+#[derive(Deserialize)]
+struct SkillBundle {
+    version: String,
+    commit: String,
+    skills: Vec<SkillPin>,
+}
+
+static PINS: LazyLock<Result<SkillBundle, Failure>> =
+    LazyLock::new(|| read_skill_pins(ASSET_MANIFEST));
+
+fn git_hex(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn read_skill_pins(source: &str) -> Result<SkillBundle, Failure> {
+    let manifest: serde_json::Value = serde_json::from_str(source)?;
+    if manifest["schema_version"] != 1 || manifest["product"] != "MCP Lab" {
+        return Err("unsupported component manifest".into());
+    }
+    let mut matched = manifest["components"]
+        .as_array()
+        .ok_or("missing components")?
+        .iter()
+        .filter(|item| item["id"] == "superpowers");
+    let bundle = SkillBundle::deserialize(matched.next().ok_or("missing Superpowers pin")?)?;
+    if matched.next().is_some()
+        || bundle.version.is_empty()
+        || !git_hex(&bundle.commit)
+        || bundle.skills.is_empty()
+        || bundle.skills.len() > 128
+    {
+        return Err("invalid Superpowers pins".into());
+    }
+    let mut ids = HashSet::new();
+    for pin in &bundle.skills {
+        let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+        if !pin.id.bytes().next().is_some_and(alnum)
+            || pin.id.len() > 63
+            || !pin.id.bytes().all(|b| alnum(b) || b == b'-')
+            || !ids.insert(&pin.id)
+            || pin.path != format!("_vendor/superpowers/skills/{}/SKILL.md", pin.id)
+            || !git_hex(&pin.blob_sha)
+        {
+            return Err("invalid or duplicate Superpowers skill pin".into());
+        }
+    }
+    Ok(bundle)
+}
+
+fn read_pinned_skill(dir: &Directory, pin: &SkillPin) -> Result<String, Failure> {
+    let data = dir
+        .subdir(&pin.id)?
+        .read_file("SKILL.md", MAX_SKILL_BYTES)?;
+    // Git blob identity from the trusted tracked manifest, not an auth check.
+    let mut hash = Sha1::new();
+    hash.update(format!("blob {}\0", data.len()));
+    hash.update(&data);
+    let mut blob = String::with_capacity(40);
+    for byte in hash.finalize() {
+        write!(blob, "{byte:02x}")?;
+    }
+    if blob != pin.blob_sha {
+        return Err("skill does not match the pinned Git blob identity".into());
+    }
+    Ok(String::from_utf8(data)?)
+}
+
+fn skill_summary(content: &str) -> String {
+    let frontmatter = content
+        .strip_prefix("---\n")
+        .and_then(|tail| tail.split_once("---"))
+        .map_or("", |(frontmatter, _)| frontmatter);
+    let mut offset = 0;
+    let description = frontmatter.split_inclusive('\n').find_map(|line| {
+        let rest = &frontmatter[offset..];
+        offset += line.len();
+        let value = rest.strip_prefix("description:")?;
+        // Python's (?m)^description:\s*(.+)$ may consume leading newlines.
+        let value_trimmed =
+            value.trim_start_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c));
+        if value_trimmed.is_empty() {
+            return value.chars().any(|c| c != '\n').then_some("");
+        }
+        value_trimmed.split('\n').next()
+    });
+    let text = description.map_or_else(
+        || {
+            content
+                .lines()
+                .find(|line| line.starts_with("# "))
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches(['#', ' '])
+                .trim()
+        },
+        |value| value.trim().trim_matches(['"', '\'']),
+    );
+    text.chars().take(160).collect()
+}
+
+#[derive(Serialize)]
+struct SkillSummary<'a> {
+    id: &'a str,
+    version: &'a str,
+    commit: &'a str,
+    blob_sha: &'a str,
+    size_bytes: usize,
+    summary: String,
+}
+
+#[derive(Serialize)]
+struct SkillInventory<'a> {
+    version: &'a str,
+    commit: &'a str,
+    skills: Vec<SkillSummary<'a>>,
+}
+
+pub(super) fn developer_skills_list(fixture: &Fixture<'_>) -> Result<Payload, Failure> {
+    let bundle = PINS.as_ref().map_err(|_| "invalid bundled pins")?;
+    let dir = fixture
+        .root()
+        .subdir("_vendor")?
+        .subdir("superpowers")?
+        .subdir("skills")?;
+    let mut skills = Vec::with_capacity(bundle.skills.len());
+    for pin in &bundle.skills {
+        let content = read_pinned_skill(&dir, pin)?;
+        skills.push(SkillSummary {
+            id: &pin.id,
+            version: &bundle.version,
+            commit: &bundle.commit,
+            blob_sha: &pin.blob_sha,
+            size_bytes: content.len(),
+            summary: skill_summary(&content),
+        });
+    }
+    Payload::object(SkillInventory {
+        version: &bundle.version,
+        commit: &bundle.commit,
+        skills,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_skill_pins_are_accepted() -> Result<(), Failure> {
+        let manifest: serde_json::Value = serde_json::from_str(ASSET_MANIFEST)?;
+        assert!(!read_skill_pins(ASSET_MANIFEST)?.skills.is_empty());
+        for case in ["redirected", "duplicate", "bad_hash"] {
+            let mut manifest = manifest.clone();
+            let component = manifest["components"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| item["id"] == "superpowers")
+                .unwrap();
+            let skills = component["skills"].as_array_mut().unwrap();
+            match case {
+                "redirected" => skills[0]["path"] = serde_json::json!("../nearby.md"),
+                "duplicate" => skills.push(skills[0].clone()),
+                "bad_hash" => skills[0]["blob_sha"] = serde_json::json!("z".repeat(40)),
+                _ => unreachable!(),
+            }
+            assert!(read_skill_pins(&manifest.to_string()).is_err(), "{case}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summaries_match_frontmatter_and_heading_conventions() {
+        assert_eq!(
+            skill_summary("---\nname: demo\ndescription:  \"Кратко\"  \n---\n# ignored"),
+            "Кратко"
+        );
+        assert_eq!(
+            skill_summary("# Heading\n\nDo not return the body."),
+            "Heading"
+        );
+        assert_eq!(
+            skill_summary(&format!("# {}!", "é".repeat(160))),
+            "é".repeat(160)
+        );
+    }
+}

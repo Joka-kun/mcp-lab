@@ -86,9 +86,11 @@ class SkillContract(unittest.TestCase):
                 self.assertEqual(snapshot(env), before)
 
     def test_unsafe_assets_fail_closed_without_partial_output(self):
-        for case in ("missing", "symlink_file", "symlink_directory", "hardlink", "fifo", "oversize"):
+        for case in ("missing", "symlink_file", "symlink_directory", "hardlink",
+                     "fifo", "oversize", "symlink_fixture", "public_fixture"):
             with self.subTest(case=case), skill_fixture() as env:
-                path = Path(env["MCP_LAB_SPIKE_DIR"]) / PINS["skills"][-1]["path"]
+                root = Path(env["MCP_LAB_SPIKE_DIR"])
+                path = root / PINS["skills"][-1]["path"]
                 outside = Path(env["HOME"]) / "outside"
                 if case == "symlink_directory":
                     path.parent.rename(outside)
@@ -100,6 +102,11 @@ class SkillContract(unittest.TestCase):
                     outside.hardlink_to(path)
                 elif case == "oversize":
                     path.write_bytes(b"x" * (64 * 1024 + 1))
+                elif case == "symlink_fixture":
+                    root.rename(outside)
+                    root.symlink_to(outside, target_is_directory=True)
+                elif case == "public_fixture":
+                    root.chmod(0o755)
                 else:
                     path.unlink()
                     if case == "fifo":
