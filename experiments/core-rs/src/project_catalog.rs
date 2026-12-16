@@ -380,10 +380,7 @@ pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payl
     let raw = RefKind::read_all(&path, &gitdir)?;
     let local = RefKind::Local.parse(&raw)?;
     let remote = RefKind::Remote.parse(&raw)?;
-    Payload::object(Branches {
-        local,
-        remote,
-    })
+    Payload::object(Branches { local, remote })
 }
 
 #[derive(Serialize)]
