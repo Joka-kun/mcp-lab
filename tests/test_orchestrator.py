@@ -1526,6 +1526,10 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         )
         self.assertEqual(code, 0, run)
         self.assertEqual(Path(run["result_patch"]).read_text(), _PATCH)
+        self.assertEqual(self.call("resume", run["id"], "--executor", str(executor)), (0, run))
+        with redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(main(["workflow", "resume", run["id"], "--executor", sys.executable]), 1)
+        self.assertIn("different candidate", stderr.getvalue())
 
     def test_queued_start_forwards_the_executor(self):
         # Regression: the CLI handler used to drop --executor from the
@@ -2066,6 +2070,98 @@ with patch.object(orchestrator, "_write", side_effect=crash_after_output):
         self.assertNotIn("dispatch_wait", result)
         # The attempt was rolled back
         self.assertEqual(len(result["attempts"]), 0)
+
+    def test_beads_wait_must_not_revert_a_deferred_replacement_patch(self):
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run
+
+        queued = start_run(
+            self.workspace, "Update value", ["/usr/local/bin/python"], worker_image="fixture",
+            queue=True, patch=self.patch, beads_task="mcplab-abc", beads_root=self.root,
+        )
+        run_id = queued["id"]
+        replacement = _PATCH.replace("+after", "+replacement").encode()
+        with (
+            patch("mcp_lab.beads.is_ready", side_effect=[True, True, True, False, True]),
+            patch("mcp_lab.docker_worker.launch", side_effect=[
+                SimpleNamespace(stdout="", stderr="", returncode=1),
+                BrokerError("busy", code="admission"),
+                BrokerError("still busy", code="admission"),
+                SimpleNamespace(stdout="", stderr="", returncode=0),
+            ]),
+        ):
+            self.assertEqual(resume_run(run_id, None, None, recover=True)["status"], "failed")
+            resume_run(run_id, None, None, patch_content=replacement)
+            deferred = resume_run(run_id, None, None, recover=True)
+            waiting = resume_run(run_id, None, None, recover=True)
+            self.assertEqual(waiting["dispatch_wait"]["reason"], "beads_not_ready")
+            verified = resume_run(run_id, None, None, recover=True)
+        self.assertEqual(verified["status"], "verified")
+        self.assertEqual(Path(verified["result_patch"]).read_bytes(), replacement)
+        self.assertEqual(deferred["dispatch_wait"]["retry_count"], 2)
+        self.assertEqual([a["status"] for a in verified["attempts"]], ["failed", "verified"])
+        self.assertNotIn("dispatch_wait", verified)
+
+    def test_impossible_resource_preserves_inline_patch_for_explicit_retry(self):
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run
+
+        run_id = start_run(self.workspace, "Update value", ["/usr/bin/true"], worker_image="fixture")["id"]
+        with patch("mcp_lab.docker_worker.launch", side_effect=BrokerError("limit", code="resource_impossible")):
+            failed = resume_run(run_id, None, None, patch_content=_PATCH.encode())
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["attempts"], [])
+        self.assertNotIn("dispatch_wait", failed)
+        self.assertEqual(self.call("retry", run_id)[1]["status"], "queued")
+        with patch("mcp_lab.docker_worker.launch", return_value=SimpleNamespace(stdout="", stderr="", returncode=0)):
+            self.assertEqual(main(["workflow", "worker", "--once"]), 0)
+        verified = self.call("status", run_id)[1]
+        self.assertEqual(Path(verified["result_patch"]).read_text(), _PATCH)
+
+    def test_refused_check_reuses_the_patch_already_emitted_by_the_executor(self):
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run
+
+        run_id = start_run(
+            self.workspace, "Update value", ["/usr/bin/true"], worker_image="fixture",
+            queue=True, executor="/opt/executor",
+        )["id"]
+        with patch("mcp_lab.docker_worker.launch", side_effect=[
+            SimpleNamespace(stdout=_PATCH, stderr="", returncode=0),
+            BrokerError("busy", code="admission"),
+            SimpleNamespace(stdout="", stderr="", returncode=0),
+        ]) as launch:
+            self.assertEqual(resume_run(run_id, None, None, recover=True)["status"], "queued")
+            result = resume_run(run_id, None, None, recover=True)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(Path(result["result_patch"]).read_text(), _PATCH)
+        self.assertEqual(
+            [c.args[1] for c in launch.call_args_list],
+            [["/opt/executor"], ["/usr/bin/true"], ["/usr/bin/true"]],
+        )
+
+    def test_interruption_before_deferral_commit_keeps_running_attempt_input(self):
+        from mcp_lab.broker import BrokerError
+        from mcp_lab.orchestrator import resume_run
+
+        run_id = self.start("print('checked')")
+        save = run_store.save
+
+        def interrupt(run):
+            if run["status"] == "queued":
+                raise KeyboardInterrupt
+            save(run)
+
+        with (
+            patch("mcp_lab.orchestrator._verify", side_effect=BrokerError("busy", code="admission")),
+            patch.object(run_store, "save", side_effect=interrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            resume_run(run_id, self.patch, None)
+        self.assertEqual(self.call("status", run_id)[1]["status"], "running")
+        resumed = resume_run(run_id, None, None, recover=True)
+        self.assertEqual(resumed["status"], "verified")
+        self.assertEqual(Path(resumed["result_patch"]).read_text(), _PATCH)
 
     def test_temporary_admission_refusal_preserves_candidate_and_stays_queued(self):
         from mcp_lab.broker import BrokerError

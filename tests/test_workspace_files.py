@@ -269,11 +269,28 @@ class WorkspaceFileTests(unittest.TestCase):
     def test_traversal_and_credential_paths_are_rejected(self):
         for path in (
             "../outside.txt", "/etc/passwd", ".beads/metadata.json", ".env",
-            "private.pem", ".pem", "credentials/token.txt", "secrets/secret.yaml",
-            ".kube/config",
+            "private.pem", ".pem", ".kube/config",
         ):
-            with self.subTest(path=path), self.assertRaises(WorkspaceFileError):
-                read_file(self.workspace_id, path, "worktree")
+            with self.subTest(path=path), patch.object(wf, "_workspace") as resolve:
+                with self.assertRaises(WorkspaceFileError):
+                    read_file(self.workspace_id, path, "worktree")
+                resolve.assert_not_called()
+
+    def test_existing_protected_directories_are_denied_in_both_revisions(self):
+        paths = ("credentials/token.txt", "secrets/secret.yaml", "app/SeCreTs/config.txt", "app/.AWS/config")
+        for path in (*paths, "src/secrets.py"):
+            file = self.repo / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("fixture\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "path policy fixtures")
+        for revision in ("head", "worktree"):
+            for path in paths:
+                with self.subTest(path=path, revision=revision), self.assertRaisesRegex(
+                    WorkspaceFileError, "not readable",
+                ):
+                    read_file(self.workspace_id, path, revision)
+            self.assertEqual(read_file(self.workspace_id, "src/secrets.py", revision)["content"], "fixture\n")
 
 
 if __name__ == "__main__":

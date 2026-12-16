@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import sqlite3
 import stat
 import uuid
 
@@ -120,6 +121,11 @@ def publish(workspace_id: str, source: Path, stage: Path) -> Path:
                ON CONFLICT(workspace_id) DO UPDATE SET private_specs=1""", (workspace_id,),
         )
         stage.rename(target)
-        # A failed commit leaves an unbound tree. select() refuses to overwrite it.
-        db.commit()
+        try:
+            db.commit()
+        except sqlite3.Error:
+            # Return the unpublished tree to the caller's staging area. A
+            # stranded target would conflict with the restored local tree.
+            target.rename(stage)
+            raise
     return target

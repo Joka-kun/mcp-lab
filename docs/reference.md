@@ -180,7 +180,7 @@ python scripts/release-reviewed.py --ci local --run-id "$RUN" --base "$BASE" --h
 python scripts/release-reviewed.py --ci github --run-id "$RUN" --base "$BASE" --head "$HEAD_SHA" --tree "$TREE"
 ```
 
-Local mode runs unittest discovery with temporary state in a trusted, clean checkout at the supplied head and tree. It runs project code with the current user's permissions. Use an isolated Worker for untrusted candidates. Local success covers the test suite only. Packaging, Docker acceptance and secret scanning remain separate checks.
+Local mode checks a trusted, clean checkout before and after unittest discovery. The published head must match the supplied tree and have the supplied base as its only parent. At least one test must succeed. Tests use temporary state and run with the current user's permissions. Use an isolated Worker for untrusted candidates. Local success covers the test suite only. Packaging, Docker acceptance and secret scanning remain separate checks.
 
 GitHub mode defaults to inspection of the PR for this run against main on the validated origin. Request confirmation for each action. Append `--confirm-merge` to advance a green PR, then rerun inspection until both push workflows are green on the merge. Use `--confirm-sync` to fast-forward a clean checkout. On the operator host run the GitHub command again with `--confirm-deploy` only after a separate rollout confirmation. Run it outside Core so replacing Core cannot terminate the controller. Configure the Compose selection in the deployment checkout's private .env. Save its JSON receipt with the run. If a rollout is interrupted, check running image and update history before retrying.
 
@@ -233,6 +233,18 @@ For the MCP developer workflow, set `MCP_LAB_REVIEWER` to an absolute executable
 GitHub publication requires an authenticated `gh` CLI and write access to the selected repository. Run it from the host or a network-enabled environment with `gh` available. The destination branch must still match the recorded base. MCP Lab publishes a branch and draft PR; the same verified tree on the same base and destination reuses the same change branch.
 
 For a local-only workspace, ChatGPT calls `dev_publish_local` after the user confirms the preview. The broker creates `mcp-lab/run-<run-id>-attempt-<attempt-id>` from the exact verified tree. It writes Git objects and one new branch ref only: it does not switch branches or modify the user's worktree or index. It refuses a moved base HEAD and candidate paths that overlap dirty, untracked or ignored files.
+
+A local publication receipt is not a merge receipt. If the task requires
+integration, use a separately authorized local Git operation on the intended
+target branch. Check that the working tree is clean, the published ref still
+names the recorded commit, and that commit has the reviewed tree. Fast-forward
+to the **recorded commit ID** with `git merge --ff-only`, not a mutable branch
+name. If a fast-forward is impossible, review and verify the combined result
+before changing the intended target. Independently confirm that the recorded
+commit is included in the target before closing the original Bead. The generic
+`dev_complete` gates on verification and review; it does not infer a local
+merge from publication. Tasks whose intended result is verification only do
+not have to create a branch or contact GitHub.
 
 The broker service must have `MCP_LAB_PROJECTS_ROOT` set to the same registered project catalog as Core. Grant its UID (default 65532) write access only to Git metadata, once per catalog:
 

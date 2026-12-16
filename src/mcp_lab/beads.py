@@ -363,6 +363,37 @@ def _has_completion_receipt(task: dict[str, Any], reason: str) -> bool:
     )
 
 
+def _require_local_publication_evidence(workspace: Path, receipt: dict[str, Any]) -> None:
+    """Check the exact artifact before a fresh native close, without editing Git."""
+    from mcp_lab.workspace_files import WorkspaceFileError, _git
+
+    commit = receipt["commit_sha"]
+    try:
+        tree_and_parents = _git(
+            workspace, "--no-replace-objects", "show", "-s", "--format=%T%n%P",
+            "--no-notes", "--no-show-signature", commit, "--", max_output=4096,
+        ).splitlines()
+        if tree_and_parents == [receipt["tree_sha"], receipt["base_commit"]]:
+            # A matching branch is the usual receipt. After a successful local
+            # fast-forward the branch may have been cleaned up, but HEAD still
+            # retains the exact reviewed commit. Never infer a provider merge.
+            try:
+                ref = f"refs/heads/{receipt['branch']}"
+                if _git(workspace, "--no-replace-objects", "show-ref", "--verify", "--hash",
+                        ref, max_output=4096).strip() == commit:
+                    return
+            except WorkspaceFileError:
+                pass
+            head = _git(workspace, "--no-replace-objects", "show-ref", "--verify", "--hash", "HEAD",
+                        max_output=4096).strip()
+            _git(workspace, "--no-replace-objects", "merge-base", "--is-ancestor", commit, head,
+                 max_output=4096)
+            return
+    except WorkspaceFileError:
+        pass
+    raise ValueError("local publication evidence changed; inspect the recorded branch and commit before closing")
+
+
 @guarded_operation
 def complete_run(
     run_id: str, *, require_beads_attempt: str | None = None,
@@ -486,6 +517,8 @@ def complete_run(
                     from mcp_lab.openspec import check_spec_evidence
 
                     check_spec_evidence(run)
+                    if local_receipt is not None:
+                        _require_local_publication_evidence(workspace, local_receipt)
                     if guarded:
                         result = run_bounded_process(
                             [

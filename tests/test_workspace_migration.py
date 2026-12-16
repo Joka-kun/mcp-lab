@@ -8,16 +8,17 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab import spec_storage
+from mcp_lab import backup, spec_storage
 from mcp_lab.beads import _external_store_is_valid, workspace_store_path
 from mcp_lab.cli import main
 from mcp_lab.state import _database, private_state_dir, register_workspace
@@ -249,6 +250,76 @@ class WorkspaceMigrationTests(unittest.TestCase):
         self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.source)
         self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
 
+    def test_registry_restore_keeps_the_live_migration_reversible(self) -> None:
+        self.apply()
+        original = receipt(self.workspace.id)
+        bundle = backup.create_backup()
+        self.assertFalse((bundle / "state" / RECEIPT_DIRNAME).exists())
+        backup.restore_backup(bundle)
+        self.assertEqual(receipt(self.workspace.id), original)
+        self.assertEqual(rollback(self.workspace.id, confirm=True)["status"], "rolled back")
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.source)
+
+    def test_pre_migration_registry_cannot_orphan_a_private_openspec_store(self) -> None:
+        bundle = backup.create_backup()
+        self.apply()
+        with self.assertRaisesRegex(ValueError, "omits live OpenSpec"):
+            backup.restore_backup(bundle)
+        self.assertFalse(list(self.root.glob("pre-restore-*")))
+        self.assertEqual(rollback(self.workspace.id, confirm=True)["status"], "rolled back")
+
+    def test_registry_restore_cannot_unregister_a_beads_only_migration(self) -> None:
+        bundle = backup.create_backup()
+        later = self.root / "later"
+        later.mkdir()
+        (self.source / ".beads").rename(later / ".beads")
+        workspace = register_workspace("later", later)
+        plan = preview(workspace.id)
+        migrate(workspace.id, plan["preview_sha256"], confirm=True)
+        with self.assertRaisesRegex(ValueError, "migration receipt"):
+            backup.restore_backup(bundle)
+        self.assertFalse(list(self.root.glob("pre-restore-*")))
+        self.assertEqual(rollback(workspace.id, confirm=True)["status"], "rolled back")
+
+    def test_beads_only_rollback_preserves_a_later_openspec_binding(self) -> None:
+        (self.source / "openspec").rename(self.root / "elsewhere")
+        self.assertEqual(set(self.apply()["kinds"]), {"beads"})
+        stage = self.state / "later-specs"
+        stage.mkdir(mode=0o700)
+        spec_storage.scaffold(stage)
+        (stage / "openspec" / "changes" / "draft.md").write_text("new draft")
+        spec_storage.snapshot(stage, initialize=True)
+        target = spec_storage.publish(self.workspace.id, self.source, stage)
+        rollback(self.workspace.id, confirm=True)
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), target)
+
+    def test_rollback_cleanup_failure_leaves_the_originals_active(self) -> None:
+        self.apply()
+        with patch("mcp_lab.store_migration._remove", side_effect=OSError("cleanup refused")):
+            result = rollback(self.workspace.id, confirm=True)
+        self.assertEqual(result["status"], "rolled back")
+        self.assertTrue(Path(result["cleanup_pending"]).is_dir())
+        self.assertIsNone(receipt(self.workspace.id))
+        self.assertEqual(workspace_store_path(self.workspace.id), self.source / ".beads")
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.source)
+        self.assertEqual(self.apply()["status"], "migrated")
+
+    def test_rollback_failure_before_commit_can_be_retried(self) -> None:
+        self.apply()
+        original = receipt(self.workspace.id)
+        marker = self.state / f"beads-{self.workspace.id}.ready"
+        with patch("mcp_lab.store_migration._restore_binding", side_effect=sqlite3.OperationalError("busy")):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "busy"):
+                rollback(self.workspace.id, confirm=True)
+        self.assertTrue(marker.is_file())
+        self.assertEqual(receipt(self.workspace.id), original)
+        self.assertEqual(workspace_store_path(self.workspace.id), self.private_beads())
+        self.assertEqual(spec_storage.select(self.workspace.id, self.source), self.private_specs())
+        self.assertEqual(self._staged_leftovers(), [])
+        self.assertEqual(rollback(self.workspace.id, confirm=True)["status"], "rolled back")
+
     def test_rollback_refuses_when_the_private_copy_changed(self) -> None:
         self.apply()
         (self.private_beads() / "config.yaml").write_text("issue-prefix: drifted\n", encoding="utf-8")
@@ -325,6 +396,25 @@ class WorkspaceMigrationTests(unittest.TestCase):
         self.assertFalse(self.private_specs().exists())
         self.assertIsNone(receipt(self.workspace.id))
         self.assertEqual(self._staged_leftovers(), [])
+
+    def test_busy_sqlite_commit_does_not_leave_competing_openspec_trees(self) -> None:
+        @contextmanager
+        def blocked_commit():
+            # A separate reader allows BEGIN IMMEDIATE but blocks COMMIT.
+            with _database() as db, closing(sqlite3.connect(self.state / "state.sqlite3")) as reader:
+                reader.execute("BEGIN")
+                reader.execute("SELECT id FROM workspaces").fetchone()
+                db.execute("PRAGMA busy_timeout = 1")
+                yield db
+
+        with patch.object(spec_storage, "_database", blocked_commit):
+            with self.assertRaisesRegex(MigrationError, "database is locked"):
+                self.apply()
+        self.assertFalse(self.private_specs().exists())
+        self.assertFalse(self.private_beads().exists())
+        self.assertIsNone(receipt(self.workspace.id))
+        self.assertEqual(self._staged_leftovers(), [])
+        self.assertEqual(self.apply()["status"], "migrated")
 
     def test_migration_and_rollback_keep_the_git_anchor(self) -> None:
         anchor = "a" * 40

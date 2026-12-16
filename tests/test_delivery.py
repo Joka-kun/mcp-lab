@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from mcp_lab import delivery, git, run_store
 from mcp_lab._process import ProcessResult
+from tests import HermeticStateMixin
 
 
 class DeliveryPreviewTests(unittest.TestCase):
@@ -158,7 +159,7 @@ class DeliveryPreviewTests(unittest.TestCase):
             save.assert_not_called()
 
 
-class DeliveryLocalPublishTests(unittest.TestCase):
+class DeliveryLocalPublishTests(HermeticStateMixin, unittest.TestCase):
     def test_local_publication_is_attempt_bound_and_receipt_idempotent(self):
         run_id = "a" * 32
         attempt_id = "d" * 32
@@ -172,6 +173,8 @@ class DeliveryLocalPublishTests(unittest.TestCase):
             "workspace_id": workspace_id,
             "base_commit": base_commit,
             "beads_attempt": attempt_id,
+            "beads_principal": "agent",
+            "beads_task": "local-1",
             "attempts": [{"id": attempt_id, "verified_tree": tree}],
             "review": {"decision": "approved", "verified_tree": tree},
         }
@@ -217,6 +220,7 @@ class DeliveryLocalPublishTests(unittest.TestCase):
             patch("mcp_lab.delivery._read_patch", return_value=patch_bytes) as read_patch,
             patch("mcp_lab.broker.broker_socket_from_environment", return_value=Path("/run/mcp-lab/broker.sock")),
             patch("mcp_lab.broker.BrokerClient", FakeBroker),
+            patch("mcp_lab.beads.owner_of", return_value="agent") as owner,
             patch("mcp_lab.delivery._save") as save,
         ):
             first = delivery.publish_local_run(
@@ -225,6 +229,13 @@ class DeliveryLocalPublishTests(unittest.TestCase):
             second = delivery.publish_local_run(
                 run_id, confirmed=True, require_beads_attempt=attempt_id,
             )
+            for change in (
+                {"workspace_id": "other"}, {"status": "pending"}, {"commit_sha": "not-a-sha"},
+                {"tree_sha": "c" * 40}, {"conflicts_checked": False}, {"branch": "unrelated"},
+            ):
+                with self.subTest(change=change), patch.dict(run["local_publication"], change):
+                    with self.assertRaisesRegex(ValueError, "different local publication receipt"):
+                        delivery.publish_local_run(run_id, confirmed=True, require_beads_attempt=attempt_id)
 
         self.assertTrue(first["changed"])
         self.assertFalse(second["changed"])
@@ -236,7 +247,10 @@ class DeliveryLocalPublishTests(unittest.TestCase):
         self.assertEqual(broker_calls[0]["attempt_id"], attempt_id)
         self.assertEqual(broker_calls[0]["patch_b64"], base64.b64encode(patch_bytes).decode("ascii"))
         self.assertTrue(broker_calls[0]["confirmed"])
-        self.assertEqual(read_patch.call_count, 2)
+        self.assertEqual(broker_calls[1]["expected_commit"], commit)
+        self.assertNotIn("patch_b64", broker_calls[1])
+        read_patch.assert_called_once()
+        owner.assert_called_once()
         save.assert_called_once()
 
 
@@ -251,6 +265,8 @@ class DeliveryLocalPublishTests(unittest.TestCase):
             "workspace_id": "workspace-1",
             "base_commit": base_commit,
             "beads_attempt": "lease-1",
+            "beads_principal": "agent",
+            "beads_task": "local-1",
             "attempts": [{"id": attempt_id, "verified_tree": tree}],
             "review": {"decision": "approved", "verified_tree": tree, "summary": "approved"},
         }
@@ -286,6 +302,7 @@ class DeliveryLocalPublishTests(unittest.TestCase):
                 patch.object(delivery, "_save") as save,
                 patch("mcp_lab.broker.broker_socket_from_environment", return_value=Path("/run/mcp-lab/broker.sock")),
                 patch("mcp_lab.broker.BrokerClient") as broker_client,
+                patch("mcp_lab.beads.owner_of", return_value="agent"),
             ):
                 broker_client.return_value.call.return_value = broker_result
                 result = delivery.publish_local_run(
@@ -342,6 +359,47 @@ class DeliveryLocalPublishTests(unittest.TestCase):
 
         broker_client.assert_not_called()
         scratch.assert_not_called()
+
+    def test_first_publication_rechecks_owner_outcome_and_current_destination(self):
+        run = {
+            "status": "verified",
+            "workspace_id": "workspace-1",
+            "base_commit": "d" * 40,
+            "beads_attempt": "lease-1",
+            "beads_principal": "agent",
+            "beads_task": "local-1",
+            "attempts": [{"id": "b" * 32, "verified_tree": "c" * 40}],
+            "review": {"decision": "approved", "verified_tree": "c" * 40},
+        }
+
+        @contextmanager
+        def locked(_run_id):
+            yield Path("/tmp/mcp-lab-local-publish-test"), run
+
+        with (
+            patch.object(delivery, "_locked_run", locked),
+            patch.object(delivery, "_workflow_scratch"),
+            patch.object(delivery, "_snapshot", return_value=(None, None, None, "c" * 40)),
+            patch.object(delivery, "_read_patch", return_value=b"fixture"),
+            patch("mcp_lab.broker.broker_socket_from_environment", return_value=Path("broker.sock")),
+            patch("mcp_lab.broker.BrokerClient") as broker,
+            patch("mcp_lab.beads.owner_of") as owner,
+            patch("mcp_lab.projects.projects_for_workspace") as projects,
+        ):
+            for fields, current_owner, bindings, reason in (
+                ({"beads_outcome": {"task_id": "local-1"}}, "agent", [], "finished"),
+                ({}, "other-agent", [], "ownership transferred"),
+                ({}, None, [], "ownership transferred"),
+                ({}, "agent", [SimpleNamespace(repository="owner/project")], "GitHub repository"),
+                ({"mcp_workflow": {"destination": ["owner/project", "main"]}}, "agent", [], "GitHub repository"),
+                ({"project_id": "missing"}, "agent", [], "project binding"),
+            ):
+                with self.subTest(reason=reason, fields=fields), patch.dict(run, fields):
+                    projects.return_value = bindings
+                    owner.return_value = current_owner
+                    with self.assertRaisesRegex(ValueError, reason):
+                        delivery.publish_local_run("a" * 32, confirmed=True, require_beads_attempt="lease-1")
+            broker.assert_not_called()
 
     def test_publish_local_requires_explicit_confirmation(self):
         with self.assertRaisesRegex(ValueError, "explicit confirmation"):

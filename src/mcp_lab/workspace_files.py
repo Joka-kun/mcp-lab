@@ -16,7 +16,10 @@ from mcp_lab.state import StateBusy, private_state_dir, resolve_workspace
 _MAX_FILE_BYTES = 256 * 1024
 _MAX_STATUS_ENTRIES = 500
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-_PROTECTED_DIRS = {".git", ".beads", ".state", ".mcp-lab", ".ssh", ".aws", ".azure", ".kube"}
+_PROTECTED_DIRS = {
+    ".git", ".beads", ".state", ".mcp-lab", ".ssh", ".aws", ".azure", ".kube",
+    "credentials", "secrets",
+}
 _SECRET_NAMES = {
     ".env", ".envrc", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
     "credentials.json", "secrets.json", "id_rsa", "id_ed25519", "known_hosts",
@@ -92,8 +95,8 @@ def _safe_relative_path(value: str) -> tuple[str, ...]:
     path = PurePosixPath(value)
     if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
         raise WorkspaceFileError("path must stay inside the selected workspace")
-    if any(part in _PROTECTED_DIRS for part in path.parts):
-        raise WorkspaceFileError("workspace metadata and control directories are not readable")
+    if any(part.casefold() in _PROTECTED_DIRS for part in path.parts):
+        raise WorkspaceFileError("workspace metadata, control and credential directories are not readable")
     name = path.name.casefold()
     if name in _SECRET_NAMES or (name.startswith(".env.") and name not in {".env.example", ".env.sample", ".env.template"}):
         raise WorkspaceFileError("credential and environment files are not readable")

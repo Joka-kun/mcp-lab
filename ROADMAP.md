@@ -44,6 +44,19 @@ private operator journal holds deployment receipts and rollback details.
   and drop the redundant per-cycle budget cache.
 - [x] Run local CI `all` once against a single SHA-stamped Compose build;
   check both lifecycle scripts and tag only the tested image ID.
+- [x] Keep local Beads completion tied to the exact reviewed artifact and
+  preserve review evidence after the task is closed.
+- [x] Guard sensitive file directories and require the full MCP profile
+  before persisting a Git merge plan.
+- [x] Qualify local CI only for the published head on its sole approved base
+  with at least one successful test.
+- [x] Keep local publication retries read-only, preserve exact branch names
+  and verify the resulting local merge ref before reporting success.
+- [x] Retain the newest candidate through temporary admission refusals and
+  Beads readiness changes; preserve already generated patches on retry and
+  never return the previous verified result for a different submission.
+- [x] Keep store migration reversible through SQLite and filesystem failures;
+  preserve live migration receipts and reject incompatible registry restores.
 
 - [x] Avoid scanning all workflow history for a candidate queue watermark
   when recent events suffice, without changing existing cursors or schema.

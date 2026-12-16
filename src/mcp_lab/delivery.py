@@ -491,6 +491,7 @@ def publish_local_run(
     if confirmed is not True:
         raise ValueError("local Git publication requires explicit confirmation")
     from mcp_lab.broker import BrokerClient, broker_socket_from_environment
+    from mcp_lab.projects import projects_for_workspace
 
     socket_path = broker_socket_from_environment()
     if socket_path is None:
@@ -503,13 +504,12 @@ def publish_local_run(
             raise ValueError("only a verified run can be published locally")
         if run.get("delivery"):
             raise ValueError("GitHub publication has already started for this run")
-        project_id = run.get("project_id")
-        if project_id:
-            from mcp_lab.projects import get_project
-
-            project = get_project(project_id)
-            if project.repository:
-                raise ValueError("local branch publication is only available when no GitHub repository is bound")
+        # A GitHub project can be attached after a workspace-only claim.
+        projects = projects_for_workspace(run["workspace_id"])
+        if run.get("project_id") and not any(p.id == run["project_id"] for p in projects):
+            raise ValueError("the run's project binding no longer matches this workspace")
+        if (run.get("mcp_workflow") or {}).get("destination") is not None or any(p.repository for p in projects):
+            raise ValueError("local branch publication is only available when no GitHub repository is bound")
         review = run.get("review") or {}
         if review.get("decision") != "approved":
             raise ValueError("independent review must approve the candidate before local publication")
@@ -523,15 +523,40 @@ def publish_local_run(
             raise ValueError("verified attempt ID is missing or invalid")
         if not isinstance(expected_tree, str) or review.get("verified_tree") != expected_tree:
             raise ValueError("review does not cover the current verified tree")
+        branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
+        identity = {
+            "workspace_id": run["workspace_id"],
+            "attempt_id": attempt_id,
+            "branch": branch,
+            "base_commit": run["base_commit"],
+            "tree_sha": expected_tree,
+        }
+
+        def matches_publication(record: Any) -> bool:
+            return (
+                isinstance(record, dict)
+                and all(record.get(key) == value for key, value in identity.items())
+                and record.get("worktree_modified") is False
+                and record.get("index_modified") is False
+                and record.get("conflicts_checked") is True
+                and isinstance(record.get("commit_sha"), str)
+                and len(record["commit_sha"]) == len(expected_tree)
+                and re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", record["commit_sha"]) is not None
+            )
+
         previous = run.get("local_publication")
-        if previous is not None and previous.get("attempt_id") != attempt_id:
-            raise ValueError("this run already has a local publication receipt for a different attempt")
+        if previous is None and run.get("beads_outcome") is not None:
+            raise ValueError("task run is finished; cannot add a local publication to its recorded outcome")
+        if previous is not None:
+            if isinstance(previous, dict) and previous.get("attempt_id") != attempt_id:
+                raise ValueError("this run already has a local publication receipt for a different attempt")
+            if not matches_publication(previous) or previous.get("status") != "published":
+                raise ValueError("this run already has a different local publication receipt")
 
         with _workflow_scratch(directory) as stage:
             _, _, patch_path, tree = _snapshot(directory, stage, run)
             if tree != expected_tree:
                 raise ValueError("candidate tree changed after independent review")
-            patch = _read_patch(patch_path)
             request = {
                 "operation": "workspace.git.publish",
                 "workspace_id": run["workspace_id"],
@@ -539,41 +564,29 @@ def publish_local_run(
                 "attempt_id": attempt_id,
                 "base_commit": run["base_commit"],
                 "verified_tree": tree,
-                "patch_b64": base64.b64encode(patch).decode("ascii"),
                 "confirmed": True,
             }
+            if previous is None:
+                request["patch_b64"] = base64.b64encode(_read_patch(patch_path)).decode("ascii")
+                if require_beads_attempt is not None:
+                    from mcp_lab.developer import _require_native_owner
+
+                    # The stored attempt can outlive a native Beads reassignment.
+                    principal = run.get("beads_principal")
+                    if not principal or not run.get("beads_task"):
+                        raise ValueError("local publication requires the current Beads task owner")
+                    _require_native_owner(run, principal)
+            else:
+                # A recorded publication is verification-only. Never send a
+                # patch that an older broker could use to recreate a deleted ref.
+                request["expected_commit"] = previous["commit_sha"]
             result = BrokerClient(socket_path, timeout=90.0).call(request)
 
-        branch = f"mcp-lab/run-{run_id}-attempt-{attempt_id}"
-        if (
-            not isinstance(result, dict)
-            or result.get("status") not in {"created", "existing"}
-            or result.get("workspace_id") != run["workspace_id"]
-            or result.get("attempt_id") != attempt_id
-            or result.get("branch") != branch
-            or result.get("base_commit") != run["base_commit"]
-            or result.get("tree_sha") != expected_tree
-            or result.get("worktree_modified") is not False
-            or result.get("index_modified") is not False
-            or result.get("conflicts_checked") is not True
-            or not isinstance(result.get("commit_sha"), str)
-            or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", result["commit_sha"])
-        ):
+        if not matches_publication(result) or result.get("status") not in ("created", "existing"):
             raise ValueError("host broker returned an invalid local publication receipt")
 
         if previous is not None:
-            same_publication = (
-                previous.get("workspace_id") == run["workspace_id"]
-                and previous.get("attempt_id") == attempt_id
-                and previous.get("branch") == branch
-                and previous.get("commit_sha") == result["commit_sha"]
-                and previous.get("base_commit") == run["base_commit"]
-                and previous.get("tree_sha") == expected_tree
-                and previous.get("worktree_modified") is False
-                and previous.get("index_modified") is False
-                and previous.get("conflicts_checked") is True
-            )
-            if not same_publication:
+            if result["status"] != "existing" or result["commit_sha"] != previous["commit_sha"]:
                 raise ValueError("this run already has a different local publication receipt")
             return {
                 "run_id": run_id,
@@ -585,12 +598,8 @@ def publish_local_run(
         timestamp = time.time()
         receipt = {
             "status": "published",
-            "workspace_id": run["workspace_id"],
-            "attempt_id": attempt_id,
-            "branch": branch,
+            **identity,
             "commit_sha": result["commit_sha"],
-            "base_commit": run["base_commit"],
-            "tree_sha": expected_tree,
             "published_at": timestamp,
             "confirmed_at": timestamp,
             "worktree_modified": False,

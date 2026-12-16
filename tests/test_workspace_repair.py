@@ -50,6 +50,22 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(projects.get_project(self.project.id).path, str(self.new))
         self.assertEqual(state.get_workspace(self.wid).name, "Example")
 
+    def test_restore_checks_the_current_workspace_path_after_a_move(self):
+        from mcp_lab import backup, store_migration
+
+        (self.old / ".beads" / "embeddeddolt").mkdir(parents=True)
+        (self.old / ".beads" / "config.yaml").write_text("issue-prefix: demo\n")
+        plan = store_migration.preview(self.wid)
+        store_migration.migrate(self.wid, plan["preview_sha256"], confirm=True)
+        before = backup.create_backup()
+        project_git.move_project(self.wid, str(self.new), confirm=True)
+        after = backup.create_backup()
+        with self.assertRaisesRegex(ValueError, "migration receipt"):
+            backup.restore_backup(before)
+        backup.restore_backup(after)
+        self.assertEqual(state.resolve_workspace(self.wid)[1], self.new)
+        self.assertIsNotNone(store_migration.receipt(self.wid))
+
     def test_cli_preview_then_confirm(self):
         from contextlib import redirect_stdout
         from io import StringIO
