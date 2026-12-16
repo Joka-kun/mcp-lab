@@ -3285,8 +3285,6 @@ mod host_frame_tests {
         }
         let frame = read_host_frame(Cursor::new(b"{\"ok\":true}\nignored")).unwrap();
         assert_eq!(parse_reply(&frame).unwrap(), json!({"ok": true}));
-        assert!(
-            parse_reply(&read_host_frame(Cursor::new(b"{\"ok\":true}")).unwrap()).is_err()
-        );
+        assert!(parse_reply(&read_host_frame(Cursor::new(b"{\"ok\":true}")).unwrap()).is_err());
     }
 }
