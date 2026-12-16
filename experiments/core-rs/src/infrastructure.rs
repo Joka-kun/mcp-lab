@@ -10,7 +10,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -139,24 +139,20 @@ fn exchange(path: &str, payload: &Value, timeout: Duration) -> Result<Value, Hos
     stream
         .flush()
         .map_err(|_| HostError("host unavailable, check state before retrying"))?;
-    let mut response = Vec::new();
-    let mut byte = [0; 1];
-    loop {
-        match stream.read(&mut byte) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                response.push(byte[0]);
-                if byte[0] == b'\n' {
-                    break;
-                }
-                if response.len() > REPLY_LIMIT {
-                    return Err(HostError("invalid or oversized host response"));
-                }
-            }
-        }
-    }
+    let response = read_host_frame(&mut stream)?;
     let _ = stream.shutdown(Shutdown::Both);
     parse_reply(&response)
+}
+
+fn read_host_frame(reader: impl Read) -> Result<Vec<u8>, HostError> {
+    let mut response = Vec::new();
+    let _ = BufReader::new(reader)
+        .take((REPLY_LIMIT + 1) as u64)
+        .read_until(b'\n', &mut response);
+    if response.len() > REPLY_LIMIT && !response.ends_with(b"\n") {
+        return Err(HostError("invalid or oversized host response"));
+    }
+    Ok(response)
 }
 
 fn parse_reply(response: &[u8]) -> Result<Value, HostError> {
@@ -3252,4 +3248,45 @@ fn exact_route_present(stdout: &str, destination: &str) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+#[cfg(test)]
+mod host_frame_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn buffered_frame_preserves_boundaries_and_errors() {
+        for size in [
+            0,
+            1,
+            8191,
+            8192,
+            8193,
+            REPLY_LIMIT - 1,
+            REPLY_LIMIT,
+            REPLY_LIMIT + 1,
+        ] {
+            for newline in [false, true] {
+                let mut input = vec![b'x'; size];
+                if newline {
+                    input.push(b'\n');
+                    input.extend_from_slice(b"trailing");
+                }
+                let actual = read_host_frame(Cursor::new(&input));
+                if size > REPLY_LIMIT {
+                    assert_eq!(actual.unwrap_err().0, "invalid or oversized host response");
+                } else {
+                    let frame = actual.unwrap();
+                    assert_eq!(frame.len(), size + usize::from(newline));
+                    assert_eq!(frame.ends_with(b"\n"), newline);
+                }
+            }
+        }
+        let frame = read_host_frame(Cursor::new(b"{\"ok\":true}\nignored")).unwrap();
+        assert_eq!(parse_reply(&frame).unwrap(), json!({"ok": true}));
+        assert!(
+            parse_reply(&read_host_frame(Cursor::new(b"{\"ok\":true}")).unwrap()).is_err()
+        );
+    }
 }
