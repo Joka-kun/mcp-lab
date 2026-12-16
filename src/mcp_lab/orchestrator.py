@@ -1273,14 +1273,6 @@ def _run_budgets(run: dict[str, Any]) -> tuple[int, float]:
     return memory, cpus
 
 
-def _budgets_for(run_id: str) -> tuple[int, float]:
-    """Load both budgets from the same run record."""
-    try:
-        return _run_budgets(run_store.load(Path("runs") / run_id))
-    except (OSError, ValueError, RuntimeError):
-        return RUN_MEMORY_BYTES, float(RUN_CPUS)
-
-
 def _broker_hard_limits(snapshot: dict[str, Any] | None) -> tuple[float, int, int] | None:
     if not isinstance(snapshot, dict) or snapshot.get("status") != "ok":
         return None
@@ -1362,8 +1354,8 @@ def work_queue(
     effective concurrency is recomputed from a resource report every
     dispatch cycle, so capacity grows and shrinks without restarting the
     coordinator. A run that does not fit is skipped without blocking the
-    queue behind it and regains deferred priority on the next cycles, so
-    large runs are neither blocked nor starved. The coordinator keeps a
+    queue behind it and regains deferred priority on the next cycles when
+    its requested resources become available. The coordinator keeps a
     reservation ledger of running and starting runs: CPU quota is static;
     memory and disk reservations expire when fresh reports reflect usage.
     Individual CPU, memory and timeout budgets are passed to each worker
@@ -1417,11 +1409,11 @@ def work_queue(
             print(f"worker: {exc}; waiting for the maintenance barrier", file=sys.stderr)
         time.sleep(_BUSY_RETRY_SECONDS)
 
-    def _queue_scan() -> tuple[str | None, Iterator[str]]:
+    def _queue_scan() -> tuple[dict[str, Any] | None, Iterator[dict[str, Any]]]:
         """Take the recoverable queue scan, retrying through a busy barrier."""
         while True:
             try:
-                remaining = iter(run_store.recoverable_ids())
+                remaining = iter(run_store.recoverable_runs())
                 return next(remaining, None), remaining
             except StateBusy as exc:
                 _await_barrier(exc)
@@ -1431,14 +1423,6 @@ def work_queue(
         while True:
             try:
                 return probe()
-            except StateBusy as exc:
-                _await_barrier(exc)
-
-    def _run_budgets(run_id: str) -> tuple[int, float]:
-        """Read one run's resource budgets, retrying through a busy barrier."""
-        while True:
-            try:
-                return _budgets_for(run_id)
             except StateBusy as exc:
                 _await_barrier(exc)
 
@@ -1469,9 +1453,11 @@ def work_queue(
             completions.put((run_id, outcome))
 
     failed = 0
-    scan: Iterator[str] | None = None
+    scan: Iterator[dict[str, Any]] | None = None
     scan_done = False
-    deferred: OrderedDict[str, None] = OrderedDict()  # skipped runs regain priority next cycle
+    # Budgets belong to the immutable submission. Keep just the pair for
+    # deferred IDs. Admission limits and actual run status are still rechecked.
+    deferred: OrderedDict[str, tuple[int, float]] = OrderedDict()
     next_admission = 0.0
     busy_cycle = False  # a busy maintenance barrier ended this cycle early
     try:
@@ -1496,9 +1482,7 @@ def work_queue(
                     first, remaining = _queue_scan()
                     if first is None and admit is not None and time.monotonic() >= next_admission:
                         try:
-                            admitted = admit()
-                            if admitted is not None:
-                                first = admitted["id"]
+                            first = admit()
                         except StateBusy as exc:
                             _await_barrier(exc)
                         except (OSError, ValueError, RuntimeError) as exc:
@@ -1571,7 +1555,7 @@ def work_queue(
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
-                    skipped: OrderedDict[str, None] = OrderedDict()
+                    skipped: OrderedDict[str, tuple[int, float]] = OrderedDict()
                     while not stopping:
                         # No profile can fit. Leave the paged scan positioned
                         # for refill instead of reading every waiting budget.
@@ -1580,12 +1564,11 @@ def work_queue(
                         if exhausted and (active or hard_limits is None):
                             break
                         if deferred:
-                            # Skipped runs regain priority before new ones,
-                            # so large runs are not starved by small ones.
-                            run_id, _ = deferred.popitem(last=False)
+                            # Try previously skipped runs before the next page.
+                            run_id, budgets = deferred.popitem(last=False)
                         elif scan is not None:
                             try:
-                                run_id = next(scan)
+                                request = next(scan)
                             except StateBusy as exc:
                                 # The queue scan is unreadable while another
                                 # process holds the barrier: retry this cycle,
@@ -1598,11 +1581,13 @@ def work_queue(
                                 scan = None
                                 scan_done = True
                                 break
+                            run_id = request["id"]
+                            if run_id in skipped or run_id in active or run_id in rejected:
+                                continue
+                            budgets = _run_budgets(request)
                         else:
                             break
-                        if run_id in skipped or run_id in active or run_id in rejected:
-                            continue
-                        budget, cpus = _run_budgets(run_id)
+                        budget, cpus = budgets
                         if _impossible_budget(hard_limits, budget, cpus) is not None:
                             try:
                                 if _fail_impossible_queued(run_id):
@@ -1621,7 +1606,7 @@ def work_queue(
                                 print(f"{run_id}: {exc}", file=sys.stderr)
                             # Stale/unknown limits or a busy run: never bypass
                             # the normal host and Broker admission gates.
-                            skipped[run_id] = None
+                            skipped[run_id] = budgets
                             continue
                         if not exhausted and cpu >= cpus and memory >= budget:
                             active[run_id] = (
@@ -1639,7 +1624,7 @@ def work_queue(
                             thread.start()
                         else:
                             # Skip without blocking the queue behind it.
-                            skipped[run_id] = None
+                            skipped[run_id] = budgets
                             # A completion can make this profile fit. Refresh
                             # before walking a long tail against stale budgets.
                             if not completions.empty():
