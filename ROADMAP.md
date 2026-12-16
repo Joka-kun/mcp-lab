@@ -18,6 +18,8 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Add Beads 1.4.0 to the trusted Linux version catalog for opt-in staging.
+  Keep 1.3.4 as the default until the operator qualifies the one-way store migration.
 - [x] Pin uv 0.13.16 for source installs, Docker, CI and releases without changing `uv.lock`.
 - [x] Reject unknown `dev_claim` arguments before claiming a task or recording a run.
 - [x] Continue verified and other runs from their original Beads issue,
@@ -96,6 +98,8 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Compare exact candidate changes with committed HEAD and requeue an
   eligible stale candidate on the same Bead. Keep previous approvals historical
   and require verification and review on the new base.
+- [x] Refuse automatic Compose rollback before moving state or starting the
+  baseline when private Beads stores or migration receipts are not backed up.
 
 ## Next qualification
 
@@ -104,6 +108,8 @@ private operator journal holds deployment receipts and rollback details.
 - Exercise real cross-chat interruptions and recovery over a shared transport.
 - Qualify mixed-language workloads and resource limits on additional hosts.
 - Rehearse a full backup restore on a separate machine.
+- Rehearse guarded Compose rollback with private Beads stores on a separate
+  deployment.
 - Qualify additional operating systems before claiming platform support.
 - Keep owner-only update permissions and recovery checks covered in deployment
   rehearsals.
