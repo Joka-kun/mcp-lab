@@ -214,6 +214,12 @@ fn normalized_excerpt(text: &str) -> String {
     excerpt
 }
 
+// Valid UTF-8 logs can transfer their existing allocation to the parser.
+fn decode_log_tail(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
 fn read_log(directory: &Directory, name: &str, tail: bool) -> Option<String> {
     let mut file = directory.open_file(name, u64::MAX).ok()?;
     let info = file.metadata().ok()?;
@@ -227,11 +233,10 @@ fn read_log(directory: &Directory, name: &str, tail: bool) -> Option<String> {
     }
     let mut bytes = Vec::new();
     file.take(limit as u64).read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
     Some(if tail {
-        text.into_owned()
+        decode_log_tail(bytes)
     } else {
-        normalized_excerpt(&text)
+        normalized_excerpt(&String::from_utf8_lossy(&bytes))
     })
 }
 
@@ -368,6 +373,23 @@ pub(super) fn results(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_tail_reuses_valid_buffer_and_preserves_lossy_decoding() {
+        let bytes = "failure: Я🙂".as_bytes().to_vec();
+        let pointer = bytes.as_ptr();
+        let decoded = decode_log_tail(bytes);
+        assert_eq!(decoded, "failure: Я🙂");
+        assert_eq!(decoded.as_ptr(), pointer);
+        for bytes in [
+            vec![],
+            vec![0xff, b'a', 0xe2, 0x82],
+            vec![0xf0, 0x28, 0x8c, 0xbc],
+        ] {
+            let expected = String::from_utf8_lossy(&bytes).into_owned();
+            assert_eq!(decode_log_tail(bytes), expected);
+        }
+    }
 
     #[test]
     fn normalized_excerpt_matches_two_pass_reference() {
