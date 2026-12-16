@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import tempfile
 import time
 import uuid
@@ -136,48 +137,67 @@ def _scratch(parent: Path | None = None) -> Iterator[Path]:
         yield root
 
 
+def _branch_ref(branch: str) -> str:
+    return "HEAD" if branch == "HEAD" else f"refs/heads/{branch}"
+
+
 def _fetch_pair(
     scratch: Path,
     target_root: Path, target_branch: str,
     source_root: Path, source_branch: str,
 ) -> None:
-    target_format = _checked(target_root, "rev-parse", "--show-object-format").strip()
-    source_format = _checked(source_root, "rev-parse", "--show-object-format").strip()
-    if target_format not in {"sha1", "sha256"} or source_format not in {"sha1", "sha256"}:
+    # One local fetch per distinct repository, even for two branches of one project.
+    fetches: dict[Path, list[str]] = {}
+    for role, root, branch in (("target", target_root, target_branch), ("source", source_root, source_branch)):
+        fetches.setdefault(root, []).append(f"{_branch_ref(branch)}:refs/remotes/{role}/{branch}")
+    formats = {_checked(root, "rev-parse", "--show-object-format").strip() for root in fetches}
+    if formats - {"sha1", "sha256"}:
         raise ProjectGitError("Git repository has an unknown object format")
-    if target_format != source_format:
+    if len(formats) != 1:
         raise ProjectGitError("Git repositories use different object formats")
-    _checked(scratch, "init", "-q", "-b", "result", f"--object-format={target_format}")
-    _checked(scratch, "remote", "add", "target", str(target_root))
-    _checked(scratch, "remote", "add", "source", str(source_root))
-    target_ref = "HEAD" if target_branch == "HEAD" else f"refs/heads/{target_branch}"
-    source_ref = "HEAD" if source_branch == "HEAD" else f"refs/heads/{source_branch}"
-    _checked(scratch, "fetch", "-q", "--no-tags", "target",
-             f"{target_ref}:refs/remotes/target/{target_branch}")
-    _checked(scratch, "fetch", "-q", "--no-tags", "source",
-             f"{source_ref}:refs/remotes/source/{source_branch}")
+    (object_format,) = formats
+    _checked(scratch, "init", "-q", "-b", "result", f"--object-format={object_format}")
+    for root, refspecs in fetches.items():
+        _checked(scratch, "fetch", "-q", "--no-tags", "--no-write-fetch-head", str(root), *refspecs)
 
 
-def _head(root: Path, branch: str) -> str:
-    return _sha(_checked(root, "rev-parse", f"refs/heads/{branch}"))
+def _revision_pair(scratch: Path, target: str, source: str) -> tuple[str, str]:
+    ids = _checked(scratch, "rev-parse", target, source).splitlines()
+    if len(ids) != 2:
+        raise ProjectGitError("Git did not return both object IDs")
+    return _sha(ids[0]), _sha(ids[1])
+
+
+def _merge_base(scratch: Path, target_ref: str, source_ref: str) -> str | None:
+    base = _git(scratch, "merge-base", target_ref, source_ref)
+    if base.returncode not in (0, 1) or base.stdout_truncated or base.stderr_truncated:
+        raise ProjectGitError("Git merge-base failed or returned incomplete output")
+    return _sha(base.stdout) if base.returncode == 0 else None
 
 
 def inspect_source(workspace_id: str) -> dict[str, Any]:
     """Return bounded read-only facts about one registered Git project."""
     workspace_id, root = _repository(workspace_id)
-    head = _sha(_checked(root, "rev-parse", "HEAD"))
-    branch_name = _checked(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    facts = _checked(
+        root, "rev-parse", "--show-object-format", "HEAD", "--abbrev-ref", "HEAD",
+    ).removesuffix("\n").split("\n")
+    if len(facts) != 3:
+        raise ProjectGitError("Git did not return repository metadata")
+    object_format, revision, branch_name = facts
+    head = _sha(revision)
     branch = None if branch_name == "HEAD" else branch_name
-    status = _checked(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    status = _checked(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
     dirty = bool(status)
-    commits = _checked(root, "rev-list", "--count", "HEAD").strip()
-    roots = _checked(root, "rev-list", "--max-parents=0", "HEAD").split()
-    object_format = _checked(root, "rev-parse", "--show-object-format").strip()
-    size = sum(
-        path.stat().st_size
-        for path in (root / ".git").rglob("*")
-        if path.is_file() and not path.is_symlink()
-    )
+    commits = _checked(root, "rev-list", "--count", head).strip()
+    roots = _checked(root, "rev-list", "--max-parents=0", head).split()
+    size = 0
+    for path in (root / ".git").rglob("*"):
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(metadata.st_mode):
+            size += metadata.st_size
     return {
         "workspace_id": workspace_id,
         "path": str(root),
@@ -293,17 +313,14 @@ def compare_repositories(
         _fetch_pair(scratch, target_root, target_branch, source_root, source_branch)
         target_ref = f"refs/remotes/target/{target_branch}"
         source_ref = f"refs/remotes/source/{source_branch}"
-        base = _git(scratch, "merge-base", target_ref, source_ref)
-        merge_base = base.stdout.strip() or None
-        counts = _git(scratch, "rev-list", "--left-right", "--count", f"{target_ref}...{source_ref}")
-        ahead, behind = (0, 0)
-        if counts.stdout.strip():
-            parts = counts.stdout.split()
-            ahead, behind = int(parts[0]), int(parts[1])
-        differences = _git(scratch, "diff", "--name-status", target_ref, source_ref)
-        files = [line.split("\t") for line in differences.stdout.splitlines() if line.strip()]
-        target_tree = _checked(scratch, "rev-parse", f"{target_ref}^{{tree}}").strip()
-        source_tree = _checked(scratch, "rev-parse", f"{source_ref}^{{tree}}").strip()
+        merge_base = _merge_base(scratch, target_ref, source_ref)
+        counts = _checked(scratch, "rev-list", "--left-right", "--count", f"{target_ref}...{source_ref}").split()
+        if len(counts) != 2 or not all(count.isdecimal() for count in counts):
+            raise ProjectGitError("Git did not return both revision counts")
+        ahead, behind = map(int, counts)
+        differences = _checked(scratch, "diff", "--name-status", target_ref, source_ref)
+        files = [line.split("\t") for line in differences.splitlines() if line.strip()]
+        target_tree, source_tree = _revision_pair(scratch, f"{target_ref}^{{tree}}", f"{source_ref}^{{tree}}")
         target_roots = _checked(scratch, "rev-list", "--max-parents=0", target_ref).split()
         source_roots = _checked(scratch, "rev-list", "--max-parents=0", source_ref).split()
     shared_roots = sorted(set(target_roots) & set(source_roots))
@@ -335,13 +352,9 @@ def _compute_merge(
 ) -> dict[str, Any]:
     target_ref = f"refs/remotes/target/{target_branch}"
     source_ref = f"refs/remotes/source/{source_branch}"
-    if (_sha(_checked(scratch, "rev-parse", target_ref)) != target_head
-            or _sha(_checked(scratch, "rev-parse", source_ref)) != source_head):
+    if _revision_pair(scratch, target_ref, source_ref) != (target_head, source_head):
         raise ProjectGitError("fetched Git refs changed during merge preparation")
-    base = _git(scratch, "merge-base", target_ref, source_ref)
-    if base.returncode not in (0, 1) or base.stdout_truncated or base.stderr_truncated:
-        raise ProjectGitError("Git merge-base failed or returned incomplete output")
-    merge_base = _sha(base.stdout) if base.returncode == 0 else None
+    merge_base = _merge_base(scratch, target_ref, source_ref)
     merge_ref = source_ref
     if destination:
         index = scratch / "prefix.index"
@@ -437,12 +450,8 @@ def merge_preview(
     source_id, source_root = _repository(source_workspace_id)
     target_branch = _branch_name(target_branch, "target branch") if target_branch != "HEAD" else "HEAD"
     source_branch = _branch_name(source_branch, "source branch") if source_branch != "HEAD" else "HEAD"
-    target_head = _head(target_root, target_branch) if target_branch != "HEAD" else _sha(
-        _checked(target_root, "rev-parse", "HEAD")
-    )
-    source_head = _head(source_root, source_branch) if source_branch != "HEAD" else _sha(
-        _checked(source_root, "rev-parse", "HEAD")
-    )
+    target_head = _sha(_checked(target_root, "rev-parse", _branch_ref(target_branch)))
+    source_head = _sha(_checked(source_root, "rev-parse", _branch_ref(source_branch)))
     with _scratch() as scratch:
         _fetch_pair(scratch, target_root, target_branch, source_root, source_branch)
         computed = _compute_merge(
@@ -533,19 +542,6 @@ def merge_apply(plan_id: str, *, confirmed: bool = False) -> dict[str, Any]:
     return {"plan_id": plan_id, "status": receipt["status"], "receipt": receipt}
 
 
-def _workspace_id_for(path: Path) -> str:
-    from mcp_lab.state import list_workspaces
-
-    for workspace in list_workspaces():
-        if workspace.path == str(path):
-            return workspace.id
-    raise ProjectGitError("imported workspace is not registered")
-
-
-def _is_git_root(path: Path) -> bool:
-    return (path / ".git").is_dir()
-
-
 def _root_commit(root: Path) -> str | None:
     result = _git(root, "rev-list", "--max-parents=0", "HEAD")
     shas = result.stdout.split()
@@ -557,8 +553,8 @@ def import_repository(
     branch: str | None = None, confirm: bool = False,
 ) -> dict[str, Any]:
     """Clone a Git repository into the managed catalog and register it idempotently."""
-    from mcp_lab.projects import _catalog_contains, _catalog_root, attach_project
-    from mcp_lab.state import _canonical_workspace_path, _validate_name
+    from mcp_lab.projects import _catalog_contains, _catalog_root, _is_catalog_git_root, attach_project
+    from mcp_lab.state import _validate_name
 
     if confirm is not True:
         raise ProjectGitError("project import requires explicit confirmation")
@@ -569,47 +565,34 @@ def import_repository(
         target = catalog / target
     if not _catalog_contains(target, catalog):
         raise ProjectGitError("import destination must be inside the project catalog")
-    if _is_git_root(target):
-        source_path = Path(source)
+    source_path = Path(source)
+    if _is_catalog_git_root(target):
         target_root = _root_commit(target)
         if source_path.is_dir():
-            if target_root and target_root == _root_commit(source_path):
-                workspace = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
-                return {"status": "existing", "workspace_id": workspace.id, "path": str(target)}
-        elif target_root:
-            # A URL source has no local directory to compare; verify the
-            # destination's origin remote corresponds to the source URL so a
-            # foreign repository is never accepted as "existing".
-            try:
-                origin = _git(target, "remote", "get-url", "origin").stdout.strip()
-            except ProjectGitError:
-                origin = ""
-            if origin and origin.rstrip("/") == source.rstrip("/"):
-                workspace = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
-                return {"status": "existing", "workspace_id": workspace.id, "path": str(target)}
+            matches = target_root == _root_commit(source_path)
+        else:
+            # A URL source must match the existing clone's origin.
+            origin = _git(target, "remote", "get-url", "origin")
+            url = origin.stdout.strip()
+            matches = origin.returncode == 0 and bool(url) and url.rstrip("/") == source.rstrip("/")
+        if not target_root or not matches:
             raise ProjectGitError("import destination already holds a different repository")
-        raise ProjectGitError("import destination already holds a different repository")
-    if target.exists():
-        raise ProjectGitError("import destination exists and is not a Git repository")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    arguments = ["clone", "--no-single-branch"]
-    if branch:
-        arguments += ["--branch", _branch_name(branch, "branch")]
-    arguments += [source, str(target)]
-    _checked(target.parent, *arguments)
-    target = _canonical_workspace_path(target)
-    imported_root = _root_commit(target)
-    source_path = Path(source)
-    if source_path.is_dir():
-        # A local source is compared by root commit; a URL source has no local
-        # directory to compare against, so the clone itself is the evidence.
-        if _root_commit(source_path) != imported_root:
+        result = {"status": "existing"}
+    else:
+        if target.exists():
+            raise ProjectGitError("import destination exists and is not a Git repository")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        arguments = ["clone", "--no-single-branch"]
+        if branch:
+            arguments += ["--branch", _branch_name(branch, "branch")]
+        _checked(target.parent, *arguments, "--", source, str(target))
+        target = _canonical_workspace_path(target)
+        imported_root = _root_commit(target)
+        if source_path.is_dir() and _root_commit(source_path) != imported_root:
             raise ProjectGitError("imported history does not match the source repository")
-    attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
-    return {
-        "status": "imported", "workspace_id": _workspace_id_for(target), "path": str(target),
-        "root_commit": imported_root, "source": source,
-    }
+        result = {"status": "imported", "root_commit": imported_root, "source": source}
+    project = attach_project(name, path=target, repository=None, remote=None, catalog_only=True)
+    return {**result, "workspace_id": project.workspace_id, "path": str(target)}
 
 
 def _relocation_target(db: sqlite3.Connection, workspace_id: str, destination: str):
