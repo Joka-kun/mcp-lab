@@ -1,0 +1,48 @@
+name: Rust Core parity
+on:
+  push:
+    branches: [experiment/core-rs-workspace-list]
+  pull_request:
+    branches: [experiment/core-rs-workspace-list]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: core-rs-parity-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    name: Rust catalog vs Python oracles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.16"
+      - name: Install MCP Lab from the dependency lock
+        run: |
+          python -m pip install --disable-pip-version-check --no-input uv==0.13.16
+          uv sync --locked --no-dev
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Rust unit tests and release build
+        working-directory: experiments/core-rs
+        run: |
+          cargo test
+          cargo build --release
+      - name: Differential parity suite
+        working-directory: experiments/core-rs
+        env:
+          MCP_LAB_OPENSPEC_ARCHIVE: ${{ github.workspace }}/openspec-linux-x64.tar.gz
+        run: |
+          curl -sSL --fail --retry 3 \
+            https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz \
+            -o "$MCP_LAB_OPENSPEC_ARCHIVE"
+          python check.py
+          for oracle in check_*.py gen_project_unicode.py; do
+            python "$oracle"
+          done
