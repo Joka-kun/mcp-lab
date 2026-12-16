@@ -24,6 +24,8 @@ private operator journal holds deployment receipts and rollback details.
 - Qualify additional operating systems before claiming platform support.
 - Keep owner-only update permissions and recovery checks covered in deployment
   rehearsals.
+- Qualify the single Compose snapshot used by host `status` and `doctor`
+  on a live stack and with an unavailable daemon.
 
 ## Architecture commitments
 
