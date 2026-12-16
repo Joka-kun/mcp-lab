@@ -1393,6 +1393,30 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
 
     @server.tool()
     @_structured_errors
+    async def dev_rebase(
+        run_id: str, attempt_id: str, expected_base: str, expected_head: str,
+        expected_branch: str, expected_revision: Annotated[int, Field(strict=True, ge=0)],
+        expected_candidate_sha256: str, session_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Requeue the exact saved unpublished candidate on a clean descendant HEAD.
+
+        Use the current ownership attempt_id from dev_claim, not verification attempt.id.
+        Bind the base, observed branch and HEAD, checkpoint revision, and saved patch
+        digest. Conflicts and already-present candidates are refused. This queues fresh
+        verification on the same Bead; it does not review, publish or deploy.
+        """
+        require_write()
+        from mcp_lab import developer
+
+        with developer.session_scope(session_token):
+            return await to_thread.run_sync(
+                developer.rebase_work, run_id, attempt_id, expected_base, expected_head,
+                expected_branch, expected_revision, expected_candidate_sha256,
+                limiter=development_limiter,
+            )
+
+    @server.tool()
+    @_structured_errors
     async def dev_review(run_id: str, attempt_id: str, session_token: str | None = None) -> dict[str, Any]:
         """Review the verified tree using the ownership attempt_id from dev_claim. The verification attempt.id identifies evidence only."""
         require_write()

@@ -198,16 +198,21 @@ _READY_FILTER = """
     AND json_type(payload, '$.worker_image') = 'text'
     AND COALESCE(json_extract(payload, '$.dispatch_wait.retry_after'), 0) <= :cutoff
 """
+# One multi-path extract yields a JSON pair, preserving booleans and large
+# integers for the same budget validation as a full run. Never retain the
+# complete payload (request, patch history, etc.) in a queue page.
+_READY_COLUMNS = """rowid, id,
+    json_extract(payload, '$.resource_memory_bytes', '$.resource_cpus') AS budgets"""
 # Merge two ordered index ranges so LIMIT can stop without sorting the backlog.
 _READY_PAGE = f"""
-    SELECT rowid, id FROM workflow_runs WHERE status = 'queued' AND {_READY_FILTER}
+    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'queued' AND {_READY_FILTER}
     UNION ALL
-    SELECT rowid, id FROM workflow_runs WHERE status = 'running' AND {_READY_FILTER}
+    SELECT {_READY_COLUMNS} FROM workflow_runs WHERE status = 'running' AND {_READY_FILTER}
     ORDER BY rowid LIMIT :size
 """
 
 
-def recoverable_ids() -> Iterator[str]:
+def recoverable_runs() -> Iterator[dict[str, Any]]:
     """Page the queue without keeping a SQLite reader open during execution."""
     cutoff = int(time.time())
     after = 0
@@ -224,7 +229,8 @@ def recoverable_ids() -> Iterator[str]:
         if not page:
             break
         for row in page:
-            yield row["id"]
+            memory, cpus = json.loads(row["budgets"])
+            yield {"id": row["id"], "resource_memory_bytes": memory, "resource_cpus": cpus}
         after = page[-1]["rowid"]
         if len(page) < _READY_PAGE_SIZE:
             break

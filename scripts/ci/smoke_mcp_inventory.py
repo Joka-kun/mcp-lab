@@ -62,7 +62,7 @@ async def main() -> None:
                 "infrastructure_plan", "infrastructure_confirm",
                 "infrastructure_recovery", "infrastructure_execute",
                 "infrastructure_reconcile",
-                "dev_claim", "dev_handoff", "dev_submit_patch", "dev_review",
+                "dev_claim", "dev_handoff", "dev_submit_patch", "dev_review", "dev_rebase",
                 "dev_record_publication", "dev_publish_local", "dev_task_create", "dev_task_update",
                 "dev_task_dependency", "dev_task_complete", "openspec_create_change",
                 "openspec_write_artifact", "openspec_archive", "codebase_index",
@@ -81,6 +81,7 @@ async def main() -> None:
                 raise RuntimeError("lab_status failed over the canonical MCP endpoint")
             status = unwrap(status_result)
             expected_status = {
+                "mcp_interface_version": 15,
                 "core_status": "ready",
                 "state_status": "ready",
                 "developer_component_count": 4,

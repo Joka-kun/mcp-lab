@@ -49,6 +49,7 @@ Thumbs.db
 *.db
 .beads-credential-key
 .beads/proxieddb/
+/.beads.migrated-*/
 *.gate.lock*
 !tests/**/*.db
 
