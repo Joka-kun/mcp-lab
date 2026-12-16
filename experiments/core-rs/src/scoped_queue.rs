@@ -391,3 +391,37 @@ fn rejects_unscoped_or_unbounded_cursors() {
         }
     }
 }
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn unfinished_cursor_round_trips_with_view_key() {
+        let head = "c".repeat(40);
+        let scope = View::Unfinished.scope("w", &head);
+        let wire = WireCursor {
+            scope,
+            sequence: 7,
+            offset: 3,
+        };
+        let token = base64_url(&serde_json::to_vec(&wire).unwrap());
+        let decoded = decode_cursor(&token, scope).unwrap();
+        assert_eq!(decoded.sequence, Some(7));
+        assert_eq!(decoded.offset, 3);
+    }
+
+    #[test]
+    fn cross_view_cursor_is_rejected() {
+        let head = "d".repeat(40);
+        let unfinished = View::Unfinished.scope("w", &head);
+        let candidates = View::Candidates.scope("w", &head);
+        let wire = WireCursor {
+            scope: unfinished,
+            sequence: 0,
+            offset: 0,
+        };
+        let token = base64_url(&serde_json::to_vec(&wire).unwrap());
+        assert_eq!(decode_cursor(&token, candidates).unwrap_err(), BAD_SCOPE);
+    }
+}
