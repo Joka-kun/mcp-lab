@@ -144,26 +144,73 @@ class WorkflowContract(unittest.TestCase):
         self.assertTrue(value["isError"])
         self.assertIn(text, value["content"][0]["text"])
 
-    def full_legacy_import(self, base):
-        directory = base / "legacy-state"
-        env = state_env(base, directory)
-        with patch.dict(os.environ, env):
-            self.assertEqual(list_workspaces(), [])
-        database = directory / "state.sqlite3"
-        legacy = directory / "runs" / LEGACY
-        legacy.mkdir(parents=True, mode=0o700)
-        raw = b'{"id":"66666666666666666666666666666666","status":"cancelled","attempts":[]}'
-        (legacy / "run.json").write_bytes(raw)
-        with closing(sqlite3.connect(database)) as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone(), (0,))
-        # Only the full profile establishes the explicit legacy-import
-        # baseline. This test never requires a restricted caller to write.
-        with server("core", env, [*CORE, *PROFILES["full"]], stderr=subprocess.DEVNULL) as (session, _):
-            self.assertEqual(self.checked(session, "dev_results", {"run_id": LEGACY})["status"], "cancelled")
-        with closing(sqlite3.connect(database)) as db:
-            self.assertEqual(db.execute("SELECT id, status FROM workflow_runs").fetchall(), [(LEGACY, "cancelled")])
-            self.assertEqual(db.execute("SELECT run_id, status FROM workflow_events").fetchall(), [(LEGACY, "cancelled")])
-        self.assertEqual((legacy / "run.json").read_bytes(), raw)
+    def test_restricted_legacy_reads_are_nonmutating_and_full_imports_once(self):
+        with tempfile.TemporaryDirectory(prefix="core-spike-legacy-profile-", dir="/tmp") as tmp:
+            base = Path(tmp).resolve()
+            source = base / "legacy-state"
+            env = state_env(base, source)
+            with patch.dict(os.environ, env):
+                self.assertEqual(list_workspaces(), [])
+            database = source / "state.sqlite3"
+            runs = source / "runs"
+            runs.mkdir(mode=0o700, exist_ok=True)
+            legacy = runs / LEGACY
+            legacy.mkdir(mode=0o700)
+            receipt = legacy / "run.json"
+            raw = json.dumps({"id": LEGACY, "status": "cancelled", "attempts": []}).encode()
+            receipt.write_bytes(raw)
+            legacy.chmod(0o500)  # Owner-private, but full lookup would repair it to 0700.
+
+            def ledger():
+                with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+                    return (db.execute("SELECT id, status FROM workflow_runs").fetchall(),
+                            db.execute("SELECT run_id, status FROM workflow_events").fetchall())
+
+            def footprint():
+                # Include directory entries, mode, mtime and ctime so transient
+                # journal/lock creation or permission repair cannot pass just
+                # because the final SQLite bytes happen to match. Ignore atime.
+                paths = [base, *sorted(base.rglob("*"))]
+                entries = []
+                for path in paths:
+                    st = path.lstat()
+                    entries.append((str(path.relative_to(base)), st.st_mode, st.st_mtime_ns, st.st_ctime_ns))
+                return entries, database.read_bytes(), receipt.read_bytes()
+
+            before = footprint()
+            self.assertEqual(ledger(), ([], []))
+            missing = "5" * 32
+            absent_state = base / "uninitialized-state"
+            for profile in ("read_only", "project_management"):
+                with self.subTest(profile=profile):
+                    command = [*CORE, *PROFILES[profile]]
+                    with server("core", env, command, stderr=subprocess.DEVNULL) as (session, _):
+                        for tool, field in (("dev_results", "run_id"), ("dev_context", "target")):
+                            self.assertEqual(self.checked(session, tool, {field: LEGACY})["status"], "cancelled")
+                            self.refusal(session, tool, {field: missing}, "unknown local run")
+                    with server("core", state_env(base, absent_state), command,
+                                stderr=subprocess.DEVNULL) as (session, _):
+                        self.refusal(session, "dev_results", {"run_id": LEGACY}, "unknown local run")
+                    self.assertFalse(absent_state.exists())
+                    self.assertFalse((runs / missing).exists())
+                    self.assertEqual(ledger(), ([], []))
+                    self.assertEqual(footprint(), before)
+
+            full = [*CORE, *PROFILES["full"]]
+            with server("core", env, full, stderr=subprocess.DEVNULL) as (session, _):
+                self.assertEqual(self.checked(session, "dev_results", {"run_id": LEGACY})["status"], "cancelled")
+            recorded = ([(LEGACY, "cancelled")], [(LEGACY, "cancelled")])
+            self.assertEqual(ledger(), recorded)
+            self.assertEqual(receipt.read_bytes(), raw)
+            imported = database.read_bytes()
+
+            # A fresh full session must find the stored run even after the
+            # fixture's legacy input is moved aside by this test, not reimport it.
+            receipt.rename(legacy / "retained-by-test.json")
+            with server("core", env, full, stderr=subprocess.DEVNULL) as (session, _):
+                self.assertEqual(self.checked(session, "dev_context", {"target": LEGACY})["status"], "cancelled")
+            self.assertEqual(ledger(), recorded)
+            self.assertEqual(database.read_bytes(), imported)
 
     def test_recorded_status_and_scoped_queue_against_actual_stdio(self):
         with workflow_fixture() as data:
@@ -268,7 +315,6 @@ class WorkflowContract(unittest.TestCase):
             contract = {"runs": [{key: value[key] for key in MODEL_FIELDS} for value in ordered.values()],
                         "blocked": BLOCKED, "pages": pages, "refusals": refusals, "bad_run": VERIFIED}
             (base / "contract.json").write_text(json.dumps(contract))
-            self.full_legacy_import(base)
             native_fixture_test(base)
             self.assertEqual(before.read_bytes(), original)
             self.assertEqual(after.read_bytes(), after_data)
