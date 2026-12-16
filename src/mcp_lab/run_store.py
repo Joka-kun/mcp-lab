@@ -262,6 +262,10 @@ _DELIVERY_STATUS = """CASE WHEN json_type(payload, '$.delivery') = 'object'
 
 # The run_id, sequence index can seek to the final event, without walking a run's history.
 _LATEST_RUN_EVENT = "SELECT MAX(sequence) FROM workflow_events WHERE run_id=r.id"
+# A currently verified legacy row may not have a recorded verification event.
+_CANDIDATE_ACTIVITY = """r.status='verified' OR EXISTS (
+    SELECT 1 FROM workflow_events v WHERE v.run_id=r.id AND v.status='verified'
+)"""
 
 
 def unfinished_page(
@@ -304,9 +308,9 @@ def candidate_page(
         # A match in the newest slice is newer than anything outside it.
         # Use the sequence (rowid) range, not a scan of the run_id index for
         # GROUP BY. Deduplicate updates before inspecting each run's history.
-        # If the slice misses, keep the exact watermark over the full history.
+        # If the slice misses, seek only the workspace's runs and their events.
         sequence = db.execute(
-            """WITH recent AS (
+            f"""WITH recent AS (
                    SELECT run_id, MAX(sequence) AS sequence
                    FROM workflow_events NOT INDEXED
                    WHERE sequence > (SELECT MAX(sequence) - 128 FROM workflow_events)
@@ -315,16 +319,11 @@ def candidate_page(
                    SELECT MAX(e.sequence) FROM recent e
                    WHERE (SELECT 1 FROM workflow_runs r
                           WHERE r.id=e.run_id AND json_extract(r.payload, '$.workspace_id')=:workspace
-                            AND (r.status='verified' OR EXISTS (
-                                SELECT 1 FROM workflow_events v WHERE v.run_id=r.id AND v.status='verified'
-                            )))
+                             AND ({_CANDIDATE_ACTIVITY}))
                ), (
-                   SELECT MAX(e.sequence) FROM workflow_events e
-                   JOIN workflow_runs r ON r.id=e.run_id
+                    SELECT MAX(({_LATEST_RUN_EVENT})) FROM workflow_runs r
                    WHERE json_extract(r.payload, '$.workspace_id')=:workspace
-                     AND (r.status='verified' OR e.run_id IN (
-                         SELECT run_id FROM workflow_events WHERE status='verified'
-                     ))
+                      AND ({_CANDIDATE_ACTIVITY})
                ), 0)""", {"workspace": workspace_id},
         ).fetchone()[0]
         if expected_sequence is not None and sequence != expected_sequence:
