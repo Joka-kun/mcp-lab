@@ -967,10 +967,12 @@ def _task_text(task: dict[str, Any], field: str, offset: int, limit: int) -> dic
             "length": len(value), "sha256": _text_digest(value)}
 
 
-def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
-    result = {field: task[field] for field in _TASK_FIELDS if field in task}
+def _task_projection(
+    task: dict[str, Any], *, detailed: bool = False, validate_only: bool = False,
+) -> dict[str, Any]:
+    result = {} if validate_only else {field: task[field] for field in _TASK_FIELDS if field in task}
     lease = task.get("lease_expires_at")
-    if detailed and isinstance(lease, str) and len(lease) <= 40:
+    if detailed and not validate_only and isinstance(lease, str) and len(lease) <= 40:
         result["lease_expires_at"] = lease
     for direction in ("dependencies", "dependents"):
         if direction not in task:
@@ -978,6 +980,8 @@ def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[st
         links = task[direction]
         if not isinstance(links, list) or not all(isinstance(link, dict) for link in links):
             raise BeadsReadError("Invalid task relationships", code="invalid_output")
+        if validate_only:
+            continue
         # A native list can contain edge records, while show returns linked issues.
         allowed = ("id", "title", "status", "priority", "issue_type", "dependency_type",
                    "issue_id", "depends_on_id", "type")
@@ -986,6 +990,9 @@ def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[st
         if not detailed and field not in task:
             continue
         value = _text_value(task, field)
+        if validate_only:
+            value.encode("utf-8")  # Keep the digest's strict UTF-8 check on skipped rows.
+            continue
         result[field] = value[:_TASK_PREVIEW_CHARS]
         result[field + "_truncated"] = len(value) > _TASK_PREVIEW_CHARS
         result[field + "_sha256"] = _text_digest(value)
@@ -1045,10 +1052,15 @@ def search_tasks(
             raise ValueError("Beads returned an invalid task ID")
         if not isinstance(title, str):
             continue
+        if offset:
+            if not brief:
+                _task_projection(row, validate_only=True)
+            offset -= 1
+            continue
         selected.append({key: row[key] for key in _TASK_FIELDS if key in row} if brief else _task_projection(row))
-        if stop and len(selected) >= stop:
+        if limit and len(selected) >= limit:
             break
-    return selected[offset:]
+    return selected
 
 
 def create_task(

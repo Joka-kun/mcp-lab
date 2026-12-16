@@ -149,6 +149,25 @@ class AgentOrientationTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase
                 self.assertNotIn("sensitive native text", str(r))
                 self.assertNotIn("dev_task_create", r.structured_content["next_tools"])
 
+    def test_search_validates_skipped_rows_but_only_hashes_the_page(self):
+        skipped = {"id": "a", "title": "first", "description": "omitted"}
+        visible = {"id": "b", "title": "second", "description": "Ж" * 1001}
+        rows = [{"id": "untitled"}, skipped, visible]
+        with patch.object(beads, "_reader", return_value=nullcontext(lambda *args: rows)):
+            expected = beads.search_tasks(self.root, self.ws.id, limit=0)[1:]
+            with patch.object(beads, "_text_digest", wraps=beads._text_digest) as digest:
+                self.assertEqual(beads.search_tasks(self.root, self.ws.id, offset=1, limit=1), expected)
+                digest.assert_called_once_with(visible["description"])
+            for invalid, error in (
+                ({"id": "-bad"}, "invalid task ID"),
+                ({"dependents": [None]}, "Invalid task relationships"),
+                ({"description": 42}, "invalid task text"),
+                ({"description": "\ud800"}, "surrogates not allowed"),
+            ):
+                rows[1] = {**skipped, **invalid}
+                with self.subTest(field=next(iter(invalid))), self.assertRaisesRegex(ValueError, error):
+                    beads.search_tasks(self.root, self.ws.id, offset=1)
+
     def test_search_pages_preserve_native_union_and_drop_private_fields(self):
         a, b, c = [{"id": name, "title": name, "notes": "private"} for name in "abc"]
         def read(*args):
