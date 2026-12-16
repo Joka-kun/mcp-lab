@@ -1,32 +1,22 @@
-//! Test-only capacity estimates. No command construction, admission or MCP route.
+//! Advisory capacity math, consuming the shared operator-approved profile policy.
 use std::{collections::BTreeMap, path::Path};
 
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value, value::RawValue};
+use serde_json::{Number, Value};
 
 use crate::{
     Failure,
     fixture::{Fixture, checked_path, is_canonical_uuid},
     resource_report::ResourceReport,
+    test_profiles::{self, Approved, Budget, Config, Cpu, STANDARD},
 };
 
-const MEMORY: u64 = 512 * 1024 * 1024;
+const MEMORY: u64 = STANDARD.memory.unwrap();
 const DISK: u64 = 512 * 1024 * 1024;
 const PIDS: u64 = 64;
-const PROFILES: &str = "MCP_LAB_TEST_PROFILES_JSON";
-const DEFAULT: &str = "MCP_LAB_DEFAULT_TEST_PROFILE";
-const OVERRIDES: &str = "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON";
-const OVERLAY: [(&str, &str); 3] = [
-    ("node-test", "MCP_LAB_NODE_WORKER_IMAGE"),
-    ("rust-test", "MCP_LAB_RUST_WORKER_IMAGE"),
-    ("mixed-test", "MCP_LAB_MIXED_WORKER_IMAGE"),
-];
-
 const PAGING: &str = "capacity requires workspace_id and does not support paging";
 const WORKSPACE: &str = "unknown or unavailable registered workspace";
-
-pub(super) type Config = BTreeMap<String, String>;
 
 // Python uses Fraction(str(value)), not binary f64 subtraction/division.
 // Keep a finite f64's shortest decimal (or an exact bounded JSON integer)
@@ -38,11 +28,6 @@ struct Decimal {
 }
 
 impl Decimal {
-    const ONE: Self = Self {
-        coefficient: 1,
-        exponent: 0,
-    };
-
     fn whole(value: u64) -> Self {
         Self {
             coefficient: u128::from(value),
@@ -81,17 +66,6 @@ impl Decimal {
         Self::from_float(value.as_f64()?)
     }
 
-    fn from_operator(token: &RawValue) -> Option<Self> {
-        let raw = token.get();
-        if raw.contains(['.', 'e', 'E']) {
-            Self::from_float(raw.parse().ok()?)
-        } else {
-            // Approved integer CPU budgets must fit exactly. Do not silently
-            // turn an oversized JSON integer into a nearby float.
-            raw.parse::<u64>().ok().map(Self::whole)
-        }
-    }
-
     fn scaled(self, slots: u64) -> Self {
         // Profile coefficients have <= 20 digits (u64 or finite f64).
         // Even a full u64 slot count fits in u128; known bounds include disk.
@@ -102,211 +76,98 @@ impl Decimal {
     }
 }
 
-fn fits_sum(limit: Decimal, consumed: Decimal, requested: Decimal) -> bool {
-    let mut operands = [limit, consumed, requested];
-    let mut position = operands
-        .iter()
-        .filter(|n| n.coefficient != 0)
-        .map(|n| n.exponent)
-        .min()
-        .unwrap_or(0);
-    // Exact compare by decimal subtraction from least significant digit.
-    // Avoid materializing enormous Fraction quotients for subnormal profiles.
-    let mut borrow = 0i8;
-    while operands.iter().any(|n| n.coefficient != 0) {
-        let [a, b, c] = operands.each_mut().map(|n| {
-            if position < n.exponent {
-                0
-            } else {
-                let digit = (n.coefficient % 10) as i8;
-                n.coefficient /= 10;
-                digit
-            }
-        });
-        borrow = -(a - b - c - borrow).div_euclid(10);
-        position += 1;
-    }
-    borrow == 0
-}
-
-#[derive(Clone, Copy)]
-struct Budget {
-    cpu: Decimal,
-    // Any positive approved integer bigger than u64 exceeds an available
-    // byte count in this bounded fixture. It must not be rounded down.
-    memory: Option<u64>,
-}
-
-const STANDARD: Budget = Budget {
-    cpu: Decimal::ONE,
-    memory: Some(MEMORY),
-};
-
-fn profile_id(id: &str) -> bool {
-    let simple = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    (1..=63).contains(&id.len())
-        && id.bytes().next().is_some_and(simple)
-        && id.bytes().all(|byte| simple(byte) || byte == b'-')
-}
-
-fn digest(image: &str) -> bool {
-    image.strip_prefix("sha256:").is_some_and(|body| {
-        body.len() == 64
-            && body
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+fn digits(mut number: u128) -> impl Iterator<Item = i8> {
+    std::iter::from_fn(move || {
+        (number != 0).then(|| {
+            let digit = (number % 10) as i8;
+            number /= 10;
+            digit
+        })
     })
 }
 
-fn approved(item: &RawValue) -> Result<Budget, &'static str> {
-    let item: BTreeMap<String, &RawValue> = serde_json::from_str(item.get())
-        .map_err(|_| "test profile must contain worker_image and check")?;
-    if !item.contains_key("worker_image")
-        || !item.contains_key("check")
-        || item.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "worker_image" | "check" | "cpus" | "memory_bytes" | "timeout_seconds"
-            )
-        })
-    {
-        return Err("test profile must contain worker_image and check");
-    }
-    let memory = match item.get("memory_bytes") {
-        None => STANDARD.memory,
-        Some(value) => {
-            let text = value.get();
-            if text == "0" || !text.bytes().all(|b| b.is_ascii_digit()) {
-                return Err("memory_bytes must be a positive integer");
-            }
-            text.parse::<u64>().ok()
+fn scaled_integer_digits(number: &str, scale: u64) -> impl Iterator<Item = i8> + '_ {
+    let mut number = number.bytes().rev();
+    let mut carry = 0u128;
+    std::iter::from_fn(move || {
+        if let Some(digit) = number.next() {
+            carry += u128::from(digit - b'0') * u128::from(scale);
+        } else if carry == 0 {
+            return None;
         }
-    };
-    let cpu = match item.get("cpus") {
-        None => STANDARD.cpu,
-        Some(n) => Decimal::from_operator(n)
-            .filter(|n| n.coefficient != 0)
-            .ok_or("cpus must be a positive finite number in the fixture range")?,
-    };
-    if item.get("timeout_seconds").is_some_and(|timeout| {
-        !timeout
-            .get()
-            .parse::<u64>()
-            .is_ok_and(|value| (1..=3600).contains(&value))
-    }) {
-        return Err("timeout_seconds must be an integer in 1..3600");
-    }
-    let image: String =
-        serde_json::from_str(item["worker_image"].get()).map_err(|_| "invalid worker image")?;
-    if image.is_empty()
-        || image.chars().count() > 255
-        || image.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-            != image
-        || image.chars().any(|c| c < ' ')
-    {
-        return Err("invalid worker image");
-    }
-    let check: Vec<String> =
-        serde_json::from_str(item["check"].get()).map_err(|_| "invalid check argv")?;
-    if !(1..=32).contains(&check.len())
-        || check.iter().any(|value| {
-            value.is_empty() || value.chars().count() > 4096 || value.chars().any(|c| c < ' ')
-        })
-    {
-        return Err("invalid check argv");
-    }
-    let executable = Path::new(&check[0]);
-    let shell = ["ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"];
-    if !executable.is_absolute()
-        || executable
-            .file_name()
-            .and_then(|v| v.to_str())
-            .is_some_and(|v| shell.contains(&v))
-    {
-        return Err("choose a trusted absolute executable in the worker image");
-    }
-    // Never retain an executable, argv or image after checking operator policy.
-    Ok(Budget { cpu, memory })
+        let digit = (carry % 10) as i8;
+        carry /= 10;
+        Some(digit)
+    })
 }
 
-fn configured(
-    config: &Config,
-    workspace_id: &str,
-) -> Result<(BTreeMap<String, Budget>, Option<String>), &'static str> {
-    let raw = config
-        .get(PROFILES)
-        .filter(|s| !s.is_empty() && s.chars().count() <= 32_768)
-        .ok_or("MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles")?;
-    let raw: &RawValue =
-        serde_json::from_str(raw).map_err(|_| "MCP_LAB_TEST_PROFILES_JSON is not valid JSON")?;
-    let configured: BTreeMap<String, &RawValue> = serde_json::from_str(raw.get())
-        .map_err(|_| "MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object")?;
-    if configured.is_empty() {
-        return Err("MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object");
-    }
-    let overlay = OVERLAY.iter().any(|(_, var)| config.contains_key(*var));
-    if overlay {
-        if OVERLAY
-            .iter()
-            .any(|(_, var)| !config.get(*var).is_some_and(|img| digest(img)))
-        {
-            return Err("all language worker images must be sha256-pinned image IDs");
-        }
-        if OVERLAY.iter().any(|(id, _)| configured.contains_key(*id)) {
-            return Err("language worker profiles conflict with MCP_LAB_TEST_PROFILES_JSON");
-        }
-    }
-    let mut profiles = BTreeMap::new();
-    for (id, value) in configured {
-        if !profile_id(&id) {
-            return Err("test profile IDs must be lowercase kebab-case");
-        }
-        profiles.insert(id, approved(value)?);
-    }
-    if overlay {
-        for (id, _) in OVERLAY {
-            profiles.insert(
-                id.into(),
-                Budget {
-                    cpu: Decimal::ONE,
-                    memory: Some(1024 * 1024 * 1024),
-                },
-            );
-        }
-    }
-    let default = config.get(DEFAULT).filter(|id| !id.is_empty());
-    if default.is_some_and(|id| !profiles.contains_key(id)) {
-        return Err("MCP_LAB_DEFAULT_TEST_PROFILE must name a configured profile");
-    }
-    let mut default = default.cloned();
-    if let Some(raw) = config.get(OVERRIDES).filter(|map| !map.is_empty()) {
-        if raw.chars().count() > 32_768 {
-            return Err("workspace test profile map exceeds its configuration limit");
-        }
-        let overrides: Value = serde_json::from_str(raw)
-            .map_err(|_| "workspace test profile map must be valid JSON")?;
-        let overrides = overrides
-            .as_object()
-            .ok_or("workspace test profile map must be an object")?;
-        for (id, value) in overrides {
-            if uuid::Uuid::parse_str(id).is_err() {
-                return Err("workspace test profile map requires canonical workspace IDs");
-            }
-            if !is_canonical_uuid(id)
-                || !value
-                    .as_str()
-                    .is_some_and(|profile| profiles.contains_key(profile))
-            {
-                return Err(
-                    "workspace test profile map must name approved profiles by canonical workspace ID",
-                );
-            }
-            if id == workspace_id {
-                default = value.as_str().map(str::to_owned);
+fn fits_digits(
+    limit: Decimal,
+    consumed: Decimal,
+    request_exponent: i16,
+    request: impl Iterator<Item = i8>,
+) -> bool {
+    let start = limit.exponent.min(consumed.exponent).min(request_exponent);
+    let aligned = |exponent| std::iter::repeat_n(0, (exponent - start) as usize);
+    let mut limit = aligned(limit.exponent).chain(digits(limit.coefficient));
+    let mut consumed = aligned(consumed.exponent).chain(digits(consumed.coefficient));
+    let mut request = aligned(request_exponent).chain(request);
+
+    // Exact decimal subtraction from least significant digit. A borrow
+    // left at the end proves the request does not fit, without division,
+    // quantization, or rounding large approved Python integers to f64.
+    let mut borrow = 0i8;
+    loop {
+        match (limit.next(), consumed.next(), request.next()) {
+            (None, None, None) => return borrow == 0,
+            (a, b, c) => {
+                borrow =
+                    -(a.unwrap_or(0) - b.unwrap_or(0) - c.unwrap_or(0) - borrow).div_euclid(10);
             }
         }
     }
-    Ok((profiles, default))
+}
+
+fn fits_sum(limit: Decimal, consumed: Decimal, requested: Decimal) -> bool {
+    fits_digits(
+        limit,
+        consumed,
+        requested.exponent,
+        digits(requested.coefficient),
+    )
+}
+
+enum Demand<'a> {
+    Small(Decimal),
+    Large(&'a str),
+}
+
+impl<'a> From<&'a Cpu> for Demand<'a> {
+    fn from(cpu: &'a Cpu) -> Self {
+        match cpu {
+            Cpu::Integer(value) => Self::Small(Decimal::whole(*value)),
+            Cpu::Float(value) => {
+                Self::Small(Decimal::from_float(*value).expect("approved finite positive CPU"))
+            }
+            Cpu::LargeInteger(text) => Self::Large(text),
+        }
+    }
+}
+
+impl Demand<'_> {
+    fn fits(&self, limit: Decimal, reserved: Decimal, slots: u64) -> bool {
+        match self {
+            Self::Small(cpu) => fits_sum(limit, reserved, cpu.scaled(slots)),
+            Self::Large(number) => {
+                // Even before scaling, a decimal with too many digits
+                // cannot fit the host or Broker's finite bound.
+                limit.coefficient != 0
+                    && number.len() as i32
+                        <= limit.coefficient.ilog10() as i32 + i32::from(limit.exponent) + 1
+                    && fits_digits(limit, reserved, 0, scaled_integer_digits(number, slots))
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -323,8 +184,7 @@ fn default_limit() -> i64 {
 
 pub(super) struct Prepared {
     workspace_id: String,
-    profiles: BTreeMap<String, Budget>,
-    default_profile_id: Option<String>,
+    approved: Approved,
 }
 
 pub(super) fn prepare(
@@ -354,11 +214,10 @@ pub(super) fn prepare(
         .workspace_directory(Path::new(&path))
         .map_err(|_| WORKSPACE)?
         .ok_or(WORKSPACE)?;
-    let (profiles, default_profile_id) = configured(config, id)?;
+    let approved = test_profiles::load(config, Some(id))?;
     Ok(Prepared {
         workspace_id: id.into(),
-        profiles,
-        default_profile_id,
+        approved,
     })
 }
 
@@ -457,19 +316,19 @@ fn estimate<'a>(
     .flatten()
     .min();
 
-    let ceiling = |profile: Budget| {
+    let ceiling = |profile: &Budget| {
+        let demand = Demand::from(&profile.cpu);
         let memory = memory.map(|bytes| profile.memory.map_or(0, |need| bytes / need));
         let slots = [disk, memory, broker.remaining.as_ref().map(|b| b.slots)]
             .into_iter()
             .flatten()
             .min();
         let allows = |count| {
-            let requested = profile.cpu.scaled(count);
-            cpu.is_none_or(|limit| fits_sum(limit, reserved, requested))
+            cpu.is_none_or(|limit| demand.fits(limit, reserved, count))
                 && broker
                     .remaining
                     .as_ref()
-                    .is_none_or(|b| fits_sum(b.cpu, Decimal::default(), requested))
+                    .is_none_or(|b| demand.fits(b.cpu, Decimal::default(), count))
         };
         if slots == Some(0) || !allows(1) {
             return Some(0);
@@ -493,15 +352,16 @@ fn estimate<'a>(
     Estimate {
         workspace_id: &prepared.workspace_id,
         view: "capacity",
-        default_profile_id: prepared.default_profile_id.as_deref(),
+        default_profile_id: prepared.approved.default_id.as_deref(),
         advisory: true,
         sampled_at,
         unknown_sources,
-        standard_worker_slots: ceiling(STANDARD),
+        standard_worker_slots: ceiling(&STANDARD),
         profile_slots: prepared
+            .approved
             .profiles
             .iter()
-            .map(|(id, budget)| (id.as_str(), ceiling(*budget)))
+            .map(|(id, budget)| (id.as_str(), ceiling(budget)))
             .collect(),
     }
 }

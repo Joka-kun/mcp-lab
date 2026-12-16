@@ -16,6 +16,7 @@ use crate::{
     queue_ledger::{self, Snapshot, Unavailable},
     resource_report::observe_validated_snapshot,
     scoped_queue::{self, View},
+    test_profiles::{self, ProfileError},
 };
 
 #[derive(Debug)]
@@ -36,6 +37,9 @@ fn unavailable() -> Failure {
 const BUSY: &str = "MCP Lab state is busy with maintenance or active operations";
 
 fn domain(error: Failure) -> Failure {
+    if error.is::<ProfileError>() {
+        return error;
+    }
     if error
         .downcast_ref::<rusqlite::Error>()
         .is_some_and(|error| {
@@ -54,25 +58,6 @@ fn domain(error: Failure) -> Failure {
         "invalid queue cursor",
         "unknown or unavailable registered workspace",
         "capacity requires workspace_id and does not support paging",
-        "MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles",
-        "MCP_LAB_TEST_PROFILES_JSON is not valid JSON",
-        "MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object",
-        "all language worker images must be sha256-pinned image IDs",
-        "language worker profiles conflict with MCP_LAB_TEST_PROFILES_JSON",
-        "test profile IDs must be lowercase kebab-case",
-        "test profile must contain worker_image and check",
-        "memory_bytes must be a positive integer",
-        "cpus must be a positive finite number in the fixture range",
-        "timeout_seconds must be an integer in 1..3600",
-        "invalid worker image",
-        "invalid check argv",
-        "choose a trusted absolute executable in the worker image",
-        "MCP_LAB_DEFAULT_TEST_PROFILE must name a configured profile",
-        "workspace test profile map exceeds its configuration limit",
-        "workspace test profile map must be valid JSON",
-        "workspace test profile map must be an object",
-        "workspace test profile map requires canonical workspace IDs",
-        "workspace test profile map must name approved profiles by canonical workspace ID",
     ];
     let message = error.to_string();
     SAFE.iter()
@@ -269,16 +254,7 @@ pub(super) fn read(
             .map_err(domain)?,
         ),
         Route::Capacity(request) => {
-            let config = fixture
-                .root()
-                .optional_private_file("queue-operator.json", 384 * 1024)
-                .map_err(|_| unavailable())?
-                .map(|data| {
-                    serde_json::from_slice::<capacity::Config>(&data)
-                        .map_err(|_| QueueError("invalid fixture operator configuration"))
-                })
-                .transpose()?
-                .unwrap_or_default();
+            let config = test_profiles::read_config(&fixture)?;
             let prepared =
                 capacity::prepare(&fixture, &fixture, &request, &config).map_err(domain)?;
             let stamp = sampled_at()?;

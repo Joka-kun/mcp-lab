@@ -22,7 +22,7 @@ ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
 PORTED_TOOLS = (
     "workspace_list", "workspace_unregister_preview", "workspace_migration_status", "workspace_rename",
-    "project_list", "project_discover", "project_attach",
+    "project_list", "project_discover", "project_attach", "dev_test_profiles",
     "openspec_list", "openspec_show", "openspec_read_artifact", "openspec_validate",
     "developer_skills_list", "developer_skill_read",
     "dev_session_open", "dev_results", "dev_queue",

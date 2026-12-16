@@ -179,6 +179,22 @@ class QueueCapacity(unittest.TestCase):
             self.assertEqual(tied["profile"]["profile_slots"]["tiny"], 2)
             cases.append({"name": "shortest decimal tie must use even", "request": left, "config": config,
                           "sources": {"kind": "recorded", "host": tied_host, "broker": tie_broker}, "expected": tied})
+            # The discovery loader accepts Python positive integers wider
+            # than u64. The same budgets must not be rounded through f64 in capacity.
+            exact = 18_446_744_073_709_552_000
+            large = {**json.loads(config[PROFILES_JSON]),
+                     "edge-fit": budget_fixture(cpus=exact),
+                     "edge-miss": budget_fixture(cpus=exact + 1),
+                     "beyond-float": budget_fixture(cpus=10**400)}
+            operator = config | {PROFILES_JSON: json.dumps(large)}
+            sample = host(float(exact))
+            reply = health(reserved=0, cpu=float(exact))
+            wide = python_recorded(env, left, operator, sample, reply)
+            self.assertEqual({name: wide["profile"]["profile_slots"][name]
+                              for name in ("edge-fit", "edge-miss", "beyond-float")},
+                             {"edge-fit": 1, "edge-miss": 0, "beyond-float": 0})
+            cases.append({"name": "exact integer quota beyond u64", "request": left, "config": operator,
+                          "sources": {"kind": "recorded", "host": sample, "broker": reply}, "expected": wide})
             no_default = {k: v for k, v in config.items() if k not in (DEFAULT, OVERRIDES)}
             unselected = python_recorded(env, left, no_default, host(4), health())
             self.assertIsNone(unselected["profile"]["default_profile_id"])

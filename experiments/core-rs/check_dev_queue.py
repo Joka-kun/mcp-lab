@@ -147,6 +147,15 @@ class QueueStdio(unittest.TestCase):
                         self.assertNotIn("broker", cap["unknown_sources"])
                         self.assertTrue(cap["advisory"])
                         no_queries = records(service)
+                        prof = {"workspace_id": workspace}
+                        py_profiles = call(py, "dev_test_profiles", prof)
+                        rust_profiles = call(rs, "dev_test_profiles", prof)
+                        self.assertEqual(py_profiles, rust_profiles)
+                        self.assertFalse(rust_profiles["isError"])
+                        listed = rust_profiles["structuredContent"]
+                        self.assertEqual(listed["default_profile_id"], cap["default_profile_id"])
+                        self.assertEqual([row["id"] for row in listed["profiles"]], list(cap["profile_slots"]))
+                        self.assertEqual(records(service), no_queries)
                         for args, reason in [
                             ({"limit": 20.0}, "valid integer"), ({"limit": True}, "valid integer"),
                             ({"limit": "20"}, "valid integer"), ({"limit": None}, "valid integer"),

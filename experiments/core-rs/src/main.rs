@@ -17,6 +17,7 @@ mod resource_report;
 mod scoped_queue;
 mod sessions;
 mod skills;
+mod test_profiles;
 mod workflow_results;
 mod workflow_runs;
 
@@ -51,10 +52,11 @@ enum FixtureTool {
     DevSessionOpen,
     DevResults,
     DevQueue,
+    DevTestProfiles,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 16] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 17] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -95,6 +97,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 16] = [
         include_str!("../project_attach.json"),
         FixtureTool::ProjectAttach,
         "Error executing tool project_attach",
+    ),
+    (
+        include_str!("../dev_test_profiles.json"),
+        FixtureTool::DevTestProfiles,
+        "Error executing tool dev_test_profiles",
     ),
     (
         include_str!("../openspec_list.json"),
@@ -323,10 +330,12 @@ impl ServerHandler for Spike {
                     )
                 })
             }
-            FixtureTool::DevQueue => {
+            FixtureTool::DevQueue | FixtureTool::DevTestProfiles => {
                 let queue_fixture = self.queue_fixture;
-                tokio::task::spawn_blocking(move || {
-                    dev_queue::read(&dir, queue_fixture, params.arguments.unwrap_or_default())
+                let args = params.arguments.unwrap_or_default();
+                tokio::task::spawn_blocking(move || match read {
+                    FixtureTool::DevQueue => dev_queue::read(&dir, queue_fixture, args),
+                    _ => test_profiles::discover(&dir, queue_fixture, args),
                 })
             }
             FixtureTool::ProjectDiscover | FixtureTool::ProjectAttach => {
@@ -446,6 +455,8 @@ impl ServerHandler for Spike {
                         .downcast_ref::<openspec_native::ReadError>()
                         .map_or_else(|| unavailable.into(), ToString::to_string)
                 } else if let Some(domain) = error.downcast_ref::<dev_queue::QueueError>() {
+                    format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<test_profiles::ProfileError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {

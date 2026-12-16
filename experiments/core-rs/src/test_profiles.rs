@@ -1,0 +1,389 @@
+//! One operator policy for profile discovery and advisory capacity. Never executes it.
+use std::{collections::BTreeMap, fmt, path::Path};
+
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{MapAccess, Visitor},
+};
+use serde_json::value::RawValue;
+
+use crate::{
+    Failure, Payload,
+    fixture::{Fixture, is_canonical_uuid},
+};
+
+pub(super) type Config = BTreeMap<String, String>;
+
+const PROFILES: &str = "MCP_LAB_TEST_PROFILES_JSON";
+const DEFAULT: &str = "MCP_LAB_DEFAULT_TEST_PROFILE";
+const OVERRIDES: &str = "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON";
+const OVERLAY: [(&str, &str); 3] = [
+    ("node-test", "MCP_LAB_NODE_WORKER_IMAGE"),
+    ("rust-test", "MCP_LAB_RUST_WORKER_IMAGE"),
+    ("mixed-test", "MCP_LAB_MIXED_WORKER_IMAGE"),
+];
+const LIMIT: usize = 32_768;
+
+pub(super) enum Cpu {
+    Integer(u64),
+    Float(f64),
+    LargeInteger(Box<str>),
+}
+
+pub(super) struct Budget {
+    pub(super) cpu: Cpu,
+    // Any positive approved integer bigger than u64 exceeds an available
+    // byte count in this bounded fixture. It must not be rounded down.
+    pub(super) memory: Option<u64>,
+}
+
+pub(super) const STANDARD: Budget = Budget {
+    cpu: Cpu::Integer(1),
+    memory: Some(512 * 1024 * 1024),
+};
+
+pub(super) struct Approved {
+    pub(super) profiles: BTreeMap<String, Budget>,
+    pub(super) default_id: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct ProfileError {
+    id: Option<String>,
+    message: &'static str,
+}
+
+impl From<&'static str> for ProfileError {
+    fn from(message: &'static str) -> Self {
+        Self { id: None, message }
+    }
+}
+
+impl fmt::Display for ProfileError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Only a validated public profile identifier may be dynamic.
+        if let Some(id) = &self.id {
+            write!(out, "test profile {id} ")?;
+        }
+        out.write_str(self.message)
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+pub(super) fn read_config(fixture: &Fixture<'_>) -> Result<Config, ProfileError> {
+    fixture
+        .root()
+        .optional_private_file("queue-operator.json", 384 * 1024)
+        .map_err(|_| ProfileError::from("invalid or unavailable closed operator fixture"))?
+        .map(|data| {
+            serde_json::from_slice(&data)
+                .map_err(|_| ProfileError::from("invalid fixture operator configuration"))
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+// JSON objects use insertion order (including the first position of a
+// repeated key) when Python validates them. The discovery response sorts IDs.
+struct Ordered<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for Ordered<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> Visitor<'de> for Object {
+            type Value = Ordered<'de>;
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("an operator configuration object")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut by_key = BTreeMap::new();
+                while let Some((id, raw)) = map.next_entry::<String, &'de RawValue>()? {
+                    let pos = by_key.len();
+                    by_key.entry(id).or_insert((pos, raw)).1 = raw;
+                }
+                let mut ordered: Vec<_> = by_key.into_iter().collect();
+                ordered.sort_unstable_by_key(|(_, (pos, _))| *pos);
+                Ok(Ordered(
+                    ordered
+                        .into_iter()
+                        .map(|(key, (_, raw))| (key, raw))
+                        .collect(),
+                ))
+            }
+        }
+        deserializer.deserialize_map(Object)
+    }
+}
+
+fn object<'a>(
+    raw: &'a str,
+    invalid: &'static str,
+    shape: &'static str,
+) -> Result<Vec<(String, &'a RawValue)>, ProfileError> {
+    let raw: &RawValue = serde_json::from_str(raw).map_err(|_| invalid)?;
+    serde_json::from_str::<Ordered<'_>>(raw.get())
+        .map(|ordered| ordered.0)
+        .map_err(|_| shape.into())
+}
+
+fn is_profile_id(id: &str) -> bool {
+    let simple = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    (1..=63).contains(&id.len())
+        && id.bytes().next().is_some_and(simple)
+        && id.bytes().all(|byte| simple(byte) || byte == b'-')
+}
+
+fn digest(image: &str) -> bool {
+    image.strip_prefix("sha256:").is_some_and(|body| {
+        body.len() == 64
+            && body
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+// CPython's JSON integer parser accepts up to 4300 decimal digits.
+// Preserve its integer/float distinction; capacity compares exact digits.
+fn positive_integer(raw: &str) -> bool {
+    raw.len() <= 4300 && raw != "0" && raw.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn approved(item: &RawValue) -> Result<Budget, &'static str> {
+    const FIELDS: &str = "must contain only worker_image and check plus optional memory_bytes, cpus and timeout_seconds";
+    let item: BTreeMap<String, &RawValue> = serde_json::from_str(item.get()).map_err(|_| FIELDS)?;
+    if !item.contains_key("worker_image")
+        || !item.contains_key("check")
+        || item.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "worker_image" | "check" | "cpus" | "memory_bytes" | "timeout_seconds"
+            )
+        })
+    {
+        return Err(FIELDS);
+    }
+    let memory = match item.get("memory_bytes") {
+        None => STANDARD.memory,
+        Some(value) => {
+            let text = value.get();
+            if !positive_integer(text) {
+                return Err("memory_bytes must be a positive integer");
+            }
+            text.parse::<u64>().ok()
+        }
+    };
+    let cpu = match item.get("cpus") {
+        None => STANDARD.cpu,
+        Some(value) => {
+            let text = value.get();
+            if positive_integer(text) {
+                text.parse::<u64>()
+                    .map_or_else(|_| Cpu::LargeInteger(text.into()), Cpu::Integer)
+            } else if text.contains(['.', 'e', 'E']) {
+                let value = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .ok_or("cpus must be a positive finite number")?;
+                Cpu::Float(value)
+            } else {
+                return Err("cpus must be a positive finite number");
+            }
+        }
+    };
+    if item.get("timeout_seconds").is_some_and(|timeout| {
+        !timeout
+            .get()
+            .parse::<u64>()
+            .is_ok_and(|value| (1..=3600).contains(&value))
+    }) {
+        return Err("timeout_seconds must be an integer in 1..3600");
+    }
+    let image: String = serde_json::from_str(item["worker_image"].get())
+        .map_err(|_| "has an invalid worker image")?;
+    if image.is_empty()
+        || image.chars().count() > 255
+        || image.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+            != image
+        || image.chars().any(|c| c < ' ')
+    {
+        return Err("has an invalid worker image");
+    }
+    let check: Vec<String> =
+        serde_json::from_str(item["check"].get()).map_err(|_| "has an invalid check argv")?;
+    if !(1..=32).contains(&check.len())
+        || check.iter().any(|value| {
+            value.is_empty() || value.chars().count() > 4096 || value.chars().any(|c| c < ' ')
+        })
+    {
+        return Err("has an invalid check argv");
+    }
+    let executable = Path::new(&check[0]);
+    let shell = ["ash", "bash", "dash", "fish", "ksh", "sh", "tcsh", "zsh"];
+    if !executable.is_absolute()
+        || executable
+            .file_name()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| shell.contains(&v))
+    {
+        return Err("choose a trusted absolute executable in the worker image");
+    }
+    // Never retain an executable, argv or image after checking operator policy.
+    Ok(Budget { cpu, memory })
+}
+
+fn uuid_shaped(id: &str) -> bool {
+    // Match Python's accepted wrapper/hyphen forms for error classification;
+    // only is_canonical_uuid authorizes an override.
+    if uuid::Uuid::parse_str(id).is_ok() {
+        return true;
+    }
+    let bare = id.replace("urn:", "").replace("uuid:", "");
+    let digits = bare.trim_matches(['{', '}']).bytes().filter(|c| *c != b'-');
+    digits.clone().count() == 32 && digits.clone().all(|c| c.is_ascii_hexdigit())
+}
+
+pub(super) fn load(config: &Config, workspace_id: Option<&str>) -> Result<Approved, ProfileError> {
+    let raw = config
+        .get(PROFILES)
+        .filter(|s| !s.is_empty() && s.chars().count() <= LIMIT)
+        .ok_or("MCP_LAB_TEST_PROFILES_JSON must define bounded operator-approved profiles")?;
+    const PROFILE_SHAPE: &str = "MCP_LAB_TEST_PROFILES_JSON must be a non-empty profile object";
+    let configured = object(
+        raw,
+        "MCP_LAB_TEST_PROFILES_JSON is not valid JSON",
+        PROFILE_SHAPE,
+    )?;
+    if configured.is_empty() {
+        return Err(PROFILE_SHAPE.into());
+    }
+    let overlay = OVERLAY.iter().any(|(_, var)| config.contains_key(*var));
+    if overlay {
+        if OVERLAY
+            .iter()
+            .any(|(_, var)| !config.get(*var).is_some_and(|img| digest(img)))
+        {
+            return Err("all language worker images must be sha256-pinned image IDs".into());
+        }
+        if configured
+            .iter()
+            .any(|(id, _)| OVERLAY.iter().any(|(name, _)| id == name))
+        {
+            return Err("language worker profiles conflict with MCP_LAB_TEST_PROFILES_JSON".into());
+        }
+    }
+    let mut profiles = BTreeMap::new();
+    for (id, value) in configured {
+        if !is_profile_id(&id) {
+            return Err("test profile IDs must be lowercase kebab-case".into());
+        }
+        match approved(value) {
+            Ok(budget) => {
+                profiles.insert(id, budget);
+            }
+            Err(message @ "choose a trusted absolute executable in the worker image") => {
+                return Err(message.into());
+            }
+            Err(message) => {
+                return Err(ProfileError {
+                    id: Some(id),
+                    message,
+                });
+            }
+        }
+    }
+    if overlay {
+        for (id, _) in OVERLAY {
+            profiles.insert(
+                id.into(),
+                Budget {
+                    cpu: STANDARD.cpu,
+                    memory: Some(1024 * 1024 * 1024),
+                },
+            );
+        }
+    }
+    let default = config.get(DEFAULT).filter(|id| !id.is_empty());
+    if default.is_some_and(|id| !profiles.contains_key(id)) {
+        return Err("MCP_LAB_DEFAULT_TEST_PROFILE must name a configured profile".into());
+    }
+    let mut default_id = default.cloned();
+    if let Some(raw) = config.get(OVERRIDES).filter(|map| !map.is_empty()) {
+        if raw.chars().count() > LIMIT {
+            return Err("workspace test profile map exceeds its configuration limit".into());
+        }
+        let items = object(
+            raw,
+            "workspace test profile map must be valid JSON",
+            "workspace test profile map must be an object",
+        )?;
+        for (id, value) in items {
+            if !uuid_shaped(&id) {
+                return Err("workspace test profile map requires canonical workspace IDs".into());
+            }
+            let selected: Option<String> = serde_json::from_str(value.get()).ok();
+            if !is_canonical_uuid(&id)
+                || !selected.as_ref().is_some_and(|v| profiles.contains_key(v))
+            {
+                return Err("workspace test profile map must name approved profiles by canonical workspace ID".into());
+            }
+            if Some(id.as_str()) == workspace_id {
+                default_id = selected;
+            }
+        }
+    }
+    Ok(Approved {
+        profiles,
+        default_id,
+    })
+}
+
+#[derive(Serialize)]
+struct ProfileId {
+    id: String,
+    default: bool,
+}
+
+#[derive(Serialize)]
+struct Discovery {
+    default_profile_id: Option<String>,
+    profiles: Vec<ProfileId>,
+}
+
+pub(super) fn discover(
+    path: &Path,
+    enabled: bool,
+    args: serde_json::Map<String, serde_json::Value>,
+) -> Result<Payload, Failure> {
+    let workspace_id = match args.get("workspace_id") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(value)) => Some(value.as_str()),
+        _ => return Err(ProfileError::from("workspace_id: Input should be a valid string").into()),
+    };
+    if !enabled {
+        return Err(ProfileError::from(
+            "dev_test_profiles requires an explicitly enabled closed fixture",
+        )
+        .into());
+    }
+    let fixture = Fixture::open_disposable(path, false)
+        .map_err(|_| ProfileError::from("invalid or unavailable closed operator fixture"))?;
+    // The string is an opaque override key, not a path or a registry lookup.
+    // No DB, resource sampling or Broker call is needed even for an unknown ID.
+    let Approved {
+        profiles,
+        default_id,
+    } = load(&read_config(&fixture)?, workspace_id)?;
+    let profiles = profiles
+        .into_keys()
+        .map(|id| ProfileId {
+            default: default_id.as_ref() == Some(&id),
+            id,
+        })
+        .collect();
+    Payload::object(Discovery {
+        default_profile_id: default_id,
+        profiles,
+    })
+}

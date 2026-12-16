@@ -1,9 +1,9 @@
-# Rust: 16 инструментов MCP stdio на фикстуре
+# Rust: 17 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`dev_test_profiles`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -26,6 +26,7 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_resource_report.py -v
 .venv/bin/python experiments/core-rs/check_capacity.py -v
 .venv/bin/python experiments/core-rs/check_dev_queue.py -v
+.venv/bin/python experiments/core-rs/check_dev_test_profiles.py -v
 # Дополнительно подтверждает null на реальной fixture, требуется ≥640 MiB свободного места:
 .venv/bin/python experiments/core-rs/check_dev_queue.py QueueStdio.test_unavailable_broker_and_fail_closed_fixture --require-profile-null -v
 .venv/bin/python experiments/core-rs/check_dev_results.py -v
@@ -182,8 +183,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   округление ровно на границе, и учитывает PID, память, диск и лимит
   workers. Неизвестные/устаревшие поля не превращаются в запас; достоверный
   ноль остаётся нулём. Определение глобальных слотов использует host
-  fallback, не запуская scheduler. Неподдерживаемые целые CPU сверх `u64`
-  не округляются молча. Global читает действительный числовой предел Broker
+  fallback, не запуская scheduler. Допустимые целые CPU сверх `u64`
+  сравниваются точно, без округления до f64. Global читает действительный числовой предел Broker
   так же, как Python: stale-ответ помечен, его advisory cap не может
   увеличить host slots. Профильный расчёт считает stale Broker неизвестным.
 - `check_dev_queue.py` сравнивает четыре ветки по реальному stdio во всех
@@ -197,6 +198,17 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   из часов процесса и передаётся в UTC. Scoped-workspace должен находиться
   внутри той же фикстуры. Никакого перехода на writable SQLite, живой
   реестр или произвольный путь Broker.
+- `dev_test_profiles` использует тот же валидатор и приватный
+  `queue-operator.json` при `MCP_LAB_SPIKE_QUEUE=1`, но не открывает SQLite,
+  Git, ресурсы или Broker. `workspace_id` служит только точным ключом для
+  operator override; неизвестный ключ использует глобальный default. Наружу
+  выходят только отсортированные ID и признаки default, включая `null` при
+  отсутствии выбора. Профили языков включаются только полным opt-in из
+  трёх закреплённых image ID. Файлы команд и образы не открываются, argv,
+  образы и лимиты не возвращаются. `check_dev_test_profiles.py` сверяет
+  ответы и ошибки в трёх ролях; неверный тип аргумента отклоняется без эха
+  значения, в отличие от полного сообщения Pydantic. Дескриптор не меняется
+  при отключённой фикстуре. Это 17 из 89 инструментов, не готовый переход.
 - `check_broker_transport.py` сравнивает Rust и штатный клиент Python по
   настоящему Unix-сокету Broker в приватном временном каталоге, без Docker.
   Фиксированный запрос `health` различает `null` (нет лимита по числу
@@ -232,8 +244,8 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
   строит метаданные. Только `main.rs` знает про MCP-транспорт.
 - Проверяется handshake `2025-11-25` и уведомление смены каталога. Неизвестные
-  инструменты отклоняются; `dev_queue` игнорирует дополнительные поля, как
-  Python, остальной Rust-каталог проверяет свой allowlist. Отсутствующий
+  инструменты отклоняются; `dev_queue` и `dev_test_profiles` игнорируют дополнительные
+  поля, как Python, остальной Rust-каталог проверяет свой allowlist. Отсутствующий
   или нестроковый обязательный аргумент возвращает `isError` без деталей
   Pydantic и без эха пользовательского ввода.
 - Для каждой реализации замеряются 20 новых процессов по очереди, без очистки
