@@ -79,32 +79,45 @@ def _save(directory: Path, run: dict[str, Any]) -> None:
     run_store.save(run)
 
 
-def _directory(run_id: str) -> Path:
+def _directory(run_id: str, *, read_only_state: Path | None = None) -> Path:
     if not run_store.RUN_ID.fullmatch(run_id):
         raise ValueError("invalid run ID")
-    runs = private_state_dir() / "runs"
-    runs.mkdir(mode=0o700, exist_ok=True)
+    runs = (read_only_state if read_only_state is not None else private_state_dir()) / "runs"
+    if read_only_state is None:
+        runs.mkdir(mode=0o700, exist_ok=True)
     directory = runs / run_id
     for path in (runs, directory):
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(info.st_mode):
             raise ValueError("invalid local run directory")
-        if path.exists():
-            info = path.stat()
-            if info.st_uid != os.getuid():
+        if info.st_uid != os.getuid():
+            raise PermissionError("local run directory must be owner-only")
+        mode = stat.S_IMODE(info.st_mode)
+        if read_only_state is not None:
+            if mode & 0o077:
                 raise PermissionError("local run directory must be owner-only")
-            if stat.S_IMODE(info.st_mode) != 0o700:
-                # A setgid state root propagates the setgid bit to children;
-                # the run directory itself must stay owner-only (mode 0700).
-                os.chmod(path, 0o700)
+        elif mode != 0o700:
+            # A setgid state root propagates the setgid bit to children;
+            # the run directory itself must stay owner-only (mode 0700).
+            os.chmod(path, 0o700)
     return directory
 
 
 def _read(directory: Path) -> dict[str, Any]:
     return run_store.load(directory)
 
-@guarded_operation
-def get_run(run_id: str) -> dict[str, Any]:
-    return _read(_directory(run_id))
+def get_run(run_id: str, *, read_only: bool = False) -> dict[str, Any]:
+    if not read_only:
+        with maintenance_lock():
+            return _read(_directory(run_id))
+    try:
+        with maintenance_lock(create=False) as state:
+            return run_store.peek(_directory(run_id, read_only_state=state))
+    except FileNotFoundError as exc:
+        raise ValueError("unknown local run") from exc
 
 
 def _executable(value: str) -> str:
