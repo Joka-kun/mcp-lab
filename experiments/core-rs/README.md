@@ -46,6 +46,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 .venv/bin/python experiments/core-rs/check_project_git_validate.py -v
 .venv/bin/python experiments/core-rs/check_dev_read_file.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
+.venv/bin/python experiments/core-rs/check.py --bench-concurrent
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
 
@@ -357,6 +358,10 @@ Compose cutover и восстановление реестра вместе с B
   При 20 холодных пробах p99 соответствует максимальной пробе;
   для 500 прогретых вызовов выборка больше. Это последовательные чтения,
   не измерение пропускной способности под конкурентной нагрузкой.
+  Отдельный `--bench-concurrent` отправляет 1/8/32/100 запросов по одному
+  stdio-соединению, проверяет каждый ответ против Python Core и неизменность
+  фикстуры. Выводит requests/s и p50/p95/p99 времени от начала пачки до
+  получения ответа. Это не число одновременных Docker Workers и не production.
 - Оба стенда читают одну и ту же фикстуру. В приведённых замерах Rust объявлял 15 инструментов;
   контрольный Python сохраняет прежние 12 (без `workspace_rename`, `dev_session_open` и `dev_results`),
   не объявляет смену каталога и не повторяет часть дополнительных проверок Rust.
