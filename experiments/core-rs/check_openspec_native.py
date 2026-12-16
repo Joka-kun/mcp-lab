@@ -358,7 +358,7 @@ class NativeOpenSpec(unittest.TestCase):
                                          [INSTRUCTIONS_ERROR] * (len(invalid) + len(malformed)))
                         self.assertEqual(grab(session, INSTRUCTIONS, {**create, "workspace_id": ids["outside"]}),
                                          INSTRUCTIONS_ERROR)
-                        self.assertNotIn("openspec_archive", session.list_tools())
+                        self.assertIn("openspec_archive", session.list_tools())
                         rejection = session.rpc("tools/call", call_params(INSTRUCTIONS, extra))
                         self.assertEqual(rejection["error"]["code"], -32602)
             # Even an internal symlink to a readable directory must not stand
