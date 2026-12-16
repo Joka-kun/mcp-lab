@@ -20,6 +20,7 @@ private operator journal holds deployment receipts and rollback details.
 
 - [x] Return actionable MCP errors for workspace file refusals and expose
   the accepted `dev_read_file` revisions (`head` and `worktree`) in its schema.
+  Keep native Git diagnostics out of workspace tool responses in every profile.
 - [x] Explain how to submit a changed patch without first retrying the saved
   candidate; report active verification through `dev_results`.
 - Local Python CI: 1,289 tests, 2 skipped. The skips require a non-interactive
