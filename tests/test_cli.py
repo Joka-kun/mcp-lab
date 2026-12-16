@@ -73,6 +73,23 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
         self.assertEqual(payload["state_directory"], "missing")
         self.assertIsNone(payload["state_free_bytes"])
 
+    def test_native_restore_reports_that_the_backup_destination_needs_attention(self):
+        error = StringIO()
+        with (
+            patch("mcp_lab.cli._require_delegation", return_value=False),
+            patch("mcp_lab.backup.restore_beads") as restore,
+            redirect_stderr(error),
+        ):
+            code, output = self.run_cli(
+                ["backup", "restore-beads", "fixture", "--workspace-id", "workspace", "--beads-quiesced"]
+            )
+        self.assertEqual(code, 0)
+        restore.assert_called_once()
+        self.assertEqual(json.loads(output), {"workspace_id": "workspace", "restored": True})
+        self.assertIn("temporary restore copy", error.getvalue())
+        self.assertIn("bd backup init", error.getvalue())
+        self.assertIn("BACKUP_RESTORE.md", error.getvalue())
+
     def test_doctor_reports_build_identity(self):
         identity = {
             "product_version": "0.1.0", "mcp_interface_version": 1, "schema_version": 8,

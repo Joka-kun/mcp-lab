@@ -65,6 +65,8 @@ private operator journal holds deployment receipts and rollback details.
   never return the previous verified result for a different submission.
 - [x] Keep store migration reversible through SQLite and filesystem failures;
   preserve live migration receipts and reject incompatible registry restores.
+- [x] Rehearse registry and native Beads recovery for both embedded layouts
+  and report the backup destination reset required after native restore.
 
 - [x] Avoid scanning all workflow history for a candidate queue watermark
   when recent events suffice, without changing existing cursors or schema.
