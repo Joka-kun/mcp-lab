@@ -6,6 +6,7 @@ mod codebase_docs;
 mod dev_queue;
 mod dev_tasks;
 mod dev_workflow;
+mod developer_components;
 mod extras;
 mod fixture;
 mod git_worktree;
@@ -313,11 +314,16 @@ enum FixtureTool {
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 88] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 89] = [
     (
         include_str!("../lab_status.json"),
         FixtureTool::LabStatus,
         "Error executing tool lab_status",
+    ),
+    (
+        include_str!("../developer_components.json"),
+        FixtureTool::NoArgs(developer_components::developer_components),
+        "Error executing tool developer_components",
     ),
     (
         include_str!("../lab_backup.json"),

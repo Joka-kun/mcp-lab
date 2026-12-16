@@ -265,7 +265,7 @@ fn read_manifest(bundle: &OwnedFd) -> Result<Map<String, Value>, Failure> {
         .get("files")
         .and_then(Value::as_object)
         .ok_or(LabError("backup manifest or file checksums do not match"))?;
-    if !files.contains_key("state.sqlite3") {
+    if !files.keys().any(|key| key.ends_with(".sqlite3")) {
         return Err(LabError("backup manifest or file checksums do not match").into());
     }
     Ok(manifest)
@@ -276,6 +276,9 @@ fn inventory(fd: &OwnedFd) -> Result<Map<String, Value>, Failure> {
     for entry in rustix::fs::Dir::read_from(fd)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "." || name == ".." {
+            continue;
+        }
         if entry.file_type() == FileType::Directory {
             let child = rustix::fs::openat(
                 fd,
@@ -317,10 +320,16 @@ fn check_database(fd: &OwnedFd) -> Result<(), Failure> {
     Ok(())
 }
 
-fn copy_tree(source: &impl rustix::fd::AsFd, dest: &impl rustix::fd::AsFd) -> Result<(), Failure> {
+fn copy_tree(source: &impl rustix::fd::AsFd, dest: &impl rustix::fd::AsFd, skip: &str) -> Result<(), Failure> {
     for entry in rustix::fs::Dir::read_from(source)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "." || name == ".." {
+            continue;
+        }
+        if name == skip {
+            continue;
+        }
         if entry.file_type() == FileType::Directory {
             let child = rustix::fs::openat(
                 source,
@@ -328,14 +337,15 @@ fn copy_tree(source: &impl rustix::fd::AsFd, dest: &impl rustix::fd::AsFd) -> Re
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
-            mkdirat(dest, &name, Mode::from_raw_mode(0o700))?;
+            // A restore merges into a live fixture that already holds these dirs.
+            let _ = mkdirat(dest, &name, Mode::from_raw_mode(0o700));
             let created = rustix::fs::openat(
                 dest,
                 &name,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
                 Mode::empty(),
             )?;
-            copy_tree(&child, &created)?;
+            copy_tree(&child, &created, skip)?;
         } else {
             let mut input = File::from(rustix::fs::openat(
                 source,
@@ -451,7 +461,7 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    copy_tree(&root, &content)?;
+    copy_tree(&root, &content, BACKUP_DIR)?;
     let files = inventory(&content)?;
     let manifest = json!({
         "schema": 1,
@@ -490,9 +500,15 @@ fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, F
     if inventory(&content)? != *manifest.get("files").and_then(Value::as_object).unwrap() {
         return Err(LabError("backup manifest or file checksums do not match").into());
     }
+    // The bundled registry database carries the fixture's write name; fall back
+    // to the canonical snapshot name for read-only fixtures.
+    let database_name = ["workspace-fixture-write.sqlite3", "state.sqlite3"]
+        .into_iter()
+        .find(|name| rustix::fs::statat(&content, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok())
+        .ok_or(LabError("backup manifest or file checksums do not match"))?;
     let database = rustix::fs::openat(
         &content,
-        "state.sqlite3",
+        database_name,
         OFlags::RDONLY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
@@ -503,7 +519,7 @@ fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, F
     for name in ["state.sqlite3", "runs"] {
         let _ = unlinkat(root, name, rustix::fs::AtFlags::empty());
     }
-    copy_tree(&content, &root)?;
+    copy_tree(&content, &root, "")?;
     Ok(BackupRef {
         id: reference.to_string(),
         path: format!("{BACKUP_DIR}/{reference}"),

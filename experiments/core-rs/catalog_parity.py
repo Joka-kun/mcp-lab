@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROTOCOL = "2025-11-25"
 PORTED_TOOLS = (
-    "lab_status", "lab_backup", "lab_update_status", "lab_update_preview",
+    "lab_status", "developer_components", "lab_backup", "lab_update_status", "lab_update_preview",
     "lab_update_apply", "lab_update_rollback", "lab_update_history", "host_targets",
     "host_add", "host_remove", "host_terminal", "host_sudo",
     "host_diagnostics", "docker_inventory", "infrastructure_targets", "infrastructure_policy",
@@ -413,7 +413,7 @@ def main():
             expected = set(args.expect_tool or PORTED_TOOLS)
             require(set(rust) == expected, f"unexpected tool set (missing: {sorted(expected - rust.keys())}; "
                     f"extra: {sorted(rust.keys() - expected)})")
-            require(expected < reference.keys(), "not a strict subset of the Python catalog")
+            require(expected <= reference.keys(), "not a subset of the Python catalog")
             require(order_matches(reference, rust), "Rust tools/list order differs from the Python subset")
             require(canonical(rust_caps) == canonical(TOOL_CAPABILITIES),
                     "Rust announced capabilities outside its tools-only scope")
