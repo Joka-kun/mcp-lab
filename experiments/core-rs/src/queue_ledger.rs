@@ -155,10 +155,14 @@ fn latest_ids(db: &Connection) -> Result<(Vec<String>, i32), Error> {
         let mut rows = query.query([])?;
         while ids.len() < RECENT_RUNS {
             let Some(row) = rows.next()? else { break };
-            let id = row.get(0)?;
-            if !ids.contains(&id) {
-                ids.push(id);
+            // Repeated events need no owned String. Only materialize IDs
+            // entering the bounded result; row.get retains the type/UTF-8 checks.
+            if let ValueRef::Text(bytes) = row.get_ref(0)?
+                && ids.iter().any(|id: &String| id.as_bytes() == bytes)
+            {
+                continue;
             }
+            ids.push(row.get(0)?);
         }
         drop(rows);
         steps += query.get_status(StatementStatus::VmStep);
@@ -262,4 +266,25 @@ fn sqlite_interruption_is_never_an_empty_snapshot() {
         .query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
         .unwrap_err();
     assert_eq!(Unavailable::from(error), Unavailable::Deadline);
+}
+
+#[test]
+fn repeated_events_keep_unique_order_and_fallback_ids() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE workflow_events(sequence INTEGER PRIMARY KEY, run_id TEXT NOT NULL);
+         CREATE TABLE workflow_runs(id TEXT PRIMARY KEY);
+         INSERT INTO workflow_runs VALUES ('fallback-old'), ('a'), ('fallback-new'), ('b');
+         INSERT INTO workflow_events(run_id) VALUES ('b'), ('a');
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<24000)
+         INSERT INTO workflow_events(run_id) SELECT 'a' FROM n;",
+    )
+    .unwrap();
+    assert_eq!(
+        latest_ids(&db).unwrap().0,
+        ["a", "b", "fallback-new", "fallback-old"]
+    );
+    db.execute("INSERT INTO workflow_events(run_id) VALUES (x'ff')", [])
+        .unwrap();
+    assert!(latest_ids(&db).is_err());
 }
