@@ -735,6 +735,14 @@ pub(super) fn history(
     })
 }
 
+// An empty normalized query matches every name. Avoid normalizing paths
+// twice for unregistered repositories, where the display name is the path.
+fn matches_discovery_query(relative: &str, selected: &str, query: &str) -> bool {
+    query.is_empty()
+        || fold(relative).contains(query)
+        || (relative != selected && fold(selected).contains(query))
+}
+
 pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payload, Failure> {
     let (catalog, directory) = catalog(fixture)?;
     let query = query(&request.query)?;
@@ -781,7 +789,7 @@ pub(super) fn discover(fixture: &Fixture<'_>, request: &Discover) -> Result<Payl
                     let absolute = path.to_str().ok_or("invalid fixture path")?;
                     let project = known.get(absolute);
                     let selected_name = project.map_or(relative, |p| p.name.as_str());
-                    if (!fold(relative).contains(&query) && !fold(selected_name).contains(&query))
+                    if !matches_discovery_query(relative, selected_name, &query)
                         || name(selected_name).is_err()
                         || git_root(&path, &gitdir, false, remaining.min(GIT_TIMEOUT)).is_err()
                     {
@@ -863,6 +871,25 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_query_matches_previous_unicode_filter() {
+        for relative in ["", "Group/Repo", "Straße", "Ångström", "Проект", "東京"] {
+            for selected in [relative, "Alias", "STRASSE", "a\u{30a}ngstro\u{308}m"] {
+                for needle in [
+                    "", "repo", "alias", "strasse", "ång", "ПРО", "東", "missing",
+                ] {
+                    let needle = fold(needle);
+                    let expected =
+                        fold(relative).contains(&needle) || fold(selected).contains(&needle);
+                    assert_eq!(
+                        matches_discovery_query(relative, selected, &needle),
+                        expected
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn ref_inventory_filters_by_namespace_prefix() {
