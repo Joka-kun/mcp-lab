@@ -132,6 +132,11 @@ private operator journal holds deployment receipts and rollback details.
 - Reconcile the 15 active OpenSpec changes and the live Beads store before opening
   new work. Three active change folders have all task checkboxes complete but
   remain unarchived; do not duplicate their scope.
+- Close the Infrastructure Control Plane transport gap: local Docker operations
+  currently execute `docker` inside Core although Compose withholds the Docker
+  socket; remote SSH also executes inside Core while its network is disabled.
+  Route local Docker through Broker and remote SSH through a narrowly scoped
+  network-capable gateway. Keep Core isolated and add real Compose end-to-end tests.
 
 - Compare v10 queue reads and write costs on representative datasets.
   Keep a pre-migration snapshot: v9 cannot open a v10 registry.
