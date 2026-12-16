@@ -62,6 +62,22 @@ jobs:
             esac
           done
           if (( ${#parallel[@]} )); then
-            printf '%s\0' "${parallel[@]}" | xargs -0 -r -n 1 -P "$(nproc)" python
+            # Preserve a complete diagnostic per concurrent oracle, including failures.
+            logs=$(mktemp -d)
+            trap 'rm -rf -- "$logs"' EXIT
+            export logs
+            status=0
+            printf '%s\0' "${parallel[@]}" |
+              xargs -0 -r -n 1 -P "$(nproc)" bash -c 'python "$1" >"$logs/$1.log" 2>&1' _ || status=$?
+            for oracle in "${parallel[@]}"; do
+              printf '\n=== %s ===\n' "$oracle"
+              if [[ -f "$logs/$oracle.log" ]]; then
+                cat "$logs/$oracle.log"
+              else
+                echo "Missing oracle output"
+                status=1
+              fi
+            done
+            test "$status" -eq 0
           fi
           python gen_project_unicode.py --check
