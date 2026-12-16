@@ -642,6 +642,7 @@ class CoreHasNoDockerSocketTests(unittest.TestCase):
             return document[start:end]
 
         base_core = service_block(base, "mcp")
+        base_broker = service_block(base, "broker")
         core = service_block(override, "mcp")
         broker = service_block(override, "broker")
 
@@ -653,13 +654,20 @@ class CoreHasNoDockerSocketTests(unittest.TestCase):
         self.assertNotIn("MCP_LAB_BROKER_DOCKER_GID", core)
 
         self.assertIn("MCP_LAB_DOCKER_SOCKET_DIR", broker)
-        self.assertIn("target: /run/docker-host", broker)
-        self.assertIn("read_only: true", broker)
+        self.assertIn("target: /run/docker-host\n        read_only: true", broker)
         self.assertIn("unix:///run/docker-host/docker.sock", broker)
-        self.assertIn("network_mode: none", broker)
-        self.assertIn("cap_drop: [ALL]", broker)
-        self.assertIn("no-new-privileges:true", broker)
-        self.assertIn('user: "65532:65532"', broker)
+        # Both flavors share the base service's confinement. The rootless
+        # overlay must not replace it when adding its host-specific mounts.
+        for policy in (
+            "read_only: true",
+            "network_mode: none",
+            "cap_drop: [ALL]",
+            "security_opt: [no-new-privileges:true]",
+            'user: "65532:65532"',
+        ):
+            key = policy.split(":", 1)[0]
+            self.assertIn(f"\n    {policy}\n", base_broker)
+            self.assertNotIn(f"\n    {key}:", broker)
         self.assertIn("group_add:", broker)
         self.assertIn("MCP_LAB_BROKER_DOCKER_GID", broker)
         self.assertIn("--rootless-worker-user", broker)
