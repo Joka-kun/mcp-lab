@@ -18,6 +18,10 @@ private operator journal holds deployment receipts and rollback details.
 
 ## Unreleased
 
+- [x] Continue verified and other runs from their original Beads issue,
+  with review, revision, approval and evidence shown separately from task status.
+- [x] Check native readiness before claiming Beads work, release failed
+  first admissions and distinguish waiting for a patch from active verification.
 - [x] Return actionable MCP errors for workspace file refusals and expose
   the accepted `dev_read_file` revisions (`head` and `worktree`) in its schema.
   Keep native Git diagnostics out of workspace tool responses in every profile.
@@ -61,6 +65,14 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Give new chats one Beads workflow: discover overlapping work, help its
   owner or resume the same task, and verify compatible integration candidates
   separately. Show first-task provisioning guidance on an empty workspace.
+- [x] Keep automatic worker CPU budgets within the detected quota, while
+  allowing one standard worker when at least one CPU is available.
+- [x] Refill the worker queue without rescanning a saturated backlog and
+  reserve aggregate capacity for workers still staging their checkout.
+- [x] Reduce repeat reads in host diagnostics and receipt counts without
+  changing how unreadable directories and symlinked receipts are handled.
+- [x] Reuse the lightweight version probe during CLI startup without building
+  the full parser or recomputing an explicitly configured environment path.
 
 ## Next qualification
 

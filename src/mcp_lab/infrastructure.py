@@ -35,10 +35,10 @@ def _read(path: Path, limit: int = 64 * 1024) -> str:
 
 
 def _container_scope() -> bool:
-    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists() or any(
-        marker in _read(Path("/proc/1/cgroup"), 16 * 1024)
-        for marker in ("/docker/", "/containerd/", "/kubepods/", "/libpod-")
-    )
+    if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
+        return True
+    cgroup = _read(Path("/proc/1/cgroup"), 16 * 1024)
+    return any(marker in cgroup for marker in ("/docker/", "/containerd/", "/kubepods/", "/libpod-"))
 
 
 def _cpu_quota() -> int | None:

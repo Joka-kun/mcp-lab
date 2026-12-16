@@ -345,8 +345,10 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             "Never pass a project ID or display prefix as a workspace ID. "
             "Start with dev_workspace_context(workspace_id) for Git, project bindings, approved profiles, "
             "ready tasks, changes and index status. Read listed entry points with dev_read_file when authorized. "
-            "Beads owns tasks. Use dev_tasks for ready work, dev_task_search(limit=0, brief=true) for all "
-            "statuses and dev_context for typed prerequisites, dependents and run handoff. Follow blocks edges "
+            "Beads owns tasks. Begin with dev_task_search (limit=0, brief=true for all statuses), then "
+            "dev_context(workspace_id=..., target=task_id) for the existing issue and its handoff. "
+            "A verified run stays on its original Bead through review and publication. Use dev_tasks for native "
+            "readiness. Use dev_queue to inspect execution evidence, not as a second backlog. Follow blocks edges "
             "before claiming. GitHub Issues is optional. Check has_issues first and keep PR and CI checks independent. "
             "OpenSpec owns requirements. Consult openspec_list and openspec_show. Check codebase_status with "
             "exact coverage_paths before codebase_search and codebase_trace. Never index a dirty checkout. "
@@ -355,8 +357,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
             "For a missing source path use workspace_repair_preview before workspace_repair. "
             "Show the old and new paths and identity evidence before asking for confirmation. "
             "Open a private dev_session_open session per chat for ownership calls and never share its token. "
-            "Before creating work, check dev_queue(view='unfinished', workspace_id=...) and dev_task_search; "
-            "ready tasks alone omit claimed and blocked work. Use dev_context to compare outcomes, scope, paths "
+            "Before creating work, search Beads across statuses; ready tasks alone omit claimed and blocked work. "
+            "Use dev_context on the Bead to compare outcomes, scope, paths "
             "and acceptance. Reuse matching tasks; narrow overlaps or link blocking dependencies. Independent "
             "tasks may proceed concurrently. Helpers share evidence without taking over a live lease. "
             "The first authorized dev_task_create can provision a missing private Beads store; reads do not. "
@@ -960,7 +962,7 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     @server.tool()
     @_structured_errors
     def dev_tasks(workspace_id: str) -> list[dict[str, Any]]:
-        """List the ready Beads engineering tasks of one registered workspace."""
+        """List native Beads readiness. Check the original issue with dev_context before starting or resuming."""
         from mcp_lab import developer
 
         from mcp_lab.beads import BeadsReadError
@@ -1054,8 +1056,9 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         limit: Annotated[int, Field(strict=True, ge=0)] = 20,
         offset: Annotated[int, Field(strict=True, ge=0)] = 0, brief: StrictBool = False,
     ) -> list[dict[str, Any]]:
-        """Search Beads across statuses. No row ceiling. Use limit=0 for all, brief=true for large
-        lists or advance offset by rows received until a short page. Inspect links via dev_context.
+        """Search the original Beads tasks across statuses, with linked run ID/status where present.
+        Use limit=0 for all, brief=true for large lists, or page by offset.
+        Read dev_context with the Bead ID for typed dependencies and the next step on the same task.
         """
         from mcp_lab import developer
 
@@ -1182,7 +1185,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         expected_notes_sha256: str | None = None,
         session_token: str | None = None,
     ) -> dict[str, Any]:
-        """CAS-update task text with full SHA-256 and append progress. Close run-bound work via dev_complete."""
+        """CAS-update task text with full SHA-256 and append progress. Start work via dev_claim,
+        release ownership via dev_handoff, and close run-bound work via dev_complete."""
         require_write()
         from mcp_lab import developer
 
@@ -1319,7 +1323,8 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
     ) -> dict[str, Any]:
         """Claim a Beads task using an operator-approved profile.
 
-        Resume the same task automatically from its returned checkpoint if present. If busy, work on
+        Follow handoff.tool. A new claim awaits your dev_submit_patch; it does not launch a Worker.
+        Inspect saved drafts and reconcile stale_base before reuse. If busy, work on
         independent tasks and retry after lease_expires_at. Never copy session or attempt tokens.
         Retain the ownership attempt_id for mutations. The verification attempt.id identifies evidence only."""
         require_write()
@@ -1474,14 +1479,16 @@ def create_server(*, read_only: bool = False, project_management: bool = False) 
         text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
         session_token: str | None = None,
     ) -> dict[str, Any]:
-        """Read run handoff or task dependencies (prerequisites) and dependents (downstream).
-        Follow typed links by task ID within workspace_id. Page description or notes without renewing the lease."""
+        """Use the Bead ID and workspace_id for native status, dependencies and the linked run's handoff.
+        A verified run is not a new task. Check handoff.stage and handoff.tool on the same Bead.
+        Read a run ID for execution evidence. Page task text without renewing the lease."""
         from mcp_lab import developer
 
         with developer.session_scope(session_token):
             return developer.run_context(
                 target, principal=developer.server_principal(), workspace_id=workspace_id,
                 text_field=text_field, text_offset=text_offset, text_limit=text_limit,
+                can_write=access_profile == "full",
             )
 
     @server.tool()

@@ -147,13 +147,13 @@ def cpu_quota_cpus(group: dict[str, str] | None = None) -> float | None:
         fields = _cgroup_path(group.get("v2", ""), "cpu.max").read_text(encoding="ascii").split()
         if len(fields) == 2 and fields[0] != "max":
             quota, period = int(fields[0]), int(fields[1])
-            if period > 0:
+            if quota > 0 and period > 0:
                 return quota / period
     except (OSError, ValueError):
         pass
     quota = _read_int(_cgroup_path("cpu", group.get("cpu", ""), "cpu.cfs_quota_us"))
     period = _read_int(_cgroup_path("cpu", group.get("cpu", ""), "cpu.cfs_period_us"))
-    if quota is not None and quota > 0 and period:
+    if quota is not None and quota > 0 and period is not None and period > 0:
         return quota / period
     return None
 
@@ -292,10 +292,12 @@ def automatic_worker_budgets() -> tuple[float, int, int]:
     group = _group_paths()
     count = _minimum_cpu_count(group)
     cpu = float(count) if count is not None else 1.0
-    # Leave CPU for the host, while retaining a viable single-core fallback.
+    # Keep the host reserve when possible. A one-CPU job must fit where the
+    # detected quota can supply one, but never round a fractional quota up.
+    worker_cpu = min(cpu, max(float(RUN_CPUS), cpu * 0.75))
     total = _host_memory_field("MemTotal")
     memory = RUN_MEMORY_BYTES if total is None else max(0, total - _memory_reserve(total))
-    return max(0.125, cpu * 0.75), memory, host_pid_budget()
+    return worker_cpu, memory, host_pid_budget()
 
 
 def disk_free_bytes(path: Path) -> int | None:

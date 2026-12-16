@@ -9,13 +9,16 @@
 # later runs reuse it after a cheap integrity probe.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-cd "$root"
+CDPATH= cd -- "$(dirname -- "$0")"
 
 # Per-install runtime: key the venv by the checkout so independent MCP Lab
 # installations on one host never share a global venv. MCP_LAB_VENV overrides.
-root_hash=$(printf '%s' "$root" | cksum | awk '{print $1}')
-venv_dir="${MCP_LAB_VENV:-${XDG_DATA_HOME:-"$HOME/.local/share"}/mcp-lab/venv/$(basename "$root")-$root_hash}"
+venv_dir=${MCP_LAB_VENV:-}
+if [ -z "$venv_dir" ]; then
+    checksum=$(printf '%s' "$PWD" | cksum)
+    checkout=${PWD##*/}
+    venv_dir="${XDG_DATA_HOME:-"$HOME/.local/share"}/mcp-lab/venv/${checkout:-/}-${checksum%% *}"
+fi
 
 runtime_ok() {
     [ -x "$venv_dir/bin/mcp-lab" ] && "$venv_dir/bin/mcp-lab" --version >/dev/null 2>&1

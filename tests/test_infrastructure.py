@@ -3,13 +3,28 @@ from __future__ import annotations
 import json
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from mcp_lab._process import ProcessResult
-from mcp_lab.infrastructure import configured_docker_contexts, docker_inventory, host_network_snapshot
+from mcp_lab.infrastructure import _container_scope, configured_docker_contexts, docker_inventory, host_network_snapshot
 
 
 class InfrastructureTests(unittest.TestCase):
+    def test_container_scope_reads_one_fresh_cgroup_per_probe(self):
+        with patch.object(Path, "exists", return_value=False), patch("mcp_lab.infrastructure._read") as read:
+            for cgroup, expected in (("0::/\n", False), ("0::/libpod-abc\n", True), ("", False)):
+                with self.subTest(cgroup=cgroup):
+                    read.reset_mock()
+                    read.return_value = cgroup
+                    self.assertIs(_container_scope(), expected)
+                    read.assert_called_once_with(Path("/proc/1/cgroup"), 16 * 1024)
+
+    def test_container_marker_skips_cgroup_probe(self):
+        with patch.object(Path, "exists", side_effect=[False, True]), patch("mcp_lab.infrastructure._read") as read:
+            self.assertTrue(_container_scope())
+            read.assert_not_called()
+
     def test_host_snapshot_labels_the_observed_namespace(self):
         with (
             patch("mcp_lab.infrastructure.host_snapshot", return_value={"os": "Linux", "logical_cpu_count": 8}),

@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Iterable
 
 DEFAULT_IMAGE = "mcp-lab:local"
 DEFAULT_STATE_ROOT = "/var/lib/mcp-lab/.state"
@@ -111,46 +110,6 @@ subprocess.run(
 )
 print("rootless Broker identity, Docker socket, state, project ACLs and bind-source access: OK")
 """
-
-
-def parse_id_map(text: str) -> tuple[tuple[int, int, int], ...]:
-    """Parse and validate Linux uid_map/gid_map rows."""
-    rows: list[tuple[int, int, int]] = []
-    for line_number, line in enumerate(text.splitlines(), 1):
-        if not line.strip():
-            continue
-        parts = line.split()
-        if len(parts) != 3:
-            raise ValueError(f"invalid ID map row {line_number}")
-        inside, outside, length = (int(value) for value in parts)
-        if min(inside, outside) < 0 or length <= 0:
-            raise ValueError(f"invalid ID map range on row {line_number}")
-        rows.append((inside, outside, length))
-    if not rows:
-        raise ValueError("ID map is empty")
-    for index, (inside, outside, length) in enumerate(rows):
-        for other_inside, other_outside, other_length in rows[index + 1:]:
-            if inside < other_inside + other_length and other_inside < inside + length:
-                raise ValueError("overlapping container ID map ranges")
-            if outside < other_outside + other_length and other_outside < outside + length:
-                raise ValueError("overlapping host ID map ranges")
-    return tuple(rows)
-
-
-def map_container_id_to_host(value: int, rows: Iterable[tuple[int, int, int]]) -> int:
-    matches = [outside + value - inside for inside, outside, length in rows
-               if inside <= value < inside + length]
-    if len(matches) != 1:
-        raise ValueError(f"container ID {value} is not mapped exactly once")
-    return matches[0]
-
-
-def map_host_id_to_container(value: int, rows: Iterable[tuple[int, int, int]]) -> int:
-    matches = [inside + value - outside for inside, outside, length in rows
-               if outside <= value < outside + length]
-    if len(matches) != 1:
-        raise ValueError(f"host ID {value} is not mapped exactly once")
-    return matches[0]
 
 
 def run(argv: list[str], *, timeout: int = 60) -> str:

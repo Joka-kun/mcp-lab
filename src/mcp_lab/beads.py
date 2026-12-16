@@ -640,6 +640,18 @@ def inspect_task(
     project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
     text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
 ) -> dict[str, Any]:
+    view, _ = _task_with_submission(
+        project_root, workspace_id, task_id, manifest_path=manifest_path,
+        text_field=text_field, text_offset=text_offset, text_limit=text_limit,
+    )
+    return view
+
+
+def _task_with_submission(
+    project_root: Path, workspace_id: str, task_id: str, *, manifest_path: Path | None = None,
+    text_field: str | None = None, text_offset: int = 0, text_limit: int = 2000,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return the public Bead view and internal receipt from the same observation."""
     from mcp_lab.run_store import find_submission
 
     if not TASK_ID.fullmatch(task_id):
@@ -656,7 +668,9 @@ def inspect_task(
         raise ValueError("select description or notes before setting text pagination")
     record = find_submission(workspace_id, f"beads:{task_id}")
     run = None
-    if record is not None and record.get("beads_task") == task_id:
+    if record is not None and record.get("beads_task") != task_id:
+        record = None
+    if record is not None:
         run = {
             "id": record["id"], "status": record["status"], "attempts": len(record["attempts"]),
             "spec_change": record.get("spec_change"),
@@ -668,7 +682,7 @@ def inspect_task(
     result = {"task": task, "run": run}
     if text is not None:
         result["text"] = text
-    return result
+    return result, record
 
 
 @contextmanager
@@ -724,6 +738,21 @@ def _owned_issue(run: Callable[..., Any], task_id: str) -> dict[str, Any]:
     return records[0]
 
 
+def _require_ready_for_claim(run: Callable[..., Any], task_id: str) -> None:
+    """Use native readiness, not just status: bd --claim ignores live blockers."""
+    def read(*args: str) -> Any:
+        code, out, _ = run("--readonly", *args)
+        if code:
+            raise OwnershipError("Beads readiness could not be checked; inspect dev_tasks")
+        try:
+            return json.loads(out)
+        except ValueError as exc:
+            raise OwnershipError("invalid Beads readiness response") from exc
+
+    if not any(item["id"] == task_id for item in _ready(read)):
+        raise OwnershipError("Beads task is not ready; check dependencies with dev_context")
+
+
 def claim(
     project_root: Path, workspace_id: str, task_id: str, principal: str, *,
     manifest_path: Path | None = None,
@@ -740,29 +769,30 @@ def claim(
         raise ValueError("use a valid Beads task ID")
     if not isinstance(principal, str) or not principal:
         raise ValueError("a claim principal is required")
-    # A multiplexed MCP channel is not a logical session. Do not let a
-    # second caller rotate a live owner's attempt merely by sharing its
-    # transport principal. Hold the existing exclusive workspace lock
-    # across inspection and claim; legacy internal callers retain semantics.
-    with _writer(project_root, workspace_id, manifest_path, exclusive=not allow_same_owner) as run:
-        same_live_owner = False
-        if not allow_same_owner:
-            issue = _owned_issue(run, task_id)
-            same_live_owner = issue.get("status") == "in_progress" and issue.get("assignee") == principal
-        if not same_live_owner:
+    # Keep dependency and status changes out of the readiness/claim window.
+    # An existing owner has already left the ready list. Only a logical
+    # session (not a shared channel) can renew its own live claim.
+    with _writer(project_root, workspace_id, manifest_path, exclusive=True) as run:
+        issue = _owned_issue(run, task_id)
+        active = issue.get("status") == "in_progress" and bool(issue.get("assignee"))
+        if not active:
+            _require_ready_for_claim(run, task_id)
+        if not active or (allow_same_owner and issue["assignee"] == principal):
             code, _, _ = run("--actor", principal, "update", task_id, "--claim", "--json")
             if code == 0:
-                return {"status": "claimed", "owner": principal}
-        code, out, _ = run("reclaim", "--id", task_id, "--older-than", "0s", "--json")
-        if code == 0:
+                return {"status": "claimed", "owner": principal,
+                        "fresh": issue.get("status") == "open" and not issue.get("assignee")}
+        if active:
+            code, out, _ = run("reclaim", "--id", task_id, "--older-than", "0s", "--json")
             try:
-                expired = json.loads(out).get("count") == 1
+                expired = code == 0 and json.loads(out).get("count") == 1
             except ValueError:
                 expired = False
             if expired:
+                _require_ready_for_claim(run, task_id)
                 code, _, _ = run("--actor", principal, "update", task_id, "--claim", "--json")
                 if code == 0:
-                    return {"status": "reclaimed", "owner": principal}
+                    return {"status": "reclaimed", "owner": principal, "fresh": True}
         issue = _owned_issue(run, task_id)
         if issue.get("status") == "in_progress" and issue.get("assignee"):
             return {"status": "claimed_by_agent", "owner": str(issue["assignee"]),
@@ -783,11 +813,20 @@ def heartbeat(
 def release(
     project_root: Path, workspace_id: str, task_id: str, principal: str, *,
     manifest_path: Path | None = None,
+    only_if_unbound: bool = False,
 ) -> None:
     """Release only this actor's claim. Never override another native owner."""
     if not TASK_ID.fullmatch(task_id) or not principal:
         raise ValueError("use a valid task and owner")
     with _writer(project_root, workspace_id, manifest_path, exclusive=True) as run:
+        if only_if_unbound:
+            from mcp_lab.run_store import find_submission
+
+            if find_submission(workspace_id, f"beads:{task_id}") is not None:
+                return
+            current = _owned_issue(run, task_id)
+            if current.get("status") != "in_progress" or current.get("assignee") != principal:
+                return
         code, _, _ = run("--actor", principal, "unclaim", task_id, "--if-assignee", principal, "--json")
         if code:
             raise OwnershipError("native release failed after fencing the attempt; retry dev_claim")
@@ -812,7 +851,7 @@ def owned_request(
     """The run request for a task whose ownership was just claimed.
 
     Replays the recorded submission when one exists; otherwise reads the task
-    itself. The native claim already enforced readiness and ownership, so the
+    itself. The claim adapter already checked readiness and ownership, so the
     ready list is not re-checked: a task reclaimed after a crash is still
     describable while its ownership transfers.
     """
@@ -833,6 +872,8 @@ _TASK_STATUSES = {"open", "in_progress", "blocked", "deferred"}
 _TASK_TYPES = {"bug", "task", "feature", "chore", "epic", "decision", "spike", "story", "milestone"}
 _DEPENDENCY_TYPES = {"blocks", "parent-child", "conditional-blocks", "waits-for", "related", "discovered-from", "replies-to", "relates-to", "duplicates", "supersedes", "authored-by", "assigned-to", "approved-by", "attests", "tracks", "until", "caused-by", "validates", "delegated-from"}
 _MAX_TASK_TEXT = 20_000
+_MAX_TASK_TITLE = 256
+MAX_REQUEST_CHARS = _MAX_TASK_TITLE + len("\n\n") + _MAX_TASK_TEXT
 
 
 def _bounded_text(value: str, label: str, maximum: int) -> str:
@@ -917,6 +958,9 @@ def _task_text(task: dict[str, Any], field: str, offset: int, limit: int) -> dic
 
 def _task_projection(task: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
     result = {field: task[field] for field in _TASK_FIELDS if field in task}
+    lease = task.get("lease_expires_at")
+    if detailed and isinstance(lease, str) and len(lease) <= 40:
+        result["lease_expires_at"] = lease
     for direction in ("dependencies", "dependents"):
         if direction not in task:
             continue
@@ -1105,7 +1149,7 @@ def update_task(
     if priority is not None and (type(priority) is not int or not 0 <= priority <= 4):
         raise ValueError("task priority must be an integer from 0 to 4")
     if title is not None:
-        title = _bounded_text(title, "task title", 256)
+        title = _bounded_text(title, "task title", _MAX_TASK_TITLE)
     if description is not None:
         description = _bounded_text(description, "task description", _MAX_TASK_TEXT)
     if append_notes is not None:
@@ -1210,6 +1254,12 @@ def close_task(
         raise ValueError("expected_assignee must be a string (empty when unassigned)")
     reason = _bounded_text(reason, "completion reason", 4000)
     with _writer(project_root, workspace_id, manifest_path, exclusive=True) as run:
+        from mcp_lab.run_store import find_submission
+
+        if find_submission(workspace_id, f"beads:{task_id}") is not None:
+            raise OwnershipError("run-bound tasks require dev_complete after verification and approved review")
+        if expected_status == "in_progress" and expected_assignee:
+            raise OwnershipError("cannot manually close an assigned claim; inspect dev_context")
         current = _owned_issue(run, task_id)
         current_assignee = current.get("assignee") or ""
         if current.get("status") != expected_status or current_assignee != expected_assignee:

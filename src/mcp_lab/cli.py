@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import shutil
-from dataclasses import asdict
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -77,12 +76,14 @@ def _restore_delegated(project_root: Path, reference: str) -> int:
     return returncode
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(*, version_only: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-lab",
         description="Inspect, bootstrap and run the local MCP Lab platform.",
     )
     parser.add_argument("--version", action="version", version=f"mcp-lab {__version__}")
+    if version_only:
+        return parser
     parser.add_argument(
         "--root",
         type=Path,
@@ -501,7 +502,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    # The launcher probes every command with exactly --version. A nested
+    # --version still belongs to the selected command, e.g. components install.
+    argv = sys.argv[1:] if argv is None else list(argv)
+    args = _parser(version_only=argv == ["--version"]).parse_args(argv)
+
+    from dataclasses import asdict
+
     configured_root = args.root or (
         Path(os.environ["MCP_LAB_ROOT"]) if os.environ.get("MCP_LAB_ROOT") else None
     )

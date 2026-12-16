@@ -53,6 +53,23 @@ worker budget does not guarantee a long synchronous MCP call survives; recovery
 continues using the existing run ID and status APIs. Failed check excerpts
 recognize bounded Rust, pytest and npm summaries without exposing raw logs.
 
+## Automatic worker concurrency
+
+`workflow worker --jobs 0` (the Compose default) uses available resources
+instead of a fixed worker count. The coordinator fills slots with submitted
+work whose profile fits the remaining CPU and memory budget, disk space,
+PID budget and descriptor limits. The Broker independently enforces actual
+admission. `MCP_LAB_MAX_WORKERS=0` adds no operator-imposed worker-count limit;
+a positive value caps the whole Broker. A single coordinator handles each
+state directory. Do not start extra coordinators to increase concurrency.
+
+The host-advertised worker count is for standard-size jobs, not a promise for
+every profile. Mixed profiles can fit a different number. On an installation
+with one available CPU the auto budget admits one standard CPU-sized worker
+when other resources fit; a quota below one CPU is never rounded up. Choose
+an operator-approved fractional `cpus` profile when a smaller quota requires
+it. An open Bead or a run waiting for a candidate is not submitted work.
+
 ## Additional worker images
 
 The Compose Broker always receives the existing `--image MCP_LAB_IMAGE`.

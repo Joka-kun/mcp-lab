@@ -612,7 +612,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(unwrap_result(viewed), {"kind": "run"})
                         context.assert_called_once_with(
                             "t1", principal=principal, workspace_id="w1",
-                            text_field=None, text_offset=0, text_limit=2000,
+                            text_field=None, text_offset=0, text_limit=2000, can_write=True,
                         )
                         context.reset_mock()
                         await client.call_tool("dev_context", {
@@ -621,7 +621,7 @@ class MCPServerTests(HermeticStateMixin, unittest.IsolatedAsyncioTestCase):
                         })
                         context.assert_called_once_with(
                             "t1", principal=principal, workspace_id="w1",
-                            text_field="notes", text_offset=50, text_limit=100,
+                            text_field="notes", text_offset=50, text_limit=100, can_write=True,
                         )
 
                         patch_text = "diff --git a/example.py b/example.py\n"
