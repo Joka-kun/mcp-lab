@@ -1,4 +1,4 @@
-#![allow(dead_code, unused_mut, unused_variables, non_snake_case, clippy::all)]
+#![allow(unused_mut, unused_variables, non_snake_case)]
 //! Ported host and infrastructure tools from src/mcp_lab/server.py.
 //!
 //! Covers host_call, host_targets, host_add, host_remove, host_terminal,

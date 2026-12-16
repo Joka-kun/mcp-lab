@@ -42,7 +42,8 @@ def cursor_to_wire(value):
 
 def state_env(home, database_dir):
     return {"HOME": str(home), "PATH": os.defpath, "MCP_LAB_STATE_DIR": str(database_dir),
-            "PYTHONDONTWRITEBYTECODE": "1"}
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "MCP_LAB_VENV": "/home/admin/.local/share/mcp-lab/venv/core-rs-3830491549"}
 
 
 def snapshot(database, destination):

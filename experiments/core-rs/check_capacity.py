@@ -56,7 +56,8 @@ def local_fixture():
     with tempfile.TemporaryDirectory(prefix="core-spike-capacity-", dir="/tmp") as tmp:
         base = Path(tmp)
         state = base / "state"
-        env = {"HOME": tmp, "PATH": os.defpath, "MCP_LAB_STATE_DIR": str(state), "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {"HOME": tmp, "PATH": os.defpath, "MCP_LAB_STATE_DIR": str(state), "PYTHONDONTWRITEBYTECODE": "1",
+               "MCP_LAB_VENV": "/home/admin/.local/share/mcp-lab/venv/core-rs-3830491549"}
         roots = [base / "checkout-a", base / "checkout-b"]
         for root in roots:
             root.mkdir(mode=0o700)

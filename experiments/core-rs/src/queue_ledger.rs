@@ -1,6 +1,9 @@
 //! Global/default queue metadata on an explicitly selected existing v10 fixture.
 //! No capacity samples, worker admission, legacy import, or MCP descriptor.
-use std::time::{Duration, Instant};
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
 use rusqlite::{Connection, Error, ErrorCode, Row, StatementStatus, types::ValueRef};
 use rustix::io::Errno;
@@ -120,7 +123,7 @@ fn read_in(db: &Connection) -> Result<Snapshot, Error> {
     let mut failure_counts = Map::new();
     // Only failed rows enter JSON classification; the main count arm reads status.
     {
-        let mut query = db.prepare(COUNTS)?;
+        let mut query = db.prepare_cached(COUNTS)?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
             let category: Option<String> = row.get(1)?;
@@ -213,6 +216,14 @@ const RECENT_FIELDS: [&str; 8] = [
     "spec_change",
     "delivery_status",
 ];
+// The recent-run projection SQL is built once per process via LazyLock; this
+// avoids a per-request format! allocation and keeps the prepared-statement
+// cache stable.
+static RECENT_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT r.id, status, json_extract(payload, '$.project_id'),\n                json_extract(payload, '$.workspace_id'), json_array_length(payload, '$.attempts'),\n                json_extract(payload, '$.beads_task'), json_extract(payload, '$.spec_change'),\n                {DELIVERY_STATUS}\n         FROM json_each(?1) recent CROSS JOIN workflow_runs r ON r.id=recent.value\n         ORDER BY recent.key"
+    )
+});
 
 fn sql_value(row: &Row<'_>, index: usize) -> rusqlite::Result<Value> {
     // Match the scalar types returned by SQLite to Python. JSON objects/arrays
@@ -230,14 +241,7 @@ fn recent_metadata(db: &Connection, ids: &[String]) -> Result<Vec<Value>, Error>
         return Ok(Vec::new());
     }
     let keys = serde_json::to_string(ids).expect("a bounded list of strings is JSON");
-    let mut query = db.prepare(&format!(
-        "SELECT r.id, status, json_extract(payload, '$.project_id'),
-                json_extract(payload, '$.workspace_id'), json_array_length(payload, '$.attempts'),
-                json_extract(payload, '$.beads_task'), json_extract(payload, '$.spec_change'),
-                {DELIVERY_STATUS}
-         FROM json_each(?1) recent CROSS JOIN workflow_runs r ON r.id=recent.value
-         ORDER BY recent.key"
-    ))?;
+    let mut query = db.prepare_cached(&RECENT_SQL[..])?;
     query
         .query_map([keys], |row| {
             let mut item = Map::new();

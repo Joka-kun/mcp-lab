@@ -1,5 +1,5 @@
 //! Fixture-only scoped queue read. No global overview, capacity or MCP route.
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,9 @@ impl View {
 }
 
 fn base64_url(bytes: &[u8]) -> String {
-    let mut output = String::new();
+    // Output length is bounded by 4 * ceil(len/3); reserve it once instead of
+    // letting the String grow through per-char reallocations.
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let bits = u32::from_be_bytes([
             0,
@@ -129,9 +131,16 @@ fn nonnegative_integer(raw: &RawValue) -> Result<Option<i64>, &'static str> {
 
 fn decode_cursor(token: &str, scope: Scope<'_>) -> Result<Cursor, &'static str> {
     let bytes = decode_base64_url(token)?;
-    let raw: &RawValue = serde_json::from_slice(&bytes).map_err(|_| BAD_CURSOR)?;
-    let object: BTreeMap<String, &RawValue> =
-        serde_json::from_str(raw.get()).map_err(|_| BAD_SCOPE)?;
+    // Single-pass object parse. The error path distinguishes invalid JSON
+    // (BAD_CURSOR) from valid-but-not-an-object (BAD_SCOPE) without paying a
+    // second happy-path parse of the same bytes.
+    let object: BTreeMap<String, &RawValue> = serde_json::from_slice(&bytes).map_err(|_| {
+        if serde_json::from_slice::<Value>(&bytes).is_ok() {
+            BAD_SCOPE
+        } else {
+            BAD_CURSOR
+        }
+    })?;
     let text = |key| serde_json::from_str::<String>(object.get(key)?.get()).ok();
     let matches_view = match scope.view {
         None => !object.contains_key("view"),
@@ -156,63 +165,41 @@ const CANDIDATE_ACTIVITY: &str = "AND (r.status='verified' OR EXISTS (
     SELECT 1 FROM workflow_events v INDEXED BY workflow_events_run
     WHERE v.run_id=r.id AND v.status='verified'
 ))";
-
-fn watermark_sql(view: View) -> String {
-    let history = match view {
-        View::Candidates => CANDIDATE_ACTIVITY,
-        View::Unfinished => "",
-    };
+// View-specific SQL is built once per process via LazyLock; watermark_sql and
+// page_sql return &'static str so the prepared-statement cache stays stable and
+// no per-request format! allocation occurs.
+static WATERMARK_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "SELECT COALESCE(MAX(({LAST_EVENT})), 0)
-         FROM workflow_runs AS r INDEXED BY workflow_runs_workspace
-         WHERE json_extract(r.payload, '$.workspace_id')=?1 {history}"
+        "SELECT COALESCE(MAX(({LAST_EVENT})), 0)\n         FROM workflow_runs AS r INDEXED BY workflow_runs_workspace\n         WHERE json_extract(r.payload, '$.workspace_id')=?1 {CANDIDATE_ACTIVITY}"
     )
+});
+static WATERMARK_UNFINISHED: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT COALESCE(MAX(({LAST_EVENT})), 0)\n         FROM workflow_runs AS r INDEXED BY workflow_runs_workspace\n         WHERE json_extract(r.payload, '$.workspace_id')=?1 "
+    )
+});
+static PAGE_UNFINISHED: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT r.id, r.status, json_extract(r.payload,'$.base_commit'),\n                    json_extract(r.payload,'$.beads_task'),\n                    json_extract(r.payload,'$.checkpoint.revision'),\n                    json_extract(r.payload,'$.checkpoint.saved_at'),\n                    json_extract(r.payload,'$.checkpoint.sha256') IS NOT NULL\n             FROM workflow_runs r INDEXED BY workflow_runs_workspace\n             JOIN workflow_events e ON e.sequence=({LAST_EVENT})\n             WHERE json_extract(r.payload,'$.workspace_id')=?1\n               AND json_type(r.payload,'$.beads_task')='text'\n               AND json_extract(r.payload,'$.beads_outcome') IS NULL\n               AND r.status IN ('awaiting_candidate','queued','running','interrupted','failed','verified')\n             ORDER BY e.sequence DESC LIMIT ?2 OFFSET ?3"
+    )
+});
+static PAGE_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "\n            WITH receipts AS MATERIALIZED (\n                SELECT id, json_extract(payload,'$.base_commit') AS base,\n                       json_extract(payload,'$.attempts[#-1].verified_tree') AS tree,\n                       json_extract(payload,'$.review.verified_tree') AS reviewed,\n                       json_extract(payload,'$.review.decision') AS verdict,\n                       CASE WHEN ({DELIVERY_STATUS})='published' THEN 1 ELSE 0 END AS published\n                FROM workflow_runs INDEXED BY workflow_runs_workspace\n                WHERE status='verified' AND json_extract(payload,'$.workspace_id')=?1\n            ), scoped AS (\n                SELECT id,base,tree,published,\n                       CASE WHEN verdict IN ('approved','changes_requested','rejected') THEN verdict END AS decision,\n                       CASE WHEN verdict='approved' AND reviewed IS NOT tree THEN 1 ELSE 0 END AS invalid\n                FROM receipts\n                WHERE typeof(base)='text' AND length(base) IN (40,64) AND base NOT GLOB '*[^0-9a-f]*'\n                  AND typeof(tree)='text' AND length(tree) IN (40,64) AND tree NOT GLOB '*[^0-9a-f]*'\n            ), ranked AS (\n                SELECT id,base,tree,decision,COUNT(*) OVER g AS copies,\n                       SUM(published) OVER g AS publications,MAX(invalid) OVER g AS mismatch,\n                       MAX(decision='approved') OVER g AS approved,\n                       MAX(decision IN ('changes_requested','rejected')) OVER g AS opposed,\n                       ROW_NUMBER() OVER (g ORDER BY (decision='approved') DESC,\n                                         invalid,published DESC,id) AS rank\n                FROM scoped WINDOW g AS (PARTITION BY base,tree)\n            ) SELECT id,base,tree,decision,copies,publications,mismatch,approved,opposed\n              FROM ranked WHERE rank=1 ORDER BY base,tree LIMIT ?2 OFFSET ?3"
+    )
+});
+
+fn watermark_sql(view: View) -> &'static str {
+    match view {
+        View::Candidates => &WATERMARK_CANDIDATES,
+        View::Unfinished => &WATERMARK_UNFINISHED,
+    }
 }
 
-fn page_sql(view: View) -> String {
+fn page_sql(view: View) -> &'static str {
     match view {
-        View::Unfinished => format!(
-            "SELECT r.id, r.status, json_extract(r.payload,'$.base_commit'),
-                    json_extract(r.payload,'$.beads_task'),
-                    json_extract(r.payload,'$.checkpoint.revision'),
-                    json_extract(r.payload,'$.checkpoint.saved_at'),
-                    json_extract(r.payload,'$.checkpoint.sha256') IS NOT NULL
-             FROM workflow_runs r INDEXED BY workflow_runs_workspace
-             JOIN workflow_events e ON e.sequence=({LAST_EVENT})
-             WHERE json_extract(r.payload,'$.workspace_id')=?1
-               AND json_type(r.payload,'$.beads_task')='text'
-               AND json_extract(r.payload,'$.beads_outcome') IS NULL
-               AND r.status IN ('awaiting_candidate','queued','running','interrupted','failed','verified')
-             ORDER BY e.sequence DESC LIMIT ?2 OFFSET ?3"
-        ),
-        View::Candidates => format!(
-            "
-            WITH receipts AS MATERIALIZED (
-                SELECT id, json_extract(payload,'$.base_commit') AS base,
-                       json_extract(payload,'$.attempts[#-1].verified_tree') AS tree,
-                       json_extract(payload,'$.review.verified_tree') AS reviewed,
-                       json_extract(payload,'$.review.decision') AS verdict,
-                       CASE WHEN ({DELIVERY_STATUS})='published' THEN 1 ELSE 0 END AS published
-                FROM workflow_runs INDEXED BY workflow_runs_workspace
-                WHERE status='verified' AND json_extract(payload,'$.workspace_id')=?1
-            ), scoped AS (
-                SELECT id,base,tree,published,
-                       CASE WHEN verdict IN ('approved','changes_requested','rejected') THEN verdict END AS decision,
-                       CASE WHEN verdict='approved' AND reviewed IS NOT tree THEN 1 ELSE 0 END AS invalid
-                FROM receipts
-                WHERE typeof(base)='text' AND length(base) IN (40,64) AND base NOT GLOB '*[^0-9a-f]*'
-                  AND typeof(tree)='text' AND length(tree) IN (40,64) AND tree NOT GLOB '*[^0-9a-f]*'
-            ), ranked AS (
-                SELECT id,base,tree,decision,COUNT(*) OVER g AS copies,
-                       SUM(published) OVER g AS publications,MAX(invalid) OVER g AS mismatch,
-                       MAX(decision='approved') OVER g AS approved,
-                       MAX(decision IN ('changes_requested','rejected')) OVER g AS opposed,
-                       ROW_NUMBER() OVER (g ORDER BY (decision='approved') DESC,
-                                         invalid,published DESC,id) AS rank
-                FROM scoped WINDOW g AS (PARTITION BY base,tree)
-            ) SELECT id,base,tree,decision,copies,publications,mismatch,approved,opposed
-              FROM ranked WHERE rank=1 ORDER BY base,tree LIMIT ?2 OFFSET ?3"
-        ),
+        View::Unfinished => &PAGE_UNFINISHED,
+        View::Candidates => &PAGE_CANDIDATES,
     }
 }
 
@@ -289,19 +276,30 @@ fn read_page(
     }
     let cursor = token.map(|token| decode_cursor(token, scope)).transpose()?;
     let offset = cursor.as_ref().map_or(0, |value| value.offset);
-    let sequence: i64 =
-        db.query_row(&watermark_sql(view), [scope.workspace_id], |row| row.get(0))?;
-    if cursor.is_some_and(|value| value.sequence != Some(sequence)) {
-        return Err(STALE.into());
+    // The watermark is only needed for the staleness check (cursor present) and
+    // for the next-cursor sequence. Skip the workspace scan on the common
+    // terminal page where no next cursor is issued.
+    let mut sequence: Option<i64> = None;
+    if let Some(cursor) = &cursor {
+        sequence = Some(db.query_row(watermark_sql(view), [scope.workspace_id], |row| row.get(0))?);
+        if cursor.sequence != sequence {
+            return Err(STALE.into());
+        }
     }
-    let mut query = db.prepare(&page_sql(view))?;
+    // prepare_cached reuses the parsed statement across requests instead of
+    // re-parsing the fixed view SQL on every call.
+    let mut query = db.prepare_cached(page_sql(view))?;
     let mut rows = query.query(params![scope.workspace_id, limit + 1, offset])?;
-    let mut page = Vec::new();
+    let mut page = Vec::with_capacity(limit as usize);
     while page.len() < limit as usize {
         let Some(row) = rows.next()? else { break };
         page.push(row_value(view, row, scope.head_sha)?);
     }
     let next = if rows.next()?.is_some() {
+        let sequence = match sequence {
+            Some(value) => value,
+            None => db.query_row(watermark_sql(view), [scope.workspace_id], |row| row.get(0))?,
+        };
         let offset = offset
             .checked_add(page.len() as i64)
             .ok_or("queue offset overflow")?;
@@ -367,7 +365,7 @@ pub(super) fn planned_steps(fixture: &Fixture<'_>, workspace_id: &str, view: Vie
                 "{details:?}"
             );
         }
-        let mut statement = db.prepare(&sql).unwrap();
+        let mut statement = db.prepare(sql).unwrap();
         let mut rows = statement.query(rusqlite::params_from_iter(&args)).unwrap();
         while rows.next().unwrap().is_some() {}
         drop(rows);

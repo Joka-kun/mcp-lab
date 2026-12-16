@@ -286,16 +286,9 @@ impl<'a> Fixture<'a> {
         let stat = statat(&self.root.0, DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;
         require_owner_only(&stat)?;
-        for suffix in ["-wal", "-shm", "-journal"] {
-            match statat(
-                &self.root.0,
-                format!("{DATABASE}{suffix}"),
-                AtFlags::SYMLINK_NOFOLLOW,
-            ) {
-                Err(Errno::NOENT) => (),
-                Err(error) => return Err(error.into()),
-                Ok(_) => return Err("not a closed snapshot".into()),
-            }
+        let present = sidecars_present(&self.root, DATABASE)?;
+        if present[0] || present[1] || present[2] {
+            return Err("not a closed snapshot".into());
         }
 
         let mode = if self.rollback_snapshot {
@@ -357,21 +350,19 @@ impl<'a> Fixture<'a> {
         let stat = statat(&self.root.0, WRITABLE_DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;
         require_owner_only(&stat)?;
-        for suffix in ["-wal", "-shm", "-journal"] {
-            match statat(
+        let present = sidecars_present(&self.root, WRITABLE_DATABASE)?;
+        if present[0] || present[1] {
+            return Err("not a rollback-journal fixture".into());
+        }
+        if present[2] {
+            // A concurrent synthetic writer may hold a normal rollback journal.
+            let stat = statat(
                 &self.root.0,
-                format!("{WRITABLE_DATABASE}{suffix}"),
+                format!("{WRITABLE_DATABASE}-journal"),
                 AtFlags::SYMLINK_NOFOLLOW,
-            ) {
-                Err(Errno::NOENT) => (),
-                Ok(stat) if suffix == "-journal" => {
-                    // A concurrent synthetic writer may hold a normal rollback journal.
-                    require_regular(&stat, MAX_SNAPSHOT * 2)?;
-                    require_owner_only(&stat)?;
-                }
-                Ok(_) => return Err("not a rollback-journal fixture".into()),
-                Err(error) => return Err(error.into()),
-            }
+            )?;
+            require_regular(&stat, MAX_SNAPSHOT * 2)?;
+            require_owner_only(&stat)?;
         }
         // Even a read-only SQLite connect could create WAL sidecars. Do not
         // open a write adapter on a different journal format in the first place.
@@ -581,6 +572,26 @@ fn require_regular(stat: &Stat, max_bytes: u64) -> Result<(), Failure> {
         return Err("expected a bounded single-link regular file".into());
     }
     Ok(())
+}
+
+fn sidecars_present(root: &Directory, base: &str) -> Result<[bool; 3], Failure> {
+    // One getdents pass replaces three statat probes for the WAL/SHM/JOURNAL
+    // sidecars. Fail-closed: any read error propagates; existence is all we
+    // need to reject a non-closed or non-rollback fixture.
+    let names: [String; 3] = [
+        format!("{base}-wal"),
+        format!("{base}-shm"),
+        format!("{base}-journal"),
+    ];
+    let mut found = [false; 3];
+    for entry in root.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(pos) = names.iter().position(|n| n.as_bytes() == name.to_bytes()) {
+            found[pos] = true;
+        }
+    }
+    Ok(found)
 }
 
 pub(super) fn check_workspace_id(value: &str) -> Result<(), Failure> {

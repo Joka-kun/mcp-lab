@@ -1,10 +1,8 @@
 #![allow(
-    dead_code,
     unused_imports,
     unused_mut,
     unused_variables,
     clippy::unreachable,
-    clippy::all
 )]
 //! Remaining lifecycle tools ported from src/mcp_lab/server.py onto disposable fixtures.
 //!

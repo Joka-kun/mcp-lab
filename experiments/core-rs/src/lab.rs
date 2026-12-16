@@ -1,4 +1,4 @@
-#![allow(dead_code, unused_imports, clippy::unreachable, clippy::all)]
+#![allow(unused_imports, clippy::unreachable)]
 //! Port of the lab and owner-update tools from src/mcp_lab/server.py.
 //!
 //! `lab_status` and `lab_backup` operate on the disposable fixture root

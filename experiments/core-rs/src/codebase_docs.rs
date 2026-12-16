@@ -1,10 +1,8 @@
 #![allow(
-    dead_code,
     unused_imports,
     unused_mut,
     clippy::unreachable,
     unreachable_patterns,
-    clippy::all
 )]
 //! Rust port of the Codebase Memory and document-collection MCP tools from
 //! `src/mcp_lab/server.py`. Argument validation mirrors FastMCP; domain checks

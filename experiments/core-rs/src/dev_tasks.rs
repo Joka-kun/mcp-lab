@@ -1,4 +1,3 @@
-#![allow(dead_code, clippy::all)]
 //! Port of the dev_task_* tool suite from src/mcp_lab/server.py.
 //! Argument validation, CAS semantics and projections mirror src/mcp_lab/beads.py;
 use std::collections::HashMap;
