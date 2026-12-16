@@ -807,6 +807,20 @@ if eager:
             )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    async def test_claim_rejects_unknown_arguments_before_profile_resolution(self):
+        args = {"task_id": "fixture-claim", "workspace_id": "fixture-workspace"}
+        with patch(
+            "mcp_lab.developer.resolve_claim_profile", side_effect=AssertionError("unexpected profile lookup"),
+        ) as resolve:
+            async with Client(create_server()) as client:
+                for key in ("worker_image", "check", "argv", "ctx", "unknown"):
+                    with self.subTest(key=key):
+                        result = await client.call_tool("dev_claim", {**args, key: "private input"})
+                        self.assertTrue(result.is_error)
+                        self.assertIn("unexpected dev_claim arguments", result.content[0].text)
+                        self.assertNotIn("private input", result.content[0].text)
+        resolve.assert_not_called()
+
     async def test_claim_tool_uses_only_operator_owned_test_profiles(self):
         profiles = {
             "python-tests": {
