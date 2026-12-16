@@ -20,6 +20,10 @@ private operator journal holds deployment receipts and rollback details.
 
 - [x] Order `workflow list` and `dev_queue` receipts by last activity, counting
   each run once even after repeated updates.
+- [x] Read Core and Broker status from a single Compose snapshot while keeping
+  the live Core probe separate.
+- [x] Look up project bindings by workspace in `dev_workspace_context` and
+  new `dev_claim` requests without sorting the registry.
 
 ## Next qualification
 

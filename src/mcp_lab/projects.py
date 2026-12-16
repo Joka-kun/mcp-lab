@@ -256,6 +256,13 @@ def list_projects() -> list[Project]:
         return [_project(row) for row in connection.execute(_SELECT + " ORDER BY projects.name COLLATE NOCASE, projects.id")]
 
 
+def projects_for_workspace(workspace_id: str) -> list[Project]:
+    """Use the unique workspace binding without sorting the entire registry."""
+    with _database() as connection:
+        rows = connection.execute(_SELECT + " WHERE projects.workspace_id = ?", (workspace_id,))
+        return [_project(row) for row in rows]
+
+
 def get_project(project_id: str) -> Project:
     with _database() as connection:
         row = connection.execute(_SELECT + " WHERE projects.id = ?", (project_id,)).fetchone()

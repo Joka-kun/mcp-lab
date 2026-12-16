@@ -53,7 +53,7 @@ def workspace_context(
     workspace_id = metadata["workspace_id"]
     full = access_profile == "full"
     matches = [{"id": p.id, "mode": p.mode, "repository": p.repository}
-               for p in projects.list_projects() if p.workspace_id == workspace_id]
+               for p in projects.projects_for_workspace(workspace_id)]
     try:
         profiles = developer.list_test_profiles(workspace_id)
     except ValueError:

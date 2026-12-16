@@ -494,11 +494,8 @@ def claim_task(
             or not 0 < cpus < float("inf")
         ):
             raise ValueError("cpus must be a positive finite number")
-        candidates = [
-            project for project in projects_service.list_projects()
-            if project.workspace_id == workspace_id
-        ]
         if project_id is None:
+            candidates = projects_service.projects_for_workspace(workspace_id)
             if len(candidates) > 1:
                 raise ValueError("workspace has multiple registered projects; select project_id explicitly")
             selected_project = candidates[0].id if candidates else None
