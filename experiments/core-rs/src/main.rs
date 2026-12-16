@@ -26,7 +26,8 @@ mod workspace_cli;
 mod workspace_files;
 mod workspace_metadata;
 
-use std::{env, error::Error, path::PathBuf};
+use std::{env, error::Error, path::PathBuf, sync::Arc};
+use tokio::sync::Semaphore;
 
 use fixture::Fixture;
 use rmcp::{
@@ -379,12 +380,27 @@ enum Profile {
     ProjectManagement,
 }
 
+// Keep admission with the actual blocking work, even if its MCP request is cancelled.
+async fn run_blocking<T: Send + 'static>(
+    slots: &Arc<Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let permit = Arc::clone(slots).acquire_owned().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .ok()
+}
+
 struct Spike {
     dir: PathBuf,
     writable: bool,
     queue_fixture: bool,
     profile: Profile,
     sessions: sessions::Sessions,
+    blocking: Arc<Semaphore>,
     tools: Vec<Entry>,
 }
 
@@ -456,6 +472,11 @@ impl ServerHandler for Spike {
             return Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into());
         }
         let dir = self.dir.clone();
+        macro_rules! blocking {
+            ($work:expr) => {
+                run_blocking(&self.blocking, $work).await
+            };
+        }
         let task = match read {
             FixtureTool::DevSessionOpen => {
                 if params.arguments.is_some_and(|args| !args.is_empty()) {
@@ -498,7 +519,7 @@ impl ServerHandler for Spike {
                     .into());
                 }
                 let full = self.profile == Profile::Full;
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     workflow_results::results(
                         &Fixture::open_disposable(&dir, writable)?,
                         &request,
@@ -508,13 +529,13 @@ impl ServerHandler for Spike {
                     )
                 })
             }
-            FixtureTool::DevReadFile => tokio::task::spawn_blocking(move || {
+            FixtureTool::DevReadFile => blocking!(move || {
                 let args = params.arguments.unwrap_or_default();
                 let workspace_id = workspace_argument(&args)?;
                 let query = workspace_files::Query::parse(&args)?;
                 workspace_files::read(&Fixture::open_rollback_snapshot(&dir)?, workspace_id, query)
             }),
-            FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
+            FixtureTool::WorkspaceMetadata => blocking!(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
             FixtureTool::StoreMigrationPreview => {
@@ -531,12 +552,12 @@ impl ServerHandler for Spike {
                     .into());
                 };
                 let value = value.clone();
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     store_migration::preview(&Fixture::open(&dir, writable)?, &value)
                 })
             }
             FixtureTool::ProjectGitRemotes | FixtureTool::ProjectGitValidate => {
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     let args = params.arguments.unwrap_or_default();
                     let workspace_id = workspace_argument(&args)?;
                     let fixture = Fixture::open_rollback_snapshot(&dir)?;
@@ -548,7 +569,7 @@ impl ServerHandler for Spike {
                 })
             }
             FixtureTool::ProjectGitBranches | FixtureTool::ProjectGitHistory => {
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     let args = params.arguments.unwrap_or_default();
                     let workspace_id = workspace_argument(&args)?;
                     if matches!(read, FixtureTool::ProjectGitBranches) {
@@ -569,7 +590,7 @@ impl ServerHandler for Spike {
             FixtureTool::DevQueue | FixtureTool::DevTestProfiles => {
                 let queue_fixture = self.queue_fixture;
                 let args = params.arguments.unwrap_or_default();
-                tokio::task::spawn_blocking(move || match read {
+                blocking!(move || match read {
                     FixtureTool::DevQueue => dev_queue::read(&dir, queue_fixture, args),
                     _ => test_profiles::discover(&dir, queue_fixture, args),
                 })
@@ -588,7 +609,7 @@ impl ServerHandler for Spike {
                     "project tool accepts only declared arguments",
                 )?;
                 let params = serde_json::Value::Object(params);
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     if attach {
                         let request = serde_json::from_value(params)?;
                         project_catalog::attach(&Fixture::open(&dir, writable)?, &request)
@@ -605,7 +626,7 @@ impl ServerHandler for Spike {
                     &inventory::RENAME_ARGUMENTS,
                     "workspace_rename accepts only declared arguments",
                 )?;
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     let request = serde_json::from_value(serde_json::Value::Object(args))?;
                     inventory::workspace_rename(&Fixture::open(&dir, writable)?, &request)
                 })
@@ -617,7 +638,7 @@ impl ServerHandler for Spike {
                         None,
                     ));
                 }
-                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir, writable)?))
+                blocking!(move || read(&Fixture::open(&dir, writable)?))
             }
             FixtureTool::OneString { argument, read } => {
                 let mut args = params.arguments.unwrap_or_default();
@@ -634,7 +655,7 @@ impl ServerHandler for Spike {
                     ))])
                     .into());
                 };
-                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir, writable)?, &value))
+                blocking!(move || read(&Fixture::open(&dir, writable)?, &value))
             }
             FixtureTool::OpenSpecNative(tool) => {
                 let args = params.arguments.unwrap_or_default();
@@ -644,7 +665,7 @@ impl ServerHandler for Spike {
                         None,
                     ));
                 }
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     openspec_native::call(
                         &Fixture::open(&dir, writable)?,
                         tool,
@@ -665,14 +686,14 @@ impl ServerHandler for Spike {
                     )])
                     .into());
                 };
-                tokio::task::spawn_blocking(move || {
+                blocking!(move || {
                     openspec::read_artifact(&Fixture::open(&dir, writable)?, &request)
                 })
             }
         };
-        let result = match task.await {
-            Ok(Ok(payload)) => payload.into_result(),
-            Ok(Err(error)) => {
+        let result = match task {
+            Some(Ok(payload)) => payload.into_result(),
+            Some(Err(error)) => {
                 // Expose only fixed domain messages, never parser details or process stderr.
                 let message = if matches!(
                     read,
@@ -734,6 +755,9 @@ async fn main() -> Result<(), Failure> {
         queue_fixture: env::var_os("MCP_LAB_SPIKE_QUEUE").is_some_and(|value| value == "1"),
         profile,
         sessions: sessions::Sessions::new()?,
+        blocking: Arc::new(Semaphore::new(
+            std::thread::available_parallelism().map_or(1, |count| count.get()),
+        )),
         tools: DESCRIPTORS
             .iter()
             .map(|(descriptor, read, unavailable)| {
@@ -769,5 +793,54 @@ mod argument_tests {
         );
         assert!(workspace_argument(&args(json!({}))).is_err());
         assert!(workspace_argument(&args(json!({"workspace_id": 42}))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod blocking_admission_tests {
+    use super::*;
+    use std::{future::Future, task::Poll};
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn cancellation_keeps_slot_until_blocking_work_exits() {
+        let slots = Arc::new(Semaphore::new(1));
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker_slots = Arc::clone(&slots);
+        let request = tokio::spawn(async move {
+            run_blocking(&worker_slots, move || {
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            })
+            .await
+        });
+        started_rx.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        let retained = slots.try_acquire().is_err();
+        release_tx.send(()).unwrap();
+        assert!(retained);
+        assert_eq!(run_blocking(&slots, || 42).await, Some(42));
+    }
+
+    #[tokio::test]
+    async fn cancelled_waiter_never_starts_blocking_work() {
+        let slots = Arc::new(Semaphore::new(1));
+        let occupied = slots.acquire().await.unwrap();
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        let mut queued = Box::pin(run_blocking(&slots, move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }));
+        std::future::poll_fn(|cx| {
+            assert!(queued.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(queued);
+        drop(occupied);
+        assert_eq!(run_blocking(&slots, || 7).await, Some(7));
+        assert!(!started.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
