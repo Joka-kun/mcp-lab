@@ -9,7 +9,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     Failure, Payload,
-    fixture::{Fixture, is_canonical_uuid},
+    fixture::{Fixture, is_lowercase_canonical_uuid},
 };
 
 pub(super) type Config = BTreeMap<String, String>;
@@ -323,7 +323,7 @@ pub(super) fn load(config: &Config, workspace_id: Option<&str>) -> Result<Approv
                 return Err("workspace test profile map requires canonical workspace IDs".into());
             }
             let selected: Option<String> = serde_json::from_str(value.get()).ok();
-            if !is_canonical_uuid(&id)
+            if !is_lowercase_canonical_uuid(&id)
                 || !selected.as_ref().is_some_and(|v| profiles.contains_key(v))
             {
                 return Err("workspace test profile map must name approved profiles by canonical workspace ID".into());
