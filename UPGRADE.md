@@ -47,11 +47,15 @@ git pull            # or check out the target tag
 1. Records the current image and state baseline.
 2. Builds the candidate image from the checkout (components checksum-verified).
 3. Rehearses the upgrade on a disposable state volume.
-4. Snapshots the active state.
+4. Snapshots the stopped registry and, when present, the Compose Broker's
+   database.
 5. Recreates the Core service from the candidate image.
 6. Verifies Core and bundled component health.
-7. On any failed check, restores the prior image and state snapshot
-   (automatic rollback; the rollback image tag `mcp-lab:rollback` is retained).
+7. If candidate checks fail, attempts to restore the prior image and registry
+   snapshot. If it finds private Beads stores or migration receipts outside
+   the snapshot, automatic rollback stops before retagging the image or
+   restoring state. Core and any Compose Broker stay stopped; the active
+   registry, snapshots and `mcp-lab:rollback` are retained.
 
 Add `--include-broker` to also refresh the host Broker source on deployments
 that run one (requires passwordless sudo).
@@ -79,14 +83,17 @@ Refresh any separately installed [user socket helper](docs/host-terminal.md) fro
 
 ## Rollback
 
-`compose-update.sh` retains the baseline image and a state snapshot under the
-state root on failure. To roll back manually, re-tag the retained image and
-recreate the services:
+If automatic rollback is blocked, leave Core, the Compose Broker and any
+independent Beads writers stopped. Keep the active state and backups intact.
+Verify the completed registry snapshot with
+`./mcp-lab backup verify BACKUP_ID_OR_PATH`. This checks only what's in the
+bundle; it does not verify excluded Beads stores or migration receipts.
 
-```bash
-docker tag mcp-lab:rollback mcp-lab:local
-./mcp-lab restart
-```
+Do not just retag and restart the old image. Before starting it, verify that
+the registry and every Beads store it will open are compatible. Restore and
+verify the pre-upgrade backup of any migrated Beads store before the old
+binary opens it. Follow the [Compose recovery notes](docs/recovery.md#managed-compose-update)
+and [Beads backup and restore checks](docs/recovery.md#managed-beads-capture-and-restore).
 
 ## After upgrading
 
