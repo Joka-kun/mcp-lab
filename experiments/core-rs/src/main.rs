@@ -796,6 +796,12 @@ impl Payload {
             .into_iter()
             .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()?;
+        Self::json_rows(rows)
+    }
+
+    // Already projected JSON can move straight into structuredContent. Running
+    // it through to_value again would rebuild every nested map and string.
+    fn json_rows(rows: Vec<serde_json::Value>) -> Result<Self, Failure> {
         let text = rows
             .iter()
             .map(serde_json::to_string_pretty)
@@ -849,6 +855,23 @@ mod payload_tests {
         let empty = Payload::rows(Vec::<Row<'_>>::new()).unwrap();
         assert!(empty.text.is_empty());
         assert_eq!(empty.structured, serde_json::json!({"result": []}));
+    }
+
+    #[test]
+    fn json_rows_reuse_storage_and_preserve_wire_bytes() {
+        let rows = vec![
+            serde_json::json!({"z": ["Пример\n\"🧪", null, -0.0], "a": {"b": false}}),
+            serde_json::json!({}),
+        ];
+        let expected = Payload::rows(rows.clone()).unwrap().into_result();
+        let storage = rows[0]["z"][0].as_str().unwrap().as_ptr();
+        let payload = Payload::json_rows(rows).unwrap();
+        let text = payload.structured["result"][0]["z"][0].as_str().unwrap();
+        assert_eq!(text.as_ptr(), storage);
+        assert_eq!(
+            serde_json::to_vec(&payload.into_result()).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
     }
 
     struct Fails;
@@ -970,6 +993,7 @@ impl ServerHandler for Spike {
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         let _ = context.peer.notify_tool_list_changed().await;
     }
+
     async fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
@@ -1330,8 +1354,8 @@ impl ServerHandler for Spike {
             FixtureTool::DocumentsList => blocking!(move || {
                 let args = params.arguments.unwrap_or_default();
                 let collection_id = arg_string(&args, "collection_id")?;
-                let path = arg_string(&args, "path")?;
-                codebase_docs::documents_list(&collection_id, &path)
+                let path = codebase_docs::defaulted(&args, codebase_docs::LIST_PATH)?;
+                codebase_docs::documents_list(&collection_id, path)
             }),
             FixtureTool::DocumentsRead => blocking!(move || {
                 let args = params.arguments.unwrap_or_default();
@@ -1354,14 +1378,14 @@ impl ServerHandler for Spike {
                 let workspace_id = arg_string(&args, "workspace_id")?;
                 let expected_head_sha = arg_string(&args, "expected_head_sha")?;
                 let coverage_paths = arg_string_list(&args, "coverage_paths")?;
-                let mode = arg_string(&args, "mode")?;
+                let mode = codebase_docs::defaulted(&args, codebase_docs::INDEX_MODE)?;
                 let reuse_fresh = arg_bool(&args, "reuse_fresh", false)?;
                 codebase_docs::codebase_index(
                     &Fixture::open(&dir, writable)?,
                     &workspace_id,
                     &expected_head_sha,
                     coverage_paths,
-                    &mode,
+                    mode,
                     reuse_fresh,
                 )
             }),
@@ -1370,7 +1394,7 @@ impl ServerHandler for Spike {
                 let workspace_id = arg_string(&args, "workspace_id")?;
                 let query = arg_string(&args, "query")?;
                 let coverage_paths = arg_string_list(&args, "coverage_paths")?;
-                let limit = arg_i64(&args, "limit", 50)?;
+                let limit = codebase_docs::defaulted(&args, codebase_docs::GRAPH_LIMIT)?;
                 let offset = arg_i64(&args, "offset", 0)?;
                 codebase_docs::codebase_search(
                     &Fixture::open(&dir, writable)?,
@@ -1386,15 +1410,15 @@ impl ServerHandler for Spike {
                 let workspace_id = arg_string(&args, "workspace_id")?;
                 let function_name = arg_string(&args, "function_name")?;
                 let coverage_paths = arg_string_list(&args, "coverage_paths")?;
-                let direction = arg_string(&args, "direction")?;
+                let direction = codebase_docs::defaulted(&args, codebase_docs::TRACE_DIRECTION)?;
                 let depth = arg_i64(&args, "depth", 3)?;
-                let limit = arg_i64(&args, "limit", 50)?;
+                let limit = codebase_docs::defaulted(&args, codebase_docs::GRAPH_LIMIT)?;
                 codebase_docs::codebase_trace(
                     &Fixture::open(&dir, writable)?,
                     &workspace_id,
                     &function_name,
                     coverage_paths,
-                    &direction,
+                    direction,
                     depth,
                     limit,
                 )
@@ -1817,11 +1841,18 @@ impl ServerHandler for Spike {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
     let mut args = env::args_os().skip(1);
-    let first = args.next();
-    if first.as_deref() == Some(std::ffi::OsStr::new("workspace")) {
-        std::process::exit(workspace_cli::run(args));
-    }
-    let profile = match first {
+    // Both the canonical stdio argv and the short fixture form use the same guards.
+    let flag = match args.next() {
+        Some(cmd) if cmd == "workspace" => std::process::exit(workspace_cli::run(args)),
+        Some(cmd) if cmd == "server" => {
+            if args.next().is_none_or(|action| action != "run") {
+                return Err("expected server run".into());
+            }
+            args.next()
+        }
+        flag => flag,
+    };
+    let profile = match flag {
         None => Profile::Full,
         Some(flag) if flag == "--read-only" => Profile::ReadOnly,
         Some(flag) if flag == "--project-management" => Profile::ProjectManagement,

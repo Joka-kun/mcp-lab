@@ -90,13 +90,7 @@ fn bounded_text(value: &str, label: &str, maximum: usize) -> Result<String, Fail
 }
 
 fn digest(value: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(value.as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::lower_hex(&Sha256::digest(value.as_bytes()))
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -691,7 +685,7 @@ pub(super) fn dev_tasks(
 ) -> Result<Payload, Failure> {
     let workspace = workspace_id(&args)?;
     let store = Store::load(fixture, &workspace)?;
-    Payload::rows(ready(&store))
+    Payload::json_rows(ready(&store))
 }
 
 pub(super) fn dev_task_search(
@@ -714,7 +708,7 @@ pub(super) fn dev_task_search(
     }
     let brief = args.get("brief").is_some_and(|v| v == &Value::Bool(true));
     let store = Store::load(fixture, &workspace)?;
-    Payload::rows(search(&store, &query, limit, offset, brief)?)
+    Payload::json_rows(search(&store, &query, limit, offset, brief)?)
 }
 
 pub(super) fn dev_task_create(
@@ -869,6 +863,22 @@ mod tests {
         assert!(bounded_text("", "task title", 200).is_err());
         assert!(bounded_text("a\0b", "task title", 200).is_err());
         assert!(bounded_text(&"a".repeat(201), "task title", 200).is_err());
+    }
+
+    #[test]
+    fn full_search_uses_lowercase_sha256_of_untruncated_utf8() {
+        let mut item = task("ml-a", "open", &[]);
+        item.description = "Пример 🧪\n".repeat(120);
+        let rows = search(&store(vec![item]), "", 1, 0, false).unwrap();
+        assert_eq!(rows[0]["description_truncated"], true);
+        assert_eq!(
+            rows[0]["description_sha256"],
+            "2ae77a8e4782e5ba7976eed9f9a6d7f7a93b70ba1e48bc2647a892af037b4322"
+        );
+        assert_eq!(
+            rows[0]["notes_sha256"],
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 
     #[test]

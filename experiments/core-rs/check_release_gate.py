@@ -8,10 +8,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from catalog_parity import HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, verify_descriptor_files
+from catalog_parity import (
+    HERE, PORTED_TOOLS, PROFILES, RELEASE_BLOCKED, expected_session_smoke, probe, verify_descriptor_files,
+)
 
 
 CLI = [sys.executable, HERE / "catalog_parity.py"]
+RUST = HERE / "target/release/mcp-lab-core-spike"
 FAKE_MARKER = "test-stub-diagnostic-must-not-leak"
 CONTROL = """
 import sys
@@ -43,6 +46,37 @@ server.run(transport="stdio")
 
 
 class ReleaseGate(unittest.TestCase):
+    def test_server_run_keeps_catalog_and_fixture_profiles(self):
+        with tempfile.TemporaryDirectory(prefix="core-server-", dir="/tmp") as tmp:
+            for profile, flags in PROFILES.items():
+                with self.subTest(profile=profile):
+                    tools, _, _, smoke = probe(
+                        [RUST, "server", "run", *flags], Path(tmp) / profile, 10, release_profile=profile,
+                    )
+                    self.assertEqual(tuple(tools), PORTED_TOOLS)
+                    verify_descriptor_files(tools)
+                    self.assertEqual(smoke, expected_session_smoke(profile))
+
+    def test_server_run_rejects_missing_fixture_and_invalid_argv(self):
+        with tempfile.TemporaryDirectory(prefix="core-server-", dir="/tmp") as tmp:
+            env = {"HOME": tmp, "MCP_LAB_STATE_DIR": str(Path(tmp) / "registry")}
+            fixture = env | {"MCP_LAB_SPIKE_DIR": tmp}
+            for args, settings, error in (
+                (["server", "run"], env, b"MCP_LAB_SPIKE_DIR"),
+                (["server"], fixture, b"expected server run"),
+                (["server", "other"], fixture, b"expected server run"),
+                (["server", "run", "--unknown"], fixture, b"unsupported fixture profile"),
+                (["server", "run", "--read-only", "--project-management"], fixture, b"mutually exclusive"),
+            ):
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        [RUST, *args], env=settings, cwd=tmp, input=b"", capture_output=True, timeout=3,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(error, result.stderr)
+            self.assertFalse(any(Path(tmp).iterdir()))
+
     def execute(self, *args):
         return subprocess.run([*CLI, *args], env={
             "HOME": os.environ["HOME"], "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1",

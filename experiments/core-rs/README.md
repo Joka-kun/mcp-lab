@@ -1,18 +1,17 @@
-# Rust: 27 инструментов MCP stdio на фикстуре
+# Rust Core: проверка совместимости MCP по stdio
 
-Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
-rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
-`workspace_store_migration_preview`, `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`project_git_inspect`, `project_git_branches`, `project_git_history`, `project_git_remotes`, `project_git_validate`, `dev_test_profiles`, `workspace_metadata_status`, `dev_git_status`, `dev_read_file`, `openspec_list`, `openspec_show`, `openspec_instructions`, `openspec_read_artifact`, `openspec_validate`,
-`developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
-Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
-объект результата `tools/call`: текст, порядок записей, необязательные поля с
-`null` и `structuredContent`.
+Экспериментальный бинарник на `rmcp` работает с временными фикстурами.
+Рабочим ядром остаётся Python. [Проверка каталога](catalog_parity.py)
+сверяет имена, порядок и схемы `tools/list`. Отдельные
+[тесты в CI](../../.github/workflows/core-rs-parity.yml) сравнивают результаты
+`tools/call` в конкретных сценариях. Совпадение дескрипторов не доказывает,
+что все операции работают одинаково.
 
 Запуск из корня на Linux с Git, Python, uv и Rust:
 
 ```sh
 uv sync --locked --no-dev
+.venv/bin/python experiments/core-rs/catalog_parity.py --check-descriptors
 (cd experiments/core-rs && cargo fmt --check && cargo build --release --locked -j2 && cargo test --release --locked -j2)
 .venv/bin/python experiments/core-rs/catalog_parity.py
 # Проверка релиза: ожидаемый exit 3, пока Core не заменяет Python полностью.
@@ -53,12 +52,17 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 
 ### Проверка перед единым релизом
 
-Обычный `catalog_parity.py` проверяет текущий Rust-поднабор и завершается с
-кодом 0 при совпадении. Отдельный `catalog_parity.py --release-gate` сверяет
-все дескрипторы, их порядок и MCP capabilities с реальным Python Core,
-в каждом из профилей `full`, `read_only`, `project_management`. Общие пропуски
-сгруппированы по области; `stdio_by_profile.catalog_difference.missing`
-содержит только пропуски конкретного профиля сверх общих.
+До сборки `--check-descriptors` сверяет JSON из этой папки с Python Core.
+Отчёт показывает число проверенных файлов (`descriptor_count`) и размер
+каталога Python (`python_tool_count`). Флаг `--dump-python-catalog` выводит
+сам каталог. Оба режима работают без Rust.
+
+После сборки `catalog_parity.py` без флагов проверяет каталог бинарника
+и выводит объявленные имена в `rust.tools`. Режим `--release-gate` сверяет
+все дескрипторы, их порядок и MCP capabilities с реальным Python Core
+в каждом из профилей `full`, `read_only`, `project_management`. В поле
+`stdio_by_profile.<профиль>.catalog_difference.missing` попадают только
+пропуски конкретного профиля сверх общих.
 
 В тех же STDIO-процессах через `tools/call` проверяется повторная выдача
 двух разных временных `dev_session_open` capabilities в `full` и точный
@@ -90,8 +94,8 @@ Compose cutover и восстановление реестра вместе с B
   без чтения содержимого. Запись вне фикстуры и симлинк на промежуточном
   сегменте отвергаются, даже если Python видит такой каталог. Для отсутствующего
   пути или симлинка в последнем сегменте возвращается `path_available: false`.
-  Результат не разрешает удаление: инструмент `workspace_unregister` не перенесён,
-  а будущая реализация обязана повторить проверку в транзакции удаления.
+  Предпросмотр не разрешает удаление. На доступной для записи фикстуре
+  `workspace_unregister` заново проверяет имя и зависимости в транзакции.
 - `workspace_migration_status` читает только закрытую копию
   `migrated/<workspace_id>/receipt.json` до 128 КиБ, без SQLite и без запуска
   миграции. При отсутствии записи возвращает `not migrated`, ничего не создавая.
@@ -371,8 +375,9 @@ Compose cutover и восстановление реестра вместе с B
   `project_list`, второй весь каталог из 15 навыков. Время в мс включает
   stdio и разбор ответа клиентом. RSS в КиБ из /proc сразу после первого
   вызова, не пик. p50 — медиана, p95/p99 — ближайший верхний ранг.
-  Новый вывод содержит отдельные варианты `core` (реальный Python MCP),
-  `python` (малый контроль) и `rust` с числом объявленных инструментов.
+  Вывод содержит варианты `core` (Python MCP), `python`
+  ([контрольный запуск](reference.py)) и `rust`. Поле `tools` показывает
+  фактический размер каталога каждого варианта.
   При 20 холодных пробах p99 соответствует максимальной пробе;
   для 500 прогретых вызовов выборка больше. Это последовательные чтения,
   не измерение пропускной способности под конкурентной нагрузкой.
@@ -380,10 +385,7 @@ Compose cutover и восстановление реестра вместе с B
   stdio-соединению, проверяет каждый ответ против Python Core и неизменность
   фикстуры. Выводит requests/s и p50/p95/p99 времени от начала пачки до
   получения ответа. Это не число одновременных Docker Workers и не production.
-- Оба стенда читают одну и ту же фикстуру. В приведённых замерах Rust объявлял 15 инструментов;
-  контрольный Python сохраняет прежние 12 (без `workspace_rename`, `dev_session_open` и `dev_results`),
-  не объявляет смену каталога и не повторяет часть дополнительных проверок Rust.
-  Поэтому каталог замера не равноразмерен. Полный Python Core используется как эталон
+- Все варианты читают одну и ту же фикстуру. Python Core служит эталоном
   ответа; в skill-тесте его неизменённый читатель направлен на временную копию.
   Брокер, фоновые исполнители и живое состояние не тестируются, цифры не
   характеризуют ускорение всего Core.
@@ -396,22 +398,10 @@ Compose cutover и восстановление реестра вместе с B
 переносом. Срезы можно добавлять коммитами в этот же PR. Публикация одна, после
 проверки целого образа.
 
-Сверка воспроизводится через `catalog_parity.py --dump-python-catalog`:
-источник счёта — реальный Python MCP из этой ветки, а не список в документе.
-Группа `dev_task*` выделена из `dev_*`.
-
-| Домен | Python | Rust на фикстуре | Осталось |
-| --- | ---: | ---: | ---: |
-| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 14 | 10 |
-| Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 6 | 14 |
-| `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
-| `openspec_*`: нативные чтения, записи и валидация | 8 | 5 | 3 |
-| `codebase_*`: индекс, подтверждение ревизии и границы покрытия | 4 | 0 | 4 |
-| `developer_*`: компоненты и закреплённые навыки | 3 | 2 | 1 |
-| `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
-| `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
-| `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **27** | **62** |
+В отчёте `--release-gate` поле `missing_tools_in_all_profiles_by_feature`
+перечисляет инструменты, которых нет ни в одном профиле Rust. Даже если
+список пуст, проверьте `not_exercised_release_requirements`: там остаются
+сценарии, которые проверка каталога не охватывает.
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 

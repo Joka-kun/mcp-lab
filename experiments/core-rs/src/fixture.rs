@@ -30,7 +30,7 @@ const READ_DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const DATABASE: &str = "workspace-snapshot.sqlite3";
-const WRITABLE_DATABASE: &str = "workspace-fixture-write.sqlite3";
+pub(super) const WRITABLE_DATABASE: &str = "workspace-fixture-write.sqlite3";
 const SCHEMA: i32 = 10;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
 

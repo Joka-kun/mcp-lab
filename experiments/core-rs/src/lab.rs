@@ -13,7 +13,7 @@ use std::{
 };
 
 use regex_lite::Regex;
-use rustix::fs::{FileType, Mode, OFlags, mkdirat, statat, unlinkat};
+use rustix::fs::{FileType, Mode, OFlags, mkdirat, unlinkat};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -25,7 +25,9 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    Failure, Payload, capacity::global_slots, fixture::Fixture,
+    Failure, Payload,
+    capacity::global_slots,
+    fixture::{Directory, Fixture, WRITABLE_DATABASE},
     resource_report::observe_validated_snapshot,
 };
 
@@ -46,6 +48,7 @@ const BACKUP_DIR: &str = "backups";
 const BACKUP_ID_PREFIX: &str = "backup-";
 const MANIFEST: &str = "manifest.json";
 const MAX_MANIFEST: u64 = 1024 * 1024;
+const STATE_DATABASE: &str = "state.sqlite3";
 // The spike has no absolute state path; restore compares against this stamp.
 const STATE_DIR_STAMP: &str = "/fixture-state";
 const SCHEMA_VERSION: i32 = 10;
@@ -221,37 +224,32 @@ fn backups_dir(fixture: &Fixture<'_>) -> Result<OwnedFd, Failure> {
     rustix::fs::openat(
         root,
         BACKUP_DIR,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(Into::into)
 }
 
-fn resolve_backup(fixture: &Fixture<'_>, reference: &str) -> Result<OwnedFd, Failure> {
-    let dir = backups_dir(fixture)?;
-    match rustix::fs::openat(
-        &dir,
+fn resolve_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Directory, Failure> {
+    if !std::path::Path::new(reference).is_absolute() {
+        return fixture.root().subdir(BACKUP_DIR)?.subdir(reference);
+    }
+    // An explicit absolute bundle does not require creating the default directory.
+    match rustix::fs::open(
         reference,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     ) {
-        Ok(fd) => Ok(fd),
+        Ok(fd) => Ok(Directory::from_fd(fd)),
         Err(_) => Err(format!("backup not found: {reference}").into()),
     }
 }
 
-fn read_manifest(bundle: &OwnedFd) -> Result<Map<String, Value>, Failure> {
-    let file = open_regular(bundle, MANIFEST)?;
-    let mut raw = Vec::new();
-    file.take(MAX_MANIFEST + 1).read_to_end(&mut raw)?;
-    if raw.len() as u64 > MAX_MANIFEST {
-        return Err(LabError("backup manifest is oversized").into());
-    }
-    let manifest: Value = serde_json::from_slice(&raw)?;
-    let manifest = manifest
-        .as_object()
-        .ok_or(LabError("unsupported backup manifest schema version"))?
-        .clone();
+fn read_manifest(bundle: &Directory) -> Result<(Map<String, Value>, &'static str), Failure> {
+    let raw = bundle.read_file(MANIFEST, MAX_MANIFEST)?;
+    let Value::Object(manifest) = serde_json::from_slice(&raw)? else {
+        return Err(LabError("unsupported backup manifest schema version").into());
+    };
     if manifest.get("schema") != Some(&json!(1)) {
         return Err(LabError("unsupported backup manifest schema version").into());
     }
@@ -259,10 +257,16 @@ fn read_manifest(bundle: &OwnedFd) -> Result<Map<String, Value>, Failure> {
         .get("files")
         .and_then(Value::as_object)
         .ok_or(LabError("backup manifest or file checksums do not match"))?;
-    if !files.keys().any(|key| key.ends_with(".sqlite3")) {
-        return Err(LabError("backup manifest or file checksums do not match").into());
-    }
-    Ok(manifest)
+    // Exactly one root registry. Never guess from a suffix or prefer one of two.
+    let database = match (
+        files.contains_key(WRITABLE_DATABASE),
+        files.contains_key(STATE_DATABASE),
+    ) {
+        (true, false) => WRITABLE_DATABASE,
+        (false, true) => STATE_DATABASE,
+        _ => return Err(LabError("backup manifest or file checksums do not match").into()),
+    };
+    Ok((manifest, database))
 }
 
 fn open_regular(dir: &impl rustix::fd::AsFd, name: &str) -> Result<File, Failure> {
@@ -295,32 +299,26 @@ fn hash_reader(mut reader: impl Read) -> Result<String, Failure> {
         .collect())
 }
 
-fn inventory(fd: &OwnedFd) -> Result<Map<String, Value>, Failure> {
+fn inventory(dir: &Directory) -> Result<Map<String, Value>, Failure> {
     let mut records = Map::new();
-    for entry in rustix::fs::Dir::read_from(fd)? {
+    for entry in dir.entries()? {
         let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let name = entry.file_name().to_str()?;
         if name == "." || name == ".." {
             continue;
         }
         if entry.file_type() == FileType::Directory {
-            let child = rustix::fs::openat(
-                fd,
-                &name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )?;
-            for (key, value) in inventory(&child)? {
+            for (key, value) in inventory(&dir.subdir(name)?)? {
                 records.insert(format!("{name}/{key}"), value);
             }
         } else {
-            let hex = hash_reader(open_regular(fd, &name)?)?;
-            records.insert(name, json!(hex));
+            let digest = hash_reader(dir.open_file(name, u64::MAX)?)?;
+            records.insert(name.to_owned(), json!(digest));
         }
     }
     Ok(records)
 }
-fn check_database(fd: &OwnedFd) -> Result<(), Failure> {
+fn check_database(fd: &File) -> Result<(), Failure> {
     let path = format!("/proc/self/fd/{}", fd.as_raw_fd());
     let db =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -394,35 +392,20 @@ fn copy_tree(
     Ok(())
 }
 fn list_backups(fixture: &Fixture<'_>) -> Result<Vec<Value>, Failure> {
-    let root = fixture.root().fd();
-    let dir = match rustix::fs::openat(
-        root,
-        BACKUP_DIR,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(dir) => dir,
-        Err(_) => return Ok(Vec::new()),
+    let Some(dir) = fixture.root().optional_subdir(BACKUP_DIR)? else {
+        return Ok(Vec::new());
     };
     let mut items = Vec::new();
-    for entry in rustix::fs::Dir::read_from(&dir)? {
+    for entry in dir.entries()? {
         let entry = entry?;
-        if entry.file_type() == FileType::Directory {
+        let Ok(id) = entry.file_name().to_str() else {
             continue;
-        }
-        let id = entry.file_name().to_string_lossy().into_owned();
-        let bundle = match rustix::fs::openat(
-            &dir,
-            &id,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(bundle) => bundle,
-            Err(_) => continue,
         };
-        let manifest = match read_manifest(&bundle) {
-            Ok(manifest) => manifest,
-            Err(_) => continue,
+        let Ok(bundle) = dir.subdir(id) else {
+            continue;
+        };
+        let Ok((manifest, _)) = read_manifest(&bundle) else {
+            continue;
         };
         items.push(json!({
             "id": id,
@@ -443,30 +426,23 @@ fn list_backups(fixture: &Fixture<'_>) -> Result<Vec<Value>, Failure> {
     Ok(items)
 }
 
-fn backup_database(content: &OwnedFd) -> Result<OwnedFd, Failure> {
-    let database_name = ["workspace-fixture-write.sqlite3", "state.sqlite3"]
-        .into_iter()
-        .find(|name| {
-            rustix::fs::statat(content, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).is_ok()
-        })
-        .ok_or(LabError("backup manifest or file checksums do not match"))?;
-    Ok(open_regular(content, database_name)?.into())
+fn verified_content(
+    bundle: &Directory,
+    manifest: &Map<String, Value>,
+    database: &str,
+) -> Result<Directory, Failure> {
+    let content = bundle.subdir("state")?;
+    if manifest.get("files").and_then(Value::as_object) != Some(&inventory(&content)?) {
+        return Err(LabError("backup manifest or file checksums do not match").into());
+    }
+    check_database(&content.open_file(database, u64::MAX)?)?;
+    Ok(content)
 }
 
 fn verify_backup(fixture: &Fixture<'_>, reference: &str) -> Result<Map<String, Value>, Failure> {
     let bundle = resolve_backup(fixture, reference)?;
-    let manifest = read_manifest(&bundle)?;
-    let content = rustix::fs::openat(
-        &bundle,
-        "state",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
-    if inventory(&content)? != *manifest.get("files").and_then(Value::as_object).unwrap() {
-        return Err(LabError("backup manifest or file checksums do not match").into());
-    }
-    let database = backup_database(&content)?;
-    check_database(&database)?;
+    let (manifest, database) = read_manifest(&bundle)?;
+    verified_content(&bundle, &manifest, database)?;
     Ok(manifest)
 }
 
@@ -494,7 +470,7 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
         Mode::empty(),
     )?;
     copy_tree(&root, &content, BACKUP_DIR)?;
-    let files = inventory(&content)?;
+    let files = inventory(&Directory::from_fd(content))?;
     let manifest = json!({
         "schema": 1,
         "state_dir": STATE_DIR_STAMP,
@@ -519,30 +495,17 @@ fn create_backup(fixture: &Fixture<'_>) -> Result<BackupRef, Failure> {
 
 fn restore_backup(fixture: &Fixture<'_>, reference: &str) -> Result<BackupRef, Failure> {
     let bundle = resolve_backup(fixture, reference)?;
-    let manifest = read_manifest(&bundle)?;
+    let (manifest, database) = read_manifest(&bundle)?;
     if manifest.get("state_dir") != Some(&json!(STATE_DIR_STAMP)) {
         return Err(LabError("restore requires the original absolute MCP Lab state path").into());
     }
-    let content = rustix::fs::openat(
-        &bundle,
-        "state",
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
-    if inventory(&content)? != *manifest.get("files").and_then(Value::as_object).unwrap() {
-        return Err(LabError("backup manifest or file checksums do not match").into());
-    }
-    // The bundled registry database carries the fixture's write name; fall back
-    // to the canonical snapshot name for read-only fixtures.
-    let database = backup_database(&content)?;
-    check_database(&database)?;
-    // Replace the live registry database and runs from the bundle; live
-    // migration receipts and Beads stores stay put, matching backup.py.
+    let content = verified_content(&bundle, &manifest, database)?;
+    // This fixture merges the whole bundled tree, including its synthetic Beads store.
     let root = fixture.root().fd();
-    for name in ["state.sqlite3", "runs"] {
+    for name in [STATE_DATABASE, "runs"] {
         let _ = unlinkat(root, name, rustix::fs::AtFlags::empty());
     }
-    copy_tree(&content, &root, "")?;
+    copy_tree(&content.fd(), &root, "")?;
     Ok(BackupRef {
         id: reference.to_string(),
         path: format!("{BACKUP_DIR}/{reference}"),
@@ -741,11 +704,13 @@ mod bounded_io_tests {
                 rustix::fs::open(&src, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
             let dst_fd =
                 rustix::fs::open(&dst, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap();
-            copy_tree(&src_fd, &dst_fd, "").unwrap();
-            assert_eq!(inventory(&src_fd).unwrap(), inventory(&dst_fd).unwrap());
+            let src_dir = Directory::from_fd(src_fd);
+            let dst_dir = Directory::from_fd(dst_fd);
+            copy_tree(&src_dir.fd(), &dst_dir.fd(), "").unwrap();
+            assert_eq!(inventory(&src_dir).unwrap(), inventory(&dst_dir).unwrap());
             std::os::unix::fs::symlink(src.join("payload"), src.join("link")).unwrap();
-            assert!(inventory(&src_fd).is_err());
-            assert!(copy_tree(&src_fd, &dst_fd, "").is_err());
+            assert!(inventory(&src_dir).is_err());
+            assert!(copy_tree(&src_dir.fd(), &dst_dir.fd(), "").is_err());
         }
         std::fs::remove_dir_all(&path).unwrap();
     }

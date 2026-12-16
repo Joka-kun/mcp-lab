@@ -1,7 +1,7 @@
-"""Differential oracle: lab_backup restore reverts the Beads store + registry.
+"""Differential oracle for lab_backup over disposable registries and Beads stubs.
 
 The Rust spike's ``lab_backup`` create bundles the whole fixture root (registry
-``state.sqlite3`` plus the fixture-resident ``beads/<workspace_id>/`` store), and
+``workspace-fixture-write.sqlite3`` plus the fixture-resident ``beads/<workspace_id>/`` store), and
 its restore copies that bundle back, so a restore reverts BOTH the workspace
 registry and the Beads task store. The Python reference's ``create_backup``
 captures only the registry (runs/specs), and ``restore_backup`` keeps the live
@@ -11,7 +11,7 @@ This check runs both stdio servers over one hermetic fixture, mutates the live
 registry and Beads store after a backup, restores on each core, and proves:
 
 * ``workspace_list`` on both cores reverts to the original single workspace;
-* ``dev_task_search`` (brief) on both cores reverts to the original tasks.
+* ``dev_task_search`` (brief) on Rust reverts to the original fixture tasks.
 
 The Python reference reads Beads through the pinned CLI, so the fixture stages a
 minimal ``bd`` stub under ``MCP_LAB_ROOT/.state/components`` that reads the same
@@ -28,7 +28,7 @@ import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from check import server, successful_read
+from check import call_params, inventory, server, successful_read
 
 NAME = "lab_backup"
 SEARCH = "dev_task_search"
@@ -180,6 +180,41 @@ def _ids(rows):
 
 
 class BeadsRestoreOracle(unittest.TestCase):
+    def test_rust_verify_canonical_and_reject_ambiguous_registry(self):
+        with tempfile.TemporaryDirectory(prefix="core-spike-backup-", dir="/tmp") as tmp:
+            with restore_fixture(Path(tmp)) as (_, rust_env, _, fixture), server("rust", rust_env) as (rs, _):
+                backup = successful_read(rs, NAME, {"action": "create"})["structuredContent"]["id"]
+                bundle = fixture / "backups" / backup
+                receipt = bundle / "manifest.json"
+                manifest = json.loads(receipt.read_text())
+                state = bundle / "state"
+                (state / WRITABLE_DB).rename(state / "state.sqlite3")
+                files = manifest["files"]
+                files["state.sqlite3"] = files.pop(WRITABLE_DB)
+                receipt.write_text(json.dumps(manifest))
+                verify = {"action": "verify", "reference": backup}
+                self.assertEqual(successful_read(rs, NAME, verify)["structuredContent"], manifest)
+
+                # Create a distinct second manifest; implicit verify must choose the newest.
+                newest = successful_read(rs, NAME, {"action": "create"})["structuredContent"]["id"]
+                rows = successful_read(rs, NAME, {"action": "list"})["structuredContent"]["backups"]
+                self.assertEqual([row["id"] for row in rows], [newest, backup])
+                latest = successful_read(rs, NAME, {"action": "verify"})["structuredContent"]
+                self.assertIn(WRITABLE_DB, latest["files"])
+                self.assertEqual(successful_read(rs, NAME, verify)["structuredContent"], manifest)
+
+                # Both files match their checksums, but there must be exactly one registry.
+                shutil.copy(state / "state.sqlite3", state / WRITABLE_DB)
+                files[WRITABLE_DB] = files["state.sqlite3"]
+                receipt.write_text(json.dumps(manifest))
+                before = inventory(rust_env)
+                restore = {"action": "restore", "reference": backup, "confirmed": True}
+                for args in (verify, restore):
+                    self.assertTrue(rs.request("tools/call", call_params(NAME, args))["isError"])
+                rows = successful_read(rs, NAME, {"action": "list"})["structuredContent"]["backups"]
+                self.assertEqual(_ids(rows), [newest])
+                self.assertEqual(inventory(rust_env), before)
+
     def test_restore_reverts_beads_and_registry_on_both_cores(self):
         with tempfile.TemporaryDirectory(prefix="core-spike-beads-restore-", dir="/tmp") as tmp:
             root = Path(tmp).resolve()
@@ -200,6 +235,12 @@ class BeadsRestoreOracle(unittest.TestCase):
                     py_backup = successful_read(py, NAME, {"action": "create"})["structuredContent"]["id"]
                     self.assertTrue(rs_backup.startswith("backup-"))
                     self.assertTrue(py_backup.startswith("backup-"))
+                    listed = successful_read(rs, NAME, {"action": "list"})["structuredContent"]["backups"]
+                    self.assertEqual(_ids(listed), [rs_backup])
+                    manifest = json.loads((fixture / "backups" / rs_backup / "manifest.json").read_text())
+                    self.assertIn(WRITABLE_DB, manifest["files"])
+                    for args in ({"action": "verify", "reference": rs_backup}, {"action": "verify"}):
+                        self.assertEqual(successful_read(rs, NAME, args)["structuredContent"], manifest)
                 # 3. Mutate the live registry and Beads store on both cores.
                 _add_workspace(source, "state.sqlite3", EXTRA_WORKSPACE)
                 _add_workspace(fixture, WRITABLE_DB, EXTRA_WORKSPACE)

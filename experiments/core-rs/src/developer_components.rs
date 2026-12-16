@@ -1,9 +1,7 @@
-//! Faithful port of Python `mcp_lab.artifacts.component_snapshot` plus the
-//! `developer_components` MCP tool from `mcp_lab.server`. Mirrors manifest
-//! load/validation, per-component integrity aggregation and the inventory
-//! projection without introducing a second registry or runtime state.
+//! One request-local scan for the MCP developer_components inventory and integrity.
+//! A fallback binary may be installed without clearing an earlier integrity failure.
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env,
     fs::{self, File},
     io::Read,
@@ -11,12 +9,17 @@ use std::{
     sync::LazyLock,
 };
 
-use rusqlite::{Connection, OptionalExtension};
-use serde_json::{Map, Value, json};
+use rusqlite::{Connection, OpenFlags};
+use rustix::fs::{FileType, Mode, OFlags, fstat, lstat, open};
+use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
-use crate::{Failure, Payload, fixture::Fixture};
+use crate::{
+    Failure, Payload,
+    fixture::{Fixture, same_file_version},
+    lower_hex,
+};
 
 const INTEGRITY_VERIFIED: &str = "verified";
 const INTEGRITY_MISMATCH: &str = "mismatch";
@@ -129,52 +132,18 @@ fn project_root(value: &Path) -> Result<PathBuf, Failure> {
     Ok(root)
 }
 
-fn component<'a>(manifest: &'a Value, component_id: &str) -> Result<&'a Value, Failure> {
-    if component_id == "superpowers" {
-        return Err(
-            "Superpowers is agent-side; install it through the selected agent harness".into(),
-        );
-    }
-    manifest["components"]
-        .as_array()
-        .and_then(|items| {
-            items
-                .iter()
-                .find(|item| item["id"].as_str() == Some(component_id))
-        })
-        .ok_or_else(|| format!("unsupported Developer Ecosystem component: {component_id}").into())
-}
-
-fn trusted_component_artifacts<'a>(
+fn artifact_for<'a>(
     component: &'a Value,
-    version: &str,
-) -> Option<&'a Map<String, Value>> {
-    let catalog = component.get("version_catalog")?;
-    if let Some(catalog) = catalog.as_object() {
-        return catalog.get(version).and_then(Value::as_object);
-    }
-    if version == component["version"].as_str().unwrap_or_default() {
-        component.get("artifacts").and_then(Value::as_object)
-    } else {
-        None
-    }
-}
-
-fn artifact_for(
-    component: &Value,
     architecture: &str,
-    version: Option<&str>,
-) -> Result<Value, Failure> {
-    let selected_version =
-        version.unwrap_or_else(|| component["version"].as_str().unwrap_or_default());
-    let artifacts: Option<&Map<String, Value>> =
-        if selected_version == component["version"].as_str().unwrap_or_default() {
-            component.get("artifacts").and_then(Value::as_object)
-        } else {
-            trusted_component_artifacts(component, selected_version)
-        };
-    let artifact = artifacts.and_then(|map| map.get(architecture));
-    let Some(artifact) = artifact.and_then(Value::as_object) else {
+    selected_version: &str,
+) -> Result<&'a Value, Failure> {
+    let artifacts = if component["version"].as_str() == Some(selected_version) {
+        &component["artifacts"]
+    } else {
+        &component["version_catalog"][selected_version]
+    };
+    let artifact = artifacts.get(architecture);
+    let Some(artifact) = artifact.filter(|v| v.is_object()) else {
         return Err(format!(
             "{} version {selected_version} has no trusted artifact for {architecture}",
             component["id"].as_str().unwrap_or_default()
@@ -203,7 +172,7 @@ fn artifact_for(
     if !name.ends_with(".tar.gz") {
         return Err(format!("{id} must use a pinned .tar.gz release archive").into());
     }
-    Ok(Value::Object(artifact.clone()))
+    Ok(artifact)
 }
 
 /// Mirror Python `mcp_lab.state.default_state_dir` without consulting other services.
@@ -255,56 +224,53 @@ fn default_state_dir() -> Result<PathBuf, Failure> {
     Ok(legacy)
 }
 
-fn canonical_workspace_path(path: &Path) -> Result<PathBuf, Failure> {
-    if !path.is_absolute() {
-        return Err("workspace path must be absolute".into());
-    }
-    let canonical = fs::canonicalize(path)
-        .map_err(|_| "workspace path must exist and resolve safely".to_string())?;
-    if !canonical.is_dir() {
-        return Err("workspace path must be an existing directory".into());
-    }
-    if canonical == Path::new("/") {
+// Distinguish an absent activation (use the pin) from an unreadable record.
+// A malformed row must not invalidate other components in the same snapshot.
+type Activations = HashMap<String, Option<(String, String)>>;
+
+/// Fetch all executable activations in one read-only SQLite snapshot. Drop the
+/// connection before opening any payloads so hashing never holds a read lock.
+fn component_activations(root: &Path, state: &Path) -> Result<Activations, Failure> {
+    if root == Path::new("/") {
         return Err("filesystem root cannot be registered as a workspace".into());
     }
-    Ok(canonical)
-}
-
-/// Mirror Python `mcp_lab.state.get_component_activation` for one component.
-fn component_activation(
-    root: &Path,
-    component_id: &str,
-) -> Result<Option<(String, String)>, Failure> {
-    let canonical = canonical_workspace_path(root)?;
-    let state_dir = default_state_dir()?;
-    let database = state_dir.join("state.sqlite3");
-    if !database.is_file() {
-        return Ok(None);
+    let database = state.join("state.sqlite3");
+    match fs::symlink_metadata(&database) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Activations::new()),
+        Err(error) => return Err(error.into()),
+        Ok(info) if !info.is_file() => return Err("invalid component activation database".into()),
+        Ok(_) => {}
     }
-    let connection = Connection::open(database)?;
-    let row = connection.query_row(
-        "SELECT active_version, active_artifact_sha256 FROM component_activations \
-         WHERE root_path = ?1 AND component_id = ?2",
-        rusqlite::params![canonical.to_string_lossy(), component_id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-    );
-    Ok(row.optional()?)
+    let connection = Connection::open_with_flags(
+        database,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    let mut statement = connection.prepare(
+        "SELECT component_id, active_version, active_artifact_sha256 FROM component_activations \
+         WHERE root_path = ?1 AND component_id IN ('beads', 'openspec', 'codebase-memory')",
+    )?;
+    let mut rows = statement.query([root.to_string_lossy()])?;
+    let mut activations = Activations::new();
+    while let Some(row) = rows.next()? {
+        let identity = row.get(1).ok().zip(row.get(2).ok());
+        if activations.insert(row.get(0)?, identity).is_some() {
+            return Err("duplicate component activation".into());
+        }
+    }
+    Ok(activations)
 }
 
-fn active_version(root: &Path, component: &Value, architecture: &str) -> Result<String, Failure> {
-    let id = component["id"].as_str().unwrap_or_default();
-    let pinned = component["version"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    let Some((version, sha)) = component_activation(root, id)? else {
-        return Ok(pinned);
+fn active_version<'a>(
+    activations: &'a Activations,
+    component: &'a Value,
+    architecture: &str,
+) -> Option<&'a str> {
+    let Some(record) = activations.get(component["id"].as_str()?) else {
+        return component["version"].as_str();
     };
-    let artifact = artifact_for(component, architecture, Some(&version))?;
-    if artifact["sha256"].as_str().unwrap_or_default() != sha {
-        return Err("active component identity does not match the trusted version catalog".into());
-    }
-    Ok(version)
+    let (version, sha) = record.as_ref()?;
+    let artifact = artifact_for(component, architecture, version).ok()?;
+    (artifact["sha256"].as_str()? == sha).then_some(version)
 }
 
 fn bundled_components() -> Result<Option<PathBuf>, Failure> {
@@ -322,9 +288,8 @@ fn project_components_root(project_root: &Path) -> Result<Option<PathBuf>, Failu
     existing_directory_chain(project_root, &[".state", "components"])
 }
 
-fn legacy_components_root() -> Result<Option<PathBuf>, Failure> {
-    let state_root = default_state_dir()?;
-    match fs::symlink_metadata(&state_root) {
+fn legacy_components_root(state_root: &Path) -> Result<Option<PathBuf>, Failure> {
+    match fs::symlink_metadata(state_root) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(format!(
             "cannot inspect legacy component state: {}",
@@ -335,27 +300,9 @@ fn legacy_components_root() -> Result<Option<PathBuf>, Failure> {
             if info.file_type().is_symlink() || !info.is_dir() {
                 return Ok(None);
             }
-            existing_directory_chain(&state_root, &["components"])
+            existing_directory_chain(state_root, &["components"])
         }
     }
-}
-
-fn sha256_file(path: &Path) -> Result<String, Failure> {
-    let mut file = File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut buffer = vec![0u8; 1024 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        digest.update(&buffer[..read]);
-    }
-    Ok(lower_hex(&digest.finalize()))
-}
-
-fn lower_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn git_blob_sha(data: &[u8]) -> String {
@@ -365,12 +312,34 @@ fn git_blob_sha(data: &[u8]) -> String {
     lower_hex(&digest.finalize())
 }
 
-fn verified_binary_sha256(path: &Path) -> Result<String, Failure> {
-    let info = fs::symlink_metadata(path)?;
-    if !info.is_file() {
-        return Err(format!("installed binary is not a regular file: {}", path.display()).into());
+/// Hash the opened file once. Reject replacement, concurrent modification,
+/// a short read, or a size change instead of relying on repeated path reads.
+fn verified_binary_sha256(path: &Path, size: u64) -> Result<String, Failure> {
+    let mut file = File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let before = fstat(&file)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile
+        || before.st_size as u64 != size
+        || !same_file_version(&before, &lstat(path)?)
+    {
+        return Err("invalid installed binary".into());
     }
-    sha256_file(path)
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 65536];
+    let mut remaining = size;
+    while remaining > 0 {
+        let n = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..n])?;
+        digest.update(&buffer[..n]);
+        remaining -= n as u64;
+    }
+    if !same_file_version(&before, &fstat(&file)?) || !same_file_version(&before, &lstat(path)?) {
+        return Err("installed binary changed during verification".into());
+    }
+    Ok(lower_hex(&digest.finalize()))
 }
 
 fn verified_skill_blob_sha(path: &Path) -> Result<String, Failure> {
@@ -384,35 +353,26 @@ fn verified_skill_blob_sha(path: &Path) -> Result<String, Failure> {
     Ok(git_blob_sha(&data))
 }
 
-fn superpowers_integrity(component: &Value) -> Value {
+fn superpowers_integrity(component: &Value) -> &'static str {
     let skills = component.get("skills").and_then(Value::as_array);
     let Some(skills) = skills.filter(|skills| !skills.is_empty()) else {
-        return json!({"state": INTEGRITY_UNAVAILABLE, "component": "superpowers",
-                      "reason": "no pinned skills in the manifest"});
+        return INTEGRITY_UNAVAILABLE;
     };
-    // The spike ships no vendored Superpowers bundle; mirror Python's
-    // package-relative resolution, which fails closed on a missing skill.
+    // Match Python's package-relative resolution and fail closed on missing skills.
     let package_dir = env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
     for skill in skills {
-        let Some(skill_id) = skill["id"].as_str() else {
-            continue;
-        };
         let path = package_dir.join(skill["path"].as_str().unwrap_or_default());
         if !path.is_file() {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": "superpowers",
-                          "reason": format!("missing vendored skill: {skill_id}")});
+            return INTEGRITY_UNAVAILABLE;
         }
         if verified_skill_blob_sha(&path).ok().as_deref() != skill["blob_sha"].as_str() {
-            return json!({"state": INTEGRITY_MISMATCH, "component": "superpowers",
-                          "reason": format!("vendored skill blob SHA mismatch: {skill_id}")});
+            return INTEGRITY_MISMATCH;
         }
     }
-    json!({"state": INTEGRITY_VERIFIED, "component": "superpowers",
-           "version": component.get("version"), "commit": component.get("commit"),
-           "skills": skills.len()})
+    INTEGRITY_VERIFIED
 }
 
 fn installed_binary(
@@ -421,7 +381,7 @@ fn installed_binary(
     version: &str,
     architecture: &str,
     artifact: &Value,
-) -> Result<Option<(PathBuf, Value)>, Failure> {
+) -> Result<Option<PathBuf>, Failure> {
     if target.is_symlink() {
         return Err(format!(
             "refusing symlinked component installation: {}",
@@ -471,153 +431,63 @@ fn installed_binary(
     if !matches {
         return Ok(None);
     }
-    if !binary.is_file() {
-        return Ok(None);
-    }
-    let binary_size = fs::metadata(&binary)?.len();
-    if binary_size == 0 {
-        return Err(format!("installed binary has an invalid size: {}", binary.display()).into());
-    }
-    if data.get("binary_size_bytes").and_then(Value::as_u64) != Some(binary_size) {
-        return Err(format!(
-            "installed binary size does not match its receipt: {}",
-            binary.display()
-        )
-        .into());
-    }
+    let Some(binary_size) = data
+        .get("binary_size_bytes")
+        .and_then(Value::as_u64)
+        .filter(|size| *size > 0)
+    else {
+        return Err("invalid installed binary size".into());
+    };
     let expected_sha = data.get("binary_sha256").and_then(Value::as_str);
     let Some(expected_sha) = expected_sha.filter(|sha| sha256_pattern().is_match(sha)) else {
         return Ok(None);
     };
-    if verified_binary_sha256(&binary)? != expected_sha {
+    if verified_binary_sha256(&binary, binary_size)? != expected_sha {
         return Err(format!("installed binary SHA-256 mismatch: {}", binary.display()).into());
     }
-    Ok(Some((binary, Value::Object(data.clone()))))
+    Ok(Some(binary))
 }
 
-fn find_installed(
-    components_root: Option<&Path>,
-    component_id: &str,
+/// Keep the first installation's integrity verdict, but continue looking for
+/// a verified inventory path in lower-priority locations if that one is broken.
+fn scan_installations(
+    locations: &[PathBuf],
+    id: &str,
     version: &str,
     architecture: &str,
     artifact: &Value,
-) -> Result<Option<(PathBuf, Value)>, Failure> {
-    let Some(components_root) = components_root else {
-        return Ok(None);
-    };
-    let Some(target) = existing_directory_chain(components_root, &[component_id, version])? else {
-        return Ok(None);
-    };
-    let arch_dir = target.join(architecture.replace('/', "_"));
-    installed_binary(&arch_dir, component_id, version, architecture, artifact)
-}
-
-fn component_integrity_from_manifest(
-    root_input: &Path,
-    component_id: &str,
-    manifest: &Value,
-) -> Value {
-    if safe_segment(component_id).is_err() {
-        return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                      "reason": "component identity or version is not a safe path segment"});
-    }
-    if component_id == "superpowers" {
-        let component = manifest["components"].as_array().and_then(|items| {
-            items
-                .iter()
-                .find(|item| item["id"].as_str() == Some("superpowers"))
-        });
-        return match component {
-            Some(component) => superpowers_integrity(component),
-            None => json!({"state": INTEGRITY_UNAVAILABLE, "component": "superpowers",
-                           "reason": "unsupported Developer Ecosystem component: superpowers"}),
+) -> (Option<PathBuf>, &'static str) {
+    let mut first = None;
+    let platform = architecture.replace('/', "_");
+    for location in locations {
+        let component_dir = match existing_directory_chain(location, &[id]) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => continue,
+            Err(_) => {
+                first.get_or_insert(INTEGRITY_MISMATCH);
+                continue;
+            }
         };
-    }
-    let component = match component(manifest, component_id) {
-        Ok(component) => component,
-        Err(error) => {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                          "reason": error.to_string()});
-        }
-    };
-    let root = match project_root(root_input) {
-        Ok(root) => root,
-        Err(error) => {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                          "reason": error.to_string()});
-        }
-    };
-    let architecture = match linux_architecture(None, None) {
-        Ok(architecture) => architecture,
-        Err(error) => {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                          "reason": error.to_string()});
-        }
-    };
-    let version = match active_version(&root, component, &architecture) {
-        Ok(version) => version,
-        Err(error) => {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                          "reason": error.to_string()});
-        }
-    };
-    if safe_segment(&version).is_err() {
-        return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                      "reason": "component identity or version is not a safe path segment"});
-    }
-    let artifact = match artifact_for(component, &architecture, Some(&version)) {
-        Ok(artifact) => artifact,
-        Err(error) => {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                          "reason": error.to_string()});
-        }
-    };
-    let locations = [
-        bundled_components().ok().flatten(),
-        project_components_root(&root).ok().flatten(),
-        legacy_components_root().ok().flatten(),
-    ];
-    for location in locations.iter().flatten() {
-        let version_dir = location.join(component_id).join(&version);
-        if !version_dir.is_dir() || version_dir.is_symlink() {
+        let version_dir = component_dir.join(version);
+        if !version_dir
+            .symlink_metadata()
+            .is_ok_and(|info| info.is_dir())
+        {
             continue;
         }
-        let binary_path = version_dir
-            .join(architecture.replace('/', "_"))
-            .join("bin")
-            .join(canonical_executable(component_id));
-        if !binary_path.is_file() {
-            return json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-                          "reason": "installed binary file is missing"});
+        let target = version_dir.join(&platform);
+        if !target.join("bin").join(canonical_executable(id)).is_file() {
+            first.get_or_insert(INTEGRITY_UNAVAILABLE);
+            continue;
         }
-        match find_installed(
-            Some(location),
-            component_id,
-            &version,
-            &architecture,
-            &artifact,
-        ) {
-            Ok(None) => {
-                return json!({"state": INTEGRITY_MISMATCH, "component": component_id,
-                              "reason": "installation does not match the pinned receipt"});
-            }
-            Ok(Some((binary, receipt))) => {
-                let actual = verified_binary_sha256(&binary).unwrap_or_default();
-                if actual != receipt["binary_sha256"].as_str().unwrap_or_default() {
-                    return json!({"state": INTEGRITY_MISMATCH, "component": component_id,
-                                  "reason": "installed binary SHA-256 mismatch"});
-                }
-                return json!({"state": INTEGRITY_VERIFIED, "component": component_id,
-                              "version": version, "binary_sha256": actual});
-            }
-            Err(error) => {
-                return json!({"state": INTEGRITY_MISMATCH, "component": component_id,
-                              "reason": error.to_string()});
+        match installed_binary(&target, id, version, architecture, artifact) {
+            Ok(Some(binary)) => return (Some(binary), first.unwrap_or(INTEGRITY_VERIFIED)),
+            Ok(None) | Err(_) => {
+                first.get_or_insert(INTEGRITY_MISMATCH);
             }
         }
     }
-    json!({"state": INTEGRITY_UNAVAILABLE, "component": component_id,
-           "reason": "no installed binary for the pinned version and architecture"})
+    (None, first.unwrap_or(INTEGRITY_UNAVAILABLE))
 }
 
 fn current_project_root() -> PathBuf {
@@ -626,108 +496,74 @@ fn current_project_root() -> PathBuf {
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
 }
 
-fn aggregate_integrity(manifest: &Value) -> Value {
-    let mut states = Map::new();
-    if let Some(components) = manifest["components"].as_array() {
-        for component in components {
-            let Some(component_id) = component["id"].as_str() else {
-                continue;
-            };
-            states.insert(
-                component_id.to_string(),
-                component_integrity_from_manifest(&current_project_root(), component_id, manifest),
-            );
+fn inventory(
+    manifest: &Value,
+    root_input: &Path,
+    state: Option<&Path>,
+    bundled: Option<PathBuf>,
+) -> Vec<Value> {
+    let root = project_root(root_input).ok();
+    let activations = root
+        .as_deref()
+        .zip(state)
+        .and_then(|(root, state)| component_activations(root, state).ok());
+    let host = linux_architecture(None, None).ok();
+    let architecture = host.as_deref().unwrap_or("linux/amd64");
+    let mut locations = Vec::with_capacity(3);
+    for location in [
+        bundled,
+        project_components_root(root.as_deref().unwrap_or(root_input))
+            .ok()
+            .flatten(),
+        state.and_then(|state| legacy_components_root(state).ok().flatten()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !locations.contains(&location) {
+            locations.push(location);
         }
     }
-    let values: Vec<&str> = states
-        .values()
-        .filter_map(|item| item["state"].as_str())
-        .collect();
-    let status = if values.contains(&INTEGRITY_MISMATCH) {
-        "failed"
-    } else if !values.is_empty() && values.iter().all(|value| *value == INTEGRITY_VERIFIED) {
-        "verified"
-    } else {
-        "partial"
-    };
-    json!({"components": states, "status": status})
-}
-
-fn inventory(manifest: &Value) -> Vec<Value> {
-    let root = project_root(&current_project_root()).unwrap_or_else(|_| current_project_root());
-    let architecture = linux_architecture(None, None).unwrap_or_else(|_| "linux/amd64".to_string());
-    let bundled = bundled_components().ok().flatten();
-    let project_components = project_components_root(&root).ok().flatten();
-    let mut legacy = legacy_components_root().ok().flatten();
-    let mut legacy_checked = false;
     let mut rows = Vec::new();
-    if let Some(components) = manifest["components"].as_array() {
-        for component in components {
-            let Some(component_id) = component["id"].as_str() else {
-                continue;
-            };
-            let active_version = if executables(component_id) {
-                active_version(&root, component, &architecture).unwrap_or_else(|_| {
-                    component["version"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string()
-                })
-            } else {
-                component["version"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string()
-            };
-            let mut binary: Option<PathBuf> = None;
-            if executables(component_id)
-                && let Ok(artifact) = artifact_for(component, &architecture, Some(&active_version))
+    for component in manifest["components"].as_array().into_iter().flatten() {
+        let id = component["id"].as_str().unwrap_or_default();
+        let mut version = component["version"].as_str().unwrap_or_default();
+        let mut binary = None;
+        let mut integrity = INTEGRITY_UNAVAILABLE;
+        if id == "superpowers" {
+            integrity = superpowers_integrity(component);
+        } else if executables(id) {
+            let active = activations
+                .as_ref()
+                .and_then(|items| active_version(items, component, architecture));
+            // An untrusted activation may fall back to the pin for display,
+            // never for a positive integrity assertion.
+            version = active.unwrap_or(version);
+            if safe_segment(version).is_ok()
+                && let Ok(artifact) = artifact_for(component, architecture, version)
             {
-                for location in [bundled.clone(), project_components.clone()]
-                    .iter()
-                    .flatten()
-                {
-                    if let Ok(Some(installed)) = find_installed(
-                        Some(location),
-                        component_id,
-                        &active_version,
-                        &architecture,
-                        &artifact,
-                    ) {
-                        binary = Some(installed.0);
-                        break;
-                    }
-                }
-                if binary.is_none() {
-                    if !legacy_checked {
-                        legacy = legacy_components_root().ok().flatten();
-                        legacy_checked = true;
-                    }
-                    if let Ok(Some(installed)) = find_installed(
-                        legacy.as_deref(),
-                        component_id,
-                        &active_version,
-                        &architecture,
-                        &artifact,
-                    ) {
-                        binary = Some(installed.0);
-                    }
+                let (path, verdict) =
+                    scan_installations(&locations, id, version, architecture, artifact);
+                binary = path;
+                if active.is_some() && host.is_some() {
+                    integrity = verdict;
                 }
             }
-            rows.push(json!({
-                "id": component_id,
-                "name": component["name"],
-                "version": active_version,
-                "candidate_version": component["version"],
-                "integration": component["integration"],
-                "status": component["status"],
-                "qualification": component["verification"]["status"],
-                "installed": binary.is_some(),
-                "integrity_verified": binary.is_some(),
-                "binary": binary.as_ref().map(|path| path.to_string_lossy().into_owned()),
-                "installation_model": if component_id == "superpowers" { "agent-side" } else { "project-local" },
-            }));
         }
+        rows.push(json!({
+            "id": id,
+            "name": component["name"],
+            "version": version,
+            "candidate_version": component["version"],
+            "integration": component["integration"],
+            "status": component["status"],
+            "qualification": component["verification"]["status"],
+            "installed": binary.is_some(),
+            "installation_model": if id == "superpowers" { "agent-side" } else { "project-local" },
+            "binary": binary.as_ref().map(|path| path.to_string_lossy()),
+            "integrity": integrity,
+            "integrity_verified": integrity == INTEGRITY_VERIFIED,
+        }));
     }
     rows
 }
@@ -991,21 +827,144 @@ fn validate_artifact_map(component_id: &str, artifacts: Option<&Value>) -> Resul
 /// Python `developer_components`: inventory plus real per-component integrity.
 pub(super) fn developer_components(_fixture: &Fixture<'_>) -> Result<Payload, Failure> {
     let manifest = load_manifest()?;
-    let integrity = aggregate_integrity(&manifest);
-    let mut result = Vec::new();
-    for item in inventory(&manifest) {
-        let state = integrity["components"][item["id"].as_str().unwrap_or_default()]["state"]
-            .as_str()
-            .unwrap_or(INTEGRITY_UNAVAILABLE)
-            .to_string();
-        let mut row = item.as_object().unwrap().clone();
-        row.remove("integrity_verified");
-        row.insert("integrity".into(), json!(state));
-        row.insert(
-            "integrity_verified".into(),
-            json!(state == INTEGRITY_VERIFIED),
-        );
-        result.push(Value::Object(row));
+    Payload::rows(inventory(
+        &manifest,
+        &current_project_root(),
+        default_state_dir().ok().as_deref(),
+        bundled_components().ok().flatten(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::fs::inotify;
+    use std::{
+        mem::MaybeUninit,
+        os::unix::fs::{DirBuilderExt, PermissionsExt},
+    };
+
+    struct Tree(PathBuf);
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
-    Payload::rows(result)
+
+    fn tree() -> Tree {
+        let path = env::temp_dir().join(format!("components-{}", uuid::Uuid::new_v4()));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Tree(path)
+    }
+
+    fn install(root: &Path) -> (Value, PathBuf) {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../../../versions/components.lock.json")).unwrap();
+        let beads = manifest["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "beads")
+            .unwrap();
+        let architecture = linux_architecture(None, None).unwrap();
+        let version = beads["version"].as_str().unwrap();
+        let target = root
+            .join("beads")
+            .join(version)
+            .join(architecture.replace('/', "_"));
+        fs::create_dir_all(target.join("bin")).unwrap();
+        let receipt = json!({
+            "schema_version": 2, "component_id": "beads", "version": version,
+            "platform": architecture, "artifact_sha256": beads["artifacts"][&architecture]["sha256"],
+            "binary_path": "bin/bd", "binary_size_bytes": 4,
+            "binary_sha256": lower_hex(&Sha256::digest(b"test")),
+        });
+        fs::write(target.join("install.json"), receipt.to_string()).unwrap();
+        fs::write(target.join("bin/bd"), b"test").unwrap();
+        fs::set_permissions(target.join("bin/bd"), fs::Permissions::from_mode(0o700)).unwrap();
+        (manifest, target)
+    }
+
+    fn beads(root: &Path, manifest: &Value) -> Value {
+        inventory(manifest, root, Some(root), Some(root.join("bundle")))
+            .into_iter()
+            .find(|row| row["id"] == "beads")
+            .unwrap()
+    }
+
+    #[test]
+    fn one_open_per_snapshot_and_fresh_binary_and_activation_on_next_call() -> Result<(), Failure> {
+        let Tree(ref root) = tree();
+        let (manifest, target) = install(&root.join("bundle"));
+        let db = root.join("state.sqlite3");
+        let binary = target.join("bin/bd");
+        Connection::open(&db)?.execute_batch(
+            "CREATE TABLE component_activations(
+            root_path, component_id, active_version, active_artifact_sha256)",
+        )?;
+
+        // Watch opens AND closes so successive opens do not get coalesced.
+        let fd = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
+        let mut counts = HashMap::new();
+        for path in [&binary, &target.join("install.json"), &db] {
+            let watch = inotify::add_watch(
+                &fd,
+                path,
+                inotify::WatchFlags::OPEN | inotify::WatchFlags::CLOSE,
+            )?;
+            counts.insert(watch, 0);
+        }
+        let first = beads(root, &manifest);
+        assert_eq!(first["integrity"], INTEGRITY_VERIFIED);
+        let mut buf = [MaybeUninit::uninit(); 512];
+        let mut events = inotify::Reader::new(fd, &mut buf);
+        loop {
+            match events.next() {
+                Ok(event) if event.events().contains(inotify::ReadFlags::OPEN) => {
+                    *counts.get_mut(&event.wd()).unwrap() += 1
+                }
+                Ok(_) => {}
+                Err(rustix::io::Errno::AGAIN) => break,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        assert!(counts.values().all(|count| *count == 1), "{counts:?}");
+
+        fs::write(&binary, b"truncated or extended")?;
+        assert_eq!(beads(root, &manifest)["integrity"], INTEGRITY_MISMATCH);
+        fs::write(&binary, b"best")?;
+        assert_eq!(beads(root, &manifest)["integrity"], INTEGRITY_MISMATCH);
+        fs::write(&binary, b"test")?;
+        Connection::open(&db)?.execute(
+            "INSERT INTO component_activations VALUES (?1, 'beads', ?2, ?3)",
+            [
+                root.canonicalize()?.to_string_lossy().as_ref(),
+                first["version"].as_str().unwrap(),
+                &"0".repeat(64),
+            ],
+        )?;
+        let row = beads(root, &manifest);
+        assert_eq!(row["installed"], true);
+        assert_eq!(row["integrity"], INTEGRITY_UNAVAILABLE);
+        assert_eq!(row["integrity_verified"], false);
+        fs::write(db, b"invalid SQLite")?;
+        assert_eq!(beads(root, &manifest)["integrity"], INTEGRITY_UNAVAILABLE);
+        Ok(())
+    }
+
+    #[test]
+    fn inventory_fallback_cannot_clear_a_higher_priority_integrity_failure() {
+        let Tree(ref root) = tree();
+        let (manifest, target) = install(&root.join("bundle"));
+        let (_, local) = install(&root.join(".state/components"));
+        fs::write(target.join("install.json"), "{}").unwrap();
+        let row = beads(root, &manifest);
+        assert_eq!(row["binary"], local.join("bin/bd").to_str().unwrap());
+        assert_eq!(row["integrity"], INTEGRITY_MISMATCH);
+        assert_eq!(row["integrity_verified"], false);
+        fs::remove_file(target.join("bin/bd")).unwrap();
+        assert_eq!(beads(root, &manifest)["integrity"], INTEGRITY_UNAVAILABLE);
+        assert!(!root.join("state.sqlite3").exists());
+    }
 }

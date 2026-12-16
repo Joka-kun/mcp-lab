@@ -50,6 +50,19 @@ fn fail(message: impl Into<String>) -> Failure {
 // Argument parsing (mirrors FastMCP signatures and Python domain checks).
 // ---------------------------------------------------------------------------
 
+pub(super) const LIST_PATH: (&str, &str) = ("path", "");
+pub(super) const INDEX_MODE: (&str, &str) = ("mode", "fast");
+pub(super) const TRACE_DIRECTION: (&str, &str) = ("direction", "both");
+pub(super) const GRAPH_LIMIT: (&str, i64) = ("limit", 20);
+
+/// Only an omitted field gets its default. In particular, JSON null is a type error.
+pub(super) fn defaulted<'a, T: serde::Deserialize<'a>>(
+    args: &'a Map<String, Value>,
+    (key, default): (&str, T),
+) -> Result<T, serde_json::Error> {
+    args.get(key).map_or(Ok(default), T::deserialize)
+}
+
 #[allow(dead_code)]
 fn string_arg(args: &mut Map<String, Value>, key: &str, required: bool) -> Result<String, Failure> {
     match args.remove(key) {
@@ -1667,6 +1680,33 @@ pub(super) fn codebase_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_apply_only_to_omitted_arguments() {
+        let explicit = json!({"path": "", "mode": "fast", "direction": "both", "limit": 20});
+        for args in [&Map::new(), explicit.as_object().unwrap()] {
+            assert_eq!(defaulted(args, LIST_PATH).unwrap(), "");
+            assert_eq!(defaulted(args, INDEX_MODE).unwrap(), "fast");
+            assert_eq!(defaulted(args, TRACE_DIRECTION).unwrap(), "both");
+            assert_eq!(defaulted(args, GRAPH_LIMIT).unwrap(), 20);
+        }
+        let overrides =
+            json!({"path": "docs", "mode": "full", "direction": "outbound", "limit": 7});
+        let args = overrides.as_object().unwrap();
+        assert_eq!(defaulted(args, LIST_PATH).unwrap(), "docs");
+        assert_eq!(defaulted(args, INDEX_MODE).unwrap(), "full");
+        assert_eq!(defaulted(args, TRACE_DIRECTION).unwrap(), "outbound");
+        assert_eq!(defaulted(args, GRAPH_LIMIT).unwrap(), 7);
+        for invalid in [Value::Null, json!(false)] {
+            let args =
+                json!({"path": invalid, "mode": invalid, "direction": invalid, "limit": invalid});
+            let args = args.as_object().unwrap();
+            assert!(defaulted(args, LIST_PATH).is_err());
+            assert!(defaulted(args, INDEX_MODE).is_err());
+            assert!(defaulted(args, TRACE_DIRECTION).is_err());
+            assert!(defaulted(args, GRAPH_LIMIT).is_err());
+        }
+    }
 
     #[test]
     fn doc_parts_reject_hidden_and_credential_paths() {
