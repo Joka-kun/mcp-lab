@@ -48,6 +48,7 @@ class ProjectGitTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.execution_root = self.root / "exec"
         self.execution_root.mkdir()
+        self.execution_root.chmod(0o750)
         self.config = BrokerConfig(
             socket_path=self.root / "broker.sock",
             execution_root=self.execution_root,
@@ -106,6 +107,20 @@ class ProjectGitTests(unittest.TestCase):
         self.assertIn("***@", remotes["remotes"][0]["fetch_url"])
         self.assertEqual(self.snapshot(root), before)
 
+    def test_inspect_detached_dirty_checkout_skips_metadata_symlinks(self):
+        workspace_id, root = self.repository("detached", {"a": "original"})
+        _git(root, "switch", "-q", "--detach")
+        (root / "out").mkdir()
+        (root / "out" / "new").write_text("untracked")
+        before = project_git.inspect_source(workspace_id)
+        (root / ".git" / "link").symlink_to(root / "out" / "new")
+        after = project_git.inspect_source(workspace_id)
+        self.assertEqual(after, before)
+        self.assertIsNone(after["branch"])
+        self.assertTrue(after["dirty"])
+        self.assertEqual(after["object_format"], _git(root, "rev-parse", "--show-object-format").strip())
+        self.assertEqual(after["root_commits"], [after["head_sha"]])
+
     def test_remote_query_credentials_are_masked_in_both_read_operations(self):
         workspace_id, root = self.repository("query", {"f.txt": "a\n"})
         _git(root, "remote", "add", "origin",
@@ -142,6 +157,35 @@ class ProjectGitTests(unittest.TestCase):
             project_git.list_history(workspace_id, limit=project_git._MAX_HISTORY + 1)
 
     # -- comparison ------------------------------------------------------
+    def test_compare_one_repository_fetches_both_branch_tips_together(self):
+        workspace, root = self.repository("pair", {"base": "same"})
+        _git(root, "switch", "-q", "-c", "candidate/one")
+        (root / "new").write_text("added")
+        _commit(root, "second")
+        before = self.snapshot(root)
+        for source_branch in ("main", "candidate/one"):
+            with self.subTest(source=source_branch), patch.object(project_git, "_git", wraps=project_git._git) as calls:
+                result = project_git.compare_repositories(
+                    workspace, workspace, target_branch="main", source_branch=source_branch,
+                )
+                self.assertEqual(sum(call.args[1] == "fetch" for call in calls.call_args_list), 1)
+                self.assertEqual(result["identical_trees"], source_branch == "main")
+                self.assertEqual(result["behind"], int(source_branch != "main"))
+                self.assertEqual(result["merge_base"], _git(root, "rev-parse", "main").strip())
+                self.assertEqual(self.snapshot(root), before)
+
+    def test_compare_does_not_report_failed_probes_as_unrelated_or_unchanged(self):
+        workspace, _ = self.repository("failed-probe", {"f": "base"})
+        original = project_git._git
+        for command in ("merge-base", "rev-list", "diff"):
+            def failed(root, *args, **kwargs):
+                if args[0] == command:
+                    return project_git.ProcessResult(128, "", "failure")
+                return original(root, *args, **kwargs)
+            with self.subTest(command=command), patch.object(project_git, "_git", side_effect=failed):
+                with self.assertRaises(ProjectGitError):
+                    project_git.compare_repositories(workspace, workspace)
+
     def test_compare_shared_history_reports_merge_base_and_differences(self):
         target_id, target = self.repository("shared-target", {"f.txt": "a\n"})
         source = self.root / "shared-source"
@@ -619,7 +663,8 @@ class ProjectGitTests(unittest.TestCase):
         (source / "g.txt").write_text("b\n")
         _commit(source, "feature")
         before = self.snapshot(source)
-        first = project_git.import_repository("imported", str(source), confirm=True)
+        with patch("mcp_lab.state.list_workspaces", side_effect=AssertionError("unexpected registry scan")):
+            first = project_git.import_repository("imported", str(source), confirm=True)
         self.assertEqual(first["status"], "imported")
         target = Path(first["path"])
         self.assertTrue((target / ".git").is_dir())
@@ -630,6 +675,7 @@ class ProjectGitTests(unittest.TestCase):
         second = project_git.import_repository("imported", str(source), confirm=True)
         self.assertEqual(second["status"], "existing")
         self.assertEqual(second["path"], first["path"])
+        self.assertEqual(second["workspace_id"], first["workspace_id"])
         from mcp_lab.state import list_workspaces
 
         rows = [w for w in list_workspaces() if w.path == first["path"]]
@@ -700,6 +746,7 @@ class ProjectGitTests(unittest.TestCase):
         _git(target, "remote", "add", "origin", url)
         result = project_git.import_repository("url-import", url, destination=str(target), confirm=True)
         self.assertEqual(result["status"], "existing")
+        self.assertEqual(project_git.inspect_source(result["workspace_id"])["path"], str(target))
 
     def test_import_url_source_refuses_foreign_repository(self):
         target = self.catalog / "url-foreign"
