@@ -413,7 +413,7 @@ def state_root_from_env(root: Path, *, env: dict[str, str] | None = None) -> Pat
     return Path(values.get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT))
 
 
-def invocation_state_root(root: Path) -> Path:
+def invocation_state_root(root: Path, *, deployment_root: Path | None = None) -> Path:
     """The state directory this invocation operates on.
 
     An explicit ``MCP_LAB_STATE_DIR`` is authoritative: a hermetic run must not
@@ -426,7 +426,7 @@ def invocation_state_root(root: Path) -> Path:
         if not path.is_absolute():
             raise ValueError(f"{_STATE_ENV} must be an absolute path")
         return path
-    return state_root_from_env(root)
+    return deployment_root if deployment_root is not None else state_root_from_env(root)
 
 
 def container_owned_state(root: Path, *, state_dir: Path | None = None) -> bool:

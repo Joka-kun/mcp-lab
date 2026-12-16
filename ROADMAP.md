@@ -23,6 +23,8 @@ private operator journal holds deployment receipts and rollback details.
   with review, revision, approval and evidence shown separately from task status.
 - [x] Check native readiness before claiming Beads work, release failed
   first admissions and distinguish waiting for a patch from active verification.
+- [x] Preserve explicit Worker resource limits in one-shot Beads intake and
+  document opt-in CPU tiers without changing deployment defaults.
 - [x] Return actionable MCP errors for workspace file refusals and expose
   the accepted `dev_read_file` revisions (`head` and `worktree`) in its schema.
   Keep native Git diagnostics out of workspace tool responses in every profile.
@@ -64,7 +66,7 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Avoid scanning all workflow history for a candidate queue watermark
   when recent events suffice, without changing existing cursors or schema.
 - [x] Use the existing event index for unfinished queue pages without changing
-  pagination or schema. Read deployment settings once per host snapshot.
+  pagination or schema. Parse `.env` once per host `status` or `doctor` call.
 - [x] Give new chats one Beads workflow: discover overlapping work, help its
   owner or resume the same task, and verify compatible integration candidates
   separately. Show first-task provisioning guidance on an empty workspace.
@@ -74,6 +76,8 @@ private operator journal holds deployment receipts and rollback details.
   queue view, distinguishing missing observations from exhausted resources.
 - [x] Refill the worker queue without rescanning a saturated backlog and
   reserve aggregate capacity for workers still staging their checkout.
+- [x] Specify when a CPU-wide job can pause queue refills. The default of
+  zero keeps backfill unlimited.
 - [x] Reduce repeat reads in host diagnostics and receipt counts without
   changing how unreadable directories and symlinked receipts are handled.
 - [x] Reuse the lightweight version probe during CLI startup without building
@@ -81,6 +85,8 @@ private operator journal holds deployment receipts and rollback details.
 
 - [x] Prepare the Scout runtime only when a native coverage or graph query
   will run; status-only requests still check the binary, receipt and Git.
+- [x] Skip unused diff statistics in workspace orientation while
+  retaining exact Git freshness and Scout coverage checks.
 - [x] Reuse the validated change directory for OpenSpec artifact reads and
   writes, including spec deltas, and reject a moved destination before write.
 

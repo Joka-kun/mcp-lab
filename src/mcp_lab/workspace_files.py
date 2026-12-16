@@ -201,8 +201,8 @@ def _diff_stat(root: Path, *flags: str) -> tuple[str, bool]:
             return "[diff stat omitted: output limit exceeded]", True
 
 
-def git_status(workspace_id: str) -> dict[str, Any]:
-    """Return bounded tracked/staged/unstaged/untracked state without file contents."""
+def git_status(workspace_id: str, *, include_diff_stats: bool = True) -> dict[str, Any]:
+    """Return bounded Git state; summary callers can omit diff counts, not freshness checks."""
     workspace, root, head, branch = _workspace(workspace_id, include_branch=True)
     raw, detail = _status_listing(root)
     entries = raw.split("\0")
@@ -232,10 +232,11 @@ def git_status(workspace_id: str) -> dict[str, Any]:
             break
     unstaged_stat, staged_stat = "", ""
     unstaged_truncated = staged_truncated = False
-    if truncated or any(change["unstaged"] for change in changes):
-        unstaged_stat, unstaged_truncated = _diff_stat(root)
-    if truncated or any(change["staged"] for change in changes):
-        staged_stat, staged_truncated = _diff_stat(root, "--cached")
+    if include_diff_stats:
+        if truncated or any(change["unstaged"] for change in changes):
+            unstaged_stat, unstaged_truncated = _diff_stat(root)
+        if truncated or any(change["staged"] for change in changes):
+            staged_stat, staged_truncated = _diff_stat(root, "--cached")
     if _git(root, "rev-parse", "HEAD").strip() != head:
         raise WorkspaceFileError("Git HEAD changed while status was being collected")
     return {
