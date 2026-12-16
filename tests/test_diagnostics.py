@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from mcp_lab import diagnostics
+from mcp_lab import deploy, diagnostics
 from mcp_lab._process import ProcessResult, ProcessRunnerError
 from mcp_lab.cli import main
 from mcp_lab.status import host_status_snapshot
@@ -68,6 +68,23 @@ class HostStatusTests(unittest.TestCase):
                         self.assertFalse(report["docker_cli"])
                         self.assertNotIn("./mcp-lab start", json.dumps(report["findings"]))
         self.runner.assert_not_called()
+
+    def test_host_snapshot_reads_deployment_config_once_and_refreshes(self):
+        env_file = self.root / ".env"
+        with (
+            patch("mcp_lab.diagnostics.host_snapshot", return_value={"docker_cli": False}),
+            patch("mcp_lab.deploy.read_env", wraps=deploy.read_env) as read_env,
+        ):
+            for tag in ("old", "new"):
+                state_root = self.root / tag
+                image = f"example/mcp-lab:{tag}"
+                env_file.write_text(f"MCP_LAB_STATE_ROOT='{state_root}'\nMCP_LAB_IMAGE={image}\n")
+                with self.subTest(tag=tag):
+                    installation = host_status_snapshot(self.root)["installation"]
+                    self.assertEqual(installation["state_root"], str(state_root))
+                    self.assertEqual(installation["image"], image)
+                    read_env.assert_called_once_with(self.root)
+                    read_env.reset_mock()
 
     def test_single_compose_snapshot_and_live_core_probe(self):
         self.runner.side_effect = [

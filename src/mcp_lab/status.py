@@ -244,8 +244,8 @@ def host_status_snapshot(project_root: Path) -> dict[str, Any]:
     from mcp_lab import deploy
     from mcp_lab.diagnostics import host_snapshot
 
-    state_root = deploy.state_root_from_env(project_root)
     env = deploy.read_env(project_root)
+    state_root = deploy.state_root_from_env(project_root, env=env)
     # Match the operator PATH used by deploy.compose, not the isolated MCP adapter.
     host = host_snapshot(docker_path=None)
     services = _service_snapshot(project_root, docker_cli=host.get("docker_cli", False))
