@@ -402,13 +402,15 @@ def uninstall(root: Path, *, purge: bool = False, confirmed: bool = False) -> No
 _STATE_ENV = "MCP_LAB_STATE_DIR"
 
 
-def state_root_from_env(root: Path) -> Path:
+def state_root_from_env(root: Path, *, env: dict[str, str] | None = None) -> Path:
     """The deployment state root recorded in the checkout .env.
 
     This describes the installed stack, not the registry an individual command
-    happens to use; see ``invocation_state_root`` for that.
+    happens to use; see ``invocation_state_root`` for that. Pass a parsed
+    ``.env`` snapshot when the caller already needs other deployment settings.
     """
-    return Path(read_env(root).get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT))
+    values = read_env(root) if env is None else env
+    return Path(values.get("MCP_LAB_STATE_ROOT", DEFAULT_STATE_ROOT))
 
 
 def invocation_state_root(root: Path) -> Path:

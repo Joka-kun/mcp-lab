@@ -32,6 +32,8 @@ private operator journal holds deployment receipts and rollback details.
 
 - [x] Avoid scanning all workflow history for a candidate queue watermark
   when recent events suffice, without changing existing cursors or schema.
+- [x] Use the existing event index for unfinished queue pages without changing
+  pagination or schema. Read deployment settings once per host snapshot.
 
 ## Next qualification
 
