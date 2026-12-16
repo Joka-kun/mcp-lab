@@ -221,24 +221,95 @@ impl Payload {
     }
 
     fn rows<T: Serialize>(rows: Vec<T>) -> Result<Self, Failure> {
-        // Build the structured payload once and derive each pretty line from it.
-        let structured = serde_json::json!({"result": rows});
-        let text: Vec<String> = structured["result"]
-            .as_array()
-            .map(|rows| {
-                rows.iter()
-                    .map(serde_json::to_string_pretty)
-                    .collect::<Result<_, _>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
+        // Preserve fallible serialization; json! would panic on a custom
+        // serializer error instead of returning the tool's normal error.
+        let rows = rows
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        let text = rows
+            .iter()
+            .map(serde_json::to_string_pretty)
+            .collect::<Result<_, _>>()?;
+        let structured = serde_json::Value::Object(
+            [("result".into(), serde_json::Value::Array(rows))]
+                .into_iter()
+                .collect(),
+        );
         Ok(Self { text, structured })
     }
+
     fn into_result(self) -> CallToolResult {
         let mut result =
             CallToolResult::success(self.text.into_iter().map(ContentBlock::text).collect());
         result.structured_content = Some(self.structured);
         result
+    }
+}
+
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[derive(Serialize)]
+    struct Row<'a> {
+        label: &'a str,
+        amount: f64,
+        enabled: bool,
+    }
+
+    #[test]
+    fn payload_preserves_text_and_structured_representation() {
+        let row = || Row {
+            label: "Пример\n",
+            amount: -0.0,
+            enabled: true,
+        };
+        let expected = serde_json::to_string_pretty(&row()).unwrap();
+        let value = serde_json::to_value(row()).unwrap();
+        let object = Payload::object(row()).unwrap();
+        assert_eq!(object.text, vec![expected.clone()]);
+        assert_eq!(object.structured, value);
+        let rows = Payload::rows(vec![row(), row()]).unwrap();
+        assert_eq!(rows.text, vec![expected.clone(), expected]);
+        assert_eq!(
+            rows.structured,
+            serde_json::json!({"result": [value.clone(), value]})
+        );
+        let empty = Payload::rows(Vec::<Row<'_>>::new()).unwrap();
+        assert!(empty.text.is_empty());
+        assert_eq!(empty.structured, serde_json::json!({"result": []}));
+    }
+
+    struct Fails;
+    impl Serialize for Fails {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("fixture failure"))
+        }
+    }
+
+    #[test]
+    fn serialization_errors_are_returned_without_panicking() {
+        assert!(Payload::object(Fails).is_err());
+        assert!(Payload::rows(vec![Fails]).is_err());
+    }
+
+    struct Counted<'a>(&'a Cell<usize>);
+    impl Serialize for Counted<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            self.0.set(self.0.get() + 1);
+            serializer.serialize_str("once")
+        }
+    }
+
+    #[test]
+    fn each_source_value_is_serialized_once() {
+        let count = Cell::new(0);
+        Payload::object(Counted(&count)).unwrap();
+        assert_eq!(count.get(), 1);
+        Payload::rows(vec![Counted(&count), Counted(&count)]).unwrap();
+        assert_eq!(count.get(), 3);
     }
 }
 
