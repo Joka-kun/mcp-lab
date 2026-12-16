@@ -1,9 +1,9 @@
-# Rust: десять чтений через MCP stdio
+# Rust: 12 инструментов MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
-`workspace_migration_status`, `project_list`, `openspec_list`, `openspec_show`,
-`openspec_read_artifact`, `openspec_validate`, `developer_skills_list` и
+`workspace_migration_status`, `project_list`, `project_discover`, `project_attach`,
+`openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`, `developer_skills_list` и
 `developer_skill_read`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -21,6 +21,8 @@ uv sync --locked --no-dev
 .venv/bin/python experiments/core-rs/check_openspec.py -v
 # Только для отдельной квалификации нативных чтений на Linux amd64:
 MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/python experiments/core-rs/check_openspec_native.py -v
+# Синтетический Git/SQLite, требуется тот же тестовый rootless bwrap:
+.venv/bin/python experiments/core-rs/check_project_catalog.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
@@ -80,10 +82,33 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   текст с `executable: false`. Аргумент `skill_id` выбирает запись в манифесте,
   а не путь. Тест читает все 15 пинов во всех трёх профилях эталона и сверяет
   45 ответов с Rust.
-- Общая граница временных файлов находится в `src/fixture.rs`: приватный
-  корень открывается без переходов по симлинкам, файлы и SQLite допускаются
-  только на чтение. `inventory.rs` проецирует строки, `skills.rs` читает
-  закреплённые файлы и строит метаданные. Только `main.rs` знает про MCP-транспорт.
+- `project_discover` ищет обычные Git-корни на глубине 1–2 только в
+  `<fixture>/catalog`, до 1024 записей, сортирует по абсолютному пути и
+  сопоставляет с реестром. Тест сравнивает штатный Python в трёх профилях,
+  включая casefold и фильтрацию скрытых каталогов, ссылок и worktree.
+  Стенд строже Python: 30 с на весь поиск; Git вызывается заданными командами
+  через то же ограничение процесса, до 120 с и 64 КиБ вывода. Только обычный
+  синтетический `.git` монтируется read-only по дескриптору в пустой сетевой
+  namespace. Внешние Git-конфиги, `commondir` и `config.worktree` отклоняются.
+- `project_attach` допускается в профилях `full` и `project_management`, но
+  только с `MCP_LAB_SPIKE_WRITABLE=1` и заранее созданной отдельной базой
+  `workspace-fixture-write.sqlite3` v10 с rollback journal. Все каталоги
+  от защищённого `/tmp` до корня фикстуры и сама база должны принадлежать
+  владельцу процесса и быть приватными. Обычный immutable-снимок не подключается
+  в режиме записи; `MCP_LAB_STATE_DIR` игнорируется всегда. `read_only` отклоняет
+  запись до разбора запроса и доступа к ресурсам. Запрос принимает только
+  точный канонический путь локального корня внутри той же фикстуры.
+  Одна SQLite-транзакция сохраняет или повторно использует workspace ID,
+  HEAD-привязку и проект. Проверены SHA-1, SHA-256, unborn HEAD, дубликат,
+  конфликт, откат при отказе после вставки workspace и HEAD, повтор после
+  отката, два конкурентных процесса и чтение после коммита.
+  Сравнение прямо по MCP исключает только заново созданные UUID и отметки UTC
+  после проверки их формата. NFC и full casefold сверены с Unicode 15
+  штатной Python 3.12; таблица проверяется `gen_project_unicode.py --check`.
+- Общая граница временных файлов находится в `src/fixture.rs`: приватный корень
+  открывается без переходов по симлинкам, режим по умолчанию только для чтения.
+  `inventory.rs` проецирует строки, `skills.rs` читает закреплённые файлы и
+  строит метаданные. Только `main.rs` знает про MCP-транспорт.
 - Проверяется handshake `2025-11-25` и уведомление смены каталога. Неизвестные
   инструменты и дополнительные аргументы отклоняются. Последнее строже
   штатного поведения Python, который игнорирует лишние поля. Отсутствующий
@@ -95,7 +120,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
   `project_list`, второй весь каталог из 15 навыков. Время в мс включает
   stdio и разбор ответа клиентом. RSS в КиБ из /proc сразу после первого
   вызова, не пик. p50 — медиана, p95 — ближайший верхний ранг.
-- Оба стенда замера объявляют десять инструментов и читают одну и ту же фикстуру.
+- Оба стенда замера объявляют 12 инструментов и читают одну и ту же фикстуру.
   Вспомогательный Python не объявляет смену каталога и не повторяет часть
   дополнительных проверок Rust. Полный Python Core используется как эталон
   ответа; в skill-тесте его неизменённый читатель направлен на временную копию.
@@ -116,7 +141,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 
 | Домен | Python | Rust на фикстуре | Осталось |
 | --- | ---: | ---: | ---: |
-| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 4 | 20 |
+| `workspace_*`, `project_*`: реестр, локальный Git, переносы, транзакции | 24 | 6 | 18 |
 | Остальные `dev_*`: Broker, профили, сессии, аренда, патчи и публикация | 20 | 0 | 20 |
 | `dev_task*`: нативное хранилище и переходы Beads | 6 | 0 | 6 |
 | `openspec_*`: нативные чтения, записи и валидация | 8 | 4 | 4 |
@@ -125,7 +150,7 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 | `lab_*`: статус, backup/restore, обновление | 7 | 0 | 7 |
 | `host_*`, `infrastructure_*`, `docker_*`: доступ и подтверждения | 14 | 0 | 14 |
 | `documents_*`: явно подключённые коллекции | 3 | 0 | 3 |
-| **Всего** | **89** | **10** | **79** |
+| **Всего** | **89** | **12** | **77** |
 
 Перед заменой Core нужны доказательства на одном точном SHA и образе:
 

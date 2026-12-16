@@ -134,45 +134,58 @@ pub(super) fn workspace_unregister_preview(
 }
 
 #[derive(Serialize)]
-struct ProjectInfo {
-    id: String,
-    name: String,
+pub(super) struct ProjectInfo {
+    pub(super) id: String,
+    pub(super) name: String,
     mode: &'static str,
-    workspace_id: Option<String>,
-    path: Option<String>,
+    pub(super) workspace_id: Option<String>,
+    pub(super) path: Option<String>,
     repository: Option<String>,
     remote: Option<String>,
 }
 
-fn projects(db: &Connection) -> Result<Vec<ProjectInfo>, Failure> {
+const PROJECT_SELECT: &str =
+    "SELECT p.id, p.name, p.workspace_id, w.root_path, p.repository, p.remote
+     FROM projects AS p LEFT JOIN workspaces AS w ON w.id = p.workspace_id";
+
+fn project_row(row: &Row<'_>) -> Result<ProjectInfo, Failure> {
+    let repository: Option<String> = row.get(4)?;
+    let remote: Option<String> = row.get(5)?;
+    let mode = if remote.as_ref().is_some_and(|s| !s.is_empty()) {
+        "hybrid"
+    } else if repository.as_ref().is_some_and(|s| !s.is_empty()) {
+        "github"
+    } else {
+        "local"
+    };
+    Ok(ProjectInfo {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        mode,
+        workspace_id: row.get(2)?,
+        path: row
+            .get::<_, Option<String>>(3)?
+            .map(checked_path)
+            .transpose()?,
+        repository,
+        remote,
+    })
+}
+
+pub(super) fn project_for_workspace(
+    db: &Connection,
+    workspace_id: &str,
+) -> Result<Option<ProjectInfo>, Failure> {
+    let mut query = db.prepare(&format!("{PROJECT_SELECT} WHERE p.workspace_id = ?1"))?;
+    let mut rows = query.query([workspace_id])?;
+    rows.next()?.map(project_row).transpose()
+}
+
+pub(super) fn projects(db: &Connection) -> Result<Vec<ProjectInfo>, Failure> {
     read_rows(
         db,
-        "SELECT p.id, p.name, p.workspace_id, w.root_path, p.repository, p.remote
-         FROM projects AS p LEFT JOIN workspaces AS w ON w.id = p.workspace_id
-         ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?1",
-        |row| {
-            let repository: Option<String> = row.get(4)?;
-            let remote: Option<String> = row.get(5)?;
-            let mode = if remote.as_ref().is_some_and(|s| !s.is_empty()) {
-                "hybrid"
-            } else if repository.as_ref().is_some_and(|s| !s.is_empty()) {
-                "github"
-            } else {
-                "local"
-            };
-            Ok(ProjectInfo {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                mode,
-                workspace_id: row.get(2)?,
-                path: row
-                    .get::<_, Option<String>>(3)?
-                    .map(checked_path)
-                    .transpose()?,
-                repository,
-                remote,
-            })
-        },
+        &format!("{PROJECT_SELECT} ORDER BY p.name COLLATE NOCASE, p.id LIMIT ?1"),
+        project_row,
     )
 }
 

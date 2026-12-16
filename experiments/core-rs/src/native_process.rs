@@ -6,6 +6,7 @@ use std::{
         unix::process::{CommandExt, ExitStatusExt},
     },
     process::{Child, Command, ExitStatus, Stdio},
+    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
@@ -24,6 +25,7 @@ use serde::Serialize;
 const POLL: Duration = Duration::from_millis(20);
 const STOP_GRACE: Duration = Duration::from_secs(1);
 const STOP_DRAIN: Duration = Duration::from_secs(5);
+static SPAWN: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ProcessError {
@@ -40,8 +42,8 @@ pub(super) struct Output {
     pub(super) stderr: String,
 }
 
-// The only native adapter serializes calls. These descriptors are inherited
-// only by the sandbox launcher; the parent restores CLOEXEC right after spawn.
+// A process-wide spawn lock keeps transiently inheritable descriptors from
+// crossing into another adapter's child. Drop restores CLOEXEC after spawn.
 struct Inherit<'a>(BorrowedFd<'a>);
 
 impl Drop for Inherit<'_> {
@@ -56,6 +58,7 @@ fn spawn(command: &mut Command, pass: &[BorrowedFd<'_>]) -> Result<Child, Proces
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let _launch = SPAWN.lock().map_err(|_| ProcessError::Start)?;
     let mut guards = Vec::new();
     for fd in pass {
         fcntl_setfd(*fd, FdFlags::empty()).map_err(|_| ProcessError::Start)?;

@@ -1,0 +1,114 @@
+//! NFC/name keys compatible with the Python fixture's Unicode 15 data.
+use std::{collections::HashMap, sync::LazyLock};
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::Failure;
+
+struct UnicodeData {
+    unassigned: Vec<(u32, u32)>,
+    fold: HashMap<char, &'static str>,
+}
+
+static DATA: LazyLock<UnicodeData> = LazyLock::new(|| {
+    let mut data = UnicodeData {
+        unassigned: Vec::new(),
+        fold: HashMap::new(),
+    };
+    let number = |value| u32::from_str_radix(value, 16).expect("generated Unicode scalar");
+    for line in include_str!("../project_unicode15.txt").lines().skip(1) {
+        let (key, value) = line[1..].split_once(';').expect("generated Unicode entry");
+        match line.as_bytes()[0] {
+            b'-' => data.unassigned.push((number(key), number(value))),
+            b'=' => {
+                data.fold.insert(
+                    char::from_u32(number(key)).expect("Unicode character"),
+                    value,
+                );
+            }
+            _ => unreachable!("generated Unicode table tag"),
+        }
+    }
+    data
+});
+
+fn python_whitespace(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
+fn nfc(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_owned();
+    }
+    let mut normalized = String::new();
+    let mut start = 0;
+    for (index, c) in value.char_indices() {
+        let cp = u32::from(c);
+        let range = DATA.unassigned.partition_point(|entry| entry.1 < cp);
+        if DATA
+            .unassigned
+            .get(range)
+            .is_some_and(|entry| entry.0 <= cp)
+        {
+            // UAX #15: preserve earlier unassigned scalars as combining-class
+            // zero boundaries when using a newer normalization implementation.
+            normalized.extend(value[start..index].nfc());
+            normalized.push(c);
+            start = index + c.len_utf8();
+        }
+    }
+    normalized.extend(value[start..].nfc());
+    normalized
+}
+
+pub(super) fn fold(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
+    let mut folded = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c.is_ascii() {
+            folded.push(c.to_ascii_lowercase());
+        } else if let Some(mapped) = DATA.fold.get(&c) {
+            folded.push_str(mapped);
+        } else {
+            folded.push(c);
+        }
+    }
+    folded
+}
+
+pub(super) fn query(value: &str) -> Result<String, Failure> {
+    if value.chars().count() > 160 {
+        return Err("project query exceeds the fixture contract".into());
+    }
+    Ok(fold(value.trim_matches(python_whitespace)))
+}
+
+pub(super) fn name(value: &str) -> Result<(String, String), Failure> {
+    let normalized = nfc(value.trim_matches(python_whitespace));
+    if normalized.is_empty()
+        || normalized.chars().count() > 80
+        || normalized.chars().any(|c| c.is_ascii_control())
+    {
+        return Err("invalid workspace name".into());
+    }
+    let key = fold(&normalized);
+    Ok((normalized, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn python_nfc_full_fold_and_space_are_distinct_steps() {
+        assert_eq!(
+            name("\x1c Cafe\u{301} STRAẞE \x1f").unwrap(),
+            ("Café STRAẞE".into(), "café strasse".into())
+        );
+        assert_eq!(fold("ΟΣ Ꭰ ﬁ"), "οσ Ꭰ fi");
+        // U+1AD0 was unassigned in the fixture's Unicode version.
+        assert_eq!(name("A\u{1ad0}\u{301}").unwrap().0, "A\u{1ad0}\u{301}");
+    }
+}

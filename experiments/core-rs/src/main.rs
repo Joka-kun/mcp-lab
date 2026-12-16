@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
-//! Isolated, read-only MCP stdio experiment. Never consult MCP_LAB_STATE_DIR.
+//! Isolated MCP stdio experiment on disposable fixtures. Never consult MCP_LAB_STATE_DIR.
 mod fixture;
 mod inventory;
 mod migration_receipt;
 mod native_process;
 mod openspec;
 mod openspec_native;
+mod project_catalog;
+mod project_name;
 mod skills;
 
 use std::{env, error::Error, path::PathBuf};
@@ -26,7 +28,7 @@ use serde::Serialize;
 
 type Failure = Box<dyn Error + Send + Sync>;
 #[derive(Clone, Copy)]
-enum ReadFixture {
+enum FixtureTool {
     NoArgs(fn(&Fixture<'_>) -> Result<Payload, Failure>),
     OneString {
         argument: &'static str,
@@ -34,18 +36,20 @@ enum ReadFixture {
     },
     OpenSpecArtifact,
     OpenSpecNative(openspec_native::Tool),
+    ProjectDiscover,
+    ProjectAttach,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, ReadFixture, &str); 10] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 12] = [
     (
         include_str!("../workspace_list.json"),
-        ReadFixture::NoArgs(inventory::workspace_list),
+        FixtureTool::NoArgs(inventory::workspace_list),
         INVENTORY_ERROR,
     ),
     (
         include_str!("../workspace_unregister_preview.json"),
-        ReadFixture::OneString {
+        FixtureTool::OneString {
             argument: "workspace_id",
             read: inventory::workspace_unregister_preview,
         },
@@ -53,7 +57,7 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 10] = [
     ),
     (
         include_str!("../workspace_migration_status.json"),
-        ReadFixture::OneString {
+        FixtureTool::OneString {
             argument: "workspace_id",
             read: migration_receipt::status,
         },
@@ -61,37 +65,47 @@ const DESCRIPTORS: [(&str, ReadFixture, &str); 10] = [
     ),
     (
         include_str!("../project_list.json"),
-        ReadFixture::NoArgs(inventory::project_list),
+        FixtureTool::NoArgs(inventory::project_list),
         INVENTORY_ERROR,
     ),
     (
+        include_str!("../project_discover.json"),
+        FixtureTool::ProjectDiscover,
+        "Error executing tool project_discover",
+    ),
+    (
+        include_str!("../project_attach.json"),
+        FixtureTool::ProjectAttach,
+        "Error executing tool project_attach",
+    ),
+    (
         include_str!("../openspec_list.json"),
-        ReadFixture::OpenSpecNative(openspec_native::Tool::List),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::List),
         "Error executing tool openspec_list",
     ),
     (
         include_str!("../openspec_show.json"),
-        ReadFixture::OpenSpecNative(openspec_native::Tool::Show),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Show),
         "Error executing tool openspec_show",
     ),
     (
         include_str!("../openspec_read_artifact.json"),
-        ReadFixture::OpenSpecArtifact,
+        FixtureTool::OpenSpecArtifact,
         "Error executing tool openspec_read_artifact",
     ),
     (
         include_str!("../openspec_validate.json"),
-        ReadFixture::OpenSpecNative(openspec_native::Tool::Validate),
+        FixtureTool::OpenSpecNative(openspec_native::Tool::Validate),
         "Error executing tool openspec_validate",
     ),
     (
         include_str!("../developer_skills_list.json"),
-        ReadFixture::NoArgs(skills::developer_skills_list),
+        FixtureTool::NoArgs(skills::developer_skills_list),
         "Error executing tool developer_skills_list",
     ),
     (
         include_str!("../developer_skill_read.json"),
-        ReadFixture::OneString {
+        FixtureTool::OneString {
             argument: "skill_id",
             read: skills::developer_skill_read,
         },
@@ -134,12 +148,21 @@ impl Payload {
 
 struct Entry {
     tool: Tool,
-    read: ReadFixture,
+    read: FixtureTool,
     unavailable: &'static str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Full,
+    ReadOnly,
+    ProjectManagement,
 }
 
 struct Spike {
     dir: PathBuf,
+    writable: bool,
+    profile: Profile,
     tools: Vec<Entry>,
 }
 
@@ -161,7 +184,7 @@ impl ServerHandler for Spike {
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions("Experimental reads on private read-only fixtures only.")
+        .with_instructions("Experimental MCP on private fixtures only; attachment requires explicit fixture write access.")
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
@@ -193,17 +216,47 @@ impl ServerHandler for Spike {
             .entry(&params.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
         let dir = self.dir.clone();
+        let writable = self.writable;
         let task = match read {
-            ReadFixture::NoArgs(read) => {
+            FixtureTool::ProjectDiscover | FixtureTool::ProjectAttach => {
+                let attach = matches!(read, FixtureTool::ProjectAttach);
+                if attach && (!writable || self.profile == Profile::ReadOnly) {
+                    // Enforce the profile before parsing input or opening a directory, Git or DB.
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(unavailable)]).into());
+                }
+                let keys: &[&str] = if attach {
+                    &["name", "path"]
+                } else {
+                    &["query"]
+                };
+                let params = params.arguments.unwrap_or_default();
+                if params.keys().any(|key| !keys.contains(&key.as_str())) {
+                    return Err(ErrorData::invalid_params(
+                        "project tool accepts only declared arguments",
+                        None,
+                    ));
+                }
+                let params = serde_json::Value::Object(params);
+                tokio::task::spawn_blocking(move || {
+                    if attach {
+                        let request = serde_json::from_value(params)?;
+                        project_catalog::attach(&Fixture::open(&dir, writable)?, &request)
+                    } else {
+                        let request = serde_json::from_value(params)?;
+                        project_catalog::discover(&Fixture::open(&dir, writable)?, &request)
+                    }
+                })
+            }
+            FixtureTool::NoArgs(read) => {
                 if params.arguments.is_some_and(|args| !args.is_empty()) {
                     return Err(ErrorData::invalid_params(
                         "inventory tools take no arguments",
                         None,
                     ));
                 }
-                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?))
+                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir, writable)?))
             }
-            ReadFixture::OneString { argument, read } => {
+            FixtureTool::OneString { argument, read } => {
                 let mut args = params.arguments.unwrap_or_default();
                 if args.keys().any(|key| key != argument) {
                     return Err(ErrorData::invalid_params(
@@ -218,9 +271,9 @@ impl ServerHandler for Spike {
                     ))])
                     .into());
                 };
-                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir)?, &value))
+                tokio::task::spawn_blocking(move || read(&Fixture::open(&dir, writable)?, &value))
             }
-            ReadFixture::OpenSpecNative(tool) => {
+            FixtureTool::OpenSpecNative(tool) => {
                 let args = params.arguments.unwrap_or_default();
                 if args.keys().any(|key| !tool.permits(key)) {
                     return Err(ErrorData::invalid_params(
@@ -230,13 +283,13 @@ impl ServerHandler for Spike {
                 }
                 tokio::task::spawn_blocking(move || {
                     openspec_native::call(
-                        &Fixture::open(&dir)?,
+                        &Fixture::open(&dir, writable)?,
                         tool,
                         serde_json::Value::Object(args),
                     )
                 })
             }
-            ReadFixture::OpenSpecArtifact => {
+            FixtureTool::OpenSpecArtifact => {
                 let args = params.arguments.unwrap_or_default();
                 if args
                     .keys()
@@ -254,7 +307,7 @@ impl ServerHandler for Spike {
                     .into());
                 };
                 tokio::task::spawn_blocking(move || {
-                    openspec::read_artifact(&Fixture::open(&dir)?, &request)
+                    openspec::read_artifact(&Fixture::open(&dir, writable)?, &request)
                 })
             }
         };
@@ -264,7 +317,7 @@ impl ServerHandler for Spike {
                 // Expose only fixed domain messages, never parser details or process stderr.
                 let message = if matches!(
                     read,
-                    ReadFixture::OpenSpecNative(openspec_native::Tool::List)
+                    FixtureTool::OpenSpecNative(openspec_native::Tool::List)
                 ) {
                     error
                         .downcast_ref::<openspec_native::ReadError>()
@@ -285,13 +338,27 @@ impl ServerHandler for Spike {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Failure> {
-    if env::args_os().len() != 1 {
-        return Err("this experiment accepts no arguments".into());
+    let mut args = env::args_os().skip(1);
+    let profile = match args.next() {
+        None => Profile::Full,
+        Some(flag) if flag == "--read-only" => Profile::ReadOnly,
+        Some(flag) if flag == "--project-management" => Profile::ProjectManagement,
+        Some(_) => return Err("unsupported fixture profile".into()),
+    };
+    if args.next().is_some() {
+        return Err("fixture profiles are mutually exclusive".into());
     }
+    let writable = match env::var_os("MCP_LAB_SPIKE_WRITABLE") {
+        None => false,
+        Some(value) if value == "1" => true,
+        Some(_) => return Err("MCP_LAB_SPIKE_WRITABLE must be explicitly 1 or unset".into()),
+    };
     let server = Spike {
         dir: env::var_os("MCP_LAB_SPIKE_DIR")
             .ok_or("MCP_LAB_SPIKE_DIR is required")?
             .into(),
+        writable,
+        profile,
         tools: DESCRIPTORS
             .iter()
             .map(|(descriptor, read, unavailable)| {

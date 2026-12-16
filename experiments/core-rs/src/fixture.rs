@@ -25,28 +25,55 @@ const READ_DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const DATABASE: &str = "workspace-snapshot.sqlite3";
+const WRITABLE_DATABASE: &str = "workspace-fixture-write.sqlite3";
 const SCHEMA: i32 = 10;
 const MAX_SNAPSHOT: u64 = 8 * 1024 * 1024;
 
 pub(super) struct Fixture<'a> {
     path: &'a Path,
     root: Directory,
+    writable: bool,
 }
 
 impl<'a> Fixture<'a> {
-    pub(super) fn open(path: &'a Path) -> Result<Self, Failure> {
+    pub(super) fn open(path: &'a Path, writable: bool) -> Result<Self, Failure> {
         if !path.is_absolute() || path == Path::new("/") {
             return Err("expected a private fixture directory".into());
         }
+        if writable {
+            if path == Path::new("/tmp") || !path.starts_with("/tmp") {
+                return Err("writable fixtures must be below /tmp".into());
+            }
+            checked_path(
+                path.to_str()
+                    .ok_or("expected a UTF-8 fixture path")?
+                    .to_owned(),
+            )?;
+        }
         let mut root = Directory(open("/", READ_DIRECTORY, Mode::empty())?);
-        for part in path.components().skip(1) {
+        for (index, part) in path.components().skip(1).enumerate() {
             let Component::Normal(part) = part else {
                 return Err("invalid fixture path".into());
             };
             root = root.subdir(part)?;
+            if writable {
+                let stat = fstat(&root.0)?;
+                if index == 0 {
+                    if stat.st_uid != 0 || stat.st_mode & 0o1000 == 0 {
+                        return Err("writable fixtures require a protected /tmp directory".into());
+                    }
+                } else {
+                    // SQLite needs a stable directory entry for its rollback journal.
+                    require_owner_only(&stat)?;
+                }
+            }
         }
         require_owner_only(&fstat(&root.0)?)?;
-        Ok(Self { path, root })
+        Ok(Self {
+            path,
+            root,
+            writable,
+        })
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -97,6 +124,9 @@ impl<'a> Fixture<'a> {
     }
 
     pub(super) fn database(&self) -> Result<Connection, Failure> {
+        if self.writable {
+            return self.open_writable_database(false);
+        }
         let stat = statat(&self.root.0, DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
         require_regular(&stat, MAX_SNAPSHOT)?;
         require_owner_only(&stat)?;
@@ -128,6 +158,66 @@ impl<'a> Fixture<'a> {
         )?;
         if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA {
             return Err("unsupported snapshot schema".into());
+        }
+        Ok(db)
+    }
+
+    pub(super) fn database_for_attachment(&self) -> Result<Connection, Failure> {
+        if !self.writable {
+            return Err("writable fixture was not explicitly selected".into());
+        }
+        self.open_writable_database(true)
+    }
+
+    // Only the distinct, pre-created fixture DB is allowed. No creation,
+    // migration, journal-mode conversion, or fallback to a snapshot/live name.
+    fn open_writable_database(&self, write: bool) -> Result<Connection, Failure> {
+        let stat = statat(&self.root.0, WRITABLE_DATABASE, AtFlags::SYMLINK_NOFOLLOW)?;
+        require_regular(&stat, MAX_SNAPSHOT)?;
+        require_owner_only(&stat)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            match statat(
+                &self.root.0,
+                format!("{WRITABLE_DATABASE}{suffix}"),
+                AtFlags::SYMLINK_NOFOLLOW,
+            ) {
+                Err(Errno::NOENT) => (),
+                Ok(stat) if suffix == "-journal" => {
+                    // A concurrent synthetic writer may hold a normal rollback journal.
+                    require_regular(&stat, MAX_SNAPSHOT * 2)?;
+                    require_owner_only(&stat)?;
+                }
+                Ok(_) => return Err("not a rollback-journal fixture".into()),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let mode = if write {
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+        };
+        let db = Connection::open_with_flags(
+            self.path.join(WRITABLE_DATABASE),
+            mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch(
+            "PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = ON;",
+        )?;
+        if db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))? != "delete"
+            || db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != SCHEMA
+        {
+            return Err("expected a pre-created v10 rollback-journal fixture".into());
+        }
+        if write {
+            db.execute_batch("PRAGMA synchronous = FULL;")?;
+            let page_size: i64 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
+            let max_pages = i64::try_from(MAX_SNAPSHOT)?
+                .checked_div(page_size)
+                .ok_or("invalid fixture page size")?;
+            db.pragma_update(None, "max_page_count", max_pages)?;
+        } else {
+            db.execute_batch("PRAGMA query_only = ON;")?;
         }
         Ok(db)
     }
@@ -163,6 +253,24 @@ impl Directory {
 
     pub(super) fn fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
+    }
+
+    pub(super) fn same_directory(&self, other: &Self) -> Result<bool, Failure> {
+        let left = fstat(&self.0)?;
+        let right = fstat(&other.0)?;
+        Ok((left.st_dev, left.st_ino) == (right.st_dev, right.st_ino))
+    }
+
+    pub(super) fn entries(&self) -> Result<rustix::fs::Dir, Failure> {
+        Ok(rustix::fs::Dir::read_from(&self.0)?)
+    }
+
+    pub(super) fn lexists(&self, name: &str) -> Result<bool, Failure> {
+        match statat(&self.0, segment(name.as_ref())?, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(super) fn open_file(&self, name: &str, max_bytes: u64) -> Result<File, Failure> {

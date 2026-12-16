@@ -231,7 +231,7 @@ class Contract(unittest.TestCase):
         with fixture() as env:
             before = inventory(env)
             with server("rust", env) as (session, _):
-                for name in ("unknown", "workspace_unregister", "project_attach", "project_import", "project_move"):
+                for name in ("unknown", "workspace_unregister", "project_import", "project_move"):
                     self.assertIn("error", session.rpc("tools/call", {"name": name}))
                 for name in INVENTORIES:
                     invalid = {"name": name, "arguments": {"path": "outside"}}

@@ -11,7 +11,7 @@ from mcp.server import MCPServer
 
 from mcp_lab import superpowers
 from mcp_lab.projects import _project
-from mcp_lab.server import ProjectInfo, WorkspaceInfo, WorkspaceUnregisterPreviewInfo, _workspace_info
+from mcp_lab.server import LocalProjectCandidate, ProjectInfo, WorkspaceInfo, WorkspaceUnregisterPreviewInfo, _workspace_info
 from mcp_lab.state import _from_row, _workspace_unregister_preview
 
 server = MCPServer("MCP Lab isolated timing control")
@@ -67,6 +67,24 @@ def project_list() -> list[ProjectInfo]:
             "ORDER BY p.name COLLATE NOCASE, p.id"
         )
         return [ProjectInfo(**asdict(_project(row))) for row in rows]
+
+
+@server.tool()
+def project_discover(query: str = "") -> list[LocalProjectCandidate]:
+    """Find verified Git roots within the configured project catalog, optionally by name."""
+    from mcp_lab.projects import discover_local_projects
+
+    return [LocalProjectCandidate(**item) for item in discover_local_projects(query)]
+
+
+@server.tool()
+def project_attach(name: str, path: str) -> ProjectInfo:
+    """Attach an explicitly selected existing absolute local Git root without cloning or modifying it."""
+    from mcp_lab.projects import attach_project
+
+    return ProjectInfo(**asdict(attach_project(
+        name, path=Path(path), repository=None, remote=None, catalog_only=True,
+    )))
 
 
 @server.tool()
