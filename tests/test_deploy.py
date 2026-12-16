@@ -18,7 +18,7 @@ def result(returncode: int = 0, stdout: str = "", stderr: str = "") -> ProcessRe
 
 
 class LauncherTests(unittest.TestCase):
-    def run_launcher(self, *, skip_entrypoint: bool = False):
+    def run_launcher(self, *, skip_entrypoint: bool = False, override: bool = True):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "checkout with spaces"
             root.mkdir()
@@ -40,19 +40,37 @@ class LauncherTests(unittest.TestCase):
             )
             uv.chmod(0o755)
             external = Path(temp) / "unrelated-venv"
+            data = Path(temp) / "local data"
             env = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ["PATH"],
-                       UV_PROJECT_ENVIRONMENT=str(external),
-                       MCP_LAB_VENV=str(Path(temp) / "venv"),
+                       UV_PROJECT_ENVIRONMENT=str(external), XDG_DATA_HOME=str(data),
                        SKIP_ENTRYPOINT="1" if skip_entrypoint else "0")
+            if override:
+                expected = Path(temp) / "venv"
+                env["MCP_LAB_VENV"] = str(expected)
+                checksum = fake_bin / "cksum"
+                checksum.write_text("#!/bin/sh\n: > checksum-ran\n")
+                checksum.chmod(0o755)
+            else:
+                env.pop("MCP_LAB_VENV", None)
+                key = subprocess.check_output(["cksum"], input=os.fsencode(root)).split()[0].decode()
+                expected = data / "mcp-lab" / "venv" / f"{root.name}-{key}"
             run = subprocess.run(
                 ["/bin/sh", str(launcher), "doctor"],
                 cwd=temp, env=env, capture_output=True, text=True, timeout=10,
             )
             self.assertFalse(external.exists())
+            self.assertFalse((root / "checksum-ran").exists())
+            if not skip_entrypoint:
+                self.assertTrue((expected / "bin/mcp-lab").is_file(), run.stderr)
             return run
 
     def test_bootstrap_ignores_external_project_environment(self):
         run = self.run_launcher()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "launcher-ok")
+
+    def test_default_runtime_keeps_the_checkout_name_and_checksum(self):
+        run = self.run_launcher(override=False)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout.strip(), "launcher-ok")
 

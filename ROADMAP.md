@@ -52,6 +52,14 @@ private operator journal holds deployment receipts and rollback details.
 - [x] Give new chats one Beads workflow: discover overlapping work, help its
   owner or resume the same task, and verify compatible integration candidates
   separately. Show first-task provisioning guidance on an empty workspace.
+- [x] Keep automatic worker CPU budgets within the detected quota, while
+  allowing one standard worker when at least one CPU is available.
+- [x] Refill the worker queue without rescanning a saturated backlog and
+  reserve aggregate capacity for workers still staging their checkout.
+- [x] Reduce repeat reads in host diagnostics and receipt counts without
+  changing how unreadable directories and symlinked receipts are handled.
+- [x] Reuse the lightweight version probe during CLI startup without building
+  the full parser or recomputing an explicitly configured environment path.
 
 ## Next qualification
 

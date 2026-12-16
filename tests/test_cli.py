@@ -458,6 +458,21 @@ class CLITests(HermeticStateMixin, unittest.TestCase):
         self.assertEqual(raised.exception.code, 0)
         self.assertIn(__version__, output.getvalue())
 
+    def test_launcher_version_probe_skips_subcommands_and_matches_full_parser(self):
+        probe, full = StringIO(), StringIO()
+        with (
+            patch.object(sys, "argv", ["mcp-lab", "--version"]),
+            patch("argparse.ArgumentParser.add_subparsers", side_effect=AssertionError),
+            redirect_stdout(probe),
+            self.assertRaises(SystemExit) as fast_exit,
+        ):
+            main()
+        with redirect_stdout(full), self.assertRaises(SystemExit) as full_exit:
+            main(["--root", str(ROOT), "--version"])
+        self.assertEqual(fast_exit.exception.code, 0)
+        self.assertEqual(full_exit.exception.code, 0)
+        self.assertEqual(probe.getvalue(), full.getvalue())
+
     def test_package_version_matches_the_project_metadata(self):
         import tomllib
         from mcp_lab import __version__

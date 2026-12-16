@@ -1134,12 +1134,11 @@ def work_queue(
     coordinator. A run that does not fit is skipped without blocking the
     queue behind it and regains deferred priority on the next cycles, so
     large runs are neither blocked nor starved. The coordinator keeps a
-    reservation ledger of running and starting runs: a reservation is
-    subtracted only while the fresh report cannot yet reflect its container
-    (bounded report lag), so consumption is counted exactly once. A run may
-    declare individual CPU, memory and timeout budgets, admitted against the
-    ledger and passed to its worker container. SIGINT/SIGTERM stop new
-    dispatch, let in-flight runs finish and release the worker lock.
+    reservation ledger of running and starting runs: CPU quota is static;
+    memory and disk reservations expire when fresh reports reflect usage.
+    Individual CPU, memory and timeout budgets are passed to each worker
+    container. SIGINT/SIGTERM stop new dispatch, let in-flight runs finish
+    and release the worker lock.
     """
     import queue as _queue
     import signal
@@ -1152,6 +1151,7 @@ def work_queue(
     from mcp_lab.resources import controller_fd_slots
     fd_slots = controller_fd_slots()
     desired = _validate_slot_count(jobs)
+    slot_limit = min(fd_slots, desired or fd_slots)
     probe = capacity if capacity is not None else (lambda: report(private_state_dir()))
 
     stopping = False
@@ -1285,6 +1285,10 @@ def work_queue(
                 # runs are reconsidered even when the queue scan is exhausted.
                 if not stopping and (scan is not None or deferred):
                     current = _capacity_report()
+                    slots = slot_limit
+                    if current.memory_bytes is None or current.disk_bytes is None:
+                        slots = min(slots, 1)
+                    slots -= len(active)
                     cpu = 1 if current.cpu_slots is None else max(0, current.cpu_slots)
                     memory = (
                         RUN_MEMORY_BYTES if current.memory_bytes is None
@@ -1294,61 +1298,56 @@ def work_queue(
                         RUN_DISK_BYTES if current.disk_bytes is None
                         else max(0, current.disk_bytes)
                     )
-                    # Subtract the reservations of runs whose containers the
-                    # fresh report cannot yet reflect (bounded report lag);
-                    # afterwards the report's real usage is authoritative and
-                    # the budget is never subtracted twice.
+                    # The CPU report is a quota, not an idle-CPU measurement.
+                    # Only memory and disk reflect usage after the report lag.
+                    used_cpu = 0.0
+                    used_memory = 0
                     if active:
                         now = time.monotonic()
                         for budget, cpus, expiry in active.values():
+                            used_cpu += cpus
+                            used_memory += budget
                             if now < expiry:
-                                cpu -= cpus
                                 memory -= budget
                                 disk -= RUN_DISK_BYTES
-                    # Broker admission is authoritative: query its live capacity
-                    # once per cycle so the coordinator never dispatches workers
-                    # the broker will refuse. When the broker is unreachable or
-                    # not configured, fall back to host-derived capacity alone.
-                    broker_slots: int | None = None
-                    broker_cpu: float | None = None
-                    broker_memory: int | None = None
+                    cpu -= used_cpu
+                    # Broker availability is for NEW workers, already net of
+                    # admitted runs. Intersect it with the remaining local
+                    # budget, never subtract active runs from it again.
                     snapshot = query_broker_capacity()
-                    # A pre-capacity broker returns health as {"status": "ok"}
-                    # without effective_worker_slots; treat that as "no advisory"
-                    # and preserve the host-derived fallback instead of zeroing out.
                     if snapshot is not None and snapshot.get("status") == "ok":
                         exact = _broker_dispatch_budget(snapshot)
                         if exact is not None:
                             broker_slots, broker_cpu, broker_memory = exact
+                            slots = min(slots, broker_slots)
+                            cpu = min(cpu, broker_cpu)
+                            memory = min(memory, broker_memory)
                         else:
-                            slots = snapshot.get("effective_worker_slots")
-                            if isinstance(slots, int) and slots >= 0:
-                                broker_slots = slots
-                    # Broker slots represent the number of NEW workers the broker
-                    # can accept RIGHT NOW (already reduced by ALL current
-                    # reservations, including this coordinator's own active
-                    # workers). We dispatch up to broker_slots NEW workers per
-                    # cycle — NOT up to broker_slots TOTAL active workers.
-                    # The previous check (len(active) >= broker_slots) was wrong:
-                    # if the coordinator had 4 workers active and broker reported
-                    # 4 available slots (total capacity 8), it would stop instead
-                    # of dispatching 4 MORE workers that the broker can accept.
+                            legacy = snapshot.get("effective_worker_slots")
+                            if type(legacy) is int and legacy >= 0:
+                                slots = min(slots, legacy)
                     hard_limits = _broker_hard_limits(snapshot)
-                    if once and not active and broker_slots == 0 and hard_limits is None:
-                        return int(failed)
-                    dispatched_this_cycle = 0
+                    if hard_limits is not None:
+                        # A slow checkout may still be staging when we poll
+                        # again. Count it against totals, not free capacity.
+                        max_cpu, max_memory, max_pids = hard_limits
+                        cpu = min(cpu, max_cpu - used_cpu)
+                        memory = min(memory, max_memory - used_memory)
+                        slots = min(slots, max_pids // RUN_PIDS_LIMIT - len(active))
+                        workers = snapshot["limits"].get("max_concurrent_workers")
+                        if type(workers) is int and workers > 0:
+                            slots = min(slots, workers - len(active))
                     rejected: set[str] = set()
                     # A run that does not fit is set aside and retried on the
                     # next cycle with deferred priority; it never blocks the
                     # runs behind it within a cycle.
                     skipped: OrderedDict[str, None] = OrderedDict()
                     while not stopping:
-                        if len(active) >= fd_slots or (desired and len(active) >= desired):
-                            break
-                        slots_exhausted = broker_slots is not None and dispatched_this_cycle >= broker_slots
-                        # Even with no free slots, a hard-impossible request can
-                        # be classified without reserving or starting a worker.
-                        if slots_exhausted and (active or hard_limits is None):
+                        # No profile can fit. Leave the paged scan positioned
+                        # for refill instead of reading every waiting budget.
+                        # With no active work still classify hard impossibilities.
+                        exhausted = slots <= 0 or cpu <= 0 or memory <= 0 or disk < RUN_DISK_BYTES
+                        if exhausted and (active or hard_limits is None):
                             break
                         if deferred:
                             # Skipped runs regain priority before new ones,
@@ -1394,23 +1393,14 @@ def work_queue(
                             # the normal host and Broker admission gates.
                             skipped[run_id] = None
                             continue
-                        fits_broker = (
-                            not slots_exhausted
-                            and (broker_cpu is None or broker_cpu >= cpus)
-                            and (broker_memory is None or broker_memory >= budget)
-                        )
-                        if cpu >= cpus and memory >= budget and disk >= RUN_DISK_BYTES and fits_broker:
+                        if not exhausted and cpu >= cpus and memory >= budget:
                             active[run_id] = (
                                 budget, cpus, time.monotonic() + _REPORT_LAG_SECONDS,
                             )
                             cpu -= cpus
                             memory -= budget
                             disk -= RUN_DISK_BYTES
-                            dispatched_this_cycle += 1
-                            if broker_cpu is not None:
-                                broker_cpu -= cpus
-                            if broker_memory is not None:
-                                broker_memory -= budget
+                            slots -= 1
                             thread = threading.Thread(
                                 target=worker, args=(run_id,),
                                 name=f"mcp-lab-run-{run_id[:8]}",
@@ -1420,6 +1410,10 @@ def work_queue(
                         else:
                             # Skip without blocking the queue behind it.
                             skipped[run_id] = None
+                            # A completion can make this profile fit. Refresh
+                            # before walking a long tail against stale budgets.
+                            if not completions.empty():
+                                break
                     if not deferred:
                         deferred = skipped
                     else:
@@ -1431,9 +1425,7 @@ def work_queue(
                     busy_cycle = False
                     continue
                 # Exit decisions.
-                if once and not active and (scan is None or deferred):
-                    return int(failed)
-                if stopping and not active:
+                if (once or stopping) and not active:
                     return int(failed)
                 if active:
                     try:

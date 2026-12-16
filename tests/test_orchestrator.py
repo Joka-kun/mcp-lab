@@ -805,6 +805,170 @@ with patch.object(run_store, "enqueue_once", side_effect=interrupt):
         self.assertEqual(state["peak"], 2)  # the capacity is actually used
         self.assertEqual(sorted(state["executed"]), [f"run-{i}" for i in range(6)])
 
+    def test_auto_worker_refills_without_reading_the_tail_when_saturated(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import RUN_DISK_BYTES, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT, ResourceReport
+
+        unit = RUN_MEMORY_BYTES // 4
+        ample = ResourceReport(8, 32 * unit, 32 * RUN_DISK_BYTES)
+        runs = [f"run-{i}" for i in range(16)]
+        for resource, report, broker, width in (
+            ("cpu", ResourceReport(1, ample.memory_bytes, ample.disk_bytes), {}, 4),
+            ("memory", ResourceReport(8, 4 * unit, ample.disk_bytes), {}, 4),
+            ("disk", ResourceReport(8, ample.memory_bytes, 4 * RUN_DISK_BYTES), {}, 4),
+            ("unknown memory", ResourceReport(8, None, ample.disk_bytes), {}, 1),
+            ("unknown cpu", ResourceReport(None, ample.memory_bytes, ample.disk_bytes), {}, 4),
+            ("broker cpu", ample, {"cpus": 1}, 4),
+            ("broker memory", ample, {"memory_bytes": 4 * unit}, 4),
+            ("broker pids", ample, {"pids": 4 * RUN_PIDS_LIMIT}, 4),
+            ("broker worker cap", ample, {"workers": 2}, 2),
+        ):
+            cycles = []
+
+            def available():
+                cycles.append([])
+                return {"status": "ok", "available": {
+                    "workers": None, "cpus": 8, "memory_bytes": 32 * unit,
+                    "pids": 32 * RUN_PIDS_LIMIT, **broker,
+                }}
+
+            def budgets(run_id):
+                cycles[-1].append(run_id)
+                return unit, 0.25
+
+            with (
+                self.subTest(resource=resource),
+                patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
+                patch("mcp_lab.orchestrator._budgets_for", side_effect=budgets),
+                patch("mcp_lab.broker.query_broker_capacity", side_effect=available),
+                patch("mcp_lab.orchestrator.resume_run", return_value={"status": "verified"}) as resume,
+            ):
+                self.assertEqual(work_queue(once=True, capacity=lambda: report), 0)
+                self.assertEqual(cycles[0], runs[:width])
+                self.assertEqual([rid for cycle in cycles for rid in cycle], runs)
+                self.assertCountEqual([c.args[0] for c in resume.call_args_list], runs)
+
+    def test_slow_starts_count_toward_hard_limits_not_twice_against_availability(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import RUN_MEMORY_BYTES, RUN_PIDS_LIMIT, ResourceReport
+
+        unit = RUN_MEMORY_BYTES // 4
+        runs = ["held", "short", "refill", "tail"]
+        report = ResourceReport(8, 32 * unit, 8 * 1024**3)
+        for key, ceiling in (
+            ("cpus", 0.5), ("memory_bytes", 2 * unit), ("pids", 2 * RUN_PIDS_LIMIT),
+            ("workers", 2), ("already counted", 0.5),
+        ):
+            release = Event()
+            cycles = []
+
+            def available():
+                # During staging the Broker still sees two free. Once it
+                # accounts for the held run, one free must still mean one.
+                cycles.append([])
+                free = {"cpus": 8, "memory_bytes": 32 * unit,
+                        "pids": 32 * RUN_PIDS_LIMIT, "workers": None}
+                free["cpus" if key == "already counted" else key] = ceiling
+                limits = {"max_total_" + k: free[k] for k in ("cpus", "memory_bytes", "pids")}
+                limits["max_concurrent_workers"] = free["workers"] or 0
+                if key == "already counted" and len(cycles) == 2:
+                    free["cpus"] -= 0.25
+                return {"status": "ok", "limits": limits, "available": free}
+
+            def budgets(run_id):
+                cycles[-1].append(run_id)
+                return unit, 0.25
+
+            def resume(run_id, *_args, **_kwargs):
+                if run_id == "held":
+                    self.assertTrue(release.wait(5))
+                elif run_id == "refill":
+                    release.set()
+                return {"status": "verified"}
+
+            with (
+                self.subTest(key=key),
+                patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
+                patch("mcp_lab.orchestrator._budgets_for", side_effect=budgets),
+                patch("mcp_lab.broker.query_broker_capacity", side_effect=available),
+                patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            ):
+                self.assertEqual(work_queue(once=True, capacity=lambda: report), 0)
+                self.assertEqual([batch for batch in cycles if batch], [runs[:2], ["refill"], ["tail"]])
+
+    def test_worker_refills_a_partial_budget_before_scanning_the_backlog(self):
+        import threading
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import RUN_MEMORY_BYTES, ResourceReport
+
+        runs = [f"run-{i}" for i in range(32)]
+        counts = []
+        start = threading.Thread.start
+
+        def finish_first(thread):
+            start(thread)
+            if thread.name == "mcp-lab-run-run-0":
+                thread.join(timeout=5)
+
+        def capacity():
+            counts.append(budget.call_count)
+            return ResourceReport(1.5, 8 * 1024**3, 8 * 1024**3)
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=runs),
+            patch("mcp_lab.orchestrator._budgets_for", return_value=(RUN_MEMORY_BYTES, 1)) as budget,
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+            patch("mcp_lab.orchestrator.resume_run", return_value={"status": "verified"}) as resume,
+            patch.object(threading.Thread, "start", finish_first),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=capacity), 0)
+        self.assertLessEqual(counts[1], 2)
+        self.assertEqual([c.args[0] for c in resume.call_args_list], runs)
+
+    def test_auto_worker_reserves_cpu_past_report_lag_and_backfills_smaller_job(self):
+        from itertools import count
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import RUN_MEMORY_BYTES, ResourceReport
+
+        release = Event()
+        completed = []
+
+        def resume(run_id, *_args, **_kwargs):
+            if run_id == "held":
+                self.assertTrue(release.wait(5))
+            elif run_id in {"wide", "small"}:
+                completed.append(run_id)
+                release.set()
+            return {"status": "verified"}
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["held", "short", "wide", "small"]),
+            patch("mcp_lab.orchestrator.resume_run", side_effect=resume),
+            patch("mcp_lab.orchestrator._budgets_for", side_effect=lambda rid: (
+                RUN_MEMORY_BYTES, 2 if rid == "wide" else 1,
+            )),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+            patch("mcp_lab.orchestrator.time.monotonic", side_effect=count(0, 10)),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: ResourceReport(
+                2, 8 * 1024**3, 8 * 1024**3)), 0)
+        self.assertEqual(completed, ["small", "wide"])
+
+    def test_once_returns_when_no_descriptors_are_available(self):
+        from mcp_lab.orchestrator import work_queue
+        from mcp_lab.resources import ResourceReport
+
+        with (
+            patch("mcp_lab.run_store.recoverable_ids", return_value=["ready"]),
+            patch("mcp_lab.resources.controller_fd_slots", return_value=0),
+            patch("mcp_lab.broker.query_broker_capacity", return_value=None),
+            patch("mcp_lab.orchestrator.resume_run") as resume,
+            patch("mcp_lab.orchestrator.time.sleep", side_effect=AssertionError("busy wait")),
+        ):
+            self.assertEqual(work_queue(once=True, capacity=lambda: ResourceReport(
+                4, 8 * 1024**3, 8 * 1024**3)), 0)
+        resume.assert_not_called()
+
     def test_explicit_slot_count_is_a_desired_maximum_bounded_by_capacity(self):
         import time as _time
 
