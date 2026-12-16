@@ -50,7 +50,18 @@ jobs:
             https://github.com/Fission-AI/OpenSpec/releases/download/v2.3.0/openspec-linux-x64.tar.gz \
             -o "$MCP_LAB_OPENSPEC_ARCHIVE"
           python check.py
+          # Only private-fixture checks run concurrently. Host resource, native
+          # test builds, and lock/deadline scenarios retain exclusive execution.
+          parallel=()
           for oracle in check_*.py; do
-            python "$oracle"
+            case "$oracle" in
+              check_dev_results.py|check_dev_test_profiles.py|check_migration_receipt.py|check_openspec.py|check_project_git_branches.py|check_project_git_history.py|check_project_git_validate.py|check_skills.py|check_workspace_metadata.py)
+                parallel+=("$oracle")
+                ;;
+              *) python "$oracle" ;;
+            esac
           done
+          if (( ${#parallel[@]} )); then
+            printf '%s\0' "${parallel[@]}" | xargs -0 -r -n 1 -P "$(nproc)" python
+          fi
           python gen_project_unicode.py --check
