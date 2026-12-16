@@ -12,6 +12,7 @@ mod openspec;
 mod openspec_native;
 mod project_catalog;
 mod project_name;
+mod project_remotes;
 mod queue_ledger;
 mod resource_report;
 mod scoped_queue;
@@ -21,6 +22,7 @@ mod test_profiles;
 mod workflow_results;
 mod workflow_runs;
 mod workspace_cli;
+mod workspace_files;
 mod workspace_metadata;
 
 use std::{env, error::Error, path::PathBuf};
@@ -75,17 +77,19 @@ enum FixtureTool {
     ProjectAttach,
     ProjectGitBranches,
     ProjectGitHistory,
+    ProjectGitRemotes,
     ProjectGitValidate,
     WorkspaceRename,
     DevSessionOpen,
     DevResults,
     DevQueue,
     DevTestProfiles,
+    DevReadFile,
     WorkspaceMetadata,
 }
 
 const INVENTORY_ERROR: &str = "Invalid or unavailable registry snapshot";
-const DESCRIPTORS: [(&str, FixtureTool, &str); 21] = [
+const DESCRIPTORS: [(&str, FixtureTool, &str); 23] = [
     (
         include_str!("../workspace_list.json"),
         FixtureTool::NoArgs(inventory::workspace_list),
@@ -138,6 +142,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 21] = [
         "Error executing tool project_git_history",
     ),
     (
+        include_str!("../project_git_remotes.json"),
+        FixtureTool::ProjectGitRemotes,
+        "Error executing tool project_git_remotes",
+    ),
+    (
         include_str!("../project_git_validate.json"),
         FixtureTool::ProjectGitValidate,
         "Error executing tool project_git_validate",
@@ -151,6 +160,11 @@ const DESCRIPTORS: [(&str, FixtureTool, &str); 21] = [
         include_str!("../workspace_metadata_status.json"),
         FixtureTool::WorkspaceMetadata,
         "Error executing tool workspace_metadata_status",
+    ),
+    (
+        include_str!("../dev_read_file.json"),
+        FixtureTool::DevReadFile,
+        "Error executing tool dev_read_file",
     ),
     (
         include_str!("../openspec_list.json"),
@@ -388,12 +402,13 @@ impl ServerHandler for Spike {
         let permitted = match read {
             FixtureTool::ProjectAttach => writable && self.profile != Profile::ReadOnly,
             FixtureTool::WorkspaceRename => writable && self.profile == Profile::Full,
-            FixtureTool::DevSessionOpen => self.profile == Profile::Full,
+            FixtureTool::DevSessionOpen | FixtureTool::DevReadFile => self.profile == Profile::Full,
             _ => true,
         };
         // Permission must be checked before processing arguments or touching the fixture.
         if !permitted {
-            let message = if matches!(read, FixtureTool::DevSessionOpen) {
+            let message = if matches!(read, FixtureTool::DevSessionOpen | FixtureTool::DevReadFile)
+            {
                 format!("{unavailable}: this connection does not authorize the requested operation")
             } else {
                 unavailable.into()
@@ -457,14 +472,27 @@ impl ServerHandler for Spike {
                     )
                 })
             }
+            FixtureTool::DevReadFile => tokio::task::spawn_blocking(move || {
+                let args = params.arguments.unwrap_or_default();
+                let workspace_id = workspace_argument(&args)?;
+                let query = workspace_files::Query::parse(&args)?;
+                workspace_files::read(&Fixture::open_rollback_snapshot(&dir)?, workspace_id, query)
+            }),
             FixtureTool::WorkspaceMetadata => tokio::task::spawn_blocking(move || {
                 workspace_metadata::status(&dir, params.arguments.unwrap_or_default())
             }),
-            FixtureTool::ProjectGitValidate => tokio::task::spawn_blocking(move || {
-                let args = params.arguments.unwrap_or_default();
-                let workspace_id = workspace_argument(&args)?;
-                project_catalog::validate(&Fixture::open_rollback_snapshot(&dir)?, workspace_id)
-            }),
+            FixtureTool::ProjectGitRemotes | FixtureTool::ProjectGitValidate => {
+                tokio::task::spawn_blocking(move || {
+                    let args = params.arguments.unwrap_or_default();
+                    let workspace_id = workspace_argument(&args)?;
+                    let fixture = Fixture::open_rollback_snapshot(&dir)?;
+                    if matches!(read, FixtureTool::ProjectGitRemotes) {
+                        project_catalog::remotes(&fixture, workspace_id)
+                    } else {
+                        project_catalog::validate(&fixture, workspace_id)
+                    }
+                })
+            }
             FixtureTool::ProjectGitBranches | FixtureTool::ProjectGitHistory => {
                 tokio::task::spawn_blocking(move || {
                     let args = params.arguments.unwrap_or_default();
@@ -613,6 +641,8 @@ impl ServerHandler for Spike {
                 } else if let Some(domain) = error.downcast_ref::<test_profiles::ProfileError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<ArgumentError>() {
+                    format!("{unavailable}: {domain}")
+                } else if let Some(domain) = error.downcast_ref::<workspace_files::ReadError>() {
                     format!("{unavailable}: {domain}")
                 } else if let Some(domain) = error.downcast_ref::<migration_receipt::StatusError>()
                 {

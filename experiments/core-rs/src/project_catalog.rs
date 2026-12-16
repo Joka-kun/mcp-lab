@@ -18,7 +18,7 @@ use crate::{
     inventory::{
         project_for_workspace, projects, workspace_by_id_or_name, workspace_for_attachment,
     },
-    native_process::bounded,
+    native_process::{bounded, bounded_bytes},
     project_name::{fold, name, query},
 };
 
@@ -94,29 +94,43 @@ fn git_libraries() -> Result<(PathBuf, Vec<PathBuf>), Failure> {
 }
 
 fn git_command(path: &Path, gitdir: &Directory) -> Result<Command, Failure> {
+    fixture_git_command(path, gitdir, None)
+}
+
+pub(super) fn fixture_git_command(
+    path: &Path,
+    gitdir: &Directory,
+    worktree: Option<&Directory>,
+) -> Result<Command, Failure> {
     let (loader, libs) = git_libraries()?;
     let fd = gitdir.fd();
     let mut command = Command::new("/usr/bin/bwrap");
+    command.env_clear().current_dir("/").args([
+        "--unshare-all",
+        "--unshare-net",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        "--clearenv",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--size",
+        "16777216",
+        "--tmpfs",
+        "/tmp",
+    ]);
+    if let Some(worktree) = worktree {
+        // Only the literal visibility check in workspace_files mounts a
+        // worktree. Every other Git reader still receives just the .git FD.
+        command
+            .arg("--ro-bind-fd")
+            .arg(worktree.fd().as_raw_fd().to_string())
+            .arg(path);
+    }
     command
-        .env_clear()
-        .current_dir("/")
-        .args([
-            "--unshare-all",
-            "--unshare-net",
-            "--die-with-parent",
-            "--new-session",
-            "--cap-drop",
-            "ALL",
-            "--clearenv",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--size",
-            "16777216",
-            "--tmpfs",
-            "/tmp",
-        ])
         .arg("--ro-bind-fd")
         .arg(fd.as_raw_fd().to_string())
         .arg(path.join(".git"))
@@ -175,6 +189,16 @@ fn git_root(
     head: bool,
     timeout: Duration,
 ) -> Result<Option<String>, Failure> {
+    verify_git_root(path, gitdir, head, timeout, false)
+}
+
+fn verify_git_root(
+    path: &Path,
+    gitdir: &Directory,
+    head: bool,
+    timeout: Duration,
+    worktree_visibility: bool,
+) -> Result<Option<String>, Failure> {
     if gitdir.lexists("commondir")? || gitdir.lexists("config.worktree")? {
         return Err("only a self-contained synthetic Git directory is supported".into());
     }
@@ -197,10 +221,11 @@ fn git_root(
     let result = bounded(&mut config, &[fd], timeout, GIT_OUTPUT)
         .map_err(|_| "bounded fixture Git configuration check failed")?;
     if result.returncode != 0
-        || result
-            .stdout
-            .split('\0')
-            .any(|key| key == "include.path" || key.starts_with("includeif."))
+        || result.stdout.split('\0').any(|key| {
+            key == "include.path"
+                || key.starts_with("includeif.")
+                || (worktree_visibility && matches!(key, "core.excludesfile" | "core.splitindex"))
+        })
     {
         return Err("expected a self-contained fixture Git configuration".into());
     }
@@ -238,7 +263,7 @@ fn git_root(
     Err("unexpected fixture Git output".into())
 }
 
-fn git_oid(oid: &str) -> bool {
+pub(super) fn git_oid(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64)
         && oid
             .bytes()
@@ -264,11 +289,18 @@ fn exact_git_fields<const N: usize>(line: &str, separator: char) -> Option<[&str
     fields.next().is_none().then_some(row)
 }
 
-fn fixture_git_directory(fixture: &Fixture<'_>, path: &Path) -> Result<Directory, Failure> {
-    let workspace = fixture
+fn fixture_worktree(fixture: &Fixture<'_>, path: &Path) -> Result<Directory, Failure> {
+    fixture
         .workspace_directory(path)
         .map_err(|_| "unknown or unavailable registered workspace")?
-        .ok_or("unknown or unavailable registered workspace")?;
+        .ok_or_else(|| "unknown or unavailable registered workspace".into())
+}
+
+fn fixture_git_directory(fixture: &Fixture<'_>, path: &Path) -> Result<Directory, Failure> {
+    ordinary_git_directory(&fixture_worktree(fixture, path)?)
+}
+
+fn ordinary_git_directory(workspace: &Directory) -> Result<Directory, Failure> {
     workspace
         .optional_subdir(".git")
         .map_err(|_| "expected a self-contained synthetic Git directory")?
@@ -313,28 +345,32 @@ impl RefKind {
         }
     }
 
-    // One bounded ref inventory covers both namespaces; parse() filters by
-    // prefix instead of launching a second Git process per namespace.
-    fn read_all(path: &Path, gitdir: &Directory) -> Result<String, Failure> {
+    // One subprocess, but only the two namespaces in the MCP contract.
+    // Split the raw capture before decoding to keep both 512 KiB budgets.
+    fn read_all(path: &Path, gitdir: &Directory) -> Result<[String; 2], Failure> {
         let mut command = git_command(path, gitdir)?;
         command.args([
             "for-each-ref",
+            "--sort=refname",
             "--format",
             REF_FORMAT,
             "refs/heads/",
             "refs/remotes/",
         ]);
-        let result = bounded(
+        let result = bounded_bytes(
             &mut command,
             &[gitdir.fd()],
             PROJECT_READ_TIMEOUT,
-            PROJECT_READ_OUTPUT,
+            2 * PROJECT_READ_OUTPUT,
         )
         .map_err(|_| "bounded fixture Git ref inventory failed")?;
         if result.returncode != 0 {
             return Err("fixture Git ref inventory failed".into());
         }
-        Ok(result.stdout)
+        Ok(
+            branch_namespaces(&result.stdout, result.stderr.len(), PROJECT_READ_OUTPUT)?
+                .map(|raw| String::from_utf8_lossy(raw).into_owned()),
+        )
     }
 
     fn parse(self, raw: &str) -> Result<Vec<Branch<'_>>, Failure> {
@@ -360,15 +396,62 @@ impl RefKind {
     }
 }
 
-fn registered_repository(
+fn branch_namespaces(
+    stdout: &[u8],
+    stderr_len: usize,
+    limit: usize,
+) -> Result<[&[u8]; 2], Failure> {
+    let locals = stdout
+        .split_inclusive(|byte| *byte == b'\n')
+        .take_while(|line| line.starts_with(RefKind::Local.prefix().as_bytes()))
+        .map(|line| line.len())
+        .sum();
+    let (local, remote) = stdout.split_at(locals);
+    if !remote
+        .split_inclusive(|byte| *byte == b'\n')
+        .all(|line| line.starts_with(RefKind::Remote.prefix().as_bytes()))
+    {
+        return Err("invalid fixture Git ref namespace".into());
+    }
+    // Git cannot attribute a shared stderr warning to one namespace; count
+    // it against both rather than letting either borrow the other's budget.
+    if [local, remote]
+        .iter()
+        .any(|slice| slice.len().saturating_add(stderr_len) > limit)
+    {
+        return Err("bounded fixture Git ref inventory failed".into());
+    }
+    Ok([local, remote])
+}
+
+pub(super) struct RegisteredGit {
+    pub(super) workspace_id: String,
+    pub(super) path: PathBuf,
+    pub(super) worktree: Directory,
+    pub(super) gitdir: Directory,
+}
+
+impl RegisteredGit {
+    pub(super) fn verified_head(
+        &self,
+        timeout: Duration,
+        worktree: bool,
+    ) -> Result<String, Failure> {
+        verify_git_root(&self.path, &self.gitdir, true, timeout, worktree)?
+            .ok_or_else(|| "Git did not return a valid HEAD object ID".into())
+    }
+}
+
+pub(super) fn registered_git(
     fixture: &Fixture<'_>,
     workspace_id: &str,
-) -> Result<(String, PathBuf, Directory), Failure> {
-    check_workspace_id(workspace_id)?;
-    let workspace = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
+) -> Result<RegisteredGit, Failure> {
+    check_workspace_id(workspace_id).map_err(|_| "unknown or unavailable registered workspace")?;
+    let selected = workspace_by_id_or_name(&fixture.database()?, workspace_id)?
         .ok_or("unknown or unavailable registered workspace")?;
-    let path = PathBuf::from(checked_path(workspace.path)?);
-    let gitdir = fixture_git_directory(fixture, &path)?;
+    let path = PathBuf::from(checked_path(selected.path)?);
+    let worktree = fixture_worktree(fixture, &path)?;
+    let gitdir = ordinary_git_directory(&worktree)?;
     // History and tracking counts traverse commits: no shared object store,
     // even one named in an otherwise valid fixture's alternates file.
     if let Some(info) = gitdir.subdir("objects")?.optional_subdir("info")?
@@ -376,17 +459,45 @@ fn registered_repository(
     {
         return Err("expected a self-contained synthetic Git object store".into());
     }
+    Ok(RegisteredGit {
+        workspace_id: selected.id,
+        path,
+        worktree,
+        gitdir,
+    })
+}
+
+fn registered_repository(
+    fixture: &Fixture<'_>,
+    workspace_id: &str,
+) -> Result<(String, PathBuf, Directory), Failure> {
+    let repository = registered_git(fixture, workspace_id)?;
     // An unborn repository can still be a registered repository root.
-    git_root(&path, &gitdir, false, PROJECT_READ_TIMEOUT)?;
-    Ok((workspace.id, path, gitdir))
+    git_root(
+        &repository.path,
+        &repository.gitdir,
+        false,
+        PROJECT_READ_TIMEOUT,
+    )?;
+    Ok((repository.workspace_id, repository.path, repository.gitdir))
 }
 
 pub(super) fn branches(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
     let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
-    let raw = RefKind::read_all(&path, &gitdir)?;
-    let local = RefKind::Local.parse(&raw)?;
-    let remote = RefKind::Remote.parse(&raw)?;
+    let [local_text, remote_text] = RefKind::read_all(&path, &gitdir)?;
+    let local = RefKind::Local.parse(&local_text)?;
+    let remote = RefKind::Remote.parse(&remote_text)?;
     Payload::object(Branches { local, remote })
+}
+
+pub(super) fn remotes(fixture: &Fixture<'_>, workspace_id: &str) -> Result<Payload, Failure> {
+    let (_, path, gitdir) = registered_repository(fixture, workspace_id)?;
+    crate::project_remotes::read(|words, timeout| {
+        let mut command = git_command(&path, &gitdir)?;
+        command.args(words);
+        bounded(&mut command, &[gitdir.fd()], timeout, PROJECT_READ_OUTPUT)
+            .map_err(|_| "bounded fixture Git remote projection failed".into())
+    })
 }
 
 #[derive(Serialize)]
@@ -748,5 +859,23 @@ mod tests {
         assert_eq!(remote.len(), 1);
         assert_eq!(remote[0].name, "origin/main");
         assert_eq!(remote[0].tracking, Some("[ahead 1]"));
+    }
+
+    #[test]
+    fn branch_budget_is_independent_and_counts_unattributed_warnings() {
+        let local = b"refs/heads/l\tcommit\t\t\n";
+        let remote = b"refs/remotes/origin/r\tcommit\t\t\n";
+        let limit = remote.len() + 1;
+        let output = [local.as_slice(), remote.as_slice()].concat();
+        assert!(output.len() > limit);
+        assert_eq!(
+            branch_namespaces(&output, 1, limit).unwrap(),
+            [local.as_slice(), remote.as_slice()],
+        );
+        assert!(branch_namespaces(&output, 2, limit).is_err());
+        assert!(
+            branch_namespaces(&[local.as_slice(), local.as_slice()].concat(), 0, limit).is_err()
+        );
+        assert!(branch_namespaces(b"refs/tags/t\tcommit\t\t\n", 0, limit).is_err());
     }
 }

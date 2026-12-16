@@ -5,28 +5,36 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::Failure;
 
+#[derive(Default)]
 struct UnicodeData {
     unassigned: Vec<(u32, u32)>,
     fold: HashMap<char, &'static str>,
+    nonprintable: Vec<(u32, u32)>,
+    alphanumeric: Vec<(u32, u32)>,
 }
 
 static DATA: LazyLock<UnicodeData> = LazyLock::new(|| {
-    let mut data = UnicodeData {
-        unassigned: Vec::new(),
-        fold: HashMap::new(),
-    };
+    let mut data = UnicodeData::default();
     let number = |value| u32::from_str_radix(value, 16).expect("generated Unicode scalar");
     for line in include_str!("../project_unicode15.txt").lines().skip(1) {
-        let (key, value) = line[1..].split_once(';').expect("generated Unicode entry");
-        match line.as_bytes()[0] {
-            b'-' => data.unassigned.push((number(key), number(value))),
+        let entries = &line[1..];
+        let ranges = match line.as_bytes()[0] {
+            b'-' => &mut data.unassigned,
+            b'!' => &mut data.nonprintable,
+            b'+' => &mut data.alphanumeric,
             b'=' => {
+                let (key, value) = entries.split_once(';').expect("generated casefold entry");
                 data.fold.insert(
                     char::from_u32(number(key)).expect("Unicode character"),
                     value,
                 );
+                continue;
             }
             _ => unreachable!("generated Unicode table tag"),
+        };
+        for pair in entries.split(',') {
+            let (start, end) = pair.split_once(';').expect("generated Unicode range");
+            ranges.push((number(start), number(end)));
         }
     }
     data
@@ -36,6 +44,25 @@ fn python_whitespace(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
+fn contains_range(ranges: &[(u32, u32)], c: char) -> bool {
+    let cp = u32::from(c);
+    let range = ranges.partition_point(|entry| entry.1 < cp);
+    ranges.get(range).is_some_and(|entry| entry.0 <= cp)
+}
+
+pub(super) fn python_printable(c: char) -> bool {
+    if c.is_ascii() {
+        return !c.is_ascii_control();
+    }
+    !contains_range(&DATA.unassigned, c) && !contains_range(&DATA.nonprintable, c)
+}
+
+pub(super) fn python_word(c: char) -> bool {
+    c == '_'
+        || c.is_ascii_alphanumeric()
+        || (!c.is_ascii() && contains_range(&DATA.alphanumeric, c))
+}
+
 fn nfc(value: &str) -> String {
     if value.is_ascii() {
         return value.to_owned();
@@ -43,13 +70,7 @@ fn nfc(value: &str) -> String {
     let mut normalized = String::new();
     let mut start = 0;
     for (index, c) in value.char_indices() {
-        let cp = u32::from(c);
-        let range = DATA.unassigned.partition_point(|entry| entry.1 < cp);
-        if DATA
-            .unassigned
-            .get(range)
-            .is_some_and(|entry| entry.0 <= cp)
-        {
+        if contains_range(&DATA.unassigned, c) {
             // UAX #15: preserve earlier unassigned scalars as combining-class
             // zero boundaries when using a newer normalization implementation.
             normalized.extend(value[start..index].nfc());

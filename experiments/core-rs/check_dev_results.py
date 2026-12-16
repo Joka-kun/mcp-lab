@@ -24,7 +24,7 @@ SESSION = "dev_session_open"
 IDS = {name: f"{index:032x}" for index, name in enumerate((
     "verified", "pending", "terminal", "unittest", "rust_tests", "compiler", "pytest", "npm", "npm_unknown",
     "timeout", "killed", "rebase_ok", "rebase_failed", "foreign", "other_run", "linked", "token_in_log",
-    "legacy", "bad_legacy", "rollback",
+    "legacy", "bad_legacy", "rollback", "resource_impossible",
 ), 1)}
 ATTEMPT_TOKEN = "private-fixture-attempt-capability"
 RAW = "fixture-secret-not-an-evidence-field"
@@ -110,6 +110,9 @@ def synthetic_records(fixture, foreign, workspace):
     save("rebase_ok", "queued", code=0, log=RAW.encode(), rebase_check={"generation": 2})
     save("rebase_failed", "failed", code=1, log=RAW.encode(),
          rebase_check={"generation": 2}, error="candidate HEAD changed")
+    save("resource_impossible", "failed", code=1, log=RAW.encode(),
+         rebase_check={"generation": 3}, error="resource request is impossible: " + RAW)
+
     save("foreign", "verified", latest=foreign, code=0)
     save("other_run", "verified", latest=runs / IDS["verified"] / "attempt-6", code=0)
     save("linked", "verified", latest=foreign, code=0)
@@ -163,22 +166,31 @@ class DevResults(unittest.TestCase):
                 "timeout": "Check failed (exit code 124): execution timeout.",
                 "killed": "Check failed (exit code 137): process killed (resource limit or signal).",
                 "rebase_ok": "", "rebase_failed": "candidate HEAD changed",
+                "resource_impossible": (
+                    "Verification did not start: the requested resources exceed Broker limits. "
+                    "Check the approved test profile and Broker limits before retrying."
+                ),
             }
+            obsolete_log = source / "runs" / IDS["resource_impossible"] / "attempt-1/check.stderr.txt"
             checks = ["verified", *excerpts]
             for profile, flags in PROFILES.items():
-                with self.subTest(profile=profile), server("core", py, [*CORE, *flags], stderr=subprocess.DEVNULL) as (s, _):
+                with (self.subTest(profile=profile), observe_fixture_open(obsolete_log) as opened,
+                      server("core", py, [*CORE, *flags], stderr=subprocess.DEVNULL) as (s, _)):
                     expected = {key: self.success(s, RESULTS, args(key)) for key in checks}
+                    self.assertFalse(opened(), "Python read logs from before the rejected candidate")
                     errors = [
                         call(s, RESULTS, {"run_id": "../unknown"}),
                         call(s, RESULTS, {"run_id": "f" * 32}),
                         call(s, RESULTS, args("pending", "not-a-token")),
                     ]
-                with self.subTest(rust_profile=profile), server("rust", rust, [RUST, *flags]) as (s, _):
+                with (self.subTest(rust_profile=profile), observe_fixture_open(obsolete_log) as opened,
+                      server("rust", rust, [RUST, *flags]) as (s, _)):
                     self.assertIn("dev_queue", s.list_tools())
                     queue = call(s, "dev_queue", {})
                     self.assertTrue(queue["isError"])
                     self.assertIn("requires an explicitly enabled closed fixture", queue["content"][0]["text"])
                     actual = {key: self.success(s, RESULTS, args(key)) for key in checks}
+                    self.assertFalse(opened(), "Rust read logs from before the rejected candidate")
                     self.assertEqual(actual, expected)
                     self.assertEqual([
                         call(s, RESULTS, {"run_id": "../unknown"}),

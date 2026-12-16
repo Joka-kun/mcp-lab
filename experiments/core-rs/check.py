@@ -143,7 +143,7 @@ def server(kind, env, command=None, *, stderr=None):
         # The small timing control has no writer, session or operator policy.
         timing_excluded = {"workspace_rename", "dev_session_open", "dev_results", "dev_queue",
                            "dev_test_profiles", "workspace_metadata_status", "project_git_branches",
-                           "project_git_history", "project_git_validate"}
+                           "project_git_history", "project_git_remotes", "project_git_validate", "dev_read_file"}
         expected = TOOLS if kind != "python" else {k: v for k, v in TOOLS.items() if k not in timing_excluded}
         if any(tools.get(name) != descriptor for name, descriptor in expected.items()):
             raise AssertionError("inventory tool descriptor drift")

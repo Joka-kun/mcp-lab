@@ -1,9 +1,9 @@
-# Rust: 21 инструмент MCP stdio на фикстуре
+# Rust: 23 инструмента MCP stdio на фикстуре
 
 Эксперимент от `3026d5e9` (SQLite v10), не новый сервис. Бинарник на официальном
 rmcp 3.15.0 содержит только `workspace_list`, `workspace_unregister_preview`,
 `workspace_migration_status`, `workspace_rename`, `project_list`, `project_discover`, `project_attach`,
-`project_git_branches`, `project_git_history`, `project_git_validate`, `dev_test_profiles`, `workspace_metadata_status`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
+`project_git_branches`, `project_git_history`, `project_git_remotes`, `project_git_validate`, `dev_test_profiles`, `workspace_metadata_status`, `dev_read_file`, `openspec_list`, `openspec_show`, `openspec_read_artifact`, `openspec_validate`,
 `developer_skills_list`, `developer_skill_read`, `dev_session_open`, `dev_results` и `dev_queue`.
 Тест сверяет состав, порядок и схемы `tools/list` с Python Core, а также весь
 объект результата `tools/call`: текст, порядок записей, необязательные поля с
@@ -42,7 +42,9 @@ MCP_LAB_OPENSPEC_ARCHIVE=/path/to/locked/openspec-linux-x64.tar.gz .venv/bin/pyt
 .venv/bin/python experiments/core-rs/check_project_catalog.py -v
 .venv/bin/python experiments/core-rs/check_project_git_branches.py -v
 .venv/bin/python experiments/core-rs/check_project_git_history.py -v
+.venv/bin/python experiments/core-rs/check_project_git_remotes.py -v
 .venv/bin/python experiments/core-rs/check_project_git_validate.py -v
+.venv/bin/python experiments/core-rs/check_dev_read_file.py -v
 .venv/bin/python experiments/core-rs/check.py --bench
 .venv/bin/python experiments/core-rs/check_skills.py --bench
 ```
@@ -153,9 +155,11 @@ Compose cutover и восстановление реестра вместе с B
   штатной Python 3.12; таблица проверяется `gen_project_unicode.py --check`.
 - `project_git_branches` читает только refs зарегистрированного обычного
   Git-каталога. Поиск workspace по ID или Unicode-имени общий со scoped
-  queue. Два фиксированных `for-each-ref` проходят через тот же `.git` FD
-  без работы с checkout, сети, fetch или записи. Ограничение на каждый
-  нативный ответ: 512 КиБ и 60 секунд. Поддерживаются SHA-1/SHA-256,
+  queue. Один фиксированный `for-each-ref` запрашивает только
+  `refs/heads` и `refs/remotes` через тот же `.git` FD без checkout,
+  сети, fetch или записи. Каждый namespace сохраняет свой лимит 512 КиБ;
+  общий процесс ограничен 60 секундами. Tags и notes в бюджет не входят.
+  Поддерживаются SHA-1/SHA-256,
   detached/unborn HEAD, сохранённые remote refs и upstream tracking;
   remote refs отражают только локальные данные, не текущие данные сервера.
   Linked worktree, config includes, внешние объекты и ссылки на config
@@ -170,12 +174,34 @@ Compose cutover и восстановление реестра вместе с B
   неизвестный путь внутри репозитория может вернуть пустую историю.
   Показываются автор и subject из синтетических коммитов, не данные
   remote; `project_git_remotes` не объявлен.
+- `project_git_remotes` читает только Git config в том же изолированном
+  `.git`. Выводит до 64 имён и ссылки для отображения без userinfo,
+  query и fragment; непрозрачный синтаксис скрывается. Вывод не гарантирует
+  отсутствия секрета, произвольно помещённого в имя или часть пути.
+  Простая конфигурация обходится одним NUL-снимком, правила переписывания
+  проверяет сам Git: до 16 локальных `get-url` в пределах 3 секунд,
+  без подключения к remote. Для паритета нужен Python с исправлением #302;
+  в старом checkout задайте путь к такой копии через
+  `MCP_LAB_REMOTES_PYTHON_ROOT` только при запуске теста.
 - `project_git_validate` через ту же изолированную копию возвращает HEAD,
   количество refs, результат `git fsck --connectivity-only --no-dangling`
   и наличие отличного от HEAD коммита в предыдущей записи reflog.
   Проверка достижимости ограничена 120 с и 512 КиБ; диагностика синтетического
   Git ограничена 1000 символами. Рабочее дерево не открывается.
   Это не разрешение на откат и не команда изменения истории.
+- `dev_read_file` читает закрытый реестр v10 и один UTF-8 файл до 256 КиБ,
+  только в `full`, даже если фикстура доступна только для чтения. Ограниченные
+  профили получают отказ до разбора и I/O. Как в Python, защищённые имена и
+  каталоги отклоняются до поиска workspace. `head` читает обычный blob через
+  фиксированные `ls-tree` и `cat-file` с mount только `.git` FD. Для
+  `worktree` только фиксированный literal `ls-files` получает read-only
+  mount локального checkout: Git проверяет tracked/ignore, без рекурсии
+  в submodules, split index, внешних исключений или ссылок на index/exclude
+  и применимые .gitignore.
+  Данные читаются по закреплённому FD обычного файла без ссылок; проверяются
+  его метаданные до и после чтения, SHA-256 и неизменность HEAD. Ограничение
+  каждого вызова Git 30 секунд; вывод строго UTF-8. Это чтение синтетической
+  фикстуры, не новый доступ к действующим workspace.
 - `workspace_rename` доступен только в `full` на той же явно writable v10
   фикстуре. Отказ в `read_only`, `project_management` и без opt-in происходит
   до разбора аргументов и открытия фикстуры. Rename не читает путь workspace и

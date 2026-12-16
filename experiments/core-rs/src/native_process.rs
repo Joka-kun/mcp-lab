@@ -33,6 +33,7 @@ pub(super) enum ProcessError {
     Timeout,
     OutputLimit,
     Io,
+    Utf8,
 }
 
 #[derive(Serialize)]
@@ -40,6 +41,27 @@ pub(super) struct Output {
     pub(super) returncode: i32,
     pub(super) stdout: String,
     pub(super) stderr: String,
+}
+
+pub(super) struct RawOutput {
+    pub(super) returncode: i32,
+    pub(super) stdout: Vec<u8>,
+    pub(super) stderr: Vec<u8>,
+}
+
+impl RawOutput {
+    fn into_text(self, strict_stdout: bool) -> Result<Output, ProcessError> {
+        let stdout = if strict_stdout {
+            String::from_utf8(self.stdout).map_err(|_| ProcessError::Utf8)?
+        } else {
+            decode_output(self.stdout)
+        };
+        Ok(Output {
+            returncode: self.returncode,
+            stdout,
+            stderr: decode_output(self.stderr),
+        })
+    }
 }
 
 // A process-wide spawn lock keeps transiently inheritable descriptors from
@@ -144,6 +166,24 @@ pub(super) fn bounded(
     timeout: Duration,
     max_bytes: usize,
 ) -> Result<Output, ProcessError> {
+    bounded_bytes(command, pass, timeout, max_bytes)?.into_text(false)
+}
+
+pub(super) fn bounded_utf8(
+    command: &mut Command,
+    pass: &[BorrowedFd<'_>],
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<Output, ProcessError> {
+    bounded_bytes(command, pass, timeout, max_bytes)?.into_text(true)
+}
+
+pub(super) fn bounded_bytes(
+    command: &mut Command,
+    pass: &[BorrowedFd<'_>],
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<RawOutput, ProcessError> {
     let child = spawn(command, pass)?;
     let id = i32::try_from(child.id())
         .ok()
@@ -178,13 +218,13 @@ pub(super) fn bounded(
         if fds.is_empty()
             && let Some(status) = exit
         {
-            let [out, err] = output;
-            return Ok(Output {
+            let [stdout, stderr] = output;
+            return Ok(RawOutput {
                 returncode: status
                     .code()
                     .unwrap_or_else(|| -status.signal().unwrap_or(1)),
-                stdout: decode_output(out),
-                stderr: decode_output(err),
+                stdout,
+                stderr,
             });
         }
         let left = deadline.saturating_duration_since(Instant::now());
@@ -266,6 +306,17 @@ mod tests {
         assert!(matches!(
             bounded(&mut python(script), &[], Duration::from_secs(3), 5),
             Err(ProcessError::OutputLimit)
+        ));
+    }
+
+    #[test]
+    fn strict_stdout_refuses_bad_bytes_without_changing_lossy_callers() {
+        let script = "import os; os.write(1,b'\\xff'); os.write(2,b'\\xff')";
+        let lossy = bounded(&mut python(script), &[], Duration::from_secs(3), 2).unwrap();
+        assert_eq!((lossy.stdout.as_str(), lossy.stderr.as_str()), ("�", "�"));
+        assert!(matches!(
+            bounded_utf8(&mut python(script), &[], Duration::from_secs(3), 2),
+            Err(ProcessError::Utf8)
         ));
     }
 

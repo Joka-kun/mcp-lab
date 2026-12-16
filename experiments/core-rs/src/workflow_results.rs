@@ -242,6 +242,19 @@ fn check_excerpt(
     run: &Run,
 ) -> String {
     let value = run.data();
+    if run.status() == "failed"
+        && value["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("resource request is impossible:"))
+    {
+        // Admission never ran checks for this candidate. Neither obsolete
+        // logs nor the raw Broker diagnostic are public evidence.
+        return concat!(
+            "Verification did not start: the requested resources exceed Broker limits. ",
+            "Check the approved test profile and Broker limits before retrying."
+        )
+        .into();
+    }
     let attempts = run.attempts();
     if step_active(&value["rebase_check"]) {
         // Old generation logs are not proof for a rebased candidate.

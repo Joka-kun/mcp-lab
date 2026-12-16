@@ -38,11 +38,12 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from mcp_lab._process import run_bounded_process, _safe_directory_environment
-from mcp_lab.resources import RUN_CPUS, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT
+from mcp_lab.resources import RUN_CPUS, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT, cpu_budget, cpu_budget_number
 
 _IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,255}\Z")
 _KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
@@ -597,7 +598,8 @@ class BrokerStore:
         """
         # Hard limits depend only on this request and the configured maximums.
         # Reject impossible requests without opening SQLite or taking a write lock.
-        if cpus > max_total_cpus:
+        requested_cpu, maximum_cpu = cpu_budget(cpus), cpu_budget(max_total_cpus)
+        if requested_cpu > maximum_cpu:
             return (
                 f"cpus: the worker requests {cpus:.1f} CPUs but the broker's maximum is "
                 f"{max_total_cpus:.1f} CPUs — this request can never be satisfied",
@@ -620,15 +622,11 @@ class BrokerStore:
             connection.isolation_level = None
             connection.execute("BEGIN IMMEDIATE")
             try:
-                totals = connection.execute(
-                    "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
-                    " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
-                    " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
-                ).fetchone()
+                totals = self._reservation_totals(connection)
                 refusal = None
                 if max_concurrent_workers and totals["workers"] >= max_concurrent_workers:
                     refusal = f"the broker already runs {totals['workers']} workers"
-                elif totals["cpus"] + cpus > max_total_cpus:
+                elif totals["cpus"] + requested_cpu > maximum_cpu:
                     refusal = "the worker CPU budget would exceed the broker total"
                 elif totals["memory_bytes"] + memory_bytes > max_total_memory_bytes:
                     refusal = "the worker memory budget would exceed the broker total"
@@ -668,25 +666,26 @@ class BrokerStore:
             cursor = connection.execute("DELETE FROM broker_reservations")
             return cursor.rowcount
 
-    def current_totals(self) -> dict[str, int | float]:
-        """Read-only snapshot of aggregate reservations for capacity reporting.
+    @staticmethod
+    def _reservation_totals(connection: sqlite3.Connection) -> dict[str, int | Fraction]:
+        # One snapshot. Group equal REAL values, then parse each distinct
+        # value in Python: SQLite's text conversion can drop significant
+        # digits and SUM(REAL) cannot safely decide a decimal boundary.
+        totals = {"workers": 0, "cpus": Fraction(0), "memory_bytes": 0, "pids": 0}
+        for cpus, workers, memory, pids in connection.execute(
+            "SELECT cpus, COUNT(*), SUM(memory_bytes), SUM(pids)"
+            " FROM broker_reservations GROUP BY cpus"
+        ):
+            totals["workers"] += workers
+            totals["cpus"] += cpu_budget(cpus) * workers
+            totals["memory_bytes"] += memory
+            totals["pids"] += pids
+        return totals
 
-        Returns the current count and summed resource usage across all active
-        reservations. This is a lightweight read that never mutates state and
-        is safe to call from the health endpoint.
-        """
+    def current_totals(self) -> dict[str, int | Fraction]:
+        """Read-only exact snapshot for capacity reporting."""
         with self._lock, self._connect() as connection:
-            totals = connection.execute(
-                "SELECT COUNT(*) AS workers, COALESCE(SUM(cpus), 0) AS cpus,"
-                " COALESCE(SUM(memory_bytes), 0) AS memory_bytes,"
-                " COALESCE(SUM(pids), 0) AS pids FROM broker_reservations"
-            ).fetchone()
-        return {
-            "workers": totals["workers"],
-            "cpus": float(totals["cpus"]),
-            "memory_bytes": totals["memory_bytes"],
-            "pids": totals["pids"],
-        }
+            return self._reservation_totals(connection)
 
     def audit(
         self, *, peer_uid: int | None, peer_pid: int | None, operation: str,
@@ -932,9 +931,10 @@ class BrokerService:
         """
         totals = self._store.current_totals()
         config = self.config
+        free_cpu = max(Fraction(0), cpu_budget(config.max_total_cpus) - totals["cpus"])
         available = {
             "workers": max(0, config.max_concurrent_workers - totals["workers"]) if config.max_concurrent_workers else None,
-            "cpus": max(0.0, config.max_total_cpus - totals["cpus"]),
+            "cpus": cpu_budget_number(free_cpu, round_up=False),
             "memory_bytes": max(0, config.max_total_memory_bytes - totals["memory_bytes"]),
             "pids": max(0, config.max_total_pids - totals["pids"]),
         }
@@ -944,7 +944,7 @@ class BrokerService:
                 available["memory_bytes"], max(0, host_headroom - totals["memory_bytes"])
             )
         standard_slots = min(
-            int(available["cpus"] // RUN_CPUS),
+            free_cpu // RUN_CPUS,
             available["memory_bytes"] // RUN_MEMORY_BYTES,
             available["pids"] // RUN_PIDS_LIMIT,
         )
@@ -952,7 +952,7 @@ class BrokerService:
             standard_slots = min(standard_slots, available["workers"])
         return {
             "status": "ok",
-            "current": totals,
+            "current": {**totals, "cpus": cpu_budget_number(totals["cpus"], round_up=True)},
             "limits": {
                 "max_concurrent_workers": config.max_concurrent_workers,
                 "max_total_cpus": config.max_total_cpus,

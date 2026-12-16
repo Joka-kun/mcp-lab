@@ -164,7 +164,7 @@ impl From<ProcessError> for ReadError {
             ProcessError::Start => Self::Start,
             ProcessError::Timeout => Self::Timeout,
             ProcessError::OutputLimit => Self::OutputLimit,
-            ProcessError::Io => Self::Operation,
+            ProcessError::Io | ProcessError::Utf8 => Self::Operation,
         }
     }
 }

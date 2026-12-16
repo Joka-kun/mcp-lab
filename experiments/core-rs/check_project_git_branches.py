@@ -204,6 +204,32 @@ class GitBranchesParity(unittest.TestCase):
                         self.assertTrue(opened_config())
             self.assertEqual(path_footprint(base), before)
 
+    def test_unrelated_refs_do_not_use_the_branch_output_budget(self):
+        with blank_fixture() as (base, fixture, original, _, snapshot, py_env, rust_env):
+            selected = fixture / "selected"
+            sha = repo_at(base, selected)
+            git(base, selected, "branch", "-M", "main")
+            git(base, selected, "update-ref", "refs/remotes/origin/kept", sha)
+            packed = selected / ".git" / "packed-refs"
+            packed.write_text("# pack-refs with: sorted\n" + "".join(
+                f"{sha} refs/{namespace}/unrelated-{i:04}-{'x' * 125}\n"
+                for namespace in ("notes", "tags") for i in range(1800)
+            ))
+            # Reproduce the old wide call's overflow without changing ref
+            # contents or adding fake rows on the MCP transport.
+            self.assertGreater(len(invoke_git(base, selected, "for-each-ref", "--format", FORMAT, "refs/")),
+                               512 * 1024)
+            wid = register(py_env, "Many unrelated refs", selected)
+            refresh(original, snapshot)
+            before = path_footprint(base)
+            for role, flags in PROFILES.items():
+                with self.subTest(role=role), paired(py_env, rust_env, flags) as (py, rs):
+                    result = self.pair(py, rs, workspace_id=wid)
+                    self.assertEqual([x["ref"] for x in result["local"]], ["refs/heads/main"])
+                    self.assertEqual([x["ref"] for x in result["remote"]], ["refs/remotes/origin/kept"])
+                    self.assertEqual([x["commit"] for x in result["local"] + result["remote"]], [sha, sha])
+            self.assertEqual(path_footprint(base), before)
+
     def test_native_output_bound_and_malformed_ref_shape(self):
         with blank_fixture() as (base, fixture, original, _, snapshot, py_env, rust_env):
             bulk = fixture / "bulk"
