@@ -724,3 +724,23 @@ pub(super) fn attach(fixture: &Fixture<'_>, request: &Attach) -> Result<Payload,
         Payload::object(attached)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ref_inventory_filters_by_namespace_prefix() {
+        let raw = "refs/heads/main\tabc\t\t\n\
+                   refs/tags/v1\tdef\t\t\n\
+                   refs/remotes/origin/main\tghi\torigin/main\t[ahead 1]\n";
+        let local = RefKind::Local.parse(raw).unwrap();
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].name, "main");
+        assert_eq!(local[0].commit, "abc");
+        let remote = RefKind::Remote.parse(raw).unwrap();
+        assert_eq!(remote.len(), 1);
+        assert_eq!(remote[0].name, "origin/main");
+        assert_eq!(remote[0].tracking, Some("[ahead 1]"));
+    }
+}
