@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from mcp_lab import developer, projects, run_store
 from mcp_lab.orchestrator import _locked_run, get_run
+from mcp_lab.resources import RUN_DISK_BYTES, RUN_MEMORY_BYTES, RUN_PIDS_LIMIT, ResourceReport
 from mcp_lab.state import register_workspace
 
 PATCH = """diff --git a/value.txt b/value.txt
@@ -1169,6 +1170,82 @@ class DeveloperServiceTests(unittest.TestCase):
         self.assertGreaterEqual(view["worker_capacity"], 0)
         self.assertEqual([row["id"] for row in view["recent_runs"]], [run_id])
         self.assertEqual(view["failure_counts"], {})
+
+    def test_capacity_view_reprobes_and_counts_each_profile_independently(self):
+        basic = {"worker_image": "fixture", "check": ["/bin/test"]}
+        profiles = {
+            "basic": basic,
+            "small": {**basic, "cpus": 0.25, "memory_bytes": RUN_MEMORY_BYTES // 2},
+            "large": {**basic, "cpus": 1.5, "memory_bytes": RUN_MEMORY_BYTES * 3},
+        }
+        available = {"workers": None, "cpus": 8, "memory_bytes": 16 * RUN_MEMORY_BYTES,
+                     "pids": 32 * RUN_PIDS_LIMIT}
+        snapshot = {"status": "ok", "current": {"cpus": 0.5}, "effective_worker_slots": 0}
+        cases = (
+            ({}, 1.25, 32, (0, 3, 0)),  # host quota minus reserved CPU
+            ({"cpus": 0.75}, 8, 32, (0, 3, 0)),  # already net, not 0.75 - 0.5
+            ({"memory_bytes": 4 * RUN_MEMORY_BYTES}, 8, 32, (4, 8, 1)),
+            ({"pids": 3 * RUN_PIDS_LIMIT - 1}, 8, 32, (2, 2, 2)),
+            ({"workers": 1}, 8, 32, (1, 1, 1)),
+            ({"workers": 0}, 8, 32, (0, 0, 0)),
+            ({}, 8, 0, (0, 0, 0)),
+        )
+        with (
+            patch.dict(os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps(profiles),
+                                   "MCP_LAB_DEFAULT_TEST_PROFILE": "basic",
+                                   "MCP_LAB_WORKSPACE_TEST_PROFILES_JSON": json.dumps({self.workspace: "small"})}),
+            patch("mcp_lab.developer.report") as host,
+            patch("mcp_lab.broker.query_broker_capacity", return_value=snapshot) as broker,
+        ):
+            for change, cpu, disk, expected in cases:
+                with self.subTest(change=change, cpu=cpu, disk=disk):
+                    snapshot["available"] = {**available, **change}
+                    host.return_value = ResourceReport(cpu, 16 * RUN_MEMORY_BYTES, disk * RUN_DISK_BYTES)
+                    view = developer.queue_view(self.workspace, view="capacity")
+                    self.assertEqual(view["default_profile_id"], "small")
+                    self.assertEqual(view["unknown_sources"], [])
+                    self.assertEqual(view["standard_worker_slots"], expected[0])
+                    self.assertEqual(view["profile_slots"], dict(zip(profiles, expected, strict=True)))
+            self.assertEqual((host.call_count, broker.call_count), (len(cases), len(cases)))
+
+    def test_capacity_view_does_not_guess_from_partial_or_stale_evidence(self):
+        profiles = {"basic": {"worker_image": "fixture", "check": ["/bin/test"]}}
+        fresh = {"status": "ok", "current": {"cpus": 0},
+                 "available": {"workers": None, "cpus": 2, "pids": 128, "memory_bytes": 2**30}}
+        with (
+            patch.dict(os.environ, {"MCP_LAB_TEST_PROFILES_JSON": json.dumps(profiles),
+                                   "MCP_LAB_DEFAULT_TEST_PROFILE": ""}),
+            patch("mcp_lab.developer.report", return_value=ResourceReport(4, 2**31, 2**31)) as host,
+            patch("mcp_lab.broker.query_broker_capacity") as broker,
+        ):
+            for health in (
+                None, {"status": "ok", "effective_worker_slots": 4},
+                {**fresh, "status": "stale"}, {**fresh, "available": {"cpus": 2}},
+                {**fresh, "current": {}}, {**fresh, "stale": True},
+                {**fresh, "available": {**fresh["available"], "cpus": float("nan")}},
+            ):
+                broker.return_value = health
+                view = developer.queue_view(self.workspace, view="capacity")
+                self.assertEqual(view["unknown_sources"], ["broker"])
+                self.assertEqual(view["profile_slots"], {"basic": None})
+                self.assertIsNone(view["standard_worker_slots"])
+            broker.return_value = fresh
+            host.return_value = ResourceReport(None, 2**31, 2**31)
+            view = developer.queue_view(self.workspace, view="capacity")
+            self.assertEqual(view["unknown_sources"], ["host"])
+            self.assertIsNone(view["standard_worker_slots"])
+            host.side_effect = OSError("private diagnostic")
+            fresh["available"]["pids"] = 0
+            view = developer.queue_view(self.workspace, view="capacity")
+            self.assertEqual(view["profile_slots"]["basic"], 0)
+            self.assertNotIn("private", json.dumps(view))
+
+    def test_capacity_requires_a_registered_workspace_without_paging(self):
+        with patch("mcp_lab.broker.query_broker_capacity") as probe:
+            for args in ((), ("unknown",), (self.workspace, "cursor"), (self.workspace, None, 1)):
+                with self.assertRaises(ValueError):
+                    developer.queue_view(*args, view="capacity")
+            probe.assert_not_called()
 
     def test_queue_orders_unique_runs_by_last_activity_before_applying_limit(self):
         first = {"id": "a" * 32, "workspace_id": self.workspace, "status": "queued", "attempts": []}
