@@ -690,6 +690,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     from mcp_lab.projects import resolve_local_project
 
                     workspace_id = resolve_local_project(args.project_id).workspace_id
+                resource_budgets = {
+                    "resource_memory_bytes": (
+                        args.resource_memory_mb * 1024**2
+                        if args.resource_memory_mb is not None else None
+                    ),
+                    "resource_cpus": args.resource_cpus,
+                    "resource_timeout_seconds": args.resource_timeout_seconds,
+                }
                 request = args.request
                 if args.from_beads:
                     from mcp_lab.beads import ready_request
@@ -705,7 +713,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     selected = enqueue_next_beads(
                         project_root, workspace_id, args.check, project_id=args.project_id,
                         worker_image=args.worker_image, executor=args.executor,
-                        spec_change=args.spec_change, manifest_path=manifest_path,
+                        spec_change=args.spec_change, manifest_path=manifest_path, **resource_budgets,
                     )
                     _print_json(selected if selected is not None else {"status": "idle"})
                     return 0
@@ -715,13 +723,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     executor=args.executor, request_key=args.request_key,
                     beads_task=args.beads_task, spec_change=args.spec_change,
                     beads_root=project_root if args.from_beads else None,
-                    beads_manifest=manifest_path,
-                    resource_memory_bytes=(
-                        args.resource_memory_mb * 1024 * 1024
-                        if args.resource_memory_mb is not None else None
-                    ),
-                    resource_cpus=args.resource_cpus,
-                    resource_timeout_seconds=args.resource_timeout_seconds,
+                    beads_manifest=manifest_path, **resource_budgets,
                 )
                 if not args.queue and (args.patch is not None or args.executor is not None):
                     run = resume_run(run["id"], args.patch, args.executor)

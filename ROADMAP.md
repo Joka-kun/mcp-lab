@@ -23,6 +23,8 @@ private operator journal holds deployment receipts and rollback details.
   with review, revision, approval and evidence shown separately from task status.
 - [x] Check native readiness before claiming Beads work, release failed
   first admissions and distinguish waiting for a patch from active verification.
+- [x] Preserve explicit Worker resource limits in one-shot Beads intake and
+  document opt-in CPU tiers without changing deployment defaults.
 - [x] Return actionable MCP errors for workspace file refusals and expose
   the accepted `dev_read_file` revisions (`head` and `worktree`) in its schema.
   Keep native Git diagnostics out of workspace tool responses in every profile.
